@@ -125,7 +125,7 @@ Requires a completed {THING:StructureFrameIron} beneath its 2x2 footprint. Place
 
 {HEADER:COOLING, ROOM SEAL &amp; IC10 AUTOMATION}
 Must be placed inside an enclosed, sealed Stationeers Room — racks left outdoors or in breached walls halt immediately (NO ROOM fault). A hard low-pressure safety interlock halts servers below 20 kPa (recovers at 22 kPa); thin air between 20–50 kPa severely starves cooling (7%–40% airflow), while 80+ kPa provides full 100% forced-air convection. Active servers draw dynamic idle-to-peak wattage and dump real waste heat into the room. Racks warn at 45°C, thermally throttle from 60°C to 75°C, and enter emergency Thermal Shutdown above 75°C until cooled below 60°C.
-IC10 Logic Pins: On (read/write), Power, PowerActual, RequiredPower, Temperature (K), Ratio (live rack load 0.0–1.0), and Error (1 during outdoor/unsealed room, low-pressure interlock, thermal throttling, overheat shutdown, or power fault).
+IC10 Logic Pins: On (read/write), Power, PowerActual, RequiredPower, Temperature (K), Ratio (live rack load 0.0–1.0), Setting (worst hosted contract SLA % 0–100), Mode (0 OK, 1 Off/Unpowered, 2 No Room/Low Air, 3 Throttling, 4 Overheat, 5 SLA Fault), and Error (1 on any hardware, cooling, power, or hosted SLA fault — wire to Klaxons, Flashing Lights, or Logic Transmitters for remote suit alerts!).
 
 {HEADER:CUSTOMIZATION}
 Use a {THING:ItemLabeller} to engrave a live custom nameplate on the top header, and use a Spray Can to color the top header cap (or rename racks directly from the Datacenter Console). All mounted units must be removed before deconstructing the rack with an {THING:ItemAngleGrinder} and {THING:ItemWrench}. See the {LINK:ModularServerRackGuide;Modular Server Racks Guide} for full datacenter setup instructions.</Description>
@@ -407,7 +407,7 @@ Configure from the Security tab of any wired {THING:StructureComputer} running {
 {LIST}- Print {THING:ItemMsrKitRack12U} in the {THING:StructureElectronicsPrinter}, place Stage 1 onto a completed {THING:StructureFrameIron} (Smart Rotate aligns the front rails), and finish with 2x {THING:ItemIronSheets}.
 - Connect the rear Power and Data ports with {THING:ItemCableCoil} or {THING:ItemCableCoilHeavy}, then flip the front header power switch.
 - Sealed Room &amp; Thermal Physics: Racks must stand inside a sealed Stationeers Room (outdoor or breached racks halt with NO ROOM fault) pressurized to at least 20 kPa (hard LOW AIR interlock halts servers below 20 kPa, recovers at 22 kPa). Thin air (20–50 kPa) collapses cooling to 7%–40%; maintain 80+ kPa for full 100% forced-air cooling. Racks warn at 45°C, throttle from 60°C–75°C, and shut down above 75°C until cooled below 60°C.
-- IC10 Logic Pins on {THING:StructureMsrRack12U}: On (read/write), Power, PowerActual, RequiredPower, Temperature (K), Ratio (live load 0.0–1.0), and Error (1 during NO ROOM, LOW AIR, throttling, thermal shutdown, or power fault).{/LIST}
+- IC10 Logic Pins on {THING:StructureMsrRack12U}: On (read/write), Power, PowerActual, RequiredPower, Temperature (K), Ratio (live load 0.0–1.0), Setting (worst hosted contract SLA % 0–100), Mode (0 OK, 1 Off/Unpowered, 2 No Room/Low Air, 3 Throttling, 4 Overheat, 5 SLA Fault), and Error (1 on any hardware fault or hosted SLA fault — ideal for Klaxons, LED Displays, and Hardsuit IC remote alerts).{/LIST}
 
 {HEADER:2. ASSEMBLING 2U COMPUTE SERVERS}
 {LIST}- Print {THING:ItemMsrKitWorkbench} and {THING:ItemMsrPortableComputeServer}, then place your {THING:StructureMsrWorkbench} on floor frames.

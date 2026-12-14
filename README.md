@@ -2,11 +2,12 @@
 
 ![Modular Server Rack Hero Preview](docs/images/hero_preview.png)
 
-**Early Alpha (`v0.1.4`)** — A datacenter engineering & cloud-hosting mod for **Stationeers**.
+**Early Alpha (`v0.2.0`)** — A datacenter engineering & cloud-hosting mod for **Stationeers**.
 
 Design, assemble, cool, wire, and operate full-scale off-world datacenters inside Stationeers. Start with a single Server Assembly Workbench and a starter rack, then scale into glowing aisles of 12U cabinets serving off-world clients across 8 hosting specialties — from cold-storage archival vaults to power-hungry AI inference and training clusters.
 
 - **Steam Workshop:** [Modular Server Rack (ID: 3855871126)](https://steamcommunity.com/sharedfiles/filedetails/?id=3855871126)
+- **Changelog & Roadmap:** [CHANGELOG.md](CHANGELOG.md) · [docs/ROADMAP.md](docs/ROADMAP.md)
 - **Author:** Pwnisher1337
 - **Multiplayer:** Supported (authoritative host simulation + world-level save persistence)
 
@@ -15,19 +16,19 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
 ## Features
 
 - **Modular Enterprise Hardware:**
-  - **12U Server Racks** with flexible rail mounting, built-in power/data backplane, live status LEDs, and IC10 logic pins (`Power`, `Temperature`, `Ratio`, `Error`).
+  - **12U Server Racks** with flexible rail mounting, built-in power/data backplane, live status LEDs, and IC10 logic pins (`Power`, `Temperature`, `Ratio`, `Error`, `Setting` worst hosted SLA %, and `Mode` 0–5).
   - **Server Assembly Workbench** with 14 staging slots (4 GPU, 8 RAM, 2 CPU) to assemble and upgrade open-lid **2U Compute Servers**, then pack and rack them while preserving installed components, paint color, and custom Labeller names.
   - **2U Storage Servers** with front hot-swap Enterprise SSDs, **1U Modular Network Chassis** (LAN Switches, WAN Uplinks, and Firewalls), and **1U Blanking Plates**.
 - **Real Datacenter Engineering & Acoustics:**
   - Sealed-room atmosphere & pressure thermal physics (≥ 20 kPa interlock, low-pressure cooling curve, thermal throttling, and overheat protection).
   - Subtle 3D spatial server rack audio that scales from quiet idle to load-reactive cooling airflow, with power-on spin-up, directional UID Locate pings, vacuum/thin-air attenuation, and sealed-room/wall muffling.
 - **Live Hosting, Server Groups & VM Classes:**
-  - Group racks into clusters with configurable CPU overcommit (`1:1` to `6:1`), **7 specialized VM classes** (`CTL`, `APP`, `MEM`, `STO`, `NET`, `HPC`, `GPU`), GPU-aware host scheduling, staggered template cloning, Live Migration, scaling requests, and Credit Card payouts.
-  - **116 contracts across 48 off-world clients** spanning 8 specialties (Cloud Provider, Scientific & Terraforming Sims, Off-World Archival, AI Training & Inference Hosting, Interplanetary Finance, Colony Media/VR, CAD/Blueprint Rendering, and Encrypted Defense).
+  - Group racks into clusters with configurable CPU overcommit (`1:1` to `6:1`), **Balanced / Consolidated** DRS placement & Rebalance, strict single-host RAM/GPU bin-packing, **7 specialized VM classes** (`CTL`, `APP`, `MEM`, `STO`, `NET`, `HPC`, `GPU`), staggered template cloning, Live Migration, scaling requests, and Credit Card payouts (with SLA breach fines, Account Debt settlement, and notice-period offboarding).
+  - **116 contracts across 48 off-world clients** spanning 8 specialties and **4 Contract Sizes** (`Low`, `Medium`, `High`, plus exclusive **Dedicated Group** private-cloud leases with live minimum hardware floors).
 - **4-Phase R&D Tech Tree:**
   - Start at Tier 1 and put your own compute, SAN storage, and WAN uplink capacity to work unlocking Tier 2–4 hardware in the Electronics Printer (with Tier 3–4 requiring the Tier 2 Electronics Printer upgrade).
 - **Control Room & Floor Troubleshooting:**
-  - Full ImGui Datacenter Console via wired Desktop Computers or handheld **Laptops** (direct crash-cart tap or 35 m wireless Firewall access with PIN security), plus blinking Enterprise UID Locate beacons.
+  - Full modular ImGui Datacenter Console (with Fullscreen toggle, live NOC dashboard, visual motherboard/drive/network bay schematics, rolling performance charts, and a detachable **Telemetry Monitor** window) via wired Desktop Computers or handheld **Laptops** (direct crash-cart tap or 35 m wireless Firewall access with PIN security), plus blinking Enterprise UID Locate beacons.
 
 ---
 

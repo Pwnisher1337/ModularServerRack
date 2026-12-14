@@ -68,6 +68,9 @@ namespace ModularServerRack.UI
         private const int CmdCreativeSetResearch    = 1021;
         private const int CmdSetGroupOvercommit     = 1022;
         private const int CmdCancelResearch         = 1023;
+        private const int CmdSetGroupPlacementPolicy = 1024;
+        private const int CmdRebalanceGroup         = 1025;
+        private const int CmdPayDebtFromCards       = 1026;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -398,6 +401,19 @@ namespace ModularServerRack.UI
             UseComputer(CmdWithdrawToCards, ReferenceId, 0L, txId, sendToAll: true, text: sb.ToString());
         }
 
+        internal void SendPayDebtFromCards(long[] cardRefIds)
+        {
+            if (!CanControl(out _) || cardRefIds == null || cardRefIds.Length == 0) return;
+            int txId = UnityEngine.Random.Range(1, int.MaxValue);
+            var sb = new System.Text.StringBuilder(cardRefIds.Length * 12);
+            for (int i = 0; i < cardRefIds.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(cardRefIds[i].ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            UseComputer(CmdPayDebtFromCards, ReferenceId, 0L, txId, sendToAll: true, text: sb.ToString());
+        }
+
         internal void SendSelectResearch(MsrResearchNodeId nodeId)
         {
             if (!CanControl(out _)) return;
@@ -426,6 +442,24 @@ namespace ModularServerRack.UI
             if (string.IsNullOrEmpty(clean)) return;
             long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
             UseComputer(CmdSetGroupOvercommit, ReferenceId, anchorId, ratio, sendToAll: true, text: clean);
+        }
+
+        internal void SendSetGroupPlacementPolicy(MsrRack12U anchorRack, string groupName, MsrPlacementPolicy policy)
+        {
+            if (!CanControl(out _)) return;
+            string clean = MsrServerGroups.SanitizeGroupName(groupName);
+            if (string.IsNullOrEmpty(clean)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            UseComputer(CmdSetGroupPlacementPolicy, ReferenceId, anchorId, (int)policy, sendToAll: true, text: clean);
+        }
+
+        internal void SendRebalanceGroup(MsrRack12U anchorRack, string groupName)
+        {
+            if (!CanControl(out _)) return;
+            string clean = MsrServerGroups.SanitizeGroupName(groupName);
+            if (string.IsNullOrEmpty(clean)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            UseComputer(CmdRebalanceGroup, ReferenceId, anchorId, 0, sendToAll: true, text: clean);
         }
 
         internal void SendCreativeSetResearch(bool unlockAll)
@@ -705,6 +739,27 @@ namespace ModularServerRack.UI
                     return;
                 }
 
+                case CmdPayDebtFromCards:
+                {
+                    if (GameManager.RunSimulation && !string.IsNullOrEmpty(text))
+                    {
+                        string[] parts = text.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                        var ids = new List<long>(parts.Length);
+                        for (int i = 0; i < parts.Length; i++)
+                        {
+                            if (long.TryParse(parts[i], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long cid))
+                                ids.Add(cid);
+                        }
+                        if (ids.Count > 0)
+                        {
+                            MsrHypervisorEngine.ExecuteCardDebtPayment(referenceInt, ids.ToArray(), out _, out _, out _);
+                            MsrHypervisorEngine.RequestImmediateNetworkSync();
+                        }
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
                 case CmdSelectResearch:
                 {
                     if (GameManager.RunSimulation)
@@ -747,6 +802,30 @@ namespace ModularServerRack.UI
                     {
                         ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
                         MsrHypervisorEngine.SetGroupOvercommitRatio(scopeId, text, referenceInt);
+                        MsrHypervisorEngine.RequestImmediateNetworkSync();
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdSetGroupPlacementPolicy:
+                {
+                    if (GameManager.RunSimulation)
+                    {
+                        ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
+                        MsrHypervisorEngine.SetGroupPlacementPolicy(scopeId, text, MsrHypervisorEngine.NormalizePlacementPolicy(referenceInt));
+                        MsrHypervisorEngine.RequestImmediateNetworkSync();
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdRebalanceGroup:
+                {
+                    if (GameManager.RunSimulation)
+                    {
+                        ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out HashSet<long> rackIds);
+                        MsrHypervisorEngine.RebalanceGroup(scopeId, rackIds, text);
                         MsrHypervisorEngine.RequestImmediateNetworkSync();
                     }
                     RefreshMonitorNow(force: true);

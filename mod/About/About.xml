@@ -3,10 +3,10 @@
   <Name>Modular Server Rack</Name>
   <Author>Pwnisher1337</Author>
   <ModID>ModularServerRack</ModID>
-  <Version>0.1.4</Version>
+  <Version>0.2.0</Version>
   <WorkshopHandle>3855871126</WorkshopHandle>
   <ModSide>Both</ModSide>
-  <Description>[h1]Modular Server Rack — Alpha 0.1[/h1]
+  <Description>[h1]Modular Server Rack — Alpha 0.2[/h1]
 [i]Early Alpha — core gameplay, contracts, and progression are live. Feedback, bug reports, and screenshots of your datacenter builds are always welcome![/i]
 
 Your base already has power grids, pressurized habitats, and cooling loops — now give all that engineering a brand-new purpose.
@@ -40,7 +40,7 @@ Default progression is tuned as a true late-game megaproject — meant to reward
 [h2]Source Code &amp; Contributions[/h2]
 Modular Server Rack is open source! Bug reports, balance feedback, and pull requests are welcome on GitHub:
 [url=https://github.com/Pwnisher1337/ModularServerRack]https://github.com/Pwnisher1337/ModularServerRack[/url]</Description>
-  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Alpha 0.1</color></b>
+  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Alpha 0.2</color></b>
 <i>Early Alpha — feedback and balance ideas are always welcome!</i>
 
 Turn part of your base — or an entire sealed wing — into a humming off-world datacenter. Start with one workbench and a starter rack, then scale into glowing aisles of 12U cabinets powering clients across the solar system.

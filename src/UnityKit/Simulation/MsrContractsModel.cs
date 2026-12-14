@@ -9,6 +9,20 @@ namespace ModularServerRack.Simulation
         BatchJob      = 1
     }
 
+    /// <summary>
+    /// Contract scale &amp; tenancy tier, orthogonal to Hardware Tier (T1-T4):
+    ///   Low (3-8 VMs), Medium (8-16 VMs), High (16-28 VMs) run on shared Server Groups;
+    ///   DedicatedGroup exclusively leases an entire Server Group with minimum hardware specs
+    ///   and runs an autonomous dynamic VM &amp; SAN orchestrator inside it!
+    /// </summary>
+    public enum MsrContractSize
+    {
+        Low            = 0,
+        Medium         = 1,
+        High           = 2,
+        DedicatedGroup = 3
+    }
+
     public enum MsrContractPhase
     {
         Downloading = 0, // Initial WAN -> Group SAN payload ingest
@@ -188,6 +202,18 @@ namespace ModularServerRack.Simulation
         public MsrHostingPathKind Path;
         public MsrWorkloadMode Mode;
         public int Tier = 1; // 1..4
+        public MsrContractSize Size = MsrContractSize.Low;
+        public bool IsDedicatedGroup => Size == MsrContractSize.DedicatedGroup;
+
+        // Dedicated Group minimum hardware floor (non-zero only when Size == DedicatedGroup)
+        public int MinGroupComputeHosts;
+        public int MinGroupCpuCores;
+        public int MinGroupRamGb;
+        public float MinGroupGpuTflops;
+        public int MinGroupGpuVramGb;
+        public float MinGroupStorageTb;
+        public float MinGroupStorageIoGbps;
+        public int MaxGroupOvercommitRatio; // 0 = any cap; >0 = group vCPU:pCPU cap must be <= this value
 
         // Upfront Min-Max scaling envelope
         public int MinVms = 1;
@@ -252,6 +278,20 @@ namespace ModularServerRack.Simulation
         public MsrHostingPathKind Path;
         public MsrWorkloadMode Mode;
         public int Tier = 1;
+        public MsrContractSize Size = MsrContractSize.Low;
+        public bool IsDedicatedGroup => Size == MsrContractSize.DedicatedGroup;
+
+        // Dedicated Group minimum hardware floor & autonomous orchestrator state
+        public int MinGroupComputeHosts;
+        public int MinGroupCpuCores;
+        public int MinGroupRamGb;
+        public float MinGroupGpuTflops;
+        public int MinGroupGpuVramGb;
+        public float MinGroupStorageTb;
+        public float MinGroupStorageIoGbps;
+        public int MaxGroupOvercommitRatio;
+        public float DynamicOrchestratorTimerSec = 45f;
+        public float DynamicTargetLoadFrac = 0.55f;
 
         // Group binding (empty OwnerAnchorRackId = unbound fallback; normal contracts bind to a GroupName + anchor rack)
         public string GroupName = string.Empty;
@@ -289,11 +329,13 @@ namespace ModularServerRack.Simulation
         public float CycleTimerSeconds;
         public float SlaHealth = 100f; // 0..100%
 
-        // Download / Upload progress (WAN <-> SAN)
+        // Download / Upload progress (WAN <-> SAN) & Two-Stage Graceful Offboarding Notice
         public float TransferTotalGb;
         public float TransferDoneGb;
         public float LastTransferRateGBps;
         public string TransferBottleneck = string.Empty;
+        public float OffboardNoticeRemainingSec;
+        public float OffboardNoticeTotalSec;
 
         // Batch Job compute tracking
         public float BatchTotalUnits;
@@ -317,6 +359,7 @@ namespace ModularServerRack.Simulation
 
         // Live Status Summary
         public string HealthNote = string.Empty;
+        public bool IsDedicatedFloorBreached;
 
         // Spawned VMs & Pending Customer Change Order
         public int NextVmSequence = 1;
@@ -450,7 +493,7 @@ namespace ModularServerRack.Simulation
             }
         }
 
-        public bool CanScale => Mode == MsrWorkloadMode.SlaContinuous &&
+        public bool CanScale => Mode == MsrWorkloadMode.SlaContinuous && !IsDedicatedGroup &&
                                 (MaxVms > MinVms || (MaxExtraStorageTb - MinExtraStorageTb) >= 0.5f);
 
         public float TransferFraction => TransferTotalGb > 0.01f
@@ -483,6 +526,34 @@ namespace ModularServerRack.Simulation
         /// Off-world WAN export payload (GB) when gracefully terminating a long-term SLA Contract
         /// so the customer migrates their VMs and SAN volumes away over WAN before shutdown.
         /// </summary>
+        public bool IsInOffboardNotice => Phase == MsrContractPhase.Terminating && OffboardNoticeRemainingSec > 0.01f;
+
+        public float OffboardNoticeFraction => OffboardNoticeTotalSec > 0.01f
+            ? Math.Min(1f, Math.Max(0f, 1f - (OffboardNoticeRemainingSec / OffboardNoticeTotalSec)))
+            : 1f;
+
+        /// <summary>
+        /// True when an active SLA contract has its hourly credit payouts suspended due to
+        /// low SLA health (&lt; 80%) or currently Degraded / Offline VMs.
+        /// Derived purely from synced fields so multiplayer clients and saves stay consistent.
+        /// </summary>
+        public bool IsSlaPayoutSuspended
+        {
+            get
+            {
+                if (Mode != MsrWorkloadMode.SlaContinuous) return false;
+                if (Phase != MsrContractPhase.Running && Phase != MsrContractPhase.Migrating && !IsInOffboardNotice) return false;
+                if (IsDedicatedFloorBreached || SlaHealth < MsrHypervisorEngine.SlaPayoutMinHealth) return true;
+                for (int i = 0; i < Vms.Count; i++)
+                {
+                    MsrVmStatus st = Vms[i].Status;
+                    if (st == MsrVmStatus.Offline || st == MsrVmStatus.Degraded)
+                        return true;
+                }
+                return false;
+            }
+        }
+
         public float ComputeOffboardPayloadGb()
         {
             float vmStateGb = TotalRamGb * 0.08f;
@@ -493,6 +564,8 @@ namespace ModularServerRack.Simulation
 
     public sealed class MsrPathReputation
     {
+        public const int MaxXp = 1000; // Rank 4 threshold is 800; 200 XP cushion keeps Rank 4 demotion meaningful
+
         public MsrHostingPathKind Path;
         public int Xp;
         public int CompletedContracts;

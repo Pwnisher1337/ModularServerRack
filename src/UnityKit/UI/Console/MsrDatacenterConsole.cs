@@ -1,0 +1,496 @@
+using System;
+using System.Collections.Generic;
+using Assets.Scripts;
+using Assets.Scripts.GridSystem;
+using Assets.Scripts.Inventory;
+using Assets.Scripts.UI;
+using ImGuiNET;
+using ModularServerRack.Simulation;
+using UnityEngine;
+
+namespace ModularServerRack.UI
+{
+    /// <summary>
+    /// Floating, draggable, resizable, collapsible Dear ImGui Datacenter Management Console shell.
+    /// Orchestrates shared console state (<see cref="MsrConsoleContext"/>), pluggable tab modules
+    /// (<see cref="IMsrConsoleTab"/>), laptop roaming/PIN auth, and detachable popup windows.
+    /// </summary>
+    internal sealed class MsrDatacenterConsole : IModal
+    {
+        private const string InputStateKey = "MsrDatacenterConsole";
+        private const float SnapshotRefreshInterval = 0.50f;
+        private const float FullscreenPadFrac = 0.06f;
+
+        private static readonly MsrDatacenterConsole Instance = new MsrDatacenterConsole();
+
+        public static bool IsOpen => Instance._isOpen;
+        public static bool IsCapturingInput => Instance._isOpen && !Instance._isResumed;
+        public static bool ShouldBlockGameHotkeys => Instance._isOpen && (!Instance._isResumed || Instance._wantTextInput);
+        public static bool ClosedRecently => (Time.frameCount - Instance._lastClosedFrame) <= 2;
+
+        public bool UnlockCursor => _isOpen && !_isResumed;
+
+        private readonly MsrConsoleContext _ctx;
+        private readonly IMsrConsoleTab[] _tabs;
+        private readonly Dictionary<MsrConsoleTabId, IMsrConsoleTab> _tabById = new Dictionary<MsrConsoleTabId, IMsrConsoleTab>();
+        private readonly List<IMsrPopupWindow> _popupWindows = new List<IMsrPopupWindow>();
+        private readonly MsrLaptopConnectionView _laptopView = new MsrLaptopConnectionView();
+
+        private bool _isOpen;
+        private bool _isResumed;
+        private bool _isFullscreen;
+        private bool _hasSavedNormalRect;
+        private bool _pendingRestoreNormalRect;
+        private Vector2 _savedNormalPos;
+        private Vector2 _savedNormalSize;
+        private bool _wantTextInput;
+        private int _lastClosedFrame = -10;
+        private MsrRackControlMotherboard _activeMotherboard;
+        private float _nextSnapshotTime;
+
+        private MsrDatacenterConsole()
+        {
+            _ctx = new MsrConsoleContext(HandleRefreshRequest);
+            _tabs = new IMsrConsoleTab[]
+            {
+                new MsrOverviewTab(),
+                new MsrRacksTab(),
+                new MsrGroupsTab(),
+                new MsrSecurityTab(),
+                new MsrWorkloadsTab(),
+                new MsrContractsTab(),
+                new MsrResearchTab()
+            };
+
+            for (int i = 0; i < _tabs.Length; i++)
+                _tabById[_tabs[i].Id] = _tabs[i];
+        }
+
+        public static void Open(MsrRackControlMotherboard motherboard)
+        {
+            if (motherboard == null || motherboard.ParentComputer == null) return;
+            Instance.OpenInternal(motherboard, focusRackId: 0L, focusUnitId: 0L);
+        }
+
+        public static void OpenFromLaptop(MsrRackControlMotherboard motherboard, long focusRackId = 0L, long focusUnitId = 0L)
+        {
+            if (motherboard == null || motherboard.ParentComputer == null) return;
+            Instance.OpenInternal(motherboard, focusRackId, focusUnitId);
+        }
+
+        public static void Close()
+        {
+            if (!Instance._isOpen) return;
+            IMsrConsoleTab activeTab = Instance.GetActiveTab();
+            if (activeTab != null && activeTab.TryHandleEscape(Instance._ctx))
+                return;
+            Instance.CloseInternal();
+        }
+
+        public static void CloseIfBoundTo(MsrRackControlMotherboard motherboard)
+        {
+            if (Instance._isOpen && Instance._activeMotherboard == motherboard)
+                Instance.CloseInternal();
+        }
+
+        public static void RegisterPopupWindow(IMsrPopupWindow window)
+        {
+            if (window == null) return;
+            if (!Instance._popupWindows.Contains(window))
+                Instance._popupWindows.Add(window);
+        }
+
+        internal static void DrawIfOpen()
+        {
+            if (Instance._isOpen)
+                Instance.DrawFrame();
+        }
+
+        private IMsrConsoleTab GetActiveTab()
+        {
+            return _tabById.TryGetValue(_ctx.ActiveTab, out IMsrConsoleTab tab) ? tab : (_tabs.Length > 0 ? _tabs[0] : null);
+        }
+
+        private void HandleRefreshRequest(bool refreshWireless)
+        {
+            if (refreshWireless)
+                _laptopView.RefreshWirelessScan(_ctx, force: true);
+            RefreshSnapshot(force: true);
+        }
+
+        private void OpenInternal(MsrRackControlMotherboard motherboard, long focusRackId, long focusUnitId)
+        {
+            bool switchingComputer = _activeMotherboard != motherboard;
+            _activeMotherboard = motherboard;
+            _ctx.Motherboard = motherboard;
+            _isOpen = true;
+            _isResumed = false;
+
+            _laptopView.OnOpen(switchingComputer);
+
+            if (switchingComputer)
+            {
+                _ctx.ResetForNewComputer();
+                for (int i = 0; i < _tabs.Length; i++)
+                    _tabs[i].OnComputerChanged(_ctx);
+            }
+
+            if (focusRackId != 0L)
+            {
+                _ctx.SelectedRackId = focusRackId;
+                _ctx.SelectedUnitId = focusUnitId;
+                _ctx.SwitchTab(MsrConsoleTabId.RacksAndServers);
+            }
+
+            ApplyInputCapture(capture: true);
+            _laptopView.RefreshWirelessScan(_ctx, force: true);
+            RefreshSnapshot(force: true);
+        }
+
+        private void CloseInternal()
+        {
+            if (!_isOpen) return;
+            _isOpen = false;
+            _isResumed = false;
+            _wantTextInput = false;
+            _lastClosedFrame = Time.frameCount;
+            _activeMotherboard = null;
+            _ctx.Motherboard = null;
+
+            for (int i = 0; i < _tabs.Length; i++)
+                _tabs[i].OnClose(_ctx);
+
+            ApplyInputCapture(capture: false);
+        }
+
+        private void SetResumedMode(bool resumed)
+        {
+            _isResumed = resumed;
+            ApplyInputCapture(capture: !resumed);
+        }
+
+        private void ApplyInputCapture(bool capture)
+        {
+            if (capture)
+            {
+                if (CursorManager.Instance != null)
+                    CursorManager.Instance.BlockCursorRaycast = true;
+                KeyManager.SetInputState(InputStateKey, KeyInputState.Typing);
+                MouseModeController.AddModal(this);
+                ImGuiManager.SetBlockUguiClicks(true);
+            }
+            else
+            {
+                if (CursorManager.Instance != null)
+                    CursorManager.Instance.BlockCursorRaycast = false;
+                KeyManager.RemoveInputState(InputStateKey);
+                MouseModeController.RemoveModal(this);
+                ImGuiManager.SetBlockUguiClicks(false);
+            }
+        }
+
+        private void RefreshSnapshot(bool force)
+        {
+            if (_activeMotherboard == null) return;
+            if (!force && Time.unscaledTime < _nextSnapshotTime) return;
+            _nextSnapshotTime = Time.unscaledTime + SnapshotRefreshInterval;
+
+            _ctx.Snapshot = _activeMotherboard.CaptureSnapshot();
+            _activeMotherboard.RefreshMonitorNow(force: force);
+            _ctx.EnsureValidSelections();
+
+            for (int i = 0; i < _tabs.Length; i++)
+                _tabs[i].OnSnapshotRefreshed(_ctx);
+        }
+
+        private void DrawFrame()
+        {
+            if (GameManager.GameState != GameState.Running ||
+                _activeMotherboard == null ||
+                _activeMotherboard.IsBeingDestroyed ||
+                _activeMotherboard.ParentComputer == null ||
+                (!_isResumed && !_activeMotherboard.ParentComputer.ShowComputerScreen))
+            {
+                CloseInternal();
+                return;
+            }
+
+            bool isLaptop = _activeMotherboard.IsLaptopHost;
+            if (isLaptop)
+                _laptopView.RefreshWirelessScan(_ctx, force: false);
+
+            RefreshSnapshot(force: false);
+            MsrNetworkSnapshot snap = _ctx.Snapshot;
+            if (snap == null) return;
+
+            _wantTextInput = ImGui.GetIO().WantTextInput;
+            bool viewOnly = !_activeMotherboard.CanControl(out string viewOnlyReason);
+            _ctx.ViewOnly = viewOnly;
+            _ctx.ViewOnlyReason = viewOnlyReason ?? string.Empty;
+            if (viewOnly)
+            {
+                for (int i = 0; i < _tabs.Length; i++)
+                    _tabs[i].OnViewOnlyEnforced(_ctx);
+            }
+
+            bool laptopUnlinked = isLaptop && _activeMotherboard.ActiveLaptopMode == MsrLaptopLinkMode.None;
+            bool laptopOutOfRange = isLaptop && _activeMotherboard.IsWirelessOutOfRange;
+            bool requiresPinAuth = isLaptop && !laptopUnlinked && !laptopOutOfRange && !_activeMotherboard.IsAuthorizedFor(snap.PrimaryFirewall);
+
+            using (MsrImGuiStyle.PushConsoleStyle())
+            {
+                float maxW = Screen.width * 0.96f;
+                float maxH = Screen.height * 0.96f;
+                float initW = Mathf.Clamp(Screen.width * 0.88f, Mathf.Min(1380f, maxW), Mathf.Min(1680f, maxW));
+                float initH = Mathf.Clamp(Screen.height * 0.86f, Mathf.Min(820f, maxH), Mathf.Min(1040f, maxH));
+                float minW = Mathf.Min(980f, maxW);
+                float minH = Mathf.Min(600f, maxH);
+
+                ImGuiWindowFlags winFlags = ImGuiWindowFlags.NoSavedSettings;
+                if (_isFullscreen)
+                {
+                    float padX = Mathf.Round(Screen.width * FullscreenPadFrac);
+                    float padY = Mathf.Round(Screen.height * FullscreenPadFrac);
+                    float fsW = Mathf.Max(minW, Screen.width - padX * 2f);
+                    float fsH = Mathf.Max(minH, Screen.height - padY * 2f);
+                    ImGui.SetNextWindowPos(new Vector2(padX, padY), ImGuiCond.Always);
+                    ImGui.SetNextWindowSize(new Vector2(fsW, fsH), ImGuiCond.Always);
+                    winFlags |= ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize;
+                }
+                else if (_pendingRestoreNormalRect)
+                {
+                    _pendingRestoreNormalRect = false;
+                    float restoreW = _hasSavedNormalRect ? Mathf.Clamp(_savedNormalSize.x, minW, maxW) : initW;
+                    float restoreH = _hasSavedNormalRect ? Mathf.Clamp(_savedNormalSize.y, minH, maxH) : initH;
+                    float restoreX = _hasSavedNormalRect
+                        ? Mathf.Clamp(_savedNormalPos.x, 0f, Mathf.Max(0f, Screen.width - restoreW))
+                        : (Screen.width - restoreW) * 0.5f;
+                    float restoreY = _hasSavedNormalRect
+                        ? Mathf.Clamp(_savedNormalPos.y, 0f, Mathf.Max(0f, Screen.height - restoreH))
+                        : (Screen.height - restoreH) * 0.5f;
+                    ImGui.SetNextWindowSize(new Vector2(restoreW, restoreH), ImGuiCond.Always);
+                    ImGui.SetNextWindowPos(new Vector2(restoreX, restoreY), ImGuiCond.Always);
+                }
+                else
+                {
+                    ImGui.SetNextWindowSize(new Vector2(initW, initH), ImGuiCond.FirstUseEver);
+                    ImGui.SetNextWindowPos(new Vector2((Screen.width - initW) * 0.5f, (Screen.height - initH) * 0.5f), ImGuiCond.FirstUseEver);
+                }
+                ImGui.SetNextWindowSizeConstraints(new Vector2(minW, minH), new Vector2(maxW, maxH));
+
+                string prefix = isLaptop ? "Laptop Datacenter Console" : "Datacenter Console";
+                string title = $"{prefix}  —  {snap.NetworkName}###MsrDatacenterConsoleV2";
+                bool keepOpen = _isOpen;
+
+                bool expanded = ImGui.Begin(title, ref keepOpen, winFlags);
+                if (!keepOpen)
+                {
+                    ImGui.End();
+                    CloseInternal();
+                    return;
+                }
+
+                if (expanded && !_isFullscreen)
+                {
+                    _savedNormalPos = ImGui.GetWindowPos();
+                    _savedNormalSize = ImGui.GetWindowSize();
+                    _hasSavedNormalRect = true;
+                }
+
+                if (expanded)
+                {
+                    DrawTopToolbar(isLaptop, showTabs: !laptopUnlinked && !laptopOutOfRange && !requiresPinAuth);
+
+                    if (!_isOpen)
+                    {
+                        ImGui.End();
+                        return;
+                    }
+
+                    if (_ctx.ViewOnly)
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"VIEW ONLY  —  {_ctx.ViewOnlyReason}");
+
+                    if (isLaptop)
+                    {
+                        ImGui.Separator();
+                        _laptopView.DrawConnectionBar(_ctx);
+                    }
+
+                    if (MsrLocateBeacon.IsActive)
+                    {
+                        ImGui.Separator();
+                        MsrLocateButton.DrawBanner();
+                    }
+
+                    ImGui.Separator();
+
+                    float footerReserve = MsrImGuiWidgets.LineHeight + 20f;
+                    float availH = Mathf.Max(160f, ImGui.GetContentRegionAvail().y - footerReserve);
+                    if (ImGui.BeginChild("##MainBody", new Vector2(0f, availH), false))
+                    {
+                        if (laptopUnlinked)
+                        {
+                            _laptopView.DrawConnectionHub(_ctx);
+                        }
+                        else if (laptopOutOfRange)
+                        {
+                            _laptopView.DrawSignalLostView(_ctx);
+                        }
+                        else if (requiresPinAuth)
+                        {
+                            _laptopView.DrawFirewallPinAuthGate(_ctx, snap.PrimaryFirewall);
+                        }
+                        else
+                        {
+                            GetActiveTab()?.Draw(_ctx);
+                        }
+                    }
+                    ImGui.EndChild();
+
+                    ImGui.Separator();
+                    DrawBottomStatusBar(isLaptop, requiresPinAuth, laptopUnlinked, laptopOutOfRange);
+                }
+
+                ImGui.End();
+
+                for (int p = 0; p < _popupWindows.Count; p++)
+                {
+                    IMsrPopupWindow popup = _popupWindows[p];
+                    if (popup != null && popup.IsOpen)
+                        popup.Draw(_ctx);
+                }
+            }
+        }
+
+        private void DrawTopToolbar(bool isLaptop, bool showTabs)
+        {
+            if (showTabs)
+            {
+                for (int i = 0; i < _tabs.Length; i++)
+                {
+                    if (i > 0) ImGui.SameLine();
+                    IMsrConsoleTab tab = _tabs[i];
+                    bool active = _ctx.ActiveTab == tab.Id;
+                    string label = tab.GetTabLabel(_ctx);
+                    if (MsrImGuiWidgets.Button($"{label}##tab_{(int)tab.Id}", active ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+                        _ctx.SwitchTab(tab.Id);
+                }
+            }
+            else
+            {
+                MsrImGuiWidgets.Badge(isLaptop ? "MOBILE NOC" : "DATACENTER NOC", MsrImGuiStyle.AccentCyan);
+            }
+
+            string fsLabel = _isFullscreen ? "Windowed" : "Fullscreen";
+            string resumeLabel = _isResumed ? "Interact" : "Resume";
+            float sp = ImGui.GetStyle().ItemSpacing.x;
+            float wRefresh = MsrImGuiWidgets.MeasureButtonWidth("Refresh");
+            float wFs = MsrImGuiWidgets.MeasureButtonWidth(fsLabel);
+            float wResume = MsrImGuiWidgets.MeasureButtonWidth(resumeLabel);
+            float wClose = MsrImGuiWidgets.MeasureButtonWidth("Close");
+            float totalRightW = wRefresh + sp + wFs + sp + wResume + sp + wClose + 4f;
+
+            ImGui.SameLine();
+            MsrImGuiWidgets.AlignRight(totalRightW);
+
+            if (MsrImGuiWidgets.Button("Refresh", MsrImGuiStyle.ToneDark))
+            {
+                _laptopView.RefreshWirelessScan(_ctx, force: true);
+                RefreshSnapshot(force: true);
+            }
+
+            ImGui.SameLine();
+            if (MsrImGuiWidgets.Button(fsLabel, _isFullscreen ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+            {
+                if (_isFullscreen)
+                {
+                    _isFullscreen = false;
+                    _pendingRestoreNormalRect = true;
+                }
+                else
+                {
+                    _isFullscreen = true;
+                }
+            }
+            if (ImGui.IsItemHovered())
+            {
+                MsrImGuiWidgets.ShowTooltip(_isFullscreen
+                    ? "Restore previous movable & resizable console window."
+                    : "Expand console to fill the viewport with 6% padding on all sides.");
+            }
+
+            ImGui.SameLine();
+            if (MsrImGuiWidgets.Button(resumeLabel, _isResumed ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+                SetResumedMode(!_isResumed);
+            if (ImGui.IsItemHovered())
+            {
+                ImGui.BeginTooltip();
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, _isResumed ? "Return Cursor Focus" : "Walk Around (Live Pinned Window)");
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, _isResumed
+                    ? "Re-lock input to this console for typing & clicking."
+                    : "Release mouse & movement while keeping this window live on screen.\nHold ALT anytime to click window controls again.");
+                ImGui.EndTooltip();
+            }
+
+            ImGui.SameLine();
+            if (MsrImGuiWidgets.Button("Close", MsrImGuiStyle.ToneDanger))
+                CloseInternal();
+        }
+
+        private void DrawBottomStatusBar(bool isLaptop, bool locked, bool unlinked, bool outOfRange)
+        {
+            MsrNetworkSnapshot snap = _ctx.Snapshot;
+            if (locked)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"Firewall Locked: {snap.SecurityNetworkId}   |   Enter PIN to unlock telemetry");
+                return;
+            }
+            if (unlinked)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
+                    $"Laptop Mobile NOC   |   Nearby Wireless: {_laptopView.NearbyWirelessCount}   |   Saved Keys: {_activeMotherboard.SavedCredentialCount}");
+                return;
+            }
+            if (outOfRange)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, $"Wireless Link Interrupted   |   {_activeMotherboard.LaptopLinkWarning}");
+                return;
+            }
+
+            const float gap = 12f;
+            string[] tierStrs = new string[4];
+            float tierTotalW = 0f;
+            for (int t = 0; t < 4; t++)
+            {
+                tierStrs[t] = $"T{t + 1}:{snap.HardwareByTier[t]}";
+                tierTotalW += ImGui.CalcTextSize(tierStrs[t]).x;
+                if (t > 0) tierTotalW += gap;
+            }
+            const float resizeGripClearance = 24f;
+            float rightBlockW = tierTotalW + resizeGripClearance;
+
+            string secTag = snap.HasFirewall
+                ? (snap.HasPin ? $"FW:{snap.SecurityNetworkId} (PIN)" : $"FW:{snap.SecurityNetworkId}")
+                : "Air-Gapped";
+            List<MsrActiveContract> barContracts = MsrHypervisorEngine.GetContractsForSnapshot(snap);
+            int barVms = MsrHypervisorEngine.GetRdVmsForSnapshot(snap).Count;
+            for (int i = 0; i < barContracts.Count; i++) barVms += barContracts[i].Vms.Count;
+            string crBarLbl = MsrHypervisorEngine.AccountCredits < 0L
+                ? $"SLA Debt: {MsrHypervisorEngine.AccountCredits:N0} Cr"
+                : $"Credits: {MsrHypervisorEngine.AccountCredits:N0} Cr";
+            string leftFull = $"{(isLaptop ? "Laptop" : "Network")}: {snap.NetworkName}   |   {secTag}   |   Racks: {snap.OnlineRacks}/{snap.TotalRacks}   |   VMs: {barVms}   |   {crBarLbl}   |   Power: {MsrHardwareSpecs.FormatPower(snap.TotalWatts)}";
+
+            float availW = ImGui.GetContentRegionAvail().x;
+            float leftBudget = Mathf.Max(140f, availW - rightBlockW - 20f);
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, MsrImGuiWidgets.TruncateToWidth(leftFull, leftBudget));
+
+            ImGui.SameLine();
+            MsrImGuiWidgets.AlignRight(rightBlockW, minGap: 12f);
+            for (int t = 0; t < 4; t++)
+            {
+                if (t > 0) ImGui.SameLine(0f, gap);
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.GetTierVec(t + 1), tierStrs[t]);
+            }
+        }
+    }
+}

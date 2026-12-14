@@ -88,6 +88,15 @@ namespace ModularServerRack.Simulation
             return sum;
         }
 
+        public static long ComputeTotalBalance(List<MsrCarriedCreditCard> cards)
+        {
+            long sum = 0;
+            if (cards == null) return 0;
+            for (int i = 0; i < cards.Count; i++)
+                sum += cards[i].CurrentCredits;
+            return sum;
+        }
+
         public static string FormatCardOption(MsrCarriedCreditCard c)
         {
             if (c == null) return "Credit Card";

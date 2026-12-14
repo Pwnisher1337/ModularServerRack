@@ -1,0 +1,472 @@
+using System;
+using System.Collections.Generic;
+using ImGuiNET;
+using ModularServerRack.Models;
+using ModularServerRack.Simulation;
+using UnityEngine;
+
+namespace ModularServerRack.UI
+{
+    /// <summary>
+    /// Per-host aggregated VM allocation &amp; health stats computed once for Compute server displays.
+    /// </summary>
+    internal struct MsrHostVmStats
+    {
+        public List<MsrVmInstance> HostedVms;
+        public int VmCount;
+        public int AllocVcpu;
+        public int AllocRamGb;
+        public float AllocGpuTflops;
+        public int AllocGpuVramGb;
+        public float LiveCpuMhz;
+        public float UnitLoad;
+        public bool AnyDegradedVm;
+    }
+
+    /// <summary>
+    /// Stateless formatting, status/badge classification, and rich hover tooltip helpers shared across console views.
+    /// </summary>
+    internal static class MsrConsoleFormatters
+    {
+        public static bool IsRackFaulted(MsrRackSnapshot r)
+        {
+            if (r == null) return false;
+            return (r.IsOnline && (!r.IsInSealedRoom || r.IsLowPressureShutdown)) ||
+                   r.IsThermalShutdown ||
+                   r.HasPowerFault ||
+                   r.ThermalStatus == MsrThermalStatus.Throttling;
+        }
+
+        public static MsrHostVmStats GetHostVmStats(long unitRefId)
+        {
+            var stats = new MsrHostVmStats
+            {
+                HostedVms = MsrHypervisorEngine.GetHostedVms(unitRefId),
+                LiveCpuMhz = MsrHypervisorEngine.GetHostLiveCpuMhz(unitRefId),
+                UnitLoad = MsrHypervisorEngine.GetUnitLoad(unitRefId),
+                AllocVcpu = MsrHypervisorEngine.GetHostAllocatedVcpu(unitRefId)
+            };
+
+            int vmVcpu = 0;
+            if (stats.HostedVms != null)
+            {
+                stats.VmCount = stats.HostedVms.Count;
+                for (int i = 0; i < stats.HostedVms.Count; i++)
+                {
+                    MsrVmInstance vm = stats.HostedVms[i];
+                    if (vm.Status == MsrVmStatus.Degraded || vm.Status == MsrVmStatus.Offline)
+                        stats.AnyDegradedVm = true;
+                    if (!vm.IsHoldingPoolResources) continue;
+                    vmVcpu += vm.CpuCores;
+                    stats.AllocRamGb += vm.RamGb;
+                    stats.AllocGpuTflops += vm.GpuTflops;
+                    stats.AllocGpuVramGb += vm.GpuVramGb;
+                }
+            }
+            if (stats.AllocVcpu == 0 && vmVcpu > 0)
+                stats.AllocVcpu = vmVcpu;
+            return stats;
+        }
+        public static (string text, Vector4 color) GetRackStatus(MsrRackSnapshot rack)
+        {
+            if (rack.IsOnline && !rack.IsInSealedRoom) return ("NO ROOM", MsrImGuiStyle.StatusErr);
+            if (rack.IsOnline && rack.IsLowPressureShutdown) return ("LOW AIR", MsrImGuiStyle.StatusErr);
+            if (rack.IsThermalShutdown) return ("OVERHEAT", MsrImGuiStyle.StatusErr);
+            if (rack.ThermalStatus == MsrThermalStatus.Throttling) return ("THROTTLE", MsrImGuiStyle.StatusWarn);
+            if (rack.IsOnline) return ("ONLINE", MsrImGuiStyle.StatusOk);
+            if (!rack.IsCompleted) return ("FRAME", MsrImGuiStyle.StatusWarn);
+            if (rack.HasPowerFault) return ("NO PWR", MsrImGuiStyle.StatusErr);
+            return ("STANDBY", MsrImGuiStyle.StatusOff);
+        }
+
+        public static Vector4 GetThermalColor(MsrThermalStatus status)
+        {
+            switch (status)
+            {
+                case MsrThermalStatus.NoRoom:
+                case MsrThermalStatus.LowPressure:
+                case MsrThermalStatus.Shutdown:   return MsrImGuiStyle.StatusErr;
+                case MsrThermalStatus.Throttling: return MsrImGuiStyle.AccentOrange;
+                case MsrThermalStatus.Warm:       return MsrImGuiStyle.StatusWarn;
+                case MsrThermalStatus.Nominal:    return MsrImGuiStyle.StatusOk;
+                default:                          return MsrImGuiStyle.TextMuted;
+            }
+        }
+
+        public static bool RackMatchesFilter(MsrRackSnapshot rack, string filter)
+        {
+            if (string.IsNullOrWhiteSpace(filter)) return true;
+            if (rack.DisplayName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            for (int i = 0; i < rack.Units.Count; i++)
+            {
+                string grp = rack.Units[i].GroupName;
+                if (!string.IsNullOrEmpty(grp) && grp.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                    return true;
+            }
+            return false;
+        }
+
+        public static int CountGroupableServers(MsrRackSnapshot rack)
+        {
+            int count = 0;
+            for (int i = 0; i < rack.Units.Count; i++)
+            {
+                MsrUnitKind k = rack.Units[i].Kind;
+                if (k == MsrUnitKind.Compute2U || k == MsrUnitKind.Storage2U) count++;
+            }
+            return count;
+        }
+
+        public static string DescribeRackGroupState(MsrRackSnapshot rack)
+        {
+            string found = null;
+            bool hasUnassigned = false;
+            for (int i = 0; i < rack.Units.Count; i++)
+            {
+                MsrUnitSnapshot u = rack.Units[i];
+                if (u.Kind != MsrUnitKind.Compute2U && u.Kind != MsrUnitKind.Storage2U) continue;
+                if (string.IsNullOrEmpty(u.GroupName))
+                {
+                    hasUnassigned = true;
+                }
+                else if (found == null)
+                {
+                    found = u.GroupName;
+                }
+                else if (!string.Equals(found, u.GroupName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return "MIXED GROUPS";
+                }
+            }
+            if (found == null) return "UNASSIGNED";
+            return hasUnassigned ? "MIXED GROUPS" : found;
+        }
+
+        public static string FormatUNum(int zeroBasedU) => $"U{zeroBasedU + 1:00}";
+
+        public static string FormatUnitURange(MsrUnitSnapshot u, string sep = "–")
+        {
+            if (u == null) return string.Empty;
+            return u.SpanU >= 2
+                ? $"U{u.BottomU + 1:00}{sep}U{u.BottomU + u.SpanU:00}"
+                : $"U{u.BottomU + 1:00}";
+        }
+
+        public static string FormatMemberCompactSpecs(MsrUnitSnapshot u)
+        {
+            if (u.Kind == MsrUnitKind.Compute2U)
+            {
+                MsrHostVmStats st = GetHostVmStats(u.ReferenceId);
+                if (st.VmCount > 0)
+                {
+                    string gpuUse = u.Specs.GpuTflops > 0f
+                        ? $" · {st.AllocGpuTflops:F0}/{u.Specs.GpuTflops:F0} TF"
+                        : string.Empty;
+                    return $"{st.VmCount} VM · {MsrHardwareSpecs.FormatCapacityGb(st.AllocRamGb)}/{MsrHardwareSpecs.FormatCapacityGb(u.Specs.RamGb)}{gpuUse}";
+                }
+                string gpu = u.Specs.GpuTflops > 0f ? $" · {u.Specs.GpuTflops:F0} TF ({u.Specs.GpuVramGb} GB)" : string.Empty;
+                return $"{u.Specs.CpuCores} pCPU ({MsrHardwareSpecs.FormatCpuFreqMhz(u.Specs.CpuMhz)}) · {MsrHardwareSpecs.FormatCapacityGb(u.Specs.RamGb)}{gpu}";
+            }
+            if (u.Kind == MsrUnitKind.Storage2U)
+                return $"{MsrHardwareSpecs.FormatStorageTb(u.Specs.StorageTb)} · {u.Specs.StorageThroughputGbps:F1} GB/s ({u.SsdCount}/8 SSD)";
+            return FormatUnitShortSummary(u);
+        }
+
+        public static string FormatRackServerSummary(MsrRackSnapshot rack)
+        {
+            int c = 0, s = 0, n = 0;
+            for (int i = 0; i < rack.Units.Count; i++)
+            {
+                if (rack.Units[i].Kind == MsrUnitKind.Compute2U) c++;
+                else if (rack.Units[i].Kind == MsrUnitKind.Storage2U) s++;
+                else if (rack.Units[i].Kind == MsrUnitKind.Network1U) n++;
+            }
+            if (c == 0 && s == 0 && n == 0) return "Empty";
+            return $"{c} Compute · {s} Storage · {n} Net";
+        }
+
+        public static string FormatUnitShortSummary(MsrUnitSnapshot u)
+        {
+            switch (u.Kind)
+            {
+                case MsrUnitKind.Compute2U: return $"{u.CpuCount}C · {u.RamCount}R · {u.GpuCount}G";
+                case MsrUnitKind.Storage2U: return $"{u.SsdCount}/8 SSDs";
+                case MsrUnitKind.Network1U:
+                    return u.FirewallCount > 0
+                        ? $"{u.LanCount} LAN · {u.WanCount} WAN · {u.FirewallCount} FW"
+                        : $"{u.LanCount} LAN · {u.WanCount} WAN";
+                case MsrUnitKind.Blanking1U: return "Blanking";
+                default: return "Unit";
+            }
+        }
+
+        public static string FormatPartWithSpecs(MsrSlotSnapshot ss)
+        {
+            string baseName = FormatCompactPart(ss);
+            string spec = MsrHardwareSpecs.FormatComponentSpecBadge(ss.InstalledKind, ss.InstalledTier);
+            return string.IsNullOrEmpty(spec) ? baseName : $"{baseName}  ·  {spec}";
+        }
+
+        public static string FormatCompactPart(MsrSlotSnapshot ss)
+        {
+            switch (ss.InstalledKind)
+            {
+                case MsrComponentKind.Cpu: return "Server CPU";
+                case MsrComponentKind.Ram: return "ECC RAM";
+                case MsrComponentKind.Gpu: return "Compute GPU";
+                case MsrComponentKind.Drive: return "Enterprise SSD";
+                case MsrComponentKind.LanModule: return "LAN Switch Module";
+                case MsrComponentKind.WanModule: return "WAN Uplink Module";
+                case MsrComponentKind.FirewallModule: return "Firewall & Mgmt";
+                default: return ss.InstalledName ?? "Part";
+            }
+        }
+
+        public static void GetComponentWatts(MsrComponentKind kind, int tier, out float idleW, out float loadW)
+        {
+            switch (kind)
+            {
+                case MsrComponentKind.Cpu:
+                    MsrCpuSpec cpu = MsrHardwareSpecs.GetCpu(tier);
+                    idleW = cpu.IdleWatts; loadW = cpu.LoadWatts; return;
+                case MsrComponentKind.Ram:
+                    MsrRamSpec ram = MsrHardwareSpecs.GetRam(tier);
+                    idleW = ram.IdleWatts; loadW = ram.LoadWatts; return;
+                case MsrComponentKind.Gpu:
+                    MsrGpuSpec gpu = MsrHardwareSpecs.GetGpu(tier);
+                    idleW = gpu.IdleWatts; loadW = gpu.LoadWatts; return;
+                case MsrComponentKind.Drive:
+                    MsrDriveSpec drv = MsrHardwareSpecs.GetDrive(tier);
+                    idleW = drv.IdleWatts; loadW = drv.LoadWatts; return;
+                case MsrComponentKind.LanModule:
+                    MsrLanSpec lan = MsrHardwareSpecs.GetLan(tier);
+                    idleW = lan.IdleWatts; loadW = lan.LoadWatts; return;
+                case MsrComponentKind.WanModule:
+                    MsrWanSpec wan = MsrHardwareSpecs.GetWan(tier);
+                    idleW = wan.IdleWatts; loadW = wan.LoadWatts; return;
+                case MsrComponentKind.FirewallModule:
+                    idleW = MsrHardwareSpecs.FirewallIdleWatts; loadW = MsrHardwareSpecs.FirewallLoadWatts; return;
+                default:
+                    idleW = 0f; loadW = 0f; return;
+            }
+        }
+
+        public static (string text, Vector4 color) GetContractPhaseBadge(MsrActiveContract c)
+        {
+            switch (c.Phase)
+            {
+                case MsrContractPhase.Downloading: return ("DOWNLOADING", MsrImGuiStyle.AccentCyan);
+                case MsrContractPhase.Migrating:   return ("MIGRATING", MsrImGuiStyle.AccentOrange);
+                case MsrContractPhase.Uploading:   return ("UPLOADING", MsrImGuiStyle.StatusOk);
+                case MsrContractPhase.Terminating:
+                    if (c.IsInOffboardNotice)
+                    {
+                        if (c.SlaHealth < MsrHypervisorEngine.SlaPayoutMinHealth)
+                            return (c.SlaHealth < 50f ? "SLA BREACH" : "SLA RISK", MsrImGuiStyle.StatusErr);
+                        if (c.IsDedicatedFloorBreached)
+                            return ("FLOOR BREACH", MsrImGuiStyle.StatusErr);
+                        return ("NOTICE", MsrImGuiStyle.StatusWarn);
+                    }
+                    return ("OFFBOARDING", MsrImGuiStyle.AccentOrange);
+                case MsrContractPhase.Running:
+                {
+                    if (c.Mode == MsrWorkloadMode.SlaContinuous && c.SlaHealth < MsrHypervisorEngine.SlaPayoutMinHealth)
+                        return (c.SlaHealth < 50f ? "SLA BREACH" : "SLA RISK", MsrImGuiStyle.StatusErr);
+                    if (c.IsDedicatedFloorBreached)
+                        return ("FLOOR BREACH", MsrImGuiStyle.StatusErr);
+                    bool anyIssue = false;
+                    bool anyProvisioning = false;
+                    for (int i = 0; i < c.Vms.Count; i++)
+                    {
+                        MsrVmStatus st = c.Vms[i].Status;
+                        if (st == MsrVmStatus.Offline || st == MsrVmStatus.Degraded) anyIssue = true;
+                        else if (st == MsrVmStatus.Provisioning || st == MsrVmStatus.Downloading) anyProvisioning = true;
+                    }
+                    if (anyIssue) return ("DEGRADED", MsrImGuiStyle.StatusWarn);
+                    if (anyProvisioning) return ("DEPLOYING", MsrImGuiStyle.AccentCyan);
+                    return ("RUNNING", MsrImGuiStyle.StatusOk);
+                }
+                default: return ("ENDED", MsrImGuiStyle.StatusOff);
+            }
+        }
+
+        public static (string text, Vector4 color) GetVmStatusBadge(MsrVmStatus st)
+        {
+            switch (st)
+            {
+                case MsrVmStatus.Downloading:  return ("DOWNLOADING", MsrImGuiStyle.AccentCyan);
+                case MsrVmStatus.Provisioning: return ("CLONING", MsrImGuiStyle.AccentCyan);
+                case MsrVmStatus.Running:      return ("RUNNING", MsrImGuiStyle.StatusOk);
+                case MsrVmStatus.Migrating:    return ("MIGRATING", MsrImGuiStyle.AccentOrange);
+                case MsrVmStatus.Degraded:     return ("DEGRADED", MsrImGuiStyle.StatusWarn);
+                case MsrVmStatus.ShuttingDown: return ("STOPPING", MsrImGuiStyle.StatusWarn);
+                default:                       return ("OFFLINE", MsrImGuiStyle.StatusErr);
+            }
+        }
+
+        public static Vector4 GetVmClassColor(MsrVmClass cls)
+        {
+            switch (cls)
+            {
+                case MsrVmClass.Control:     return MsrImGuiStyle.TextMuted;
+                case MsrVmClass.Memory:      return new Vector4(0.68f, 0.50f, 0.96f, 1f);
+                case MsrVmClass.Storage:     return MsrImGuiStyle.UnitStorage;
+                case MsrVmClass.EdgeNet:     return MsrImGuiStyle.UnitNetwork;
+                case MsrVmClass.Compute:     return MsrImGuiStyle.AccentOrange;
+                case MsrVmClass.Accelerator: return MsrImGuiStyle.GetTierVec(4);
+                default:                     return MsrImGuiStyle.UnitCompute;
+            }
+        }
+
+        public static (string text, Vector4 color, string fullLabel) GetVmClassBadge(MsrVmInstance vm)
+        {
+            if (vm == null) return ("APP", MsrImGuiStyle.UnitCompute, "App / Service");
+            if (vm.VmId < 0) return ("R&D", MsrImGuiStyle.AccentOrange, "Preemptible R&D Worker");
+            MsrVmClass cls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
+            return (MsrContractGenerator.GetVmClassTag(cls), GetVmClassColor(cls), MsrContractGenerator.GetVmClassFullName(cls));
+        }
+
+        public static string FormatVmFootprint(MsrVmInstance vm, bool includeLiveMhz = true)
+        {
+            string cpu = (includeLiveMhz && vm.LiveCpuMhz > 1f)
+                ? $"{vm.CpuCores} vCPU ({MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)})"
+                : $"{vm.CpuCores} vCPU";
+            string ram = MsrHardwareSpecs.FormatCapacityGb(vm.RamGb);
+            string gpu = vm.GpuTflops > 0.01f ? $" · {vm.GpuTflops:F0} TF ({vm.GpuVramGb}G)" : string.Empty;
+            string stor = vm.StorageTb > 0.01f
+                ? $" · {MsrHardwareSpecs.FormatStorageTb(vm.StorageTb)}"
+                : (vm.VmId < 0 ? " · Shared SAN" : string.Empty);
+            return $"{cpu} · {ram}{gpu}{stor}";
+        }
+
+        public static string FormatTimeShort(float seconds)
+        {
+            if (seconds <= 0.5f) return "<1s";
+            int s = Mathf.CeilToInt(seconds);
+            if (s < 60) return $"{s}s";
+            int m = s / 60;
+            int rem = s % 60;
+            return $"{m}m {rem:00}s";
+        }
+
+        public static string FormatEta(float remainingGb, float rateGBps)
+        {
+            if (remainingGb <= 0.01f) return "0s";
+            if (rateGBps <= 0.001f) return "Paused";
+            return FormatTimeShort(remainingGb / rateGBps);
+        }
+
+        public static string FormatResearchEta(double remainingRp, float rpPerSec)
+        {
+            if (remainingRp <= 0.1) return "Done";
+            if (rpPerSec <= 0.01f) return "0 RP/s (Enable R&D)";
+            double sec = remainingRp / rpPerSec;
+            double days = sec / 1200.0; // Standard Stationeers 20-minute day
+            if (sec < 60.0) return $"{sec:F0}s";
+            if (sec < 3600.0)
+            {
+                int m = (int)(sec / 60.0);
+                int s = (int)(sec % 60.0);
+                return days >= 0.5 ? $"{m}m {s:00}s (~{days:F1}d)" : $"{m}m {s:00}s";
+            }
+            if (sec < 86400.0)
+            {
+                int h = (int)(sec / 3600.0);
+                int m = (int)((sec % 3600.0) / 60.0);
+                return $"{h}h {m:00}m (~{days:F0}d)";
+            }
+            double hrs = sec / 3600.0;
+            return $"{hrs:F0}h (~{days:F0} days)";
+        }
+
+        public static void DrawRackHoverTooltip(MsrRackSnapshot rack)
+        {
+            if (rack == null || !Cursor.visible) return;
+            ImGui.BeginTooltip();
+            (string stTxt, Vector4 stCol) = GetRackStatus(rack);
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, rack.DisplayName);
+            ImGui.SameLine();
+            MsrImGuiWidgets.TextColored(stCol, $"[{stTxt}]");
+            ImGui.Separator();
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
+                $"Slots: {rack.UsedU}/12 U   ·   Temp: {rack.ChassisTempC:F1}°C   ·   Power: {MsrHardwareSpecs.FormatPower(rack.Watts)} (Peak {MsrHardwareSpecs.FormatPower(rack.PeakWatts)})");
+            if (rack.Units.Count == 0)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No units mounted.");
+            }
+            else
+            {
+                for (int i = 0; i < rack.Units.Count; i++)
+                {
+                    MsrUnitSnapshot u = rack.Units[i];
+                    string uPos = u.SpanU >= 2 ? FormatUnitURange(u, "-") : $"{FormatUNum(u.BottomU)}   ";
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.GetUnitVec(u.Kind), $"{uPos}  {u.DisplayName}");
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"({FormatUnitShortSummary(u)})");
+                    if (!string.IsNullOrEmpty(u.GroupName))
+                    {
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"[{u.GroupName}]");
+                    }
+                }
+            }
+            ImGui.EndTooltip();
+        }
+
+        public static void DrawUnitHoverTooltip(MsrUnitSnapshot unit, int highlightSlotIdx = -1)
+        {
+            if (unit == null || !Cursor.visible) return;
+            ImGui.BeginTooltip();
+            Vector4 accent = MsrImGuiStyle.GetUnitVec(unit.Kind);
+            string posStr = FormatUnitURange(unit);
+            MsrImGuiWidgets.TextColored(accent, $"{unit.DisplayName}  ({unit.SpanU}U @ {posStr})");
+            if (!string.IsNullOrEmpty(unit.GroupName))
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"Server Group: {unit.GroupName}");
+            ImGui.Separator();
+
+            if (unit.TotalSlots == 0)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Passive airflow blanking plate.");
+            }
+            else
+            {
+                int shown = 0;
+                for (int i = 0; i < unit.Slots.Count; i++)
+                {
+                    MsrSlotSnapshot ss = unit.Slots[i];
+                    bool isHighlighted = i == highlightSlotIdx;
+                    if (!ss.IsOccupied && !isHighlighted) continue;
+                    shown++;
+
+                    if (highlightSlotIdx >= 0)
+                    {
+                        string lbl = isHighlighted ? $"> {ss.SlotLabel}" : $"  {ss.SlotLabel}";
+                        MsrImGuiWidgets.TextColored(isHighlighted ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted, $"{lbl,-11}");
+                    }
+                    else
+                    {
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"{ss.SlotLabel,-9}");
+                    }
+                    ImGui.SameLine();
+
+                    if (!ss.IsOccupied)
+                    {
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "— Empty —");
+                    }
+                    else if (ss.InstalledKind == MsrComponentKind.FirewallModule)
+                    {
+                        string fwId = ss.FirewallRef != null ? ss.FirewallRef.MgmtNetworkId : "Firewall";
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, $"[FW] Firewall & Mgmt ({fwId})");
+                    }
+                    else
+                    {
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.GetTierVec(ss.InstalledTier), $"[T{ss.InstalledTier}] {FormatPartWithSpecs(ss)}");
+                    }
+                }
+                if (shown == 0)
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"All {unit.TotalSlots} slot(s) currently empty.");
+            }
+            ImGui.EndTooltip();
+        }
+    }
+}

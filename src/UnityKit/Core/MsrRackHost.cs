@@ -643,12 +643,15 @@ namespace ModularServerRack
             _ledsDirty = true;
         }
 
-        // IC10 Logic: On (writable), Power, PowerActual, RequiredPower, Temperature (K), Ratio (0..1 load), Error (1 on fault/throttle/overheat)
+        // IC10 Logic: On (r/w), Power, PowerActual, RequiredPower, Temperature (K), Ratio (0..1 load),
+        //             Setting (0..100 worst hosted contract SLA %), Mode (0 OK, 1 Off/Unpowered, 2 No Room/Low Air, 3 Throttle, 4 Overheat, 5 SLA Fault),
+        //             Error (1 on hardware fault OR hosted SLA fault)
         public override bool CanLogicRead(LogicType logicType)
         {
             if (logicType == LogicType.On || logicType == LogicType.PowerActual || logicType == LogicType.Power ||
                 logicType == LogicType.RequiredPower || logicType == LogicType.Temperature ||
-                logicType == LogicType.Ratio || logicType == LogicType.Error)
+                logicType == LogicType.Ratio || logicType == LogicType.Setting ||
+                logicType == LogicType.Mode || logicType == LogicType.Error)
                 return true;
             return base.CanLogicRead(logicType);
         }
@@ -667,11 +670,26 @@ namespace ModularServerRack
             if (logicType == LogicType.RequiredPower) return OnOff && IsStructureCompleted ? Thermal.CurrentWatts : 0.0;
             if (logicType == LogicType.Temperature) return Thermal.ChassisTempC + 273.15;
             if (logicType == LogicType.Ratio) return (OnOff && Powered && !Thermal.IsHalted) ? Mathf.Clamp01(Thermal.LoadFactor) : 0.0;
+            if (logicType == LogicType.Setting)
+            {
+                float worstSla = MsrHypervisorEngine.GetRackWorstSlaHealth(ReferenceId);
+                return Mathf.Round(worstSla * 10f) * 0.1;
+            }
+            if (logicType == LogicType.Mode)
+            {
+                if (!IsStructureCompleted || !OnOff || !Powered) return 1.0;
+                if (Thermal.Status == MsrThermalStatus.Shutdown) return 4.0;
+                if (Thermal.IsHalted) return 2.0; // No Room / Low Pressure (<20 kPa)
+                if (Thermal.Status == MsrThermalStatus.Throttling) return 3.0;
+                if (MsrHypervisorEngine.HasRackSlaFault(ReferenceId)) return 5.0;
+                return 0.0;
+            }
             if (logicType == LogicType.Error)
             {
                 bool fault = Thermal.IsHalted ||
                              Thermal.Status == MsrThermalStatus.Throttling ||
-                             (IsStructureCompleted && OnOff && !Powered);
+                             (IsStructureCompleted && OnOff && !Powered) ||
+                             MsrHypervisorEngine.HasRackSlaFault(ReferenceId);
                 return fault ? 1.0 : 0.0;
             }
             return base.GetLogicValue(logicType);

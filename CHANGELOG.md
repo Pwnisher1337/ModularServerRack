@@ -1,0 +1,157 @@
+# Changelog
+
+All notable changes to **Modular Server Rack** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) while in Early Alpha (`0.x`).
+
+---
+
+## [Unreleased]
+
+---
+
+## [0.2.0] — 2026-12-14
+
+### Added
+- **Contract Sizes (`Low`, `Medium`, `High`) & Dedicated Group Private Cloud Leases:**
+  - **4 Contract Sizes** (orthogonal to Hardware Tiers `T1–T4`) with Size filter pills (`All | Low | Medium | High | Dedicated`) on a 20-offer board: **Low** (`3–8 VMs`), **Medium** (`8–16 VMs`), **High** (`16–28 VMs`) on shared Server Groups, plus **Dedicated Group** exclusive private-cloud leases.
+  - **Exclusive Group Hardware Floors:** Dedicated Group leases claim an entire Server Group exclusively and enforce live minimum hardware floors (minimum Compute hosts, physical pCPU, ECC RAM, GPU TFLOPS/VRAM, SAN TB/I/O, and max vCPU overcommit cap) — rewarding N+1 redundancy for maintenance and surges.
+  - **Autonomous Dynamic VM & SAN Orchestration:** Dedicated Group tenants self-orchestrate their own VMs (fast local SAN cloning & graceful worker draining) and dynamically scale SAN datasets inside your leased floor with no manual Change-Order prompts.
+  - **Tenant R&D Policy:** Preemptible R&D may still run on idle Dedicated Group headroom, except on air-gapped **Black-Box Dedicated** leases where R&D is strictly locked out.
+- **Per-Group VM Placement Policy (`Balanced` / `Consolidated`) & Rebalance (DRS):**
+  - Switch each Server Group between **Balanced** (spread VMs evenly across matching hosts for balanced load & heat) and **Consolidated** (pack tightly onto active hosts up to ~80% baseline physical CPU MHz before spilling onto idle hosts), plus a one-click **Rebalance** button.
+  - Full multiplayer RPC & world-save persistence for per-group placement policies.
+- **Real SLA Breach Consequences & Account Debt:**
+  - **Financial Breach Fines:** Breaching an SLA (0% health) deducts **2 hrs** of contract rate (**3 hrs** on Strict Zero-Throttle or Black-Box contracts); missing a Batch deadline deducts **50%** of Batch reward (**75%** on Strict/Black-Box).
+  - **Account Debt & Credit Card Settlement:** Fines deduct directly from `Datacenter Credits` and can push the balance negative (`SLA DEBT`). Credit Card withdrawals stay blocked until incoming contract earnings clear the debt — or you can pay the debt off **in full** directly from carried Credit Card(s).
+  - **Payout Suspension:** Hourly SLA payouts and cycle reputation pause (`0 Cr/hr`) whenever any VM is degraded/offline or `SlaHealth < 80%`.
+  - **Heavy Reputation Loss & Rank Demotion:** Breaches deduct **1.5×–2.0×** contract Reputation XP (with Path XP capped at `1000` so Rank 4 has a realistic buffer) and immediately replace over-rank offers on the board if a Sector Rank drops.
+  - **Anti-Exploit Two-Stage Offboarding:** Ending an active SLA contract now requires serving a mandatory **Notice Period** (`T1: 5m`, `T2: 7m`, `T3: 9m`, `T4: 12m`) where VMs stay live and SLA stays active before WAN export & VM drain begin. Finishing at `>= 80%` SLA stays penalty-free (`0 Cr`), finishing below `80%` applies a pro-rated settlement, Force-Cut / abandoning active Batch jobs incurs full breach fines, and initial-download cancels have a 20 s free grace window (`25%` fee after).
+- **IC10 Hosted SLA Monitoring Pins on 12U Server Racks:**
+  - Added read-only **`Setting`** (worst hosted contract SLA % `0–100`) and **`Mode`** (`0` OK, `1` Off/Unpowered, `2` No Room/Low Air, `3` Throttling, `4` Overheat, `5` SLA Fault) pins to `MsrRack12U`, and extended **`Error`** to also fire on hosted SLA faults — letting players wire vanilla Klaxons, Flashing Lights, LED Displays, or Logic Transmitters / Hardsuit IC alerts while out mining.
+- **Visual Server Inspectors & Rack Elevation Hardware Schematics:**
+  - **2U Compute Server Inspector:** Interactive visual motherboard schematic displaying both CPU sockets paired with their 8 ECC RAM DIMMs, 4 PCIe GPU bays, per-slot hover tooltips (specs & idle/load wattage), Workbench serviceability hints, and live per-host RAM / GPU / VRAM / VM allocation KPIs.
+  - **2U Storage Server Inspector:** Visual hot-swap front drive bay grid showing per-bay SSD tier, capacity, and live SAN pool & power telemetry.
+  - **1U Network Chassis Inspector:** Live LAN/WAN fabric usage bars, security posture KPIs, and a 4-bay universal hot-swap module schematic (LAN / WAN / Firewall) with direct Security tab navigation.
+  - **Rack Elevation Faceplates & Mini-Preview Tooltips:** Added tier-colored inline hardware pips (`2 CPU | 8 RAM | 4 GPU`, `8 SSD`, and `4 Network` module pills), 3-LED `PWR/BUSY/WARN` status capsules matching physical UID Locate beacon blink, bottom CPU load strip, unified `U01–U12` rail labels, and hover tooltips scoped strictly to the hardware mini-preview strip with individual slot highlighting.
+- **Datacenter Console Fullscreen Toggle:**
+  - Added a **Fullscreen / Windowed** button in the top toolbar that expands the console to fill the viewport with 6% padding on all sides and remembers your previous normal window position/size.
+
+### Changed
+- **Strict Single-Host VM Bin-Packing:**
+  - Removed legacy `Cluster-pooled` VM splitting so every VM strictly fits within a single physical Compute Server's RAM, GPU TFLOPS, VRAM, and vCPU limits (with automatic DRS defragmentation and admission control on offer accept, Live Migration, and scale-up approval).
+  - Per-VM CPU contention now evaluates strictly against each VM's own physical host rather than bleeding across healthy hosts in the same group, with an ~8% brief burst cushion for non-strict SLAs.
+- **Overcommit & VM CPU Duty Recalibration:**
+  - Rebalanced all 7 VM role CPU duty profiles and smoothed tier clock scaling (`+16%/tier`) so every overcommit level (`1:1` CPU HPC / Strict HFT, `2:1` AI Training / CAD / DB, `4:1` Cloud Web / API / GPU Inference, `6:1` Control / Storage) operates naturally without premature degradation.
+- **Stationeers-Paced SLA Decay:**
+  - Slowed SLA % decay ~3.5–4.5× so incidents are survivable when alerted away from the server room (`Mild Degraded`: `0.10%/s` ≈ 16.5 min, `Severe / Offline`: `0.25%/s` ≈ 6.7 min, `Strict Zero-Throttle Severe`: `0.45%/s` ≈ 3.7 min).
+- **Hybrid Client Scaling Orders:**
+  - **Scale-Up Requests** no longer have an expiration timer — they stay open until you **Approve** (once hardware is ready) or **Decline**.
+  - **Scale-Down Notices** use a 10-minute auto-apply window (with a single **Release Now** action).
+  - Slowed scaling request cadence to 6–10 min initial delay and 8–15 min between subsequent orders.
+- **Racks & Servers Layout & Host Inspector Polish:**
+  - Set the Rack list view to **Grouped** by default (`Grouped` on left, `Flat` on right), added a **Search** box (5+ racks), a **Faults** quick filter, live power/fault micro-bars & alert/dedicated border tints on rack cards, and `[DED]` gold highlighting on Dedicated-leased group buckets and 12U elevation unit labels.
+  - Wrapped Rack and Server inspector headers in framed context cards with wider unclipped Cluster/Group selectors (removing duplicate group badges), **2-step `Turn Rack OFF` confirmation** whenever a rack hosts live VMs or contributes to a Dedicated Lease floor, and live **`DEDICATED FLOOR`** / **`HOSTED MIN SLA %`** badges matching the rack's IC10 telemetry pins.
+  - Reordered unit inspectors consistently to **KPIs → Hardware Schematic → Live Host Allocation Bars (`CPU MHz`, `RAM 1:1`, `GPU 1:1`) → Hosted VMs / Live Telemetry** at the bottom, with red contention highlighting in the 12U elevation diagram, a non-clipping **`HOSTED VMs ON THIS SERVER`** view (`Flat | By Contract` toggle, de-duplicated `Allocated` & `Live Activity` columns, and clickable **Contract / R&D Workload** links).
+- **Overview NOC Dashboard & Detachable Live Telemetry Window:**
+  - Replaced the flat rack list on **Overview** with a modular 2-column NOC command dashboard (`Tabs/Overview/`: `MsrOverviewTab`, `MsrOverviewIncidentsView`, `MsrOverviewFleetView`, `MsrOverviewSidebarView`) backed by shared `MsrTelemetrySampler`, `MsrTelemetryPopupWindow` (`IMsrPopupWindow`), and `MsrGroupSummaryCard` components.
+  - **Executive 5-Card KPI Strip & Actionable Incident Feed:** Displays live Datacenter Status, Revenue/Debt, Compute & GPU utilization %, SAN & Fabric usage, and Active Power. Collapses to an `ALL SYSTEMS NOMINAL` bar when healthy and expands into a prioritized incident table (`SLA DEBT`, `FLOOR BREACH`, `SLA RISK`, `NO ROOM`, `LOW AIR`, `OVERHEAT`, `NO PWR`, `LAN OVER`, `CPU OVER`, `R&D SAN`, `SCALE-UP/DOWN`) with 1-click jumps straight to the affected Rack, Group, Contract, or Research view.
+  - **Live Rolling Telemetry & Pop-Out Monitor:** Continuously samples CPU/RAM/GPU/SAN %, Power (kW), and Peak Rack Temperature (°C with 60°C throttle threshold line) across all tabs, displaying a 3-chart inline strip on Overview plus a **`Pop Out Telemetry`** button that opens a floating resizable Telemetry Monitor window that stays live across tabs and in Resume/Pinned mode.
+  - **Upgraded Rack Fleet & NOC Sidebar:** Added `Locate` buttons, a `Faults` filter toggle, and **2-step confirmation on `All Power OFF`** on the Rack Fleet table, paired with clickable Server Group cards (`MsrGroupSummaryCard`), an Active Research Pipeline card, and a Network & Security Posture checklist.
+- **Server Groups Tab Modular Rework:**
+  - Split `MsrGroupsTab` into modular `Tabs/Groups/` sub-views (`MsrGroupsTab`, `MsrGroupDetailView`, `MsrGroupMembersView`, `MsrGroupWorkloadsView`, `MsrGroupPolicyView`) and extracted the shared `MsrDedicatedFloorTable` component used across both Contracts and Groups.
+  - Upgraded the left Group sidebar cards with live peak pool utilization micro-bars and `HOT!` / `FLOOR!` / `CPU!` / `DEDICATED` / `N+1` status badges.
+  - Pinned a framed Group context header (inline rename, 2-step delete, posture badges), Dedicated Lease jump banner, 4-card KPI strip with live power draw, and always-visible Pool Utilization bars above 4 focused sub-tabs:
+    - **Members:** Split Compute & Storage server tables with `All / Compute / Storage` filtering, dedicated `Assign Rack` / `Add Unassigned` toolbar, and live per-host `VMs`, `CPU MHz`, `RAM`, and `GPU` load bars on every Compute host.
+    - **Workloads:** Active Contracts running on this Group (with SLA/progress bars, `Evacuate All`, and 1-click jump straight to that Contract in the Contracts tab) plus live Group VMs grouped by Contract (`By Contract | Flat`, `Expand All / Collapse All`, and clickable contract/host jumps) via `MsrVmTableView` — also active on the whole-network **Workloads** tab.
+    - **Policy & Ops:** Structured cards for Hypervisor Scheduling (`vCPU Cap`, `Balanced`/`Consolidated`, `Rebalance Now`), Preemptible R&D (with Black-Box air-gap lock status), live Dedicated Lease Floor compliance table, and Cluster Evacuation / 2-step `Unassign All Servers`.
+    - **Path Readiness:** Shared Network Fabric summary strip + 8 Hosting Paths eligibility matrix.
+- **Contracts Tab Master–Detail Rework:**
+  - Split the Contracts tab into modular `Tabs/Contracts/` sub-views (`MsrContractsTab`, `MsrCreditCardBarView`, `MsrActiveContractsView`, `MsrContractOffersView`, `MsrContractReputationView`) matching the Racks & Groups split-pane architecture.
+  - Replaced the tall Credit Card payout box with a compact single-row withdrawal strip that auto-expands into a prominent red banner only when in `SLA DEBT`.
+  - **Active Contracts Split View:** Priority-sorted left list floating alerts (`SLA BREACH`, `FLOOR BREACH`, `!SCALE UP/DN`, `DEGRADED`, `NOTICE`) to the top with status dots, inline `All / Alerts` filter, search, and bottom micro SLA/progress bars; right Contract Inspector with a 4-card KPI strip, pending Change Order & diagnostic callouts, live Dedicated Group Floor `OK` / `SHORT` checklist, `Live Migrate` / `End Contract` actions, and an always-visible Hosted VMs table.
+  - **Available Offers "Deal Sheet" Split View:** Single-row `Path / Tier / Size / Sort` dropdown toolbar with a `Ready Only` toggle, scannable left offer list with `READY` / `DEDICATED` / `LOCKED` tags, and a right Deal Sheet showing a 4-card payout/scale summary, Target Group selector + `Accept & Download`, a live row-by-row **Compatibility Checklist** mirroring admission & single-host bin-packing checks 1:1, and a grouped **Starting VM Fleet Blueprint** table.
+- **Security Tab NOC Rework (`Tabs/Security/`):**
+  - Split `MsrSecurityTab` into modular `Tabs/Security/` sub-views (`MsrSecurityTab`, `MsrSecurityPolicyView`, `MsrSecurityPostureView`) with a top 4-card Security KPI Strip (`SECURITY LEVEL`, `ACCESS PIN`, `WIRELESS MGMT`, `FIREWALL HARDWARE`) and responsive 2-column NOC layout.
+  - Added dirty-state tracking (`UNSAVED CHANGES` / `SYNCED` + `Revert`), **live active-contract impact warnings** with 2-step `Confirm Risky Save?` whenever pending edits would break active Financial Trading (`PIN ON`) or Black-Box Defense (`PIN ON + Wireless OFF`) contracts, and 2-step confirmation guards on `Rotate PIN & Revoke`, `Revoke All Laptops`, `Clear PIN`, and Laptop `Forget Saved PINs`.
+  - Added a live **Hosting Policy Compliance** checklist (`StatusChecklistTable`) with active contract counts and an **Installed Firewall Hardware** table listing Primary/Standby modules with 1-click `Inspect` and `Locate` actions (plus an open 1U Network Chassis shortcut when Air-Gapped).
+- **Research Tab Master–Detail Tech Tree & Clusters Rework (`Tabs/Research/`):**
+  - Split `MsrResearchTab` into modular `Tabs/Research/` sub-views (`MsrResearchTab`, `MsrResearchTreeView`, `MsrResearchClustersView`) backed by a new reusable **`MsrImGuiWidgets.PipelineStepper`** primitive and shared **`MsrResearchProgressView`** component (also wired into Overview's sidebar).
+  - Replaced the fixed-height 3-column tree boxes with a responsive **Master–Detail Tech Tree** (`SelectableCard` branch nodes with live progress micro-bars on the left; framed Blueprint Deal Sheet, visual 4-phase `PipelineStepper`, live phase & SAN accumulation bars, live **Stage Readiness & Printer/Alloys Checklist**, and independent Orbital Lab verification cards on the right) plus a compact `PACING` badge tooltip.
+  - Upgraded **R&D Clusters** into its own focused sub-tab with multi-room World R&D Pool summary, `Enable All Eligible` / `Disable All` controls, clickable Group links, `[DED]` lease tags, and proper **`AIR-GAP LOCK`** enforcement for Black-Box Dedicated groups.
+- **Modular Datacenter Console & Shared UI Components:**
+  - Refactored the monolithic ~6,900-line `MsrDatacenterConsole.cs` into `Console/` modules (`MsrConsoleContext`, `IMsrConsoleTab`, `IMsrPopupWindow`), Layer 1 reusable primitives & vector chart widgets (`MsrImGuiWidgets` — including `StatusChecklistTable`, `BeginAutoCombo`, `PipelineStepper`, and micro-bar `SelectableCard` — plus `MsrImGuiCharts`), Layer 2 domain components (`MsrVmTableView` with `DrawOfferVmBlueprintTable`, `DrawVmBlueprintTable`, `DrawGroupedOrFlatNetworkVms`, and `DrawHostServerVmView`, `MsrResourcePoolBars` with `DrawComputeHostAllocationBars`, `MsrResearchProgressView`, `MsrServerBaySchematics`, `MsrRackSummaryCard`, `MsrGroupSummaryCard`, `MsrDedicatedFloorTable`, `MsrHostingPathsTable`, `MsrHardwareVisuals`, `MsrGroupPicker` with `DrawAnnotatedGroupCombo`, `MsrLocateButton`, `MsrLaptopConnectionView`, `MsrTelemetrySampler`, `MsrTelemetryPopupWindow`), shared formatters (`MsrHostVmStats`, `IsRackFaulted`), and 7 self-contained tab modules.
+- **Roadmap Documentation:**
+  - Expanded [docs/ROADMAP.md](docs/ROADMAP.md) with the 6-stage Endgame AI Accelerator & Self-Hosted Foundation Model pipeline.
+
+### Fixed
+- **Compute Server Hosted VMs Table Clipping & Footprint Truncation:** Removed the fixed-height nested `ScrollY` table inside the scrollable inspector pane that vertically sliced the last VM row, separated `LIVE HOST ALLOCATION` from `HOSTED VMs ON THIS SERVER`, and removed duplicate live GHz values from the `Allocated` column so specs fit cleanly without ellipsis truncation.
+- **Migrating Batch Job Cancellation:** Fixed an exploit where starting a Live Migration on an active Batch Job allowed cancelling it for `0 Cr` / `0 Rep` instead of applying the full Batch abandonment penalty.
+- **Dedicated Group Floor Breach UI Status:** Dedicated Group leases that fall below their minimum hardware floor now immediately display `FLOOR BREACH` and `PAYOUT SUSPENDED (0 Cr/hr)` in the Contracts tab and top KPI strip (matching simulation payout suspension) instead of waiting for SLA % to drop below 80%.
+- **Two-Step Destructive Action Confirmations:** Added inline timeout confirmations for `Force Cut` (preventing accidental double-clicks on `End Contract`), `Abandon` Batch jobs, post-grace paid download cancellations, and Server Group `Delete`.
+- **Workloads Group Filter & Multiplayer Group Rename Selection:** Automatically clears `Workloads` group filters when a filtered group is deleted, preserves group filters and active group selection across multiplayer client `Create` / `Rename` RPC round-trips, and caches Offers tab VM bin-packing checks per snapshot/simulation revision.
+
+---
+
+## [0.1.4] — 2026-12-14
+
+### Changed
+- **Contract Economy Rebalance:**
+  - Converted SLA contracts from `Cr/min` to `Cr/hr` (**90× lower** baseline income, smoothly accrued every 60 s with fractional credit carry) and aligned Batch job rewards (`÷ 15`) to better match Stationeers trader economics.
+  - Expanded `ContractPayoutMultiplier` config range to `0.1` – `50.0` so solo or casual players can tune payouts freely in real time.
+  - Added seamless `V1 -> V2` save migration so existing saves upgrade automatically.
+- **Firewall Security Policy UI Clarity:**
+  - Replaced confusing `"L2 Firewall / NEEDS HW"` labels on Black-Box Defense requirements with a clear **`SET POLICY`** badge and direct instructions (`Security tab: enable PIN + turn Wireless OFF`).
+- **Documentation & Workshop Links:**
+  - Added [docs/ROADMAP.md](docs/ROADMAP.md) and linked the public GitHub repository in `About.xml`.
+
+---
+
+## [0.1.3] — 2026-12-14
+
+### Added
+- **Procedural 3D Spatial Server Rack Audio:**
+  - Synthesized warm low-frequency server airflow & fan acoustics in pure C# that smoothly scale from subtle idle to load-reactive airflow, with power-on spin-up, directional UID Locate pings, thin-air/vacuum attenuation, and sealed-room/wall muffling.
+  - Added 8-voice crossfade spatial voice pool (`5` active + `3` fade-out slots with hysteresis) to eliminate audio skipping when walking through dense server aisles.
+  - Added `RackAudioVolume` (`0.0` – `2.0`) and `LocateBeaconPing` toggles in Mod Config.
+- **7 Enterprise VM Classes & Expanded AI Inference Contracts:**
+  - Replaced uniform VM templates with role-specialized VM classes (`CTL`, `APP`, `MEM`, `STO`, `NET`, `HPC`, `GPU`) so control/identity nodes stay compact while DB, storage, edge, and GPU workers pull realistic resources.
+  - Expanded the contract catalog to **116 contracts** across 48 off-world clients, adding dedicated AI Inference hosting workloads.
+- **Public GitHub Release:**
+  - Added `README.md`, MIT `LICENSE`, portable MSBuild configuration (`Directory.Build.props.user` support), and offline preview tooling documentation.
+
+### Fixed
+- **Stacked Item Splitting:** Fixed vanilla stack splitting on stackable hardware components.
+- **Multi-Datacenter Group Isolation:** Scoped Server Group policies, contracts, and R&D settings per Data Cable network so identical Group names in separate rooms no longer collide.
+- **Packed Compute Server Recycling:** Prevented silent component loss when recycling packed portable 2U Compute Servers.
+- **Tier 3–4 Printer Requirement:** Marked Tier 3 and Tier 4 superalloy recipes with `<RecipeTier>TierTwo</RecipeTier>` for the upgraded Electronics Printer.
+- **Audio One-Shot Volume:** Fixed power-on spin-up and Locate Beacon audio pings being muted by initial zeroed spatial source volume.
+
+---
+
+## [0.1.2] — 2026-12-13
+
+### Fixed
+- **Stationeers `0.2.6429` Compatibility (`XmlSaveLoad.Load`):** Resolved `HarmonyException: Ambiguous match for XmlSaveLoad.Load(ThingSaveData, bool)` by targeting the non-generic overload explicitly via `TargetMethod()` and isolating Harmony patching per patch class so a single game update cannot block the rest of the mod.
+
+---
+
+## [0.1.1] — 2026-12-13
+
+### Added
+- **Expanded Contract Catalog:** Grew the off-world contract pool to ~100 unique contracts across all 8 hosting paths and Tiers 1–4 for stronger long-term variety.
+
+### Changed
+- **Workshop Description & Hero Preview:** Rewrote the Steam Workshop description and refreshed the 16:9 hero preview render (`About/Preview.png`).
+
+---
+
+## [0.1.0] — 2026-12-13
+
+### Added
+- **Initial Early Alpha Release:**
+  - **Modular Hardware:** 12U Server Racks, 14-slot Server Assembly Workbench (4 GPU, 8 RAM, 2 CPU staging slots; Angle Grinder disassembly), open-lid portable 2U Compute Servers, 2U All-Flash Storage Servers, 1U Modular LAN/WAN/Firewall Chassis, 1U Blanking Plates, and Tier 1–4 components.
+  - **Live Status LEDs & Locate Beacon:** Live hardware status LEDs on every server plus blinking Enterprise UID Locate beacon for finding servers on the floor.
+  - **Datacenter Console & Laptop Mode:** Full ImGui Datacenter Console for wired Desktop Computers and handheld Laptops (Direct Crash-Cart Tap + 35 m Wireless Firewall discovery & PIN auth), with Grouped / Flat Racks & Servers views.
+  - **Atmospheric Cooling & IC10 Integration:** Sealed-room thermal & pressure physics (`>= 20 kPa` interlock, convective cooling curve, throttling & overheat halt) and IC10 pins (`Power`, `Temperature`, `Ratio`, `Error`).
+  - **Server Groups, Live Hosting & 4-Phase R&D:** N+1 clusters, 8 hosting paths, live MHz VMs, staggered cloning, Live Migration, Credit Card payouts, cancellable 4-phase R&D Tech Tree, multiplayer sync, and world-level save persistence.

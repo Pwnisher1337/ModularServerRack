@@ -1,0 +1,216 @@
+using System.Collections.Generic;
+using ImGuiNET;
+using ModularServerRack.Simulation;
+using UnityEngine;
+
+namespace ModularServerRack.UI
+{
+    /// <summary>
+    /// Overview Right Column (~42% width): Server Groups At-a-Glance (clickable utilization cards),
+    /// Active R&amp;D Pipeline summary card, and Network Fabric &amp; Security Posture checklist.
+    /// </summary>
+    internal sealed class MsrOverviewSidebarView
+    {
+        private readonly List<MsrChecklistRow> _postureRows = new List<MsrChecklistRow>(4);
+
+        public void Draw(MsrConsoleContext ctx, MsrNetworkLiveSummary live)
+        {
+            MsrNetworkSnapshot snap = ctx.Snapshot;
+            if (snap == null) return;
+
+            // =================================================================
+            // 1. SERVER GROUPS AT-A-GLANCE
+            // =================================================================
+            DrawGroupsCardSection(ctx, snap);
+            ImGui.Spacing();
+
+            // =================================================================
+            // 2. ACTIVE RESEARCH PIPELINE
+            // =================================================================
+            DrawResearchSection(ctx);
+            ImGui.Spacing();
+
+            // =================================================================
+            // 3. NETWORK FABRIC & SECURITY POSTURE
+            // =================================================================
+            DrawFabricAndSecuritySection(ctx, snap, live);
+        }
+
+        private static void DrawGroupsCardSection(MsrConsoleContext ctx, MsrNetworkSnapshot snap)
+        {
+            MsrImGuiWidgets.BadgedSectionHeader(
+                $"SERVER GROUPS ({snap.Groups.Count})",
+                "Click any cluster to inspect",
+                snap.Groups.Count > 0 ? $"{snap.Groups.Count} ACTIVE" : "NONE",
+                snap.Groups.Count > 0 ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted,
+                null,
+                MsrImGuiStyle.AccentOrange);
+            ImGui.Spacing();
+
+            if (snap.Groups.Count == 0)
+            {
+                MsrImGuiWidgets.InfoBox(
+                    "OvNoGroupsBox",
+                    "No Server Groups configured",
+                    "Group your 2U Compute and Storage Servers to host Client Contracts and enable N+1 failover.",
+                    MsrImGuiStyle.TextSecondary,
+                    drawFooter: () =>
+                    {
+                        if (MsrImGuiWidgets.Button("Create First Group##OvCreateGrp", MsrImGuiStyle.ToneOrange))
+                            ctx.SwitchTab(MsrConsoleTabId.Groups);
+                    });
+                return;
+            }
+
+            for (int i = 0; i < snap.Groups.Count; i++)
+            {
+                MsrGroupSnapshot grp = snap.Groups[i];
+                if (MsrGroupSummaryCard.Draw(snap, grp, $"ov_grp_{i}", selected: false, showPeakPercentInSubtitle: true))
+                    ctx.OpenGroup(grp.GroupName);
+            }
+
+            if (snap.UnassignedGroup.MemberCount > 0)
+            {
+                ImGui.Spacing();
+                if (MsrImGuiWidgets.Button($"Assign {snap.UnassignedGroup.MemberCount} Unassigned Server(s) ->##OvUnassignJump", MsrImGuiStyle.ToneDark))
+                    ctx.OpenGroup(string.Empty);
+            }
+        }
+
+        private static void DrawResearchSection(MsrConsoleContext ctx)
+        {
+            MsrResearchNode active = MsrResearchEngine.GetActiveNode();
+            int unlocked = MsrResearchEngine.CountUnlockedNodes();
+            int verifying = MsrResearchEngine.CountVerifyingNodes();
+            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float worldRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * speedMult;
+
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "RESEARCH PIPELINE",
+                $"{unlocked} / 9 Unlocked · {worldRpPerSec:F1} RP/s",
+                active != null ? (active.IsStorageStalled ? "SAN FULL" : MsrResearchEngine.GetPhaseLabel(active.Phase)) : (verifying > 0 ? $"LAB {verifying}" : "IDLE"),
+                active != null ? (active.IsStorageStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange) : (verifying > 0 ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted),
+                null,
+                MsrImGuiStyle.AccentCyan);
+            ImGui.Spacing();
+
+            if (active != null)
+            {
+                Vector4 accent = active.IsStorageStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange;
+                MsrImGuiWidgets.FramedCard(
+                    "OvRdActiveCard",
+                    MsrImGuiStyle.CardBg,
+                    MsrImGuiStyle.Border,
+                    accent,
+                    4f,
+                    padR =>
+                    {
+                        const string btnLbl = "Research ->##OvRdJump";
+                        float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.TextPrimary,
+                            active.Title,
+                            Mathf.Max(100f, ImGui.GetContentRegionAvail().x - btnW - padR - 10f));
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 6f);
+                        if (MsrImGuiWidgets.Button(btnLbl, MsrImGuiStyle.TonePrimary))
+                            ctx.OpenResearch();
+
+                        ImGui.Spacing();
+                        MsrResearchProgressView.DrawNodePhaseBar(active, worldRpPerSec, speedMult, compact: true);
+                    });
+            }
+            else
+            {
+                MsrImGuiWidgets.FramedCard(
+                    "OvRdIdleCard",
+                    MsrImGuiStyle.CardBg,
+                    MsrImGuiStyle.BorderSubtle,
+                    verifying > 0 ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted,
+                    4f,
+                    padR =>
+                    {
+                        string btnLbl = unlocked >= 9 ? "View Tree ->##OvRdJump" : "Start Project ->##OvRdJump";
+                        float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
+                        string techStr = $"Compute T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Compute)} · SAN T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Storage)} · Net T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Networking)}";
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.TextSecondary,
+                            verifying > 0 ? $"{verifying} project(s) verifying at Orbital Lab · {techStr}" : techStr,
+                            Mathf.Max(100f, ImGui.GetContentRegionAvail().x - btnW - padR - 10f));
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 6f);
+                        if (MsrImGuiWidgets.Button(btnLbl, MsrImGuiStyle.ToneDark))
+                            ctx.OpenResearch();
+                    });
+            }
+        }
+
+        private void DrawFabricAndSecuritySection(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrNetworkLiveSummary live)
+        {
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "NETWORK & SECURITY POSTURE",
+                "Shared Data Cable fabric",
+                MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel),
+                snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
+                    : snap.HasFirewall ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusWarn,
+                null,
+                MsrImGuiStyle.UnitNetwork);
+            ImGui.Spacing();
+
+            _postureRows.Clear();
+
+            bool lanOk = snap.TotalLanMaxServers > 0 && !snap.LanCapacityShortfall;
+            _postureRows.Add(MsrChecklistRow.Create(
+                lanOk,
+                lanOk ? "OK" : (snap.LanCapacityShortfall ? "OVER" : "NONE"),
+                "LAN Switch",
+                $"{snap.ManagedServers} / {snap.TotalLanMaxServers} Srv",
+                snap.TotalLanMaxServers > 0
+                    ? MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalLanFabricGbps)
+                    : "Install LAN Module",
+                MsrImGuiStyle.StatusErr));
+
+            bool wanOk = snap.TotalWanBandwidthGbps > 0.01f;
+            _postureRows.Add(MsrChecklistRow.Create(
+                wanOk,
+                wanOk ? $"T{snap.BestWanTier}" : "NONE",
+                "WAN Uplink",
+                wanOk ? $"{live.UsedWanGbps:F1} / {snap.TotalWanBandwidthGbps:F1} Gbps" : "0 Gbps",
+                wanOk ? $"{snap.BestWanLatencyMs}ms · {snap.TotalWanBandwidthGbps / 8f:F2} GB/s" : "Install WAN Module"));
+
+            bool fwOk = snap.HasFirewall && snap.PrimaryFirewallRackOnline;
+            string fwBadge = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? "BLACKBOX"
+                           : (fwOk && snap.HasPin) ? "PIN ON"
+                           : fwOk ? "OPEN"
+                           : "NONE";
+            Vector4 fwCol = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
+                          : (fwOk && snap.HasPin) ? MsrImGuiStyle.AccentCyan
+                          : MsrImGuiStyle.StatusWarn;
+            _postureRows.Add(new MsrChecklistRow(
+                fwBadge,
+                fwCol,
+                "Firewall",
+                fwOk ? snap.SecurityNetworkId : "Air-Gapped",
+                fwOk ? $"PIN {(snap.HasPin ? "ON" : "OFF")} · WiFi {(snap.WirelessEnabled ? "ON" : "OFF")}" : "No Firewall Module",
+                fwCol));
+
+            MsrImGuiWidgets.StatusChecklistTable(
+                "##OvPostureTbl",
+                _postureRows,
+                requirementHeader: "Subsystem",
+                neededHeader: "State",
+                actualHeader: "Details",
+                widestBadgeHint: "BLACKBOX");
+
+            ImGui.Spacing();
+            if (MsrImGuiWidgets.Button("Security Settings##OvJumpSec", MsrImGuiStyle.ToneDark))
+                ctx.OpenSecurity();
+            ImGui.SameLine();
+            if (MsrImGuiWidgets.Button("All Workloads##OvJumpWk", MsrImGuiStyle.ToneDark))
+                ctx.OpenWorkloads();
+            ImGui.SameLine();
+            if (MsrImGuiWidgets.Button("Contracts##OvJumpCon", MsrImGuiStyle.TonePrimary))
+                ctx.OpenContracts(MsrContractsSubTab.Active);
+        }
+    }
+}

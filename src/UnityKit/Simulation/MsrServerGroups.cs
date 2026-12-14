@@ -4,6 +4,12 @@ using System.Text;
 
 namespace ModularServerRack.Simulation
 {
+    public enum MsrPlacementPolicy
+    {
+        Balanced     = 0, // Spread VMs evenly across matching hosts (balanced heat & load)
+        Consolidated = 1  // Pack VMs onto fewest active matching hosts (leaves empty hosts free)
+    }
+
     public enum MsrHostingPathKind
     {
         CloudVms           = 0,

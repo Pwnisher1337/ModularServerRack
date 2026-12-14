@@ -35,6 +35,43 @@ namespace ModularServerRack.UI
         }
     }
 
+    internal readonly struct MsrChecklistRow
+    {
+        public readonly string BadgeText;
+        public readonly Vector4 BadgeColor;
+        public readonly string Requirement;
+        public readonly string Needed;
+        public readonly string Actual;
+        public readonly Vector4 ActualColor;
+
+        public MsrChecklistRow(
+            string badgeText,
+            Vector4 badgeColor,
+            string requirement,
+            string needed,
+            string actual,
+            Vector4 actualColor)
+        {
+            BadgeText = badgeText;
+            BadgeColor = badgeColor;
+            Requirement = requirement;
+            Needed = needed;
+            Actual = actual;
+            ActualColor = actualColor;
+        }
+
+        public static MsrChecklistRow Create(bool ok, string badgeText, string requirement, string needed, string actual, Vector4? failActualColor = null)
+        {
+            return new MsrChecklistRow(
+                badgeText,
+                ok ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusErr,
+                requirement,
+                needed,
+                actual,
+                ok ? MsrImGuiStyle.StatusOk : (failActualColor ?? MsrImGuiStyle.StatusWarn));
+        }
+    }
+
     /// <summary>
     /// Reusable, font-metric-driven Dear ImGui component kit for Modular Server Rack UIs.
     /// Every button, badge, list card, KPI strip, info callout, search bar, and progress bar
@@ -104,6 +141,17 @@ namespace ModularServerRack.UI
             if (minWidth > 0f && w < minWidth) w = minWidth;
             if (maxWidth > 0f && w > maxWidth) w = maxWidth;
             return w;
+        }
+
+        /// <summary>
+        /// Auto-sized Dear ImGui combo box wrapper that measures the active preview label via
+        /// <see cref="MeasureComboWidth"/> so labels never clip at any resolution or font scale.
+        /// Call <see cref="ImGui.EndCombo"/> when this returns true.
+        /// </summary>
+        public static bool BeginAutoCombo(string id, string previewText, float minWidth = 0f, float maxWidth = 0f)
+        {
+            ImGui.SetNextItemWidth(MeasureComboWidth(previewText, minWidth, maxWidth));
+            return ImGui.BeginCombo(id, previewText ?? string.Empty);
         }
 
         public static Vector2 MeasureBadgeSize(string text)
@@ -370,12 +418,16 @@ namespace ModularServerRack.UI
             bool selected,
             string rightTag = null,
             Vector4? rightTagColor = null,
-            Action drawHoverTooltip = null)
+            Action drawHoverTooltip = null,
+            Vector4? borderColor = null,
+            float? progressFrac = null,
+            Vector4? progressColor = null)
         {
             ImGui.PushID(id);
             float lineH = LineHeight;
             float w = ImGui.GetContentRegionAvail().x;
-            float h = Mathf.Ceil(lineH * 2f + 16f);
+            bool hasBar = progressFrac.HasValue;
+            float h = Mathf.Ceil(lineH * 2f + (hasBar ? 22f : 16f));
             Vector2 pos = ImGui.GetCursorScreenPos();
 
             bool clicked = ImGui.InvisibleButton("##CardBtn", new Vector2(w, h));
@@ -386,6 +438,7 @@ namespace ModularServerRack.UI
                        : hovered ? MsrImGuiStyle.CardHoverBg
                        : MsrImGuiStyle.CardBg;
             Vector4 bdr = selected ? MsrImGuiStyle.AccentOrange
+                        : borderColor.HasValue ? borderColor.Value
                         : hovered ? MsrImGuiStyle.Border
                         : MsrImGuiStyle.BorderSubtle;
 
@@ -411,6 +464,24 @@ namespace ModularServerRack.UI
 
             dl.AddText(pos + new Vector2(26f, 7f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), TruncateToWidth(title, titleBudget));
             dl.AddText(pos + new Vector2(26f, 9f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), TruncateToWidth(subtitle, subBudget));
+
+            if (hasBar)
+            {
+                float trackX0 = pos.x + 8f;
+                float trackX1 = pos.x + w - 8f;
+                float trackY0 = pos.y + h - 5f;
+                float trackY1 = pos.y + h - 2f;
+                dl.AddRectFilled(new Vector2(trackX0, trackY0), new Vector2(trackX1, trackY1), MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 1.5f);
+                float fillW = Mathf.Round((trackX1 - trackX0) * Mathf.Clamp01(progressFrac.Value));
+                if (fillW >= 2f)
+                {
+                    dl.AddRectFilled(
+                        new Vector2(trackX0, trackY0),
+                        new Vector2(trackX0 + fillW, trackY1),
+                        MsrImGuiStyle.WithAlpha(progressColor ?? dotColor, 0.85f),
+                        1.5f);
+                }
+            }
 
             if (hovered && drawHoverTooltip != null && Cursor.visible)
                 drawHoverTooltip();
@@ -489,6 +560,56 @@ namespace ModularServerRack.UI
             }
         }
 
+        /// <summary>
+        /// Reusable 4-column compliance / pre-flight checklist table ([Status Badge | Requirement | Needed | Actual]).
+        /// </summary>
+        public static void StatusChecklistTable(
+            string id,
+            IReadOnlyList<MsrChecklistRow> rows,
+            string requirementHeader = "Requirement",
+            string neededHeader = "Needed",
+            string actualHeader = "Available",
+            string widestBadgeHint = "BLOCKED")
+        {
+            if (rows == null || rows.Count == 0) return;
+
+            ImGuiStylePtr st = ImGui.GetStyle();
+            float maxBadgeW = MeasureBadgeWidth(widestBadgeHint);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                float bw = MeasureBadgeWidth(rows[i].BadgeText);
+                if (bw > maxBadgeW) maxBadgeW = bw;
+            }
+            float stW = Mathf.Max(82f, maxBadgeW + st.CellPadding.x * 2f + 6f);
+
+            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                                    ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+            if (ImGui.BeginTable(id, 4, flags))
+            {
+                ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stW);
+                ImGui.TableSetupColumn(requirementHeader, ImGuiTableColumnFlags.WidthStretch, 1.15f);
+                ImGui.TableSetupColumn(neededHeader, ImGuiTableColumnFlags.WidthStretch, 1.05f);
+                ImGui.TableSetupColumn(actualHeader, ImGuiTableColumnFlags.WidthStretch, 1.30f);
+                ImGui.TableHeadersRow();
+
+                float rowH = Mathf.Ceil(LineHeight + 10f);
+                for (int i = 0; i < rows.Count; i++)
+                {
+                    MsrChecklistRow r = rows[i];
+                    ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
+                    ImGui.TableSetColumnIndex(0);
+                    Badge(r.BadgeText, r.BadgeColor);
+                    ImGui.TableSetColumnIndex(1);
+                    TextEllipsis(MsrImGuiStyle.TextPrimary, r.Requirement);
+                    ImGui.TableSetColumnIndex(2);
+                    TextEllipsis(MsrImGuiStyle.TextSecondary, r.Needed);
+                    ImGui.TableSetColumnIndex(3);
+                    TextEllipsis(r.ActualColor, r.Actual);
+                }
+                ImGui.EndTable();
+            }
+        }
+
         public static void SlotGridTable(
             string id,
             string heading,
@@ -553,6 +674,508 @@ namespace ModularServerRack.UI
                 }
                 ImGui.EndTable();
             }
+        }
+
+        // =====================================================================
+        // 9. CONTROL BUTTON, TEXT ELLIPSIS & PLACEHOLDER INPUT
+        // =====================================================================
+
+        /// <summary>
+        /// Action pill button that automatically renders muted and non-interactive when <paramref name="disabled"/> is true.
+        /// </summary>
+        public static bool ControlButton(string label, MsrButtonTone tone, bool disabled, float minWidth = 0f, float fixedHeight = 0f)
+        {
+            if (!disabled) return Button(label, tone, minWidth, fixedHeight);
+
+            var muted = new MsrButtonTone(MsrImGuiStyle.ToneDark.Normal, MsrImGuiStyle.ToneDark.Normal, MsrImGuiStyle.ToneDark.Normal);
+            ImGui.PushStyleColor(ImGuiCol.Text, MsrImGuiStyle.TextMuted);
+            Button(label, muted, minWidth, fixedHeight);
+            ImGui.PopStyleColor();
+            return false;
+        }
+
+        /// <summary>
+        /// Truncates <paramref name="text"/> to fit <paramref name="maxWidthPx"/> (or remaining region width)
+        /// and shows a hover tooltip containing the full text only when truncated.
+        /// </summary>
+        public static string TextEllipsis(Vector4 color, string text, float maxWidthPx = 0f, string tooltipWhenTruncated = null)
+        {
+            string raw = text ?? string.Empty;
+            float budget = maxWidthPx > 0f ? maxWidthPx : Mathf.Max(40f, ImGui.GetContentRegionAvail().x);
+            string fitted = TruncateToWidth(raw, budget);
+            TextColored(color, fitted);
+            if (fitted != raw && ImGui.IsItemHovered())
+                ShowTooltip(tooltipWhenTruncated ?? raw);
+            return fitted;
+        }
+
+        /// <summary>
+        /// Text input with a muted pixel-truncated placeholder overlay when empty and unfocused.
+        /// </summary>
+        public static bool InputTextWithPlaceholder(
+            string id,
+            ref string text,
+            uint maxLen,
+            string placeholder,
+            float width,
+            ImGuiInputTextFlags flags = ImGuiInputTextFlags.None)
+        {
+            if (text == null) text = string.Empty;
+            ImGui.SetNextItemWidth(width);
+            bool submitted = ImGui.InputText(id, ref text, maxLen, flags);
+            if (string.IsNullOrEmpty(text) && !ImGui.IsItemActive() && !string.IsNullOrEmpty(placeholder))
+            {
+                Vector2 p = ImGui.GetItemRectMin();
+                float phBudget = Mathf.Max(40f, width - MsrImGuiStyle.FramePadding.x * 2f);
+                ImGui.GetWindowDrawList().AddText(
+                    p + MsrImGuiStyle.FramePadding,
+                    MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                    TruncateToWidth(placeholder, phBudget));
+            }
+            return submitted;
+        }
+
+        // =====================================================================
+        // 10. FRAMED CARD, BADGED SECTION HEADER & COLLAPSIBLE BUCKET HEADER
+        // =====================================================================
+
+        /// <summary>
+        /// Auto-sizing framed card with left accent stripe for headers and panels.
+        /// Uses ImDrawList ChannelsSplit(2); never nest InfoBox or another FramedCard inside drawBody.
+        /// </summary>
+        public static void FramedCard(
+            string id,
+            Vector4 bgCol,
+            Vector4 borderCol,
+            Vector4 stripeCol,
+            float stripeWidth,
+            Action<float> drawBody)
+        {
+            ImGui.PushID(id);
+            float totalW = ImGui.GetContentRegionAvail().x;
+            const float padL = 14f;
+            const float padR = 12f;
+            const float padY = 9f;
+
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+            Vector2 outerStart = ImGui.GetCursorScreenPos();
+
+            dl.ChannelsSplit(2);
+            dl.ChannelsSetCurrent(1);
+
+            ImGui.SetCursorScreenPos(outerStart + new Vector2(padL, padY));
+            ImGui.BeginGroup();
+            drawBody?.Invoke(padR);
+            ImGui.EndGroup();
+
+            Vector2 contentMax = ImGui.GetItemRectMax();
+            Vector2 outerMax = new Vector2(outerStart.x + totalW, Mathf.Max(outerStart.y + 38f, contentMax.y + padY));
+
+            dl.ChannelsSetCurrent(0);
+            dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.ToU32(bgCol), 6f);
+            dl.AddRect(outerStart, outerMax, MsrImGuiStyle.ToU32(borderCol), 6f, 1f);
+            if (stripeWidth > 0.5f)
+            {
+                dl.AddRectFilled(
+                    outerStart + new Vector2(1f, 5f),
+                    new Vector2(outerStart.x + 1f + stripeWidth, outerMax.y - 5f),
+                    MsrImGuiStyle.ToU32(stripeCol), 2f);
+            }
+            dl.ChannelsMerge();
+
+            ImGui.SetCursorScreenPos(new Vector2(outerStart.x, outerMax.y));
+            ImGui.Dummy(Vector2.zero);
+            ImGui.PopID();
+        }
+
+        /// <summary>
+        /// Section header with a colored title, muted inline summary, and a right-aligned tooltipped pill badge.
+        /// </summary>
+        public static void BadgedSectionHeader(
+            string title,
+            string summaryText,
+            string rightBadge,
+            Vector4 rightBadgeCol,
+            string badgeTooltip,
+            Vector4 titleCol)
+        {
+            float avail = ImGui.GetContentRegionAvail().x;
+            float badgeW = MeasureBadgeWidth(rightBadge);
+            float rightW = badgeW + 4f;
+            float titleBudget = Mathf.Max(80f, avail - rightW - 12f);
+
+            string fullLeft = string.IsNullOrEmpty(summaryText) ? title : $"{title}  ·  {summaryText}";
+            if (!string.IsNullOrEmpty(summaryText) && ImGui.CalcTextSize(fullLeft).x <= titleBudget)
+            {
+                TextColored(titleCol, title);
+                ImGui.SameLine(0f, 0f);
+                TextColored(MsrImGuiStyle.TextMuted, $"  ·  {summaryText}");
+            }
+            else
+            {
+                TextColored(titleCol, TruncateToWidth(fullLeft, titleBudget));
+            }
+
+            ImGui.SameLine();
+            AlignRight(rightW, minGap: 8f);
+            Badge(rightBadge, rightBadgeCol);
+            if (ImGui.IsItemHovered() && Cursor.visible && !string.IsNullOrEmpty(badgeTooltip))
+                ShowTooltip(badgeTooltip);
+
+            ImGui.Separator();
+        }
+
+        /// <summary>
+        /// Horizontal multi-stage vector pipeline stepper (e.g. 4-Phase R&amp;D Pipeline, future AI Model Training stages).
+        /// Safe to draw inside FramedCard or InfoBox (uses ImDrawList primitives, no ImGui tables).
+        /// </summary>
+        public static void PipelineStepper(string id, params MsrPipelineStep[] steps)
+        {
+            if (steps == null || steps.Length == 0) return;
+
+            ImGui.PushID(id);
+            float availW = ImGui.GetContentRegionAvail().x;
+            float gap = 14f;
+            float stepW = Mathf.Max(82f, Mathf.Floor((availW - gap * (steps.Length - 1)) / steps.Length));
+            float lineH = LineHeight;
+            bool anySub = false;
+            for (int i = 0; i < steps.Length; i++)
+            {
+                if (!string.IsNullOrEmpty(steps[i].Subtitle))
+                {
+                    anySub = true;
+                    break;
+                }
+            }
+            float stepH = Mathf.Ceil(anySub ? (lineH * 2f + 16f) : (lineH + 14f));
+            Vector2 rowOrigin = ImGui.GetCursorScreenPos();
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            for (int i = 0; i < steps.Length; i++)
+            {
+                MsrPipelineStep s = steps[i];
+                Vector2 p0 = new Vector2(rowOrigin.x + i * (stepW + gap), rowOrigin.y);
+                Vector2 p1 = p0 + new Vector2(stepW, stepH);
+
+                // Connector arrow between previous step and this step
+                if (i > 0)
+                {
+                    float midY = p0.y + stepH * 0.5f;
+                    float x0 = p0.x - gap + 2f;
+                    float x1 = p0.x - 2f;
+                    bool litLink = steps[i - 1].State == MsrPipelineStepState.Done;
+                    uint linkCol = MsrImGuiStyle.ToU32(litLink ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.Border);
+                    dl.AddLine(new Vector2(x0, midY), new Vector2(x1 - 3f, midY), linkCol, litLink ? 2f : 1.2f);
+                    dl.AddTriangleFilled(
+                        new Vector2(x1, midY),
+                        new Vector2(x1 - 4.5f, midY - 3.5f),
+                        new Vector2(x1 - 4.5f, midY + 3.5f),
+                        linkCol);
+                }
+
+                Vector4 accent;
+                Vector4 bg;
+                Vector4 titleCol;
+                float bdrThick = 1f;
+                switch (s.State)
+                {
+                    case MsrPipelineStepState.Done:
+                        accent = MsrImGuiStyle.StatusOk;
+                        bg = new Vector4(accent.x, accent.y, accent.z, 0.14f);
+                        titleCol = MsrImGuiStyle.StatusOk;
+                        break;
+                    case MsrPipelineStepState.Active:
+                        accent = MsrImGuiStyle.AccentOrange;
+                        bg = new Vector4(accent.x, accent.y, accent.z, 0.22f);
+                        titleCol = MsrImGuiStyle.TextPrimary;
+                        bdrThick = 1.6f;
+                        break;
+                    case MsrPipelineStepState.Error:
+                        accent = MsrImGuiStyle.StatusErr;
+                        bg = new Vector4(accent.x, accent.y, accent.z, 0.22f);
+                        titleCol = MsrImGuiStyle.StatusErr;
+                        bdrThick = 1.6f;
+                        break;
+                    default:
+                        accent = MsrImGuiStyle.BorderSubtle;
+                        bg = MsrImGuiStyle.ChildBg;
+                        titleCol = MsrImGuiStyle.TextMuted;
+                        break;
+                }
+
+                dl.AddRectFilled(p0, p1, MsrImGuiStyle.ToU32(bg), 5f);
+                dl.AddRect(p0, p1, MsrImGuiStyle.ToU32(accent), 5f, bdrThick);
+
+                // Top-left status indicator dot
+                Vector2 dotCenter = new Vector2(p0.x + 11f, p0.y + 7f + lineH * 0.5f);
+                Vector4 dotCol = s.State == MsrPipelineStepState.Pending ? MsrImGuiStyle.StatusOff : accent;
+                dl.AddCircleFilled(dotCenter, 4f, MsrImGuiStyle.ToU32(dotCol), 12);
+
+                float txtBudget = Mathf.Max(32f, stepW - 26f);
+                string titleStr = s.State == MsrPipelineStepState.Done ? $"{s.Label} [OK]" : (s.Label ?? string.Empty);
+                dl.AddText(new Vector2(p0.x + 21f, p0.y + 7f), MsrImGuiStyle.ToU32(titleCol), TruncateToWidth(titleStr, txtBudget));
+
+                if (anySub && !string.IsNullOrEmpty(s.Subtitle))
+                {
+                    Vector4 subCol = s.State == MsrPipelineStepState.Error ? MsrImGuiStyle.StatusErr
+                                   : s.State == MsrPipelineStepState.Active ? MsrImGuiStyle.AccentCyan
+                                   : MsrImGuiStyle.TextMuted;
+                    dl.AddText(new Vector2(p0.x + 21f, p0.y + 9f + lineH), MsrImGuiStyle.ToU32(subCol), TruncateToWidth(s.Subtitle, txtBudget));
+                }
+
+                ImGui.SetCursorScreenPos(p0);
+                ImGui.InvisibleButton($"##step_{i}", new Vector2(stepW, stepH));
+                if (!string.IsNullOrEmpty(s.Tooltip) && ImGui.IsItemHovered())
+                    ShowTooltip(s.Tooltip);
+            }
+
+            ImGui.SetCursorScreenPos(new Vector2(rowOrigin.x, rowOrigin.y + stepH));
+            ImGui.Dummy(Vector2.zero);
+            ImGui.PopID();
+        }
+
+        /// <summary>
+        /// Crash-safe custom collapsible bucket header with left accent stripe and right summary.
+        /// Toggles <paramref name="isCollapsed"/> on click and returns true when expanded.
+        /// </summary>
+        public static bool CollapsibleGroupHeader(
+            string id,
+            string title,
+            string rightSummary,
+            Vector4 accent,
+            ref bool isCollapsed,
+            bool highlightWhenCollapsed = false,
+            float widthOverride = 0f,
+            float heightOverride = 0f)
+        {
+            ImGui.PushID(id);
+            float w = widthOverride > 0f ? widthOverride : ImGui.GetContentRegionAvail().x;
+            float lineH = LineHeight;
+            float h = heightOverride > 0f ? heightOverride : Mathf.Ceil(lineH + 10f);
+            Vector2 pos = ImGui.GetCursorScreenPos();
+
+            bool clicked = ImGui.InvisibleButton("##CollapsibleHdr", new Vector2(w, h));
+            bool hovered = ImGui.IsItemHovered();
+
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+            Vector4 bg = hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.ChildBg;
+            Vector4 bdr = (isCollapsed && highlightWhenCollapsed) ? MsrImGuiStyle.AccentOrange
+                        : hovered ? accent
+                        : MsrImGuiStyle.BorderSubtle;
+
+            dl.AddRectFilled(pos, pos + new Vector2(w, h), MsrImGuiStyle.ToU32(bg), 4f);
+            dl.AddRect(pos, pos + new Vector2(w, h), MsrImGuiStyle.ToU32(bdr), 4f, (isCollapsed && highlightWhenCollapsed) ? 1.5f : 1f);
+            dl.AddRectFilled(pos + new Vector2(1f, 3f), pos + new Vector2(4.5f, h - 3f), MsrImGuiStyle.ToU32(accent), 2f);
+
+            string rightTxt = rightSummary ?? string.Empty;
+            float rightW = string.IsNullOrEmpty(rightTxt) ? 0f : ImGui.CalcTextSize(rightTxt).x;
+            float ty = pos.y + Mathf.Floor((h - lineH) * 0.5f);
+            string leftRaw = $"{(isCollapsed ? ">" : "v")}  {title}";
+            float leftBudget = Mathf.Max(40f, w - 24f - (rightW > 0f ? rightW + 8f : 0f));
+            dl.AddText(new Vector2(pos.x + 10f, ty), MsrImGuiStyle.ToU32(accent), TruncateToWidth(leftRaw, leftBudget));
+            if (rightW > 0f)
+                dl.AddText(new Vector2(pos.x + w - rightW - 8f, ty), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), rightTxt);
+            ImGui.PopID();
+
+            if (clicked)
+                isCollapsed = !isCollapsed;
+
+            return !isCollapsed;
+        }
+    }
+
+    internal enum MsrPipelineStepState
+    {
+        Pending = 0,
+        Active  = 1,
+        Done    = 2,
+        Error   = 3
+    }
+
+    internal readonly struct MsrPipelineStep
+    {
+        public readonly string Label;
+        public readonly string Subtitle;
+        public readonly MsrPipelineStepState State;
+        public readonly string Tooltip;
+
+        public MsrPipelineStep(string label, MsrPipelineStepState state, string subtitle = null, string tooltip = null)
+        {
+            Label = label ?? string.Empty;
+            State = state;
+            Subtitle = subtitle ?? string.Empty;
+            Tooltip = tooltip ?? string.Empty;
+        }
+    }
+
+    /// <summary>
+    /// Timed single-line status banner replacing ad-hoc feedback string + expiration timestamp pairs.
+    /// </summary>
+    internal struct MsrTimedBanner
+    {
+        private string _text;
+        private float _expireTime;
+        private Vector4 _color;
+        private bool _hasColor;
+
+        public bool IsActive => !string.IsNullOrEmpty(_text) && Time.unscaledTime < _expireTime;
+        public string Text => IsActive ? _text : string.Empty;
+
+        public void Show(string message, float durationSec = 4.5f, Vector4? color = null)
+        {
+            _text = message ?? string.Empty;
+            _expireTime = Time.unscaledTime + Mathf.Max(0.1f, durationSec);
+            _color = color ?? MsrImGuiStyle.AccentCyan;
+            _hasColor = true;
+        }
+
+        public void Clear()
+        {
+            _text = string.Empty;
+            _expireTime = 0f;
+        }
+
+        public bool Draw(bool sameLine = false, bool spacingBefore = false, bool spacingAfter = false, bool ellipsis = false)
+        {
+            if (!IsActive) return false;
+            if (sameLine) ImGui.SameLine();
+            else if (spacingBefore) ImGui.Spacing();
+
+            Vector4 col = _hasColor ? _color : MsrImGuiStyle.AccentCyan;
+            if (ellipsis)
+                MsrImGuiWidgets.TextEllipsis(col, _text);
+            else
+                MsrImGuiWidgets.TextColored(col, _text);
+
+            if (spacingAfter) ImGui.Spacing();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Shared inline rename controller handling keyboard focus, Enter submission, Save/Cancel buttons, and hints.
+    /// </summary>
+    internal sealed class MsrInlineRenameState
+    {
+        private string _activeKey;
+        private string _buffer = string.Empty;
+        private bool _focusPending;
+
+        public bool IsActive => !string.IsNullOrEmpty(_activeKey);
+
+        public bool IsEditing(string key)
+        {
+            return !string.IsNullOrEmpty(key) && string.Equals(_activeKey, key, StringComparison.Ordinal);
+        }
+
+        public void Begin(string key, string initialText)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+            _activeKey = key;
+            _buffer = initialText ?? string.Empty;
+            _focusPending = true;
+        }
+
+        public void Cancel()
+        {
+            _activeKey = null;
+            _buffer = string.Empty;
+            _focusPending = false;
+        }
+
+        public bool DrawBar(
+            string id,
+            string promptLabel,
+            Vector4 promptColor,
+            uint maxLen,
+            float availW,
+            bool viewOnly,
+            string hintText,
+            out string committedValue)
+        {
+            if (viewOnly)
+            {
+                Cancel();
+                committedValue = null;
+                return false;
+            }
+
+            committedValue = null;
+            bool committed = false;
+
+            ImGui.PushID(id);
+            MsrImGuiWidgets.TextColored(promptColor, promptLabel);
+            ImGui.SameLine();
+            if (_focusPending)
+            {
+                ImGui.SetKeyboardFocusHere();
+                _focusPending = false;
+            }
+
+            float inputW = Mathf.Clamp(MsrImGuiWidgets.LineHeight * 16f, 220f, Mathf.Max(220f, availW - 240f));
+            ImGui.SetNextItemWidth(inputW);
+            bool enterSave = ImGui.InputText("##RenameInput", ref _buffer, maxLen, ImGuiInputTextFlags.EnterReturnsTrue);
+
+            ImGui.SameLine();
+            bool saveClicked = MsrImGuiWidgets.ControlButton("Save##RenameSave", MsrImGuiStyle.ToneOk, viewOnly);
+
+            ImGui.SameLine();
+            bool cancelClicked = MsrImGuiWidgets.Button("Cancel##RenameCancel", MsrImGuiStyle.ToneDark);
+
+            if (!string.IsNullOrEmpty(hintText))
+            {
+                ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + Mathf.Max(80f, availW));
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, hintText);
+                ImGui.PopTextWrapPos();
+            }
+
+            if (cancelClicked)
+            {
+                Cancel();
+            }
+            else if (saveClicked || enterSave)
+            {
+                committedValue = _buffer;
+                committed = true;
+                Cancel();
+            }
+
+            ImGui.PopID();
+            return committed;
+        }
+    }
+
+    /// <summary>
+    /// Timeout-guarded two-step confirmation state for destructive actions (Research wipe, Contract terminate, etc.).
+    /// </summary>
+    internal struct MsrInlineConfirmState
+    {
+        private bool _armed;
+        private int _targetId;
+        private float _expireTime;
+
+        public bool IsActive => _armed && Time.unscaledTime <= _expireTime;
+
+        public bool IsPending(int targetId) => IsActive && _targetId == targetId;
+
+        public void Arm(int targetId, float timeoutSec = 6f)
+        {
+            _armed = true;
+            _targetId = targetId;
+            _expireTime = Time.unscaledTime + Mathf.Max(0.5f, timeoutSec);
+        }
+
+        public void Clear()
+        {
+            _armed = false;
+            _targetId = 0;
+            _expireTime = 0f;
+        }
+
+        public void TickExpiry()
+        {
+            if (_armed && Time.unscaledTime > _expireTime)
+                Clear();
         }
     }
 }

@@ -1,0 +1,414 @@
+using ImGuiNET;
+using ModularServerRack.Models;
+using ModularServerRack.Simulation;
+using UnityEngine;
+
+namespace ModularServerRack.UI
+{
+    /// <summary>
+    /// Reusable interactive visual hardware bay schematics for 2U Compute Servers (2 CPU + 8 RAM + 4 GPU),
+    /// 2U Storage Servers (8 front hot-swap NVMe SSD bays), and 1U Network Chassis (4 universal hot-swap
+    /// LAN / WAN / Firewall bays). Built for Racks &amp; Servers and future Hardware Wear / Workbench / AI Accelerator UIs.
+    /// </summary>
+    internal static class MsrServerBaySchematics
+    {
+        public static void DrawComputeMotherboard(MsrUnitSnapshot unit)
+        {
+            if (unit == null) return;
+
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "INTERNAL MOTHERBOARD & PCIe BAYS",
+                $"{unit.PopulatedSlots} / {unit.TotalSlots} Populated",
+                "WORKBENCH SERVICE",
+                MsrImGuiStyle.AccentOrange,
+                "Internal chassis parts — use any Wrench to pack server (keeps installed CPU/RAM/GPU, name & group) and service open-lid on an Assembly Workbench.",
+                MsrImGuiStyle.UnitCompute);
+            ImGui.Spacing();
+
+            float availW = ImGui.GetContentRegionAvail().x;
+            float lineH = MsrImGuiWidgets.LineHeight;
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            bool twoColSockets = availW >= 420f;
+            const float panelGap = 10f;
+            const float pad = 8f;
+            const float dimmGap = 5f;
+            float panelW = twoColSockets ? Mathf.Floor((availW - panelGap) * 0.5f) : availW;
+            float cpuCardW = Mathf.Max(80f, panelW - pad * 2f);
+            float cpuH = Mathf.Ceil(lineH * 2f + 16f);
+            float dimmW = Mathf.Max(24f, Mathf.Floor((cpuCardW - dimmGap * 3f) / 4f));
+            float dimmH = Mathf.Ceil(lineH * 2f + 12f);
+            float panelH = pad + cpuH + 6f + dimmH + pad;
+
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            for (int s = 0; s < 2; s++)
+            {
+                Vector2 pMin = twoColSockets
+                    ? origin + new Vector2(s * (panelW + panelGap), 0f)
+                    : origin + new Vector2(0f, s * (panelH + 8f));
+                Vector2 pMax = pMin + new Vector2(panelW, panelH);
+
+                dl.AddRectFilled(pMin, pMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 5f);
+                dl.AddRect(pMin, pMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), 5f, 1f);
+
+                int cpuIdx = MsrComputeServer.SlotIndexCpuFirst + s;
+                MsrSlotSnapshot cpuSlot = cpuIdx < unit.Slots.Count ? unit.Slots[cpuIdx] : null;
+                Vector2 cMin = pMin + new Vector2(pad, pad);
+                Vector2 cMax = cMin + new Vector2(cpuCardW, cpuH);
+
+                ImGui.SetCursorScreenPos(cMin);
+                ImGui.PushID(cpuIdx);
+                ImGui.InvisibleButton("##CpuBay", new Vector2(cpuCardW, cpuH));
+                bool cpuHov = ImGui.IsItemHovered();
+                if (cpuHov && Cursor.visible)
+                    MsrHardwareVisuals.DrawHardwareSlotTooltip(cpuSlot, MsrUnitKind.Compute2U);
+                ImGui.PopID();
+
+                bool cpuOcc = cpuSlot != null && cpuSlot.IsOccupied;
+                Vector4 cpuTierCol = cpuOcc ? MsrImGuiStyle.GetTierVec(cpuSlot.InstalledTier) : MsrImGuiStyle.BorderSubtle;
+                dl.AddRectFilled(cMin, cMax, MsrImGuiStyle.ToU32(cpuHov ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.CardBg), 4f);
+                dl.AddRect(cMin, cMax, MsrImGuiStyle.ToU32(cpuHov ? cpuTierCol : (cpuOcc ? MsrImGuiStyle.Border : MsrImGuiStyle.BorderSubtle)), 4f, 1f);
+                dl.AddRectFilled(cMin + new Vector2(1f, 3f), new Vector2(cMin.x + 5f, cMax.y - 3f), MsrImGuiStyle.ToU32(cpuTierCol), 1.5f);
+
+                string cpuTag = cpuOcc ? $"T{cpuSlot.InstalledTier}" : "EMPTY";
+                float cpuTagW = ImGui.CalcTextSize(cpuTag).x;
+                float cLeft = cMin.x + 10f;
+                float cRight = cMax.x - 8f;
+                dl.AddText(new Vector2(cLeft, cMin.y + 6f),
+                    MsrImGuiStyle.ToU32(cpuOcc ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextMuted),
+                    MsrImGuiWidgets.TruncateToWidth($"CPU {s + 1}", Mathf.Max(30f, cpuCardW - cpuTagW - 24f)));
+                dl.AddText(new Vector2(cRight - cpuTagW, cMin.y + 6f),
+                    MsrImGuiStyle.ToU32(cpuOcc ? cpuTierCol : MsrImGuiStyle.TextMuted), cpuTag);
+
+                string cpuLine2 = "— Empty CPU Socket —";
+                if (cpuOcc)
+                {
+                    MsrCpuSpec spec = MsrHardwareSpecs.GetCpu(cpuSlot.InstalledTier);
+                    cpuLine2 = $"{spec.Cores} pCPU @ {spec.ClockGhz:F1} GHz ({spec.TotalMhz / 1000f:F1} GHz)";
+                }
+                dl.AddText(new Vector2(cLeft, cMin.y + 8f + lineH),
+                    MsrImGuiStyle.ToU32(cpuOcc ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted),
+                    MsrImGuiWidgets.TruncateToWidth(cpuLine2, Mathf.Max(40f, cpuCardW - 18f)));
+
+                for (int d = 0; d < 4; d++)
+                {
+                    int ramNum = s * 4 + d + 1;
+                    int ramIdx = MsrComputeServer.SlotIndexRamFirst + s * 4 + d;
+                    MsrSlotSnapshot ramSlot = ramIdx < unit.Slots.Count ? unit.Slots[ramIdx] : null;
+                    Vector2 dMin = pMin + new Vector2(pad + d * (dimmW + dimmGap), pad + cpuH + 6f);
+                    Vector2 dMax = dMin + new Vector2(dimmW, dimmH);
+
+                    ImGui.SetCursorScreenPos(dMin);
+                    ImGui.PushID(ramIdx);
+                    ImGui.InvisibleButton("##RamBay", new Vector2(dimmW, dimmH));
+                    bool ramHov = ImGui.IsItemHovered();
+                    if (ramHov && Cursor.visible)
+                        MsrHardwareVisuals.DrawHardwareSlotTooltip(ramSlot, MsrUnitKind.Compute2U);
+                    ImGui.PopID();
+
+                    bool ramOcc = ramSlot != null && ramSlot.IsOccupied;
+                    Vector4 ramTierCol = ramOcc ? MsrImGuiStyle.GetTierVec(ramSlot.InstalledTier) : MsrImGuiStyle.BorderSubtle;
+                    dl.AddRectFilled(dMin, dMax, MsrImGuiStyle.ToU32(ramHov ? MsrImGuiStyle.CardHoverBg : (ramOcc ? MsrImGuiStyle.CardBg : MsrImGuiStyle.ChildBg)), 3.5f);
+                    dl.AddRect(dMin, dMax, MsrImGuiStyle.ToU32(ramHov ? ramTierCol : (ramOcc ? MsrImGuiStyle.Border : MsrImGuiStyle.BorderSubtle)), 3.5f, 1f);
+                    dl.AddRectFilled(dMin + new Vector2(2f, 1f), new Vector2(dMax.x - 2f, dMin.y + 4f), MsrImGuiStyle.ToU32(ramTierCol), 1f);
+
+                    string rLbl = $"R{ramNum}";
+                    string tLbl = ramOcc ? $"T{ramSlot.InstalledTier}" : string.Empty;
+                    float rLblW = ImGui.CalcTextSize(rLbl).x;
+                    float tLblW = ramOcc ? ImGui.CalcTextSize(tLbl).x : 0f;
+                    bool showTierInline = ramOcc && dimmW >= (rLblW + tLblW + 14f);
+
+                    dl.AddText(new Vector2(dMin.x + 5f, dMin.y + 6f),
+                        MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                        MsrImGuiWidgets.TruncateToWidth(rLbl, Mathf.Max(16f, dimmW - 10f)));
+                    if (showTierInline)
+                    {
+                        dl.AddText(new Vector2(dMax.x - tLblW - 5f, dMin.y + 6f),
+                            MsrImGuiStyle.ToU32(ramTierCol), tLbl);
+                    }
+
+                    string capStr = "—";
+                    if (ramOcc)
+                    {
+                        MsrRamSpec rSpec = MsrHardwareSpecs.GetRam(ramSlot.InstalledTier);
+                        string fullCap = $"{rSpec.CapacityGb} GB";
+                        capStr = ImGui.CalcTextSize(fullCap).x <= (dimmW - 10f) ? fullCap : $"{rSpec.CapacityGb}G";
+                    }
+                    dl.AddText(new Vector2(dMin.x + 5f, dMin.y + 8f + lineH),
+                        MsrImGuiStyle.ToU32(ramOcc ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextMuted),
+                        MsrImGuiWidgets.TruncateToWidth(capStr, Mathf.Max(16f, dimmW - 10f)));
+                }
+            }
+
+            float totalSocketBlockH = twoColSockets ? panelH : (panelH * 2f + 8f);
+            ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + totalSocketBlockH));
+            ImGui.Dummy(Vector2.zero);
+            ImGui.Spacing();
+
+            int gpuCols = availW >= 460f ? 4 : 2;
+            const float gpuGap = 8f;
+            float gpuW = Mathf.Max(90f, Mathf.Floor((availW - gpuGap * (gpuCols - 1)) / gpuCols));
+            float gpuH = Mathf.Ceil(lineH * 2.1f + 16f);
+            Vector2 gpuOrigin = ImGui.GetCursorScreenPos();
+
+            for (int g = 0; g < 4; g++)
+            {
+                int col = g % gpuCols;
+                int row = g / gpuCols;
+                int gpuIdx = MsrComputeServer.SlotIndexGpuFirst + g;
+                MsrSlotSnapshot gpuSlot = gpuIdx < unit.Slots.Count ? unit.Slots[gpuIdx] : null;
+
+                Vector2 gMin = gpuOrigin + new Vector2(col * (gpuW + gpuGap), row * (gpuH + gpuGap));
+                Vector2 gMax = gMin + new Vector2(gpuW, gpuH);
+
+                ImGui.SetCursorScreenPos(gMin);
+                ImGui.PushID(gpuIdx);
+                ImGui.InvisibleButton("##GpuBay", new Vector2(gpuW, gpuH));
+                bool gpuHov = ImGui.IsItemHovered();
+                if (gpuHov && Cursor.visible)
+                    MsrHardwareVisuals.DrawHardwareSlotTooltip(gpuSlot, MsrUnitKind.Compute2U);
+                ImGui.PopID();
+
+                bool gpuOcc = gpuSlot != null && gpuSlot.IsOccupied;
+                Vector4 gpuTierCol = gpuOcc ? MsrImGuiStyle.GetTierVec(gpuSlot.InstalledTier) : MsrImGuiStyle.BorderSubtle;
+                dl.AddRectFilled(gMin, gMax, MsrImGuiStyle.ToU32(gpuHov ? MsrImGuiStyle.CardHoverBg : (gpuOcc ? MsrImGuiStyle.CardBg : MsrImGuiStyle.ChildBg)), 4f);
+                dl.AddRect(gMin, gMax, MsrImGuiStyle.ToU32(gpuHov ? gpuTierCol : (gpuOcc ? MsrImGuiStyle.Border : MsrImGuiStyle.BorderSubtle)), 4f, 1f);
+                dl.AddRectFilled(gMin + new Vector2(1f, 3f), new Vector2(gMin.x + 5f, gMax.y - 3f), MsrImGuiStyle.ToU32(gpuTierCol), 1.5f);
+
+                string gpuTag = gpuOcc ? $"T{gpuSlot.InstalledTier}" : "EMPTY";
+                float gpuTagW = ImGui.CalcTextSize(gpuTag).x;
+                float gLeft = gMin.x + 10f;
+                dl.AddText(new Vector2(gLeft, gMin.y + 6f),
+                    MsrImGuiStyle.ToU32(gpuOcc ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextMuted),
+                    MsrImGuiWidgets.TruncateToWidth($"GPU {g + 1}", Mathf.Max(30f, gpuW - gpuTagW - 22f)));
+                dl.AddText(new Vector2(gMax.x - gpuTagW - 8f, gMin.y + 6f),
+                    MsrImGuiStyle.ToU32(gpuOcc ? gpuTierCol : MsrImGuiStyle.TextMuted), gpuTag);
+
+                string gpuLine2 = "— Empty PCIe —";
+                if (gpuOcc)
+                {
+                    MsrGpuSpec gSpec = MsrHardwareSpecs.GetGpu(gpuSlot.InstalledTier);
+                    string longSpec = $"{gSpec.Tflops:F0} TF · {gSpec.VramGb} GB VRAM";
+                    gpuLine2 = ImGui.CalcTextSize(longSpec).x <= (gpuW - 18f)
+                        ? longSpec
+                        : $"{gSpec.Tflops:F0}TF · {gSpec.VramGb}G";
+                }
+                dl.AddText(new Vector2(gLeft, gMin.y + 8f + lineH),
+                    MsrImGuiStyle.ToU32(gpuOcc ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted),
+                    MsrImGuiWidgets.TruncateToWidth(gpuLine2, Mathf.Max(30f, gpuW - 18f)));
+            }
+
+            int gpuRows = (4 + gpuCols - 1) / gpuCols;
+            float totalGpuH = gpuRows * gpuH + (gpuRows - 1) * gpuGap;
+            ImGui.SetCursorScreenPos(new Vector2(gpuOrigin.x, gpuOrigin.y + totalGpuH));
+            ImGui.Dummy(Vector2.zero);
+        }
+
+        public static void DrawStorageDriveBays(MsrUnitSnapshot unit, bool unitActive, float uLoad)
+        {
+            if (unit == null) return;
+
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "FRONT HOT-SWAP NVMe SSD BAYS",
+                $"{unit.SsdCount} / 8 Populated",
+                "FRONT HOT-SWAP",
+                MsrImGuiStyle.StatusOk,
+                "8 front-accessible NVMe bays — insert or swap Enterprise SSDs directly in the rack while live.",
+                MsrImGuiStyle.UnitStorage);
+            ImGui.Spacing();
+
+            float availW = ImGui.GetContentRegionAvail().x;
+            float lineH = MsrImGuiWidgets.LineHeight;
+            int cols = availW >= 520f ? 8 : 4;
+            const float gap = 6f;
+            float cardW = Mathf.Max(46f, Mathf.Floor((availW - gap * (cols - 1)) / cols));
+            float cardH = Mathf.Ceil(lineH * 4f + 28f);
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            for (int b = 0; b < MsrStorageServer.DriveBayCount; b++)
+            {
+                int col = b % cols;
+                int row = b / cols;
+                MsrSlotSnapshot ss = b < unit.Slots.Count ? unit.Slots[b] : null;
+                Vector2 bMin = origin + new Vector2(col * (cardW + gap), row * (cardH + gap));
+                Vector2 bMax = bMin + new Vector2(cardW, cardH);
+
+                ImGui.SetCursorScreenPos(bMin);
+                ImGui.PushID(b);
+                ImGui.InvisibleButton("##SsdBay", new Vector2(cardW, cardH));
+                bool hovered = ImGui.IsItemHovered();
+                if (hovered && Cursor.visible)
+                    MsrHardwareVisuals.DrawHardwareSlotTooltip(ss, MsrUnitKind.Storage2U);
+                ImGui.PopID();
+
+                bool occ = ss != null && ss.IsOccupied;
+                Vector4 tierCol = occ ? MsrImGuiStyle.GetTierVec(ss.InstalledTier) : MsrImGuiStyle.BorderSubtle;
+                dl.AddRectFilled(bMin, bMax, MsrImGuiStyle.ToU32(hovered ? MsrImGuiStyle.CardHoverBg : (occ ? MsrImGuiStyle.CardBg : MsrImGuiStyle.ChildBg)), 4f);
+                dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(hovered ? tierCol : (occ ? MsrImGuiStyle.Border : MsrImGuiStyle.BorderSubtle)), 4f, 1f);
+                dl.AddRectFilled(bMin + new Vector2(1f, 1f), new Vector2(bMax.x - 1f, bMin.y + 5f), MsrImGuiStyle.ToU32(tierCol), 1.5f);
+
+                float innerW = Mathf.Max(20f, cardW - 10f);
+                float xPad = bMin.x + 5f;
+                string bayLbl = cardW >= 62f ? $"BAY {b + 1}" : $"B{b + 1}";
+                dl.AddText(new Vector2(xPad, bMin.y + 8f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                    MsrImGuiWidgets.TruncateToWidth(bayLbl, innerW));
+
+                if (occ)
+                {
+                    MsrDriveSpec drv = MsrHardwareSpecs.GetDrive(ss.InstalledTier);
+                    dl.AddText(new Vector2(xPad, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(tierCol), $"T{ss.InstalledTier}");
+                    dl.AddText(new Vector2(xPad, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                        MsrImGuiWidgets.TruncateToWidth($"{drv.CapacityTb:F0} TB", innerW));
+                    dl.AddText(new Vector2(xPad, bMin.y + 14f + lineH * 3f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary),
+                        MsrImGuiWidgets.TruncateToWidth($"{drv.ThroughputGbps:F1} GB/s", innerW));
+
+                    Vector4 ledCol = !unitActive ? MsrImGuiStyle.StatusOff
+                                   : uLoad > 0.05f ? MsrImGuiStyle.AccentCyan
+                                   : MsrImGuiStyle.StatusOk;
+                    dl.AddCircleFilled(new Vector2(bMin.x + 9f, bMax.y - 7f), 2.5f, MsrImGuiStyle.ToU32(ledCol), 10);
+                    dl.AddRectFilled(new Vector2(bMax.x - 18f, bMax.y - 9f), new Vector2(bMax.x - 5f, bMax.y - 5f),
+                        MsrImGuiStyle.WithAlpha(MsrImGuiStyle.AccentOrange, 0.85f), 1f);
+                }
+                else
+                {
+                    dl.AddText(new Vector2(xPad, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                        MsrImGuiWidgets.TruncateToWidth("EMPTY", innerW));
+                    dl.AddText(new Vector2(xPad, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), "—");
+                }
+            }
+
+            int rows = (MsrStorageServer.DriveBayCount + cols - 1) / cols;
+            float totalH = rows * cardH + (rows - 1) * gap;
+            ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + totalH));
+            ImGui.Dummy(Vector2.zero);
+        }
+
+        public static void DrawNetworkModuleBays(MsrConsoleContext ctx, MsrUnitSnapshot unit)
+        {
+            if (ctx == null || ctx.Snapshot == null || unit == null) return;
+            MsrNetworkSnapshot snap = ctx.Snapshot;
+
+            string netBadge = unit.FirewallCount > 0
+                ? $"{unit.LanCount} LAN · {unit.WanCount} WAN · {unit.FirewallCount} FW"
+                : $"{unit.LanCount} LAN · {unit.WanCount} WAN";
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "UNIVERSAL HOT-SWAP MODULE BAYS",
+                netBadge,
+                "FRONT HOT-SWAP",
+                MsrImGuiStyle.StatusOk,
+                "4 universal front bays — hot-plug LAN Switch, WAN Uplink, or Firewall modules live in the rack.",
+                MsrImGuiStyle.UnitNetwork);
+            ImGui.Spacing();
+
+            float availW = ImGui.GetContentRegionAvail().x;
+            float lineH = MsrImGuiWidgets.LineHeight;
+            int cols = availW >= 500f ? 4 : 2;
+            const float gap = 8f;
+            float cardW = Mathf.Max(110f, Mathf.Floor((availW - gap * (cols - 1)) / cols));
+            float cardH = Mathf.Ceil(lineH * 3.5f + 28f);
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            for (int b = 0; b < MsrNetworkChassis.ModuleBayCount; b++)
+            {
+                int col = b % cols;
+                int row = b / cols;
+                MsrSlotSnapshot ss = b < unit.Slots.Count ? unit.Slots[b] : null;
+                Vector2 bMin = origin + new Vector2(col * (cardW + gap), row * (cardH + gap));
+                Vector2 bMax = bMin + new Vector2(cardW, cardH);
+
+                ImGui.SetCursorScreenPos(bMin);
+                ImGui.PushID(b);
+                bool bayClicked = ImGui.InvisibleButton("##NetBay", new Vector2(cardW, cardH));
+                bool hovered = ImGui.IsItemHovered();
+                if (hovered && Cursor.visible)
+                    MsrHardwareVisuals.DrawHardwareSlotTooltip(ss, MsrUnitKind.Network1U);
+                ImGui.PopID();
+
+                bool occ = ss != null && ss.IsOccupied;
+                bool isFw = occ && ss.InstalledKind == MsrComponentKind.FirewallModule;
+                if (bayClicked && isFw)
+                    ctx.OpenSecurity();
+
+                MsrHardwareVisuals.GetNetworkBayVisual(ss, out Vector4 bayAccent, out Vector4 bayFill, out _, out _);
+                dl.AddRectFilled(bMin, bMax, MsrImGuiStyle.ToU32(hovered ? MsrImGuiStyle.CardHoverBg : (occ ? MsrImGuiStyle.CardBg : MsrImGuiStyle.ChildBg)), 4f);
+                dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(hovered ? (isFw ? MsrImGuiStyle.StatusErr : bayAccent) : (occ ? MsrImGuiStyle.Border : MsrImGuiStyle.BorderSubtle)), 4f, 1f);
+                dl.AddRectFilled(bMin + new Vector2(1f, 1f), new Vector2(bMax.x - 1f, bMin.y + 5f),
+                    MsrImGuiStyle.ToU32(occ ? bayAccent : MsrImGuiStyle.BorderSubtle), 1.5f);
+                if (occ)
+                {
+                    dl.AddRectFilled(bMin + new Vector2(1f, 5f), new Vector2(bMin.x + 4.5f, bMax.y - 3f),
+                        MsrImGuiStyle.ToU32(bayFill), 1f);
+                }
+
+                float innerLeft = bMin.x + 10f;
+                float innerRight = bMax.x - 8f;
+                float innerW = Mathf.Max(40f, innerRight - innerLeft);
+
+                string tagRight = isFw
+                    ? ((ss.FirewallRef != null && ss.FirewallRef == snap.PrimaryFirewall) ? "PRIMARY FW" : "FW")
+                    : (occ ? $"T{ss.InstalledTier}" : "EMPTY");
+                Vector4 tagCol = isFw ? MsrImGuiStyle.StatusErr : (occ ? bayFill : MsrImGuiStyle.TextMuted);
+                float tagW = ImGui.CalcTextSize(tagRight).x;
+
+                dl.AddText(new Vector2(innerLeft, bMin.y + 8f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                    MsrImGuiWidgets.TruncateToWidth($"MOD {b + 1}", Mathf.Max(28f, innerW - tagW - 8f)));
+                dl.AddText(new Vector2(innerRight - tagW, bMin.y + 8f), MsrImGuiStyle.ToU32(tagCol), tagRight);
+
+                if (isFw)
+                {
+                    string fwId = ss.FirewallRef != null ? ss.FirewallRef.MgmtNetworkId : "Firewall";
+                    dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                        MsrImGuiWidgets.TruncateToWidth($"ID: {fwId}", innerW));
+
+                    string fwState = ss.FirewallRef != null
+                        ? $"PIN {(ss.FirewallRef.HasPin ? "ON" : "OFF")} · WiFi {(ss.FirewallRef.WirelessEnabled ? (ss.FirewallRef.HideNetworkId ? "HIDE" : "ON") : "OFF")}"
+                        : "Security & Wireless";
+                    dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary),
+                        MsrImGuiWidgets.TruncateToWidth(fwState, innerW));
+
+                    Vector2 pillMin = new Vector2(bMin.x + 8f, bMax.y - lineH - 9f);
+                    Vector2 pillMax = new Vector2(bMax.x - 8f, bMax.y - 5f);
+                    float pillW = Mathf.Max(30f, pillMax.x - pillMin.x);
+                    float pillH = Mathf.Max(lineH, pillMax.y - pillMin.y);
+                    dl.AddRectFilled(pillMin, pillMax, MsrImGuiStyle.ToU32(hovered ? MsrImGuiStyle.TonePrimary.Hover : MsrImGuiStyle.TonePrimary.Normal), 3.5f);
+                    dl.AddRect(pillMin, pillMax, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.AccentCyan, 0.75f), 3.5f, 1f);
+                    string btnTxt = MsrImGuiWidgets.TruncateToWidth("Configure Security ->", pillW - 8f);
+                    float btnTxtW = ImGui.CalcTextSize(btnTxt).x;
+                    dl.AddText(new Vector2(pillMin.x + Mathf.Max(4f, Mathf.Floor((pillW - btnTxtW) * 0.5f)),
+                        pillMin.y + Mathf.Floor((pillH - lineH) * 0.5f)),
+                        MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), btnTxt);
+                }
+                else if (ss != null && ss.InstalledKind == MsrComponentKind.LanModule)
+                {
+                    MsrLanSpec lanSpec = MsrHardwareSpecs.GetLan(ss.InstalledTier);
+                    dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.UnitNetwork),
+                        MsrImGuiWidgets.TruncateToWidth("LAN Switch", innerW));
+                    dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                        MsrImGuiWidgets.TruncateToWidth($"+{lanSpec.MaxServers} Srv · {lanSpec.FabricGbps:F0} Gbps", innerW));
+                }
+                else if (ss != null && ss.InstalledKind == MsrComponentKind.WanModule)
+                {
+                    MsrWanSpec wanSpec = MsrHardwareSpecs.GetWan(ss.InstalledTier);
+                    dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.AccentCyan),
+                        MsrImGuiWidgets.TruncateToWidth("WAN Uplink", innerW));
+                    dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                        MsrImGuiWidgets.TruncateToWidth($"+{wanSpec.BandwidthGbps:F0} Gbps · {wanSpec.LatencyMs}ms", innerW));
+                }
+                else
+                {
+                    dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                        MsrImGuiWidgets.TruncateToWidth("— Empty Bay —", innerW));
+                    dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                        MsrImGuiWidgets.TruncateToWidth("LAN / WAN / FW", innerW));
+                }
+            }
+
+            int rows = (MsrNetworkChassis.ModuleBayCount + cols - 1) / cols;
+            float totalH = rows * cardH + (rows - 1) * gap;
+            ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + totalH));
+            ImGui.Dummy(Vector2.zero);
+        }
+    }
+}
