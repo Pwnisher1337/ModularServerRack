@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Models/Models.csproj" />
+    <Project Path="src/ProcMeshKit/ProcMeshKit.csproj" />
+  </Folder>
+  <Folder Name="/src/UnityKit/">
+    <Project Path="src/UnityKit/ModularServerRack.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/MeshPreview/MeshPreview.csproj" />
+  </Folder>
+</Solution>

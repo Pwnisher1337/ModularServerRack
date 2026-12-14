@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<GameData xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <ElectronicsPrinterRecipes>
+    <!-- Core Structures & Control (Always Unlocked) -->
+    <RecipeData>
+      <PrefabName>ItemMsrKitRack12U</PrefabName>
+      <Recipe>
+        <Time>12</Time><Energy>1200</Energy>
+        <Iron>20</Iron><Copper>8</Copper><Steel>10</Steel>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrKitWorkbench</PrefabName>
+      <Recipe>
+        <Time>10</Time><Energy>1000</Energy>
+        <Iron>16</Iron><Copper>6</Copper><Silicon>4</Silicon>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrKitServers</PrefabName>
+      <Recipe>
+        <Time>8</Time><Energy>800</Energy>
+        <Iron>10</Iron><Copper>6</Copper><Silicon>6</Silicon>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrPortableComputeServer</PrefabName>
+      <Recipe>
+        <Time>9</Time><Energy>900</Energy>
+        <Iron>10</Iron><Copper>6</Copper><Silicon>8</Silicon><Gold>2</Gold>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrRackControlMotherboard</PrefabName>
+      <Recipe>
+        <Time>12</Time><Energy>1000</Energy>
+        <Silicon>8</Silicon><Copper>6</Copper><Gold>4</Gold>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrFirewallModule</PrefabName>
+      <Recipe>
+        <Time>10</Time><Energy>900</Energy>
+        <Iron>4</Iron><Copper>6</Copper><Silicon>8</Silicon><Gold>4</Gold>
+      </Recipe>
+    </RecipeData>
+
+    <!-- ================================================================== -->
+    <!-- SERVER CPUs (T1 Unlocked; T2-T4 Unlocked via Compute R&D Branch)   -->
+    <!-- ================================================================== -->
+    <RecipeData>
+      <PrefabName>ItemMsrCpuT1</PrefabName>
+      <Recipe><Time>6</Time><Energy>600</Energy><Silicon>6</Silicon><Copper>4</Copper><Gold>2</Gold></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrCpuT2</PrefabName>
+      <Recipe><Time>8</Time><Energy>900</Energy><Silicon>10</Silicon><Copper>6</Copper><Gold>4</Gold><Electrum>4</Electrum></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrCpuT3</PrefabName>
+      <Recipe><Time>10</Time><Energy>1300</Energy><Silicon>14</Silicon><Gold>6</Gold><Electrum>6</Electrum><Invar>4</Invar><Constantan>4</Constantan><Solder>4</Solder></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrCpuT4</PrefabName>
+      <Recipe><Time>14</Time><Energy>2000</Energy><Silicon>20</Silicon><Gold>10</Gold><Astroloy>6</Astroloy><Stellite>6</Stellite><Waspaloy>4</Waspaloy></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+
+    <!-- ================================================================== -->
+    <!-- ECC RAM DIMMs (T1 Unlocked; T2-T4 Unlocked via Compute R&D Branch) -->
+    <!-- ================================================================== -->
+    <RecipeData>
+      <PrefabName>ItemMsrRamT1</PrefabName>
+      <Recipe><Time>5</Time><Energy>450</Energy><Silicon>4</Silicon><Copper>2</Copper><Gold>1</Gold></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrRamT2</PrefabName>
+      <Recipe><Time>7</Time><Energy>700</Energy><Silicon>8</Silicon><Copper>4</Copper><Gold>2</Gold><Electrum>2</Electrum></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrRamT3</PrefabName>
+      <Recipe><Time>9</Time><Energy>1000</Energy><Silicon>12</Silicon><Gold>4</Gold><Constantan>4</Constantan><Solder>4</Solder></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrRamT4</PrefabName>
+      <Recipe><Time>12</Time><Energy>1500</Energy><Silicon>16</Silicon><Gold>6</Gold><Astroloy>4</Astroloy><Stellite>4</Stellite></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+
+    <!-- ================================================================== -->
+    <!-- COMPUTE GPUs (T1 Unlocked; T2-T4 Unlocked via Compute R&D Branch)  -->
+    <!-- ================================================================== -->
+    <RecipeData>
+      <PrefabName>ItemMsrGpuT1</PrefabName>
+      <Recipe><Time>8</Time><Energy>900</Energy><Iron>4</Iron><Copper>6</Copper><Silicon>8</Silicon><Gold>3</Gold></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrGpuT2</PrefabName>
+      <Recipe><Time>10</Time><Energy>1400</Energy><Steel>6</Steel><Copper>10</Copper><Silicon>12</Silicon><Gold>6</Gold><Electrum>4</Electrum></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrGpuT3</PrefabName>
+      <Recipe><Time>13</Time><Energy>2000</Energy><Silicon>18</Silicon><Gold>8</Gold><Electrum>8</Electrum><Invar>6</Invar><Constantan>6</Constantan><Solder>4</Solder></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrGpuT4</PrefabName>
+      <Recipe><Time>18</Time><Energy>3000</Energy><Silicon>24</Silicon><Gold>12</Gold><Astroloy>8</Astroloy><Stellite>8</Stellite><Waspaloy>8</Waspaloy></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+
+    <!-- ================================================================== -->
+    <!-- ENTERPRISE SSDs (T1 Unlocked; T2-T4 Unlocked via Storage R&D)      -->
+    <!-- ================================================================== -->
+    <RecipeData>
+      <PrefabName>ItemMsrDriveT1</PrefabName>
+      <Recipe><Time>5</Time><Energy>500</Energy><Iron>4</Iron><Copper>2</Copper><Silicon>4</Silicon></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrDriveT2</PrefabName>
+      <Recipe><Time>7</Time><Energy>800</Energy><Steel>4</Steel><Copper>4</Copper><Silicon>8</Silicon><Gold>2</Gold></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrDriveT3</PrefabName>
+      <Recipe><Time>9</Time><Energy>1200</Energy><Silicon>12</Silicon><Gold>4</Gold><Invar>4</Invar><Constantan>4</Constantan><Solder>4</Solder></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrDriveT4</PrefabName>
+      <Recipe><Time>12</Time><Energy>1800</Energy><Silicon>18</Silicon><Gold>6</Gold><Astroloy>6</Astroloy><Stellite>4</Stellite></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+
+    <!-- ================================================================== -->
+    <!-- LAN SWITCH MODULES (T1 Unlocked; T2-T4 Unlocked via Network R&D)   -->
+    <!-- ================================================================== -->
+    <RecipeData>
+      <PrefabName>ItemMsrLanModuleT1</PrefabName>
+      <Recipe><Time>6</Time><Energy>600</Energy><Iron>4</Iron><Copper>6</Copper><Silicon>4</Silicon></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrLanModuleT2</PrefabName>
+      <Recipe><Time>8</Time><Energy>900</Energy><Steel>4</Steel><Copper>8</Copper><Silicon>8</Silicon><Gold>2</Gold></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrLanModuleT3</PrefabName>
+      <Recipe><Time>10</Time><Energy>1300</Energy><Silicon>12</Silicon><Gold>4</Gold><Electrum>4</Electrum><Invar>4</Invar><Constantan>4</Constantan><Solder>4</Solder></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrLanModuleT4</PrefabName>
+      <Recipe><Time>14</Time><Energy>2000</Energy><Silicon>16</Silicon><Gold>8</Gold><Astroloy>6</Astroloy><Stellite>4</Stellite><Waspaloy>4</Waspaloy></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+
+    <!-- ================================================================== -->
+    <!-- WAN UPLINK MODULES (T1 Unlocked; T2-T4 Unlocked via Network R&D)   -->
+    <!-- ================================================================== -->
+    <RecipeData>
+      <PrefabName>ItemMsrWanModuleT1</PrefabName>
+      <Recipe><Time>6</Time><Energy>650</Energy><Iron>4</Iron><Copper>4</Copper><Silicon>6</Silicon><Gold>2</Gold></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrWanModuleT2</PrefabName>
+      <Recipe><Time>8</Time><Energy>1000</Energy><Steel>4</Steel><Copper>6</Copper><Silicon>10</Silicon><Gold>4</Gold><Electrum>2</Electrum></Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrWanModuleT3</PrefabName>
+      <Recipe><Time>10</Time><Energy>1400</Energy><Silicon>14</Silicon><Gold>6</Gold><Electrum>6</Electrum><Invar>4</Invar><Constantan>4</Constantan><Solder>4</Solder></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrWanModuleT4</PrefabName>
+      <Recipe><Time>14</Time><Energy>2200</Energy><Silicon>20</Silicon><Gold>10</Gold><Astroloy>6</Astroloy><Stellite>6</Stellite><Waspaloy>4</Waspaloy></Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+  </ElectronicsPrinterRecipes>
+</GameData>

@@ -1,0 +1,102 @@
+using Assets.Scripts.Util;
+using BepInEx.Configuration;
+using HarmonyLib;
+
+namespace ModularServerRack
+{
+    /// <summary>
+    /// Implemented by any custom Thing whose dynamic DisplayName formats a localized base string
+    /// (e.g., Portable Compute Server appending installed CPU/RAM/GPU counts) without coupling Core to Servers.
+    /// </summary>
+    internal interface IMsrCustomDisplayNameThing
+    {
+        string FormatDisplayName(string localizedBaseName);
+    }
+
+    /// <summary>
+    /// BepInEx / StationeersLaunchPad in-game Mod Menu toggles for ModularServerRack submodules.
+    /// Disabling a module hides its Electronics Printer recipes and F1 Stationpedia entries while keeping
+    /// prefabs registered in memory so existing saves never corrupt or throw missing-prefab errors.
+    /// </summary>
+    public static class MsrConfig
+    {
+        private static ConfigEntry<bool> _enableDatacenterServers;
+        private static ConfigEntry<float> _researchSpeedMultiplier;
+        private static ConfigEntry<float> _contractPayoutMultiplier;
+        private static ConfigEntry<float> _rackAudioVolume;
+        private static ConfigEntry<bool> _locateBeaconPing;
+
+        public static bool EnableDatacenterServers => _enableDatacenterServers == null || _enableDatacenterServers.Value;
+        public static float ResearchSpeedMultiplier => _researchSpeedMultiplier == null
+            ? 1.0f
+            : UnityEngine.Mathf.Clamp(_researchSpeedMultiplier.Value, 0.1f, 100.0f);
+        public static float ContractPayoutMultiplier => _contractPayoutMultiplier == null
+            ? 1.0f
+            : UnityEngine.Mathf.Clamp(_contractPayoutMultiplier.Value, 0.1f, 10.0f);
+        public static float RackAudioVolume => _rackAudioVolume == null
+            ? 0.75f
+            : UnityEngine.Mathf.Clamp(_rackAudioVolume.Value, 0.0f, 2.0f);
+        public static bool LocateBeaconPing => _locateBeaconPing == null || _locateBeaconPing.Value;
+
+        internal static void Bind(ConfigFile config)
+        {
+            if (config == null) return;
+            _enableDatacenterServers = config.Bind(
+                "Modules",
+                "EnableDatacenterServers",
+                true,
+                "Enable the Datacenter Servers module (Assembly Workbench, 2U Compute/Storage Servers, 1U Network Chassis, and T1-T4 hardware recipes). Restart required after changing. Existing saves stay safe if disabled.");
+
+            _researchSpeedMultiplier = config.Bind(
+                "Simulation",
+                "ResearchSpeedMultiplier",
+                1.0f,
+                "Multiplier for Server R&D progress rate (1.0 = default late-game curve: ~5.5h for all T2 on 5 full T1 Compute Racks up to >1 in-game year for T4 on T1; higher = faster).");
+
+            _contractPayoutMultiplier = config.Bind(
+                "Simulation",
+                "ContractPayoutMultiplier",
+                1.0f,
+                "Multiplier for Contract Credit payouts (1.0 = default late-game Stationeers economy pacing; raise or lower to tune Credit income).");
+
+            _rackAudioVolume = config.Bind(
+                "Audio",
+                "RackAudioVolume",
+                0.75f,
+                new ConfigDescription(
+                    "Volume multiplier for procedural 12U Server Rack cooling fan acoustics and power-on swell (0.0 = mute, 0.75 = default warm aisle hum, up to 2.0). Live adjustable without restart.",
+                    new AcceptableValueRange<float>(0.0f, 2.0f)));
+
+            _locateBeaconPing = config.Bind(
+                "Audio",
+                "LocateBeaconPing",
+                true,
+                "Play a soft directional ping when the Enterprise UID Locate beacon is active on a Rack or Server.");
+        }
+
+        public static bool IsPrefabModuleEnabled(string prefabName)
+        {
+            if (MsrPrefabNames.IsServerModulePrefab(prefabName))
+                return EnableDatacenterServers;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Filters Electronics Printer recipes cleanly when an optional submodule is toggled off in the Mod Menu.
+    /// </summary>
+    [HarmonyPatch(typeof(DynamicThingRecipeComparable), nameof(DynamicThingRecipeComparable.AddRecipe))]
+    internal static class ModuleRecipeTogglePatch
+    {
+        [HarmonyPrefix]
+        private static bool Prefix(WorldManager.RecipeData recipe, ref bool __result)
+        {
+            if (recipe != null && !MsrConfig.IsPrefabModuleEnabled(recipe.PrefabName))
+            {
+                __result = false;
+                return false;
+            }
+            return true;
+        }
+    }
+}

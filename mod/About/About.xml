@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetadata xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>Modular Server Rack</Name>
+  <Author>Pwnisher1337</Author>
+  <ModID>ModularServerRack</ModID>
+  <Version>0.1.3</Version>
+  <WorkshopHandle>3855871126</WorkshopHandle>
+  <ModSide>Both</ModSide>
+  <Description>[h1]Modular Server Rack — Alpha 0.1[/h1]
+[i]Early Alpha — core gameplay, contracts, and progression are live. Feedback, bug reports, and screenshots of your datacenter builds are always welcome![/i]
+
+Your base already has power grids, pressurized habitats, and cooling loops — now give all that engineering a brand-new purpose.
+
+[b]Modular Server Rack[/b] lets you design, assemble, cool, and operate a real off-world datacenter inside Stationeers. Start small with a single Assembly Workbench and a starter rack, then grow into glowing aisles of 12U cabinets serving off-world clients across the solar system — from quiet archival vaults to power-hungry AI compute clusters.
+
+[h2]Build Your Datacenter[/h2]
+[list]
+[*][b]Hands-On Server Assembly:[/b] Stage CPUs, memory, GPUs, drives, and network cards on your Assembly Workbench, build custom 2U Compute Servers, fill 2U Storage Servers with hot-swap drives, and equip 1U Network Chassis with switches, uplinks, and Firewalls. Spray-paint them, label them, and rack them cleanly into 12U cabinets.
+[*][b]Real Datacenter Engineering:[/b] High-density servers pull real power and dump serious heat into the room. Keep your racks inside sealed, pressurized server rooms, design cooling loops that can handle peak load, and wire racks into IC10 to automate chillers, status boards, and overheat alarms.
+[*][b]Walk the Aisle &amp; Troubleshoot:[/b] Run your entire operation from a control-room Computer, or grab a Laptop and head straight onto the datacenter floor. Connect directly to a rack or wirelessly through your Firewall, read live status LEDs down the aisle, and trigger a blinking Locate beacon when you need to find one specific server in a wall of hardware.
+[/list]
+
+[h2]Host, Earn &amp; Expand[/h2]
+[list]
+[*][b]Off-World Client Contracts:[/b] Group your racks into dedicated clusters and take on contracts across a range of specialties — from cloud hosting, scientific simulations, and massive cold-storage archives to rendering farms, AI training, and encrypted defense workloads.
+[*][b]Live Operations &amp; Upgrades:[/b] Balance capacity as client demands grow, migrate running workloads off a cluster before pulling hardware for maintenance, and collect your payouts straight to your Credit Card.
+[*][b]Earn Every Hardware Tier:[/b] Everyone starts at Tier 1. To unlock faster, denser Tier 2, 3, and 4 components in the Electronics Printer, you'll have to put your own compute, storage, and uplink capacity to work on ambitious multi-stage R&amp;D projects.
+[*][b]Solo or Multiplayer:[/b] Your datacenter, contracts, and research progress save cleanly with your world and stay synced when building together with friends.
+[/list]
+
+[h2]Play at Your Own Pace[/h2]
+Default progression is tuned as a true late-game megaproject — meant to reward players who love building big multi-rack server rooms and heavy cooling infrastructure. Playing solo, short on time, or just want to experiment? You can freely adjust research speed and contract payouts anytime in the [b]StationeersLaunchPad Mod Config[/b] menu (no restart required), or toggle Creative unlock in-game to test-build freely.
+
+[h2]Required Mods[/h2]
+[list]
+[*][b]BepInEx 5 + StationeersLaunchPad[/b] — Required to load the mod and register items in the Electronics Printer.
+[*][b]LibConstructReloaded[/b] (Workshop ID [b]3751750326[/b]) — Required for rack and workbench assembly.
+[/list]</Description>
+  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Alpha 0.1</color></b>
+<i>Early Alpha — feedback and balance ideas are always welcome!</i>
+
+Turn part of your base — or an entire sealed wing — into a humming off-world datacenter. Start with one workbench and a starter rack, then scale into glowing aisles of 12U cabinets powering clients across the solar system.
+
+<b><color=#66D9FF>Highlights</color></b>
+• Assemble custom Compute, Storage, and Network servers part by part on the Workbench and mount them into 12U racks
+• Sealed-room thermal & pressure cooling with full IC10 automation support
+• Group racks into clusters, take on off-world hosting contracts across 8 specialties, migrate live workloads, and cash out to your Credit Card
+• Put your own datacenter to work researching Tier 2–4 hardware for the Electronics Printer
+• Control everything from a Desktop terminal or walk the floor with a Laptop, live status LEDs, and a blinking Locate beacon
+• Persistent world saves and full Multiplayer support
+
+<b><color=#66D9FF>Play at Your Own Pace</color></b>
+Default progression is tuned for ambitious late-game multi-rack datacenters. Solo or casual players can tune research speed and contract payouts anytime in <b>StationeersLaunchPad Mod Config</b> (no restart needed).
+
+<b><color=#66D9FF>Required Mods</color></b>
+• <b>BepInEx 5 + StationeersLaunchPad</b>
+• <b>LibConstructReloaded</b> (Workshop ID: 3751750326)]]></InGameDescription>
+  <Tags>
+    <Tag>StationeersLaunchPad</Tag>
+  </Tags>
+  <DependsOn ModID="LibConstructReloaded" WorkshopHandle="3751750326" />
+  <OrderAfter ModID="LibConstructReloaded" WorkshopHandle="3751750326" />
+</ModMetadata>

@@ -1,0 +1,1361 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace ModularServerRack.Simulation
+{
+    /// <summary>
+    /// Procedural offer &amp; customer Change Order generator powered by the 104-contract
+    /// <see cref="MsrContractCatalog"/> across all 8 Hosting Paths (Tiers 1-4).
+    /// Payloads are calibrated for snappy Stationeers pacing (10-90 s Downloads and Migrations on matching hardware).
+    /// </summary>
+    public static class MsrContractGenerator
+    {
+        public static string GetPathShortName(MsrHostingPathKind path)
+        {
+            switch (path)
+            {
+                case MsrHostingPathKind.CloudVms:           return "Cloud VMs";
+                case MsrHostingPathKind.ScientificSims:     return "Scientific Sims";
+                case MsrHostingPathKind.ColdStorage:        return "Cold Storage";
+                case MsrHostingPathKind.AiTrainingHosting:  return "AI Training/Host";
+                case MsrHostingPathKind.FinancialTrading:   return "Financial Node";
+                case MsrHostingPathKind.MediaEntertainment: return "Media / VR CDN";
+                case MsrHostingPathKind.CadRendering:       return "CAD Rendering";
+                case MsrHostingPathKind.BlackBoxDefense:    return "Black Box Defense";
+                default:                                    return "Hosting";
+            }
+        }
+
+        /// <summary>
+        /// Populates a diverse board of 16 unique offers (2 per Hosting Path) drawing from the
+        /// 104-contract catalog while avoiding duplicates on the board and preferring contracts
+        /// the player is not already actively hosting.
+        /// </summary>
+        public static List<MsrContractOffer> GenerateOfferBoard(
+            MsrPathReputation[] reps,
+            ref int nextOfferId,
+            System.Random rng,
+            HashSet<string> activeTitles = null)
+        {
+            if (rng == null) rng = new System.Random();
+            var list = new List<MsrContractOffer>(16);
+
+            var exclude = activeTitles != null
+                ? new HashSet<string>(activeTitles, StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // Guarantee 2 distinct offers per Hosting Path (16 total):
+            //   Slot A: rank-matched primary contract
+            //   Slot B: varied complementary tier (entry/growth or second specialty in the same path)
+            for (int p = 0; p < 8; p++)
+            {
+                var path = (MsrHostingPathKind)p;
+                int rank = GetRank(reps, path);
+
+                int tierA = PickTierForRank(rank, path, rng, preferEntry: false);
+                MsrContractOffer offerA = CreateOffer(path, tierA, nextOfferId++, rng, exclude);
+                list.Add(offerA);
+                exclude.Add(offerA.Title);
+
+                int tierB = PickSecondaryTierForRank(rank, tierA, path, rng);
+                MsrContractOffer offerB = CreateOffer(path, tierB, nextOfferId++, rng, exclude);
+                list.Add(offerB);
+                exclude.Add(offerB.Title);
+            }
+
+            return list;
+        }
+
+        public static int PickTierForRank(int rank, MsrHostingPathKind path, System.Random rng, bool preferEntry)
+        {
+            // Financial, Media, AI, and Black Box naturally lean T2+ at baseline, while still offering entry T1/T2 tiers
+            int maxTier = Mathf.Clamp(rank, 1, 4);
+            if (preferEntry) return rng.Next(Mathf.Min(2, maxTier)) + 1;
+            if (maxTier == 1)
+                return (path == MsrHostingPathKind.AiTrainingHosting || path == MsrHostingPathKind.FinancialTrading || path == MsrHostingPathKind.BlackBoxDefense)
+                    ? (rng.Next(100) < 35 ? 2 : 1)
+                    : 1;
+            // Weight toward current rank or one tier below so starter rooms & large clusters both see good options
+            int roll = rng.Next(100);
+            if (roll < 55) return maxTier;
+            if (roll < 85) return Math.Max(1, maxTier - 1);
+            return Math.Max(1, maxTier - 2);
+        }
+
+        private static int PickSecondaryTierForRank(int rank, int primaryTier, MsrHostingPathKind path, System.Random rng)
+        {
+            int maxTier = Mathf.Clamp(rank, 1, 4);
+            if (maxTier == 1)
+            {
+                // Always guarantee at least one true T1 starter option on every path at Rank 1;
+                // if Slot A was T1, occasionally tease a T2 stretch goal!
+                if (primaryTier > 1) return 1;
+                return rng.Next(100) < 25 ? 2 : 1;
+            }
+
+            // At Rank 2+, pair a complementary tier so each path shows both approachable & high-tier jobs
+            if (primaryTier == maxTier)
+                return Math.Max(1, maxTier - (rng.Next(100) < 70 ? 1 : 2));
+            return maxTier;
+        }
+
+        private static int GetRank(MsrPathReputation[] reps, MsrHostingPathKind path)
+        {
+            int idx = (int)path;
+            if (reps == null || idx < 0 || idx >= reps.Length || reps[idx] == null) return 1;
+            return reps[idx].Rank;
+        }
+
+        public static MsrContractOffer CreateOffer(
+            MsrHostingPathKind path,
+            int tier,
+            int offerId,
+            System.Random rng,
+            HashSet<string> excludeTitles = null)
+        {
+            if (rng == null) rng = new System.Random();
+            tier = Mathf.Clamp(tier, 1, 4);
+
+            MsrContractBlueprint bp = MsrContractCatalog.PickBlueprint(path, tier, rng, excludeTitles);
+            string client = MsrContractCatalog.PickClientForPath(path, rng);
+
+            return BuildOfferFromBlueprint(bp, client, tier, offerId, rng);
+        }
+
+        private static MsrContractOffer BuildOfferFromBlueprint(
+            MsrContractBlueprint bp,
+            string client,
+            int tier,
+            int offerId,
+            System.Random rng)
+        {
+            MsrHostingPathKind path = bp.Path;
+            MsrWorkloadMode mode = bp.Mode;
+            bool isBatch = mode == MsrWorkloadMode.BatchJob;
+
+            // 1. Compute balanced Path+Tier baseline parameters
+            int baseMinVms, baseStartVms, baseMaxVms;
+            int baseCpu, baseRam;
+            float baseGpuTf = 0f;
+            int baseGpuVram = 0;
+            float baseVmStor, baseExtraMin = 0f, baseExtraStart = 0f, baseExtraMax = 0f;
+            float baseIo, baseWan;
+            int baseMinWanTier;
+            bool basePin = false, baseBlackBox = false, baseZeroThrottle = false;
+            float baseInitDl, baseExpDl, baseUpload = 0f;
+            float baseWorkUnits = 0f, baseDeadlineMult = 2.8f, baseDeadlinePad = 140f;
+            float basePayout;
+            int baseRep;
+            bool pathDefaultBatch = false;
+            string fallbackPrefix;
+
+            switch (path)
+            {
+                case MsrHostingPathKind.CloudVms:
+                    baseMinVms = tier == 1 ? 2 : (tier == 2 ? 3 : (tier == 3 ? 4 : 6));
+                    baseStartVms = baseMinVms + rng.Next(2);
+                    baseMaxVms = baseStartVms + (tier == 1 ? 3 : (tier == 2 ? 4 : 6));
+                    baseCpu = tier == 1 ? 4 : (tier == 2 ? 8 : (tier == 3 ? 12 : 16));
+                    baseRam = tier == 1 ? 8 : (tier == 2 ? 16 : (tier == 3 ? 32 : 64));
+                    baseVmStor = tier == 1 ? 1.0f : (tier == 2 ? 2.0f : (tier == 3 ? 4.0f : 8.0f));
+                    baseIo = tier == 1 ? 0.4f : (tier == 2 ? 0.8f : (tier == 3 ? 1.5f : 3.0f));
+                    baseWan = tier == 1 ? 0.25f : (tier == 2 ? 0.5f : (tier == 3 ? 1.0f : 2.0f));
+                    baseExtraMin = 0f;
+                    baseExtraStart = tier == 1 ? 2f : tier * 4f;
+                    baseExtraMax = baseExtraStart + tier * 6f;
+                    baseMinWanTier = 1;
+                    baseInitDl = tier == 1 ? 3.5f : (tier == 2 ? 12f : (tier == 3 ? 38f : 110f));
+                    baseExpDl = tier == 1 ? 1.5f : (tier == 2 ? 4.5f : (tier == 3 ? 12f : 30f));
+                    basePayout = baseStartVms * (tier == 1 ? 14 : tier == 2 ? 29 : tier == 3 ? 62 : 135);
+                    baseRep = 20 * tier;
+                    fallbackPrefix = "cloud-vm";
+                    break;
+
+                case MsrHostingPathKind.ScientificSims:
+                    pathDefaultBatch = true;
+                    baseMinVms = tier == 1 ? 2 : (tier == 2 ? 3 : (tier == 3 ? 4 : 6));
+                    baseStartVms = baseMinVms;
+                    baseMaxVms = baseMinVms;
+                    baseCpu = tier == 1 ? 8 : (tier == 2 ? 12 : (tier == 3 ? 24 : 32));
+                    baseRam = tier == 1 ? 16 : (tier == 2 ? 32 : (tier == 3 ? 64 : 128));
+                    baseVmStor = tier == 1 ? 1.5f : (tier == 2 ? 3f : (tier == 3 ? 6f : 12f));
+                    baseIo = tier == 1 ? 1.0f : (tier == 2 ? 2.0f : (tier == 3 ? 4.0f : 8.0f));
+                    baseWan = 0.25f * tier;
+                    baseMinWanTier = 0;
+                    baseInitDl = tier == 1 ? 5.0f : (tier == 2 ? 16f : (tier == 3 ? 50f : 140f));
+                    baseExpDl = tier == 1 ? 2.0f : (tier == 2 ? 6f : (tier == 3 ? 16f : 40f));
+                    baseUpload = tier == 1 ? 2.5f : (tier == 2 ? 8f : (tier == 3 ? 24f : 70f));
+                    baseWorkUnits = tier == 1 ? 110f : (tier == 2 ? 150f : (tier == 3 ? 200f : 260f));
+                    basePayout = tier == 1 ? 145 : (tier == 2 ? 380 : (tier == 3 ? 980 : 2400));
+                    baseRep = 35 * tier;
+                    fallbackPrefix = "sim-node";
+                    break;
+
+                case MsrHostingPathKind.ColdStorage:
+                    baseMinVms = 1;
+                    baseStartVms = tier >= 3 ? 2 : 1;
+                    baseMaxVms = tier >= 3 ? 3 : 2;
+                    baseCpu = tier == 1 ? 4 : (tier == 2 ? 8 : 12);
+                    baseRam = tier == 1 ? 8 : (tier == 2 ? 16 : 32);
+                    baseVmStor = tier == 1 ? 4f : (tier == 2 ? 12f : (tier == 3 ? 32f : 80f));
+                    baseExtraMin = tier == 1 ? 48f : (tier == 2 ? 144f : (tier == 3 ? 384f : 960f));
+                    baseExtraStart = tier == 1 ? 80f : (tier == 2 ? 240f : (tier == 3 ? 640f : 1600f));
+                    baseExtraMax = tier == 1 ? 160f : (tier == 2 ? 480f : (tier == 3 ? 1280f : 3200f));
+                    baseIo = tier == 1 ? 0.6f : (tier == 2 ? 1.5f : (tier == 3 ? 3f : 6f));
+                    baseWan = tier == 1 ? 0.4f : (tier == 2 ? 1.0f : (tier == 3 ? 2.5f : 6f));
+                    baseMinWanTier = 1;
+                    baseInitDl = tier == 1 ? 10f : (tier == 2 ? 32f : (tier == 3 ? 100f : 280f));
+                    baseExpDl = tier == 1 ? 2.5f : (tier == 2 ? 8f : (tier == 3 ? 25f : 60f));
+                    basePayout = tier == 1 ? 34 : (tier == 2 ? 86 : (tier == 3 ? 220 : 540));
+                    baseRep = 22 * tier;
+                    fallbackPrefix = "vault-idx";
+                    break;
+
+                case MsrHostingPathKind.AiTrainingHosting:
+                    pathDefaultBatch = isBatch;
+                    baseMinVms = tier <= 2 ? 2 : (tier == 3 ? 3 : 4);
+                    baseStartVms = baseMinVms;
+                    baseMaxVms = isBatch ? baseStartVms : baseStartVms + (tier <= 2 ? 2 : 4);
+                    baseGpuTf = tier == 1 ? 20f : (tier == 2 ? 40f : (tier == 3 ? 100f : 240f));
+                    baseGpuVram = tier == 1 ? 12 : (tier == 2 ? 24 : (tier == 3 ? 48 : 96));
+                    baseCpu = tier == 1 ? 8 : (tier == 2 ? 12 : (tier == 3 ? 16 : 32));
+                    baseRam = tier == 1 ? 32 : (tier == 2 ? 48 : (tier == 3 ? 96 : 192));
+                    baseVmStor = tier == 1 ? 8f : (tier == 2 ? 24f : (tier == 3 ? 64f : 160f));
+                    baseExtraMin = isBatch
+                        ? (tier == 1 ? 48f : (tier == 2 ? 144f : (tier == 3 ? 384f : 960f)))
+                        : (tier == 1 ? 24f : (tier == 2 ? 72f : (tier == 3 ? 192f : 480f)));
+                    baseExtraStart = isBatch
+                        ? baseExtraMin
+                        : (tier == 1 ? 40f : (tier == 2 ? 120f : (tier == 3 ? 320f : 800f)));
+                    baseExtraMax = isBatch
+                        ? baseExtraMin
+                        : (tier == 1 ? 96f : (tier == 2 ? 288f : (tier == 3 ? 768f : 1920f)));
+                    baseIo = tier == 1 ? 2.0f : (tier == 2 ? 3.5f : (tier == 3 ? 8.0f : 16.0f));
+                    baseWan = isBatch ? 0.5f * tier : 1.0f * tier;
+                    baseMinWanTier = tier >= 3 ? 2 : 1;
+                    baseInitDl = tier == 1 ? 10f : (tier == 2 ? 34f : (tier == 3 ? 110f : 300f));
+                    baseExpDl = tier == 1 ? 3f : (tier == 2 ? 10f : (tier == 3 ? 30f : 80f));
+                    baseUpload = isBatch ? (tier == 1 ? 5f : (tier == 2 ? 16f : (tier == 3 ? 50f : 140f))) : 0f;
+                    baseWorkUnits = isBatch ? (tier == 1 ? 140f : (tier == 2 ? 185f : (tier == 3 ? 230f : 280f))) : 0f;
+                    baseDeadlinePad = 160f;
+                    basePayout = isBatch
+                        ? (tier == 1 ? 260 : tier == 2 ? 680 : tier == 3 ? 1750 : 4500)
+                        : (tier == 1 ? 65 : tier == 2 ? 165 : tier == 3 ? 420 : 1080);
+                    baseRep = 45 * tier;
+                    fallbackPrefix = isBatch ? "ai-train" : "ai-infer";
+                    break;
+
+                case MsrHostingPathKind.FinancialTrading:
+                    baseMinVms = tier <= 2 ? 2 : 3;
+                    baseStartVms = baseMinVms;
+                    baseMaxVms = baseStartVms + 2;
+                    baseExtraMin = 2f * tier;
+                    baseExtraStart = 2f * tier;
+                    baseExtraMax = 6f * tier;
+                    baseCpu = tier == 1 ? 8 : (tier == 2 ? 12 : (tier == 3 ? 24 : 32));
+                    baseRam = tier == 1 ? 16 : (tier == 2 ? 32 : (tier == 3 ? 64 : 128));
+                    baseVmStor = 1.5f * tier;
+                    baseIo = 1.5f * tier;
+                    baseWan = tier == 1 ? 0.8f : (tier == 2 ? 1.5f : (tier == 3 ? 4.0f : 10.0f));
+                    baseMinWanTier = tier >= 3 ? 3 : 2;
+                    basePin = true;
+                    baseZeroThrottle = true;
+                    baseInitDl = tier == 1 ? 4f : (tier == 2 ? 10f : (tier == 3 ? 32f : 80f));
+                    baseExpDl = tier == 1 ? 2f : (tier == 2 ? 5f : (tier == 3 ? 14f : 32f));
+                    basePayout = tier == 1 ? 72 : (tier == 2 ? 185 : (tier == 3 ? 480 : 1200));
+                    baseRep = 40 * tier;
+                    fallbackPrefix = "fin-core";
+                    break;
+
+                case MsrHostingPathKind.MediaEntertainment:
+                    baseMinVms = 2;
+                    baseStartVms = tier <= 2 ? 2 : 3;
+                    baseMaxVms = baseStartVms + (tier <= 2 ? 3 : 5);
+                    baseExtraMin = tier == 1 ? 8f : (tier == 2 ? 16f : (tier == 3 ? 48f : 120f));
+                    baseExtraStart = baseExtraMin * 1.5f;
+                    baseExtraMax = baseExtraMin * 3.0f;
+                    baseCpu = tier == 1 ? 4 : (tier == 2 ? 8 : 16);
+                    baseRam = tier == 1 ? 16 : (tier == 2 ? 24 : 48);
+                    baseVmStor = 2f * tier;
+                    baseIo = tier == 1 ? 2.0f : (tier == 2 ? 3.5f : (tier == 3 ? 7.5f : 15f));
+                    baseWan = tier == 1 ? 2.0f : (tier == 2 ? 3.0f : (tier == 3 ? 7.5f : 20f));
+                    baseMinWanTier = tier <= 2 ? 2 : 3;
+                    baseInitDl = tier == 1 ? 14f : (tier == 2 ? 28f : (tier == 3 ? 85f : 240f));
+                    baseExpDl = tier == 1 ? 4f : (tier == 2 ? 9f : (tier == 3 ? 25f : 65f));
+                    basePayout = tier == 1 ? 54 : (tier == 2 ? 135 : (tier == 3 ? 350 : 880));
+                    baseRep = 30 * tier;
+                    fallbackPrefix = "cdn-edge";
+                    break;
+
+                case MsrHostingPathKind.CadRendering:
+                    pathDefaultBatch = true;
+                    baseMinVms = tier == 1 ? 2 : (tier == 2 ? 3 : (tier == 3 ? 4 : 6));
+                    baseStartVms = baseMinVms;
+                    baseMaxVms = baseMinVms;
+                    baseCpu = tier == 1 ? 4 : (tier == 2 ? 8 : (tier == 3 ? 12 : 16));
+                    baseRam = tier == 1 ? 8 : (tier == 2 ? 16 : (tier == 3 ? 32 : 64));
+                    baseGpuTf = tier == 1 ? 7.5f : (tier == 2 ? 20f : (tier == 3 ? 50f : 120f));
+                    baseGpuVram = tier == 1 ? 6 : (tier == 2 ? 12 : (tier == 3 ? 24 : 48));
+                    baseVmStor = 1.5f * tier;
+                    baseIo = 0.8f * tier;
+                    baseWan = 0.35f * tier;
+                    baseMinWanTier = 1;
+                    baseInitDl = tier == 1 ? 4.5f : (tier == 2 ? 14f : (tier == 3 ? 42f : 120f));
+                    baseExpDl = tier == 1 ? 2.0f : (tier == 2 ? 5f : (tier == 3 ? 14f : 35f));
+                    baseUpload = tier == 1 ? 3.0f : (tier == 2 ? 9f : (tier == 3 ? 28f : 75f));
+                    baseWorkUnits = tier == 1 ? 95f : (tier == 2 ? 135f : (tier == 3 ? 175f : 220f));
+                    baseDeadlineMult = 2.6f;
+                    baseDeadlinePad = 130f;
+                    basePayout = tier == 1 ? 165 : (tier == 2 ? 430 : (tier == 3 ? 1120 : 2800));
+                    baseRep = 35 * tier;
+                    fallbackPrefix = "render-vm";
+                    break;
+
+                case MsrHostingPathKind.BlackBoxDefense:
+                default:
+                    baseMinVms = tier <= 2 ? 2 : 3;
+                    baseStartVms = baseMinVms;
+                    baseMaxVms = baseStartVms + (tier <= 2 ? 2 : 4);
+                    baseExtraMin = tier * 4f;
+                    baseExtraStart = tier * 6f;
+                    baseExtraMax = tier * 14f;
+                    baseCpu = tier == 1 ? 6 : (tier == 2 ? 12 : (tier == 3 ? 24 : 32));
+                    baseRam = tier == 1 ? 16 : (tier == 2 ? 32 : (tier == 3 ? 64 : 128));
+                    baseGpuTf = tier >= 3 ? (tier == 3 ? 40f : 100f) : 0f;
+                    baseGpuVram = tier >= 3 ? (tier == 3 ? 24 : 48) : 0;
+                    baseVmStor = 2f * tier;
+                    baseIo = 1.2f * tier;
+                    baseWan = 0.5f * tier;
+                    baseMinWanTier = tier >= 3 ? 2 : 1;
+                    basePin = true;
+                    baseBlackBox = true;
+                    baseZeroThrottle = tier >= 3;
+                    baseInitDl = tier == 1 ? 5.5f : (tier == 2 ? 18f : (tier == 3 ? 55f : 150f));
+                    baseExpDl = tier == 1 ? 2.5f : (tier == 2 ? 7f : (tier == 3 ? 20f : 50f));
+                    basePayout = tier == 1 ? 82 : (tier == 2 ? 210 : (tier == 3 ? 560 : 1450));
+                    baseRep = 50 * tier;
+                    fallbackPrefix = "enclave-vm";
+                    break;
+            }
+
+            // 2. Apply blueprint mechanical shape & specialty multipliers
+            int minVms = Math.Max(1, Mathf.RoundToInt(baseMinVms * bp.VmCountMul));
+            int startVms = Math.Max(minVms, Mathf.RoundToInt(baseStartVms * bp.VmCountMul));
+            int maxVms;
+            if (isBatch)
+            {
+                minVms = startVms;
+                maxVms = startVms;
+            }
+            else
+            {
+                int baseHeadroom = Math.Max(2, baseMaxVms - baseStartVms);
+                int scaledHeadroom = Math.Max(1, Mathf.RoundToInt(baseHeadroom * bp.MaxScaleMul));
+                maxVms = startVms + scaledHeadroom;
+            }
+
+            int vCpu = RoundEven(baseCpu * bp.CpuMul, minVal: 2);
+            int vRam = RoundMultiple(baseRam * bp.RamMul, step: 4, minVal: 4);
+
+            float vGpuTf = baseGpuTf > 0.01f
+                ? RoundHalf(baseGpuTf * bp.GpuMul)
+                : (bp.AddGpuBaseTflops > 0.01f ? RoundHalf(bp.AddGpuBaseTflops) : 0f);
+
+            int vGpuVram = 0;
+            if (vGpuTf > 0.01f)
+            {
+                if (baseGpuVram > 0 && baseGpuTf > 0.01f)
+                    vGpuVram = RoundMultiple(baseGpuVram * bp.GpuMul, step: 4, minVal: 4);
+                else
+                    vGpuVram = Math.Min(96, RoundMultiple(vGpuTf * 0.50f, step: 4, minVal: 4));
+            }
+
+            float vStor = RoundStorage(baseVmStor * bp.StorageMul, minVal: 0.5f);
+            float extraMin = RoundStorage(baseExtraMin * bp.StorageMul, minVal: 0f);
+            float extraStart = RoundStorage(baseExtraStart * bp.StorageMul, minVal: extraMin);
+            float extraMax;
+            if (isBatch)
+            {
+                extraMin = extraStart;
+                extraMax = extraStart;
+            }
+            else
+            {
+                float extraSpan = Math.Max(0f, baseExtraMax - baseExtraStart);
+                if (!pathDefaultBatch && extraSpan < 0.5f && extraStart > 0.5f)
+                    extraSpan = extraStart * 1.2f;
+                else if (pathDefaultBatch && extraStart < 0.5f)
+                {
+                    extraStart = RoundStorage(tier * 4f * bp.StorageMul, minVal: 2f);
+                    extraSpan = extraStart * 1.5f;
+                }
+                extraMax = RoundStorage(extraStart + extraSpan * bp.MaxScaleMul, minVal: extraStart);
+            }
+
+            float vIo = Math.Max(0.2f, Mathf.Round(baseIo * bp.IoMul * 10f) * 0.1f);
+            float vWan = Math.Max(0.15f, Mathf.Round(baseWan * bp.WanMul * 20f) * 0.05f);
+
+            int minWanTier = Math.Max(baseMinWanTier, bp.ExtraMinWanTier);
+            bool reqBlackBox = baseBlackBox || bp.RequireBlackBox;
+            bool reqPin = basePin || bp.RequirePin || reqBlackBox;
+            bool zeroThrottle = baseZeroThrottle || bp.RequireZeroThrottle;
+
+            // Mode conversion when a specialty contract flips Batch <-> SLA relative to path default
+            float adjustedPayout = basePayout;
+            if (isBatch && !pathDefaultBatch)
+            {
+                adjustedPayout *= 4.0f;
+                baseWorkUnits = tier == 1 ? 115f : (tier == 2 ? 155f : (tier == 3 ? 200f : 250f));
+                baseUpload = Math.Max(2f, baseInitDl * 0.45f);
+            }
+            else if (!isBatch && pathDefaultBatch)
+            {
+                adjustedPayout *= 0.25f;
+            }
+
+            // Adjust Cloud payout cleanly when vmCountMul altered startVms
+            if (path == MsrHostingPathKind.CloudVms && baseStartVms > 0)
+                adjustedPayout *= (float)startVms / baseStartVms;
+
+            float workUnits = isBatch ? Mathf.Round(baseWorkUnits * bp.BatchDurationMul) : 0f;
+            float deadline = isBatch ? Mathf.Round(workUnits * baseDeadlineMult + baseDeadlinePad) : 0f;
+            float uploadGb = isBatch ? Math.Max(1.5f, Mathf.Round(baseUpload * Math.Max(0.75f, Math.Min(1.5f, bp.StorageMul)) * 2f) * 0.5f) : 0f;
+            float initDlGb = Math.Max(2.0f, Mathf.Round(baseInitDl * (0.7f + 0.3f * Math.Min(2.0f, bp.StorageMul)) * 2f) * 0.5f);
+            float expDlGb = isBatch ? 0f : Math.Max(1.0f, Mathf.Round(baseExpDl * 2f) * 0.5f);
+
+            int finalPayout = Math.Max(12, Mathf.RoundToInt(adjustedPayout * bp.PayoutMul));
+            int finalRep = Math.Max(15, Mathf.RoundToInt(baseRep * (0.75f + 0.25f * bp.PayoutMul)));
+
+            return new MsrContractOffer
+            {
+                OfferId = offerId,
+                ClientName = client,
+                Title = bp.Title,
+                VmPrefix = fallbackPrefix,
+                Path = path,
+                Mode = mode,
+                Tier = tier,
+                MinVms = minVms,
+                StartVms = startVms,
+                MaxVms = maxVms,
+                MinExtraStorageTb = extraMin,
+                StartExtraStorageTb = extraStart,
+                MaxExtraStorageTb = extraMax,
+                VmCpuCores = vCpu,
+                VmRamGb = vRam,
+                VmGpuTflops = vGpuTf,
+                VmGpuVramGb = vGpuVram,
+                VmStorageTb = vStor,
+                VmStorageIoGbps = vIo,
+                VmWanGbps = vWan,
+                MinWanTier = minWanTier,
+                RequiresPinFirewall = reqPin,
+                RequiresBlackBoxL2 = reqBlackBox,
+                StrictZeroThrottle = zeroThrottle,
+                InitialDownloadGb = initDlGb,
+                ExpansionVmDownloadGb = expDlGb,
+                UploadResultGb = uploadGb,
+                BatchComputeWorkUnits = workUnits,
+                BatchDeadlineSeconds = deadline,
+                PayoutPerCycle = finalPayout,
+                ReputationReward = finalRep
+            };
+        }
+
+        private static int RoundEven(float value, int minVal)
+        {
+            int v = Mathf.RoundToInt(value * 0.5f) * 2;
+            return Math.Max(minVal, v);
+        }
+
+        private static int RoundMultiple(float value, int step, int minVal)
+        {
+            int v = Mathf.RoundToInt(value / step) * step;
+            return Math.Max(minVal, v);
+        }
+
+        private static float RoundHalf(float value)
+        {
+            return value >= 20f ? Mathf.Round(value) : Mathf.Round(value * 2f) * 0.5f;
+        }
+
+        private static float RoundStorage(float value, float minVal)
+        {
+            float rounded = value >= 16f ? Mathf.Round(value) : Mathf.Round(value * 2f) * 0.5f;
+            return Math.Max(minVal, rounded);
+        }
+
+        /// <summary>
+        /// Generates a realistic Scale-Up or Scale-Down Change Order strictly inside the Contract's
+        /// declared [MinVms..MaxVms] and [MinExtraStorageTb..MaxExtraStorageTb] bounds.
+        /// </summary>
+        public static MsrChangeOrder TryGenerateChangeOrder(MsrActiveContract c, int orderId, System.Random rng)
+        {
+            if (c == null || !c.CanScale || c.Phase != MsrContractPhase.Running) return null;
+            if (rng == null) rng = new System.Random();
+
+            int curVms = c.ActiveVmCount;
+            int roomUpVms = Math.Max(0, c.MaxVms - curVms);
+            int roomDownVms = Math.Max(0, curVms - c.MinVms);
+
+            float roomUpTb = Math.Max(0f, c.MaxExtraStorageTb - c.CurrentExtraStorageTb);
+            float roomDownTb = Math.Max(0f, c.CurrentExtraStorageTb - c.MinExtraStorageTb);
+
+            bool canUp = roomUpVms > 0 || roomUpTb >= 1f;
+            bool canDown = roomDownVms > 0 || roomDownTb >= 1f;
+            if (!canUp && !canDown) return null;
+
+            // Favor growth (68% scale-up when possible, 32% scale-down when above min)
+            bool chooseUp = canUp && (!canDown || rng.Next(100) < 68);
+
+            int dVms = 0;
+            float dTb = 0f;
+            if (chooseUp)
+            {
+                if (roomUpVms > 0)
+                    dVms = rng.Next(1, Math.Min(2, roomUpVms) + 1);
+                if (roomUpTb >= 1f && (dVms == 0 || rng.Next(100) < 55))
+                {
+                    float step = Math.Max(2f, Mathf.Round(c.MaxExtraStorageTb * 0.25f));
+                    dTb = Mathf.Min(roomUpTb, step);
+                    dTb = Mathf.Round(dTb * 2f) * 0.5f;
+                }
+            }
+            else
+            {
+                if (roomDownVms > 0)
+                    dVms = -rng.Next(1, Math.Min(2, roomDownVms) + 1);
+                if (roomDownTb >= 1f && (dVms == 0 || rng.Next(100) < 50))
+                {
+                    float step = Math.Max(2f, Mathf.Round(c.MaxExtraStorageTb * 0.25f));
+                    dTb = -Mathf.Min(roomDownTb, step);
+                    dTb = Mathf.Round(dTb * 2f) * 0.5f;
+                }
+            }
+
+            if (dVms == 0 && Math.Abs(dTb) < 0.5f) return null;
+
+            // Scale payout proportionally to normalized VM & Storage fraction (so massive PB vaults don't explode payouts)
+            float vmFrac = dVms / Math.Max(1f, c.MinVms);
+            float baseStorageTb = Math.Max(4f, c.MinVms * c.VmStorageTb + c.MinExtraStorageTb);
+            float storageFrac = dTb / baseStorageTb;
+            float vmWeight = c.Path == MsrHostingPathKind.ColdStorage ? 0.35f : 0.72f;
+            float storWeight = c.Path == MsrHostingPathKind.ColdStorage ? 0.65f : 0.40f;
+            int dPayout = Mathf.RoundToInt(c.BasePayoutPerCycle * (vmFrac * vmWeight + storageFrac * storWeight));
+            if (chooseUp && dPayout < 4) dPayout = 4;
+            if (!chooseUp && dPayout > -3) dPayout = -3;
+            // Never let payout drop below 40% of base payout
+            if (c.CurrentPayoutPerCycle + dPayout < Mathf.RoundToInt(c.BasePayoutPerCycle * 0.4f))
+                dPayout = Mathf.RoundToInt(c.BasePayoutPerCycle * 0.4f) - c.CurrentPayoutPerCycle;
+
+            string parts = string.Empty;
+            if (dVms != 0) parts += $"{(dVms > 0 ? "+" : "")}{dVms} VM{(Math.Abs(dVms) == 1 ? "" : "s")}";
+            if (Math.Abs(dTb) >= 0.5f)
+            {
+                if (parts.Length > 0) parts += " & ";
+                parts += $"{(dTb > 0 ? "+" : "-")}{MsrHardwareSpecs.FormatStorageTb(Math.Abs(dTb))} SAN";
+            }
+
+            string reason = chooseUp
+                ? $"Client demand growth: {parts}"
+                : $"Off-peak right-sizing: {parts}";
+
+            return new MsrChangeOrder
+            {
+                OrderId = orderId,
+                DeltaVms = dVms,
+                DeltaExtraStorageTb = dTb,
+                DeltaPayoutPerCycle = dPayout,
+                TotalWindowSeconds = 240f,
+                ExpiresInSeconds = 240f,
+                Reason = reason
+            };
+        }
+
+        // =====================================================================
+        // MULTI-ROLE MICROSERVICE VM NAMING ({client}-{hash3}-{role}-{seq:00})
+        // =====================================================================
+        private static readonly HashSet<string> LegacyGenericPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "cloud-vm", "sim-node", "vault-idx", "ai-train", "ai-infer",
+            "fin-core", "cdn-edge", "render-vm", "enclave-vm"
+        };
+
+        public static bool IsLegacyGenericPrefix(string prefix)
+        {
+            return string.IsNullOrWhiteSpace(prefix) || LegacyGenericPrefixes.Contains(prefix.Trim());
+        }
+
+        public static string GetClientSlug(string clientName)
+        {
+            if (MsrContractCatalog.TryGetClientSlug(clientName, out string slug))
+                return slug;
+
+            if (!string.IsNullOrWhiteSpace(clientName))
+            {
+                var chars = new char[4];
+                int n = 0;
+                for (int i = 0; i < clientName.Length && n < 4; i++)
+                {
+                    char ch = char.ToLowerInvariant(clientName[i]);
+                    if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
+                        chars[n++] = ch;
+                }
+                if (n >= 2) return new string(chars, 0, n);
+            }
+            return "cust";
+        }
+
+        /// <summary>
+        /// Builds a unique, compact deployment prefix "{client}-{hash3}" (e.g. "valk-c4a")
+        /// so even accepting the exact same contract twice from the same client produces zero collisions.
+        /// </summary>
+        public static string BuildDeploymentPrefix(
+            string clientName, string title, int contractId, HashSet<string> usedPrefixes = null)
+        {
+            string client = GetClientSlug(clientName);
+            for (int salt = 0; salt < 256; salt++)
+            {
+                uint h = ComputeFnv1a32($"{contractId}|{clientName}|{title}|{salt}");
+                string tag = (h & 0xFFFu).ToString("x3");
+                string candidate = $"{client}-{tag}";
+                if (usedPrefixes == null || !usedPrefixes.Contains(candidate))
+                    return candidate;
+            }
+            return $"{client}-{contractId:x3}";
+        }
+
+        private static uint ComputeFnv1a32(string text)
+        {
+            uint hash = 2166136261u;
+            if (text != null)
+            {
+                for (int i = 0; i < text.Length; i++)
+                {
+                    hash ^= text[i];
+                    hash *= 16777619u;
+                }
+            }
+            return hash;
+        }
+
+        public static void GetTopologyRoles(
+            MsrHostingPathKind path, string title, out string[] coreRoles, out string[] scaleRoles)
+        {
+            if (MsrContractCatalog.TryGetBlueprint(title, out MsrContractBlueprint bp) &&
+                bp.CoreRoles != null && bp.CoreRoles.Length > 0)
+            {
+                coreRoles = bp.CoreRoles;
+                scaleRoles = (bp.ScaleRoles != null && bp.ScaleRoles.Length > 0) ? bp.ScaleRoles : bp.CoreRoles;
+                return;
+            }
+
+            // Clean per-path fallback for any custom/future titles
+            switch (path)
+            {
+                case MsrHostingPathKind.CloudVms:
+                    coreRoles = new[] { "lb", "app", "db", "cache" }; scaleRoles = new[] { "app" }; return;
+                case MsrHostingPathKind.ScientificSims:
+                    coreRoles = new[] { "ctrl", "sim", "calc" }; scaleRoles = new[] { "sim" }; return;
+                case MsrHostingPathKind.ColdStorage:
+                    coreRoles = new[] { "idx", "vault", "repl" }; scaleRoles = new[] { "vault" }; return;
+                case MsrHostingPathKind.AiTrainingHosting:
+                    coreRoles = new[] { "ps", "gpu", "eval" }; scaleRoles = new[] { "gpu" }; return;
+                case MsrHostingPathKind.FinancialTrading:
+                    coreRoles = new[] { "fix", "exec", "risk" }; scaleRoles = new[] { "exec" }; return;
+                case MsrHostingPathKind.MediaEntertainment:
+                    coreRoles = new[] { "ing", "edge", "cdn" }; scaleRoles = new[] { "edge" }; return;
+                case MsrHostingPathKind.CadRendering:
+                    coreRoles = new[] { "disp", "rnd", "den" }; scaleRoles = new[] { "rnd" }; return;
+                default:
+                    coreRoles = new[] { "hsm", "enc", "c2" }; scaleRoles = new[] { "enc" }; return;
+            }
+        }
+
+        /// <summary>
+        /// Generates the next multi-role microservice VM name for a Contract:
+        /// "{client}-{hash3}-{role}-{roleSeq:00}" (e.g. "valk-c4a-lb-01", "valk-c4a-web-01", "valk-c4a-web-02").
+        /// </summary>
+        public static string NextTopologyVmName(MsrActiveContract c, int forcedSlotIndex = -1)
+        {
+            if (c == null) return "vm-01";
+            string deployPrefix = string.IsNullOrWhiteSpace(c.VmPrefix)
+                ? BuildDeploymentPrefix(c.ClientName, c.Title, c.ContractId)
+                : c.VmPrefix;
+
+            GetTopologyRoles(c.Path, c.Title, out string[] coreRoles, out string[] scaleRoles);
+
+            int slotIdx = forcedSlotIndex >= 0 ? forcedSlotIndex : Math.Max(0, c.NextVmSequence - 1);
+            if (forcedSlotIndex < 0) c.NextVmSequence++;
+
+            string role = slotIdx < coreRoles.Length
+                ? coreRoles[slotIdx]
+                : scaleRoles[(slotIdx - coreRoles.Length) % scaleRoles.Length];
+
+            // Pick lowest unused per-role instance number (01, 02, 03...) across this Contract's VMs
+            string rolePrefix = $"{deployPrefix}-{role}-";
+            int roleNum = 1;
+            while (true)
+            {
+                string candidate = $"{rolePrefix}{roleNum:00}";
+                bool exists = false;
+                for (int i = 0; i < c.Vms.Count; i++)
+                {
+                    if (string.Equals(c.Vms[i].Name, candidate, StringComparison.OrdinalIgnoreCase))
+                    {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (!exists) return candidate;
+                roleNum++;
+            }
+        }
+
+        // =====================================================================
+        // ENTERPRISE VM CLASSES & ROLE-BASED HARDWARE SIZING
+        // =====================================================================
+        public static string GetVmClassTag(MsrVmClass vmClass)
+        {
+            switch (vmClass)
+            {
+                case MsrVmClass.Control:     return "CTL";
+                case MsrVmClass.App:         return "APP";
+                case MsrVmClass.Memory:      return "MEM";
+                case MsrVmClass.Storage:     return "STO";
+                case MsrVmClass.EdgeNet:     return "NET";
+                case MsrVmClass.Compute:     return "HPC";
+                case MsrVmClass.Accelerator: return "GPU";
+                default:                     return "APP";
+            }
+        }
+
+        public static string GetVmClassFullName(MsrVmClass vmClass)
+        {
+            switch (vmClass)
+            {
+                case MsrVmClass.Control:     return "Control / Identity";
+                case MsrVmClass.App:         return "App / Service";
+                case MsrVmClass.Memory:      return "Memory / Database";
+                case MsrVmClass.Storage:     return "Storage / Archive";
+                case MsrVmClass.EdgeNet:     return "Edge / Network";
+                case MsrVmClass.Compute:     return "Compute / Solver";
+                case MsrVmClass.Accelerator: return "Accelerator / GPU";
+                default:                     return "App / Service";
+            }
+        }
+
+        /// <summary>
+        /// Maps a microservice role token (e.g. "auth", "db", "llm", "cfd") to its base Enterprise VM Class.
+        /// </summary>
+        public static MsrVmClass GetBaseVmClassForRole(string role)
+        {
+            switch ((role ?? string.Empty).Trim().ToLowerInvariant())
+            {
+                // Control / Identity / Load Balancers / Orchestrators / HSM (tiny, 0 GPU)
+                case "lb":
+                case "gw":
+                case "auth":
+                case "dir":
+                case "ctrl":
+                case "sched":
+                case "disp":
+                case "ps":
+                case "fix":
+                case "kms":
+                case "hsm":
+                case "aud":
+                case "mon":
+                case "alrt":
+                case "pub":
+                case "norm":
+                case "rep":
+                    return MsrVmClass.Control;
+
+                // Memory / Database / Ledgers / In-Memory Caches (RAM + I/O heavy, 0 GPU)
+                case "db":
+                case "tsdb":
+                case "cache":
+                case "ledg":
+                case "book":
+                case "setl":
+                case "clr":
+                case "bio":
+                case "shrd":
+                case "spec":
+                case "ephem":
+                case "lake":
+                case "rag":
+                    return MsrVmClass.Memory;
+
+                // Storage / Archive / Cold Vaults / Texture Repositories (SAN heavy, light CPU, 0 GPU)
+                case "idx":
+                case "cat":
+                case "meta":
+                case "vault":
+                case "arch":
+                case "mirr":
+                case "repl":
+                case "scrub":
+                case "seq":
+                case "comp":
+                case "org":
+                case "drm":
+                case "vlt":
+                case "tex":
+                    return MsrVmClass.Storage;
+
+                // Edge / Network / Broadcast / Telemetry Ingest / Radar (high WAN, 0 GPU)
+                case "ing":
+                case "cdn":
+                case "edge":
+                case "mux":
+                case "feed":
+                case "sig":
+                case "rdr":
+                    return MsrVmClass.EdgeNet;
+
+                // Heavy Compute / Solvers / HFT Execution / Decryption (high CPU; uses GPU on GPU contracts)
+                case "cfd":
+                case "nbody":
+                case "assay":
+                case "therm":
+                case "mesh":
+                case "fem":
+                case "rad":
+                case "calc":
+                case "seis":
+                case "grid":
+                case "clim":
+                case "hydro":
+                case "arb":
+                case "mtch":
+                case "exec":
+                case "risk":
+                case "dec":
+                case "tac":
+                    return MsrVmClass.Compute;
+
+                // Accelerator / GPU Workers (AI Training, Inference, Raytracing, Physics, Quant, Transcode)
+                case "vis":
+                case "hvac":
+                case "trn":
+                case "rl":
+                case "diff":
+                case "llm":
+                case "inf":
+                case "rsn":
+                case "vlm":
+                case "tts":
+                case "rnd":
+                case "rt":
+                case "bake":
+                case "fea":
+                case "cad":
+                case "sim":
+                case "den":
+                case "xcod":
+                case "fold":
+                case "mhd":
+                case "plasma":
+                case "mag":
+                case "qnt":
+                case "gpu":
+                    return MsrVmClass.Accelerator;
+
+                // App / Web / API / ERP / Enclaves / General Microservices
+                default:
+                    return MsrVmClass.App;
+            }
+        }
+
+        /// <summary>
+        /// Effective display VM Class for any live VM (derived cleanly from VM name + live GPU demand,
+        /// so zero new save fields are required and GPU badges only show when GPU is actually used).
+        /// </summary>
+        public static MsrVmClass GetEffectiveVmClass(string vmName, float vmGpuTflops)
+        {
+            if (vmGpuTflops > 0.01f)
+                return MsrVmClass.Accelerator;
+            MsrVmClass baseCls = GetBaseVmClassForRole(ExtractRoleFromVmName(vmName));
+            return baseCls == MsrVmClass.Accelerator ? MsrVmClass.Compute : baseCls;
+        }
+
+        public static string GetRoleForSlot(MsrHostingPathKind path, string title, int slotIndex)
+        {
+            GetTopologyRoles(path, title, out string[] coreRoles, out string[] scaleRoles);
+            int idx = Math.Max(0, slotIndex);
+            if (idx < coreRoles.Length)
+                return coreRoles[idx];
+            return scaleRoles[(idx - coreRoles.Length) % scaleRoles.Length];
+        }
+
+        /// <summary>
+        /// Computes a realistic per-role VM hardware footprint from the contract's worker-level baseline template.
+        /// Control/Identity nodes stay compact (2-8 vCPU, 0 GPU), Memory nodes pull extra RAM &amp; I/O,
+        /// Storage nodes pull heavy SAN, Edge nodes pull high WAN, and GPU acceleration concentrates on workers.
+        /// </summary>
+        public static MsrVmSpec ComputeVmSpecForRole(
+            string role,
+            int baseCpu,
+            int baseRam,
+            float baseGpuTf,
+            int baseGpuVram,
+            float baseStorTb,
+            float baseIoGbps,
+            float baseWanGbps,
+            bool forceGpuWorker = false)
+        {
+            MsrVmClass rawCls = GetBaseVmClassForRole(role);
+            bool contractHasGpu = baseGpuTf > 0.01f;
+            bool getsGpu = contractHasGpu &&
+                           (forceGpuWorker || rawCls == MsrVmClass.Accelerator || rawCls == MsrVmClass.Compute);
+
+            MsrVmClass effectiveCls = getsGpu
+                ? MsrVmClass.Accelerator
+                : (rawCls == MsrVmClass.Accelerator ? MsrVmClass.Compute : rawCls);
+
+            int cpu;
+            int ram;
+            float gpuTf = 0f;
+            int gpuVram = 0;
+            float stor;
+            float io;
+            float wan;
+
+            switch (effectiveCls)
+            {
+                case MsrVmClass.Control:
+                    cpu = Math.Min(8, RoundEven(baseCpu * 0.25f, minVal: 2));
+                    ram = Math.Min(32, RoundMultiple(baseRam * 0.25f, step: 4, minVal: 4));
+                    stor = Math.Min(8f, RoundStorage(baseStorTb * 0.20f, minVal: 0.5f));
+                    io = Math.Max(0.2f, Mathf.Round(baseIoGbps * 0.25f * 10f) * 0.1f);
+                    wan = Math.Max(0.15f, Mathf.Round(baseWanGbps * 0.40f * 20f) * 0.05f);
+                    break;
+
+                case MsrVmClass.Memory:
+                    cpu = RoundEven(baseCpu * 0.85f, minVal: 4);
+                    ram = RoundMultiple(baseRam * 1.55f, step: 4, minVal: 8);
+                    stor = RoundStorage(baseStorTb * 1.65f, minVal: 1.0f);
+                    io = Math.Max(0.4f, Mathf.Round(baseIoGbps * 1.55f * 10f) * 0.1f);
+                    wan = Math.Max(0.15f, Mathf.Round(baseWanGbps * 0.45f * 20f) * 0.05f);
+                    break;
+
+                case MsrVmClass.Storage:
+                    cpu = Math.Min(12, RoundEven(baseCpu * 0.45f, minVal: 2));
+                    ram = RoundMultiple(baseRam * 0.65f, step: 4, minVal: 8);
+                    stor = RoundStorage(baseStorTb * 1.50f, minVal: 1.0f);
+                    io = Math.Max(0.4f, Mathf.Round(baseIoGbps * 1.40f * 10f) * 0.1f);
+                    wan = Math.Max(0.20f, Mathf.Round(baseWanGbps * 0.75f * 20f) * 0.05f);
+                    break;
+
+                case MsrVmClass.EdgeNet:
+                    cpu = RoundEven(baseCpu * 0.75f, minVal: 2);
+                    ram = RoundMultiple(baseRam * 0.75f, step: 4, minVal: 8);
+                    stor = RoundStorage(baseStorTb * 0.85f, minVal: 0.5f);
+                    io = Math.Max(0.3f, Mathf.Round(baseIoGbps * 1.10f * 10f) * 0.1f);
+                    wan = Math.Max(0.30f, Mathf.Round(baseWanGbps * 1.70f * 20f) * 0.05f);
+                    break;
+
+                case MsrVmClass.Compute:
+                    cpu = RoundEven(baseCpu * 1.15f, minVal: 4);
+                    ram = RoundMultiple(baseRam * 1.05f, step: 4, minVal: 8);
+                    stor = RoundStorage(baseStorTb * 1.05f, minVal: 1.0f);
+                    io = Math.Max(0.4f, Mathf.Round(baseIoGbps * 1.05f * 10f) * 0.1f);
+                    wan = Math.Max(0.20f, Mathf.Round(baseWanGbps * 0.85f * 20f) * 0.05f);
+                    break;
+
+                case MsrVmClass.Accelerator:
+                    cpu = RoundEven(baseCpu * 1.05f, minVal: 4);
+                    ram = RoundMultiple(baseRam * 1.05f, step: 4, minVal: 8);
+                    gpuTf = baseGpuTf;
+                    gpuVram = baseGpuVram;
+                    stor = RoundStorage(baseStorTb * 1.10f, minVal: 1.0f);
+                    io = Math.Max(0.5f, Mathf.Round(baseIoGbps * 1.15f * 10f) * 0.1f);
+                    wan = Math.Max(0.20f, Mathf.Round(baseWanGbps * 0.90f * 20f) * 0.05f);
+                    break;
+
+                case MsrVmClass.App:
+                default:
+                    cpu = RoundEven(baseCpu * 0.80f, minVal: 2);
+                    ram = RoundMultiple(baseRam * 0.85f, step: 4, minVal: 4);
+                    stor = RoundStorage(baseStorTb * 0.75f, minVal: 0.5f);
+                    io = Math.Max(0.3f, Mathf.Round(baseIoGbps * 0.80f * 10f) * 0.1f);
+                    wan = Math.Max(0.20f, Mathf.Round(baseWanGbps * 1.00f * 20f) * 0.05f);
+                    break;
+            }
+
+            return new MsrVmSpec(role, effectiveCls, cpu, ram, gpuTf, gpuVram, stor, io, wan);
+        }
+
+        /// <summary>
+        /// Determines whether a slot index should be forced as a GPU worker (only when a GPU-enabled contract's
+        /// first <paramref name="vmCount"/> roles would otherwise contain zero GPU/Compute roles).
+        /// </summary>
+        private static int FindFallbackGpuSlot(
+            MsrHostingPathKind path, string title, int vmCount, float baseGpuTf)
+        {
+            if (baseGpuTf <= 0.01f || vmCount <= 0) return -1;
+            int fallbackSlot = -1;
+            for (int i = 0; i < vmCount; i++)
+            {
+                MsrVmClass c = GetBaseVmClassForRole(GetRoleForSlot(path, title, i));
+                if (c == MsrVmClass.Accelerator || c == MsrVmClass.Compute)
+                    return -1; // Already has a natural GPU/Compute worker!
+                if (c != MsrVmClass.Control)
+                    fallbackSlot = i;
+            }
+            return fallbackSlot >= 0 ? fallbackSlot : (vmCount - 1);
+        }
+
+        public static MsrVmSpec ComputeVmSpecForSlot(
+            MsrHostingPathKind path,
+            string title,
+            int slotIndex,
+            int referenceCount,
+            int baseCpu,
+            int baseRam,
+            float baseGpuTf,
+            int baseGpuVram,
+            float baseStorTb,
+            float baseIoGbps,
+            float baseWanGbps)
+        {
+            string role = GetRoleForSlot(path, title, slotIndex);
+            int fallbackGpuSlot = FindFallbackGpuSlot(path, title, Math.Max(1, referenceCount), baseGpuTf);
+            return ComputeVmSpecForRole(
+                role, baseCpu, baseRam, baseGpuTf, baseGpuVram, baseStorTb, baseIoGbps, baseWanGbps,
+                forceGpuWorker: slotIndex == fallbackGpuSlot);
+        }
+
+        public static MsrVmSpec ComputeVmSpecForActiveSlot(MsrActiveContract c, int slotIndex, string roleOverride = null)
+        {
+            if (c == null) return default;
+            string role = string.IsNullOrEmpty(roleOverride)
+                ? GetRoleForSlot(c.Path, c.Title, slotIndex)
+                : roleOverride;
+            int refCount = Math.Max(c.MinVms, Math.Max(1, slotIndex + 1));
+            int fallbackGpuSlot = FindFallbackGpuSlot(c.Path, c.Title, refCount, c.VmGpuTflops);
+            return ComputeVmSpecForRole(
+                role, c.VmCpuCores, c.VmRamGb, c.VmGpuTflops, c.VmGpuVramGb,
+                c.VmStorageTb, c.VmStorageIoGbps, c.VmWanGbps,
+                forceGpuWorker: slotIndex == fallbackGpuSlot);
+        }
+
+        public static MsrVmAggregateSpec ComputeOfferAggregate(MsrContractOffer o, int vmCount)
+        {
+            if (o == null || vmCount <= 0) return default;
+            int cpu = 0, ram = 0, vram = 0;
+            float gpu = 0f, stor = 0f, io = 0f, wan = 0f;
+            for (int i = 0; i < vmCount; i++)
+            {
+                MsrVmSpec s = ComputeVmSpecForSlot(
+                    o.Path, o.Title, i, vmCount,
+                    o.VmCpuCores, o.VmRamGb, o.VmGpuTflops, o.VmGpuVramGb,
+                    o.VmStorageTb, o.VmStorageIoGbps, o.VmWanGbps);
+                cpu += s.CpuCores;
+                ram += s.RamGb;
+                gpu += s.GpuTflops;
+                vram += s.GpuVramGb;
+                stor += s.StorageTb;
+                io += s.StorageIoGbps;
+                wan += s.WanGbps;
+            }
+            return new MsrVmAggregateSpec(cpu, ram, gpu, vram, stor, io, wan);
+        }
+
+        /// <summary>
+        /// Computes the exact aggregate resource delta for adding <paramref name="addVms"/> scale-up VMs
+        /// starting at <paramref name="c"/>'s next topology slot.
+        /// </summary>
+        public static MsrVmAggregateSpec ComputeScaleUpAggregate(MsrActiveContract c, int addVms)
+        {
+            if (c == null || addVms <= 0) return default;
+            int cpu = 0, ram = 0, vram = 0;
+            float gpu = 0f, stor = 0f, io = 0f, wan = 0f;
+            int baseSlot = Math.Max(0, c.NextVmSequence - 1);
+            for (int i = 0; i < addVms; i++)
+            {
+                MsrVmSpec s = ComputeVmSpecForActiveSlot(c, baseSlot + i);
+                cpu += s.CpuCores;
+                ram += s.RamGb;
+                gpu += s.GpuTflops;
+                vram += s.GpuVramGb;
+                stor += s.StorageTb;
+                io += s.StorageIoGbps;
+                wan += s.WanGbps;
+            }
+            return new MsrVmAggregateSpec(cpu, ram, gpu, vram, stor, io, wan);
+        }
+
+        /// <summary>
+        /// Formats a compact, readable VM class composition string for an Offer Card
+        /// (e.g. "1 CTL · 1 APP · 2 GPU" or "1 CTL · 2 APP · 1 MEM").
+        /// </summary>
+        public static string FormatOfferVmClassMix(MsrContractOffer o)
+        {
+            if (o == null || o.StartVms <= 0) return string.Empty;
+            int[] counts = new int[7];
+            for (int i = 0; i < o.StartVms; i++)
+            {
+                MsrVmSpec s = ComputeVmSpecForSlot(
+                    o.Path, o.Title, i, o.StartVms,
+                    o.VmCpuCores, o.VmRamGb, o.VmGpuTflops, o.VmGpuVramGb,
+                    o.VmStorageTb, o.VmStorageIoGbps, o.VmWanGbps);
+                counts[(int)s.Class]++;
+            }
+
+            var parts = new List<string>(4);
+            for (int c = 0; c < counts.Length; c++)
+            {
+                if (counts[c] > 0)
+                    parts.Add($"{counts[c]} {GetVmClassTag((MsrVmClass)c)}");
+            }
+            return string.Join(" · ", parts);
+        }
+
+        /// <summary>
+        /// Returns the representative Scale-Up VM spec (the first scaleRole worker) for displaying on Offer Cards.
+        /// </summary>
+        public static MsrVmSpec GetPrimaryScaleWorkerSpec(MsrContractOffer o)
+        {
+            if (o == null) return default;
+            GetTopologyRoles(o.Path, o.Title, out string[] coreRoles, out string[] scaleRoles);
+            string role = (scaleRoles != null && scaleRoles.Length > 0) ? scaleRoles[0] : GetRoleForSlot(o.Path, o.Title, o.StartVms);
+            return ComputeVmSpecForRole(
+                role, o.VmCpuCores, o.VmRamGb, o.VmGpuTflops, o.VmGpuVramGb,
+                o.VmStorageTb, o.VmStorageIoGbps, o.VmWanGbps);
+        }
+
+        // =====================================================================
+        // ROLE-DRIVEN LIVE CPU MHz WORKLOAD PROFILES (ORGANIC BUSYNESS!)
+        // =====================================================================
+        public readonly struct MsrVmRoleProfile
+        {
+            public readonly float BaseDuty;       // Average busyness fraction (0..1)
+            public readonly float WaveAmp;        // Organic traffic cycle amplitude
+            public readonly float BurstAmp;       // Periodic spike amplitude (cron/queries/bursts)
+            public readonly float WavePeriodSec;  // Slow traffic wave period (seconds)
+            public readonly float BurstPeriodSec; // Burst cycle period (seconds)
+
+            public MsrVmRoleProfile(float baseDuty, float waveAmp, float burstAmp, float wavePeriodSec, float burstPeriodSec)
+            {
+                BaseDuty = baseDuty;
+                WaveAmp = waveAmp;
+                BurstAmp = burstAmp;
+                WavePeriodSec = wavePeriodSec;
+                BurstPeriodSec = burstPeriodSec;
+            }
+        }
+
+        /// <summary>
+        /// Extracts the microservice role token from a VM name (e.g. "valk-c4a-web-01" -> "web").
+        /// </summary>
+        public static string ExtractRoleFromVmName(string vmName)
+        {
+            if (string.IsNullOrWhiteSpace(vmName)) return string.Empty;
+            string[] parts = vmName.Split('-');
+            // Standard format: {client}-{hash3}-{role}-{seq} (4 parts)
+            if (parts.Length >= 4) return parts[parts.Length - 2].ToLowerInvariant();
+            if (parts.Length >= 2) return parts[0].ToLowerInvariant();
+            return vmName.ToLowerInvariant();
+        }
+
+        /// <summary>
+        /// Maps every microservice role from our 104 contract topologies to an authentic CPU MHz duty profile.
+        /// Light control/cache roles sit at 10-28% (ideal for 4:1-6:1 overcommit), web/API roles ride organic
+        /// traffic waves (22-55% with bursts), DBs sit heavier (35-68%), and solvers/trainers peg near 85-98%.
+        /// </summary>
+        public static MsrVmRoleProfile GetRoleWorkloadProfile(string vmName, MsrHostingPathKind fallbackPath)
+        {
+            string role = ExtractRoleFromVmName(vmName);
+            switch (role)
+            {
+                // 1. Light Control Plane / Load Balancers / Gateways / Auth / Directory (10-26% avg, mild ripples)
+                case "lb":
+                case "gw":
+                case "auth":
+                case "dir":
+                case "pub":
+                case "norm":
+                case "alrt":
+                case "fix":
+                case "sched":
+                case "ctrl":
+                case "disp":
+                case "ps":
+                    return new MsrVmRoleProfile(0.16f, 0.06f, 0.14f, 85f, 150f);
+
+                // 2. Caches / Indexing / Cold Vaults / Audit / Metadata / HSM (12-28% avg, periodic scrub bursts)
+                case "cache":
+                case "idx":
+                case "cat":
+                case "meta":
+                case "vault":
+                case "arch":
+                case "mirr":
+                case "repl":
+                case "scrub":
+                case "kms":
+                case "hsm":
+                case "aud":
+                case "rep":
+                case "seq":
+                case "comp":
+                case "org":
+                case "drm":
+                case "mon":
+                case "tex":
+                    return new MsrVmRoleProfile(0.20f, 0.07f, 0.24f, 110f, 195f);
+
+                // 3. Web / Portals / APIs / ERP / CDN Edge / Ingest / SCADA (22-55% organic waves, bursts to ~78%)
+                case "web":
+                case "portal":
+                case "api":
+                case "erp":
+                case "app":
+                case "wrk":
+                case "nav":
+                case "sync":
+                case "ing":
+                case "cdn":
+                case "edge":
+                case "rel":
+                case "vr":
+                case "tok":
+                case "scada":
+                case "asr":
+                case "meteo":
+                    return new MsrVmRoleProfile(0.36f, 0.15f, 0.28f, 95f, 165f);
+
+                // 4. Databases / Time-Series / Ledgers / Enclaves / Validation (36-64% steady, query spikes to ~88%)
+                case "db":
+                case "tsdb":
+                case "ledg":
+                case "book":
+                case "setl":
+                case "clr":
+                case "vlt":
+                case "c2":
+                case "enc":
+                case "airg":
+                case "cryp":
+                case "val":
+                case "eval":
+                case "emb":
+                case "spec":
+                case "ephem":
+                case "lake":
+                case "bio":
+                case "shrd":
+                case "rag":
+                    return new MsrVmRoleProfile(0.48f, 0.13f, 0.30f, 105f, 140f);
+
+                // 5. Heavy Real-Time / HFT Matching / Transcode / AI Inference / Radar / Signal Decryption (58-82% sustained)
+                case "xcod":
+                case "mux":
+                case "arb":
+                case "mtch":
+                case "exec":
+                case "risk":
+                case "feed":
+                case "qnt":
+                case "llm":
+                case "inf":
+                case "rsn":
+                case "vlm":
+                case "tts":
+                case "dec":
+                case "sig":
+                case "tac":
+                case "rdr":
+                case "gpu":
+                    return new MsrVmRoleProfile(0.68f, 0.11f, 0.22f, 75f, 115f);
+
+                // 6. Compute-Bound Batch Solvers / AI Training / Physics / CAD Render (84-98% pegged!)
+                case "cfd":
+                case "nbody":
+                case "assay":
+                case "therm":
+                case "mesh":
+                case "fem":
+                case "rad":
+                case "calc":
+                case "seis":
+                case "grid":
+                case "fold":
+                case "mhd":
+                case "plasma":
+                case "clim":
+                case "hydro":
+                case "mag":
+                case "vis":
+                case "hvac":
+                case "trn":
+                case "rl":
+                case "diff":
+                case "rnd":
+                case "rt":
+                case "bake":
+                case "fea":
+                case "cad":
+                case "sim":
+                case "den":
+                    return new MsrVmRoleProfile(0.89f, 0.05f, 0.06f, 90f, 180f);
+            }
+
+            // Fallback based on Hosting Path
+            switch (fallbackPath)
+            {
+                case MsrHostingPathKind.ColdStorage:        return new MsrVmRoleProfile(0.20f, 0.07f, 0.20f, 110f, 190f);
+                case MsrHostingPathKind.CloudVms:           return new MsrVmRoleProfile(0.35f, 0.15f, 0.26f, 95f, 165f);
+                case MsrHostingPathKind.MediaEntertainment: return new MsrVmRoleProfile(0.46f, 0.14f, 0.26f, 85f, 150f);
+                case MsrHostingPathKind.BlackBoxDefense:    return new MsrVmRoleProfile(0.55f, 0.12f, 0.24f, 90f, 145f);
+                case MsrHostingPathKind.FinancialTrading:   return new MsrVmRoleProfile(0.66f, 0.12f, 0.22f, 75f, 120f);
+                default:                                    return new MsrVmRoleProfile(0.86f, 0.06f, 0.08f, 90f, 170f);
+            }
+        }
+
+        /// <summary>
+        /// Evaluates a VM's smooth organic CPU MHz demand at the current simulation timestamp.
+        /// VMs in the same Contract share correlated customer traffic cycles while keeping per-VM diversity.
+        /// </summary>
+        public static float EvaluateVmDemandMhz(
+            MsrActiveContract c, MsrVmInstance vm, double simTimeSec, out float duty)
+        {
+            duty = 0f;
+            if (c == null || vm == null || vm.CpuCores <= 0) return 0f;
+
+            // Lifecycle-aware duty scaling for Cloning / Booting / Draining / Downloading VMs
+            if (vm.Status == MsrVmStatus.Downloading || vm.Status == MsrVmStatus.Offline)
+                return 0f;
+
+            float tierClockMhz = MsrHardwareSpecs.ReferenceCoreClockMhz * (1.0f + (Mathf.Clamp(c.Tier, 1, 4) - 1) * 0.22f);
+            float maxVmMhz = vm.CpuCores * tierClockMhz;
+
+            if (vm.Status == MsrVmStatus.Provisioning)
+            {
+                duty = vm.LifecycleProgress <= 0.001f ? 0f : (vm.LifecycleProgress < 0.75f ? 0.18f : 0.45f);
+                return maxVmMhz * duty;
+            }
+            if (vm.Status == MsrVmStatus.ShuttingDown)
+            {
+                duty = Mathf.Lerp(0.28f, 0f, vm.LifecycleProgress);
+                return maxVmMhz * duty;
+            }
+
+            MsrVmRoleProfile prof = GetRoleWorkloadProfile(vm.Name, c.Path);
+            float cPhase = (c.ContractId * 1.6180339f) % 6.283185f;
+            float vPhase = (vm.VmId * 2.3999632f) % 6.283185f;
+
+            float slowWave = Mathf.Sin((float)((simTimeSec / prof.WavePeriodSec) * 6.283185f + cPhase));
+            float fastRipple = Mathf.Sin((float)((simTimeSec / (prof.WavePeriodSec * 0.37f)) * 6.283185f + vPhase)) * 0.35f;
+            float burstWave = Mathf.Sin((float)((simTimeSec / prof.BurstPeriodSec) * 6.283185f + cPhase * 1.7f + vPhase * 0.45f));
+            float burst = burstWave > 0.72f ? Mathf.Pow((burstWave - 0.72f) / 0.28f, 2f) * prof.BurstAmp : 0f;
+
+            duty = Mathf.Clamp(prof.BaseDuty + slowWave * prof.WaveAmp + fastRipple * prof.WaveAmp * 0.5f + burst, 0.06f, 0.99f);
+            return maxVmMhz * duty;
+        }
+    }
+}

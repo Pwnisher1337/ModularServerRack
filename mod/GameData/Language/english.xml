@@ -1,0 +1,474 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Language xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <Name>English</Name>
+  <Code>EN</Code>
+  <Font>font_english</Font>
+
+  <Interface>
+    <Record>
+      <Key>MsrDatacenterCategory</Key>
+      <Value>Modular Server Rack</Value>
+    </Record>
+  </Interface>
+
+  <Slots>
+    <Record><Key>WorkbenchGpuSlot1</Key><Value>GPU Staging 1</Value></Record>
+    <Record><Key>WorkbenchGpuSlot2</Key><Value>GPU Staging 2</Value></Record>
+    <Record><Key>WorkbenchGpuSlot3</Key><Value>GPU Staging 3</Value></Record>
+    <Record><Key>WorkbenchGpuSlot4</Key><Value>GPU Staging 4</Value></Record>
+
+    <Record><Key>WorkbenchRamSlot1</Key><Value>RAM Staging 1</Value></Record>
+    <Record><Key>WorkbenchRamSlot2</Key><Value>RAM Staging 2</Value></Record>
+    <Record><Key>WorkbenchRamSlot3</Key><Value>RAM Staging 3</Value></Record>
+    <Record><Key>WorkbenchRamSlot4</Key><Value>RAM Staging 4</Value></Record>
+    <Record><Key>WorkbenchRamSlot5</Key><Value>RAM Staging 5</Value></Record>
+    <Record><Key>WorkbenchRamSlot6</Key><Value>RAM Staging 6</Value></Record>
+    <Record><Key>WorkbenchRamSlot7</Key><Value>RAM Staging 7</Value></Record>
+    <Record><Key>WorkbenchRamSlot8</Key><Value>RAM Staging 8</Value></Record>
+
+    <Record><Key>WorkbenchCpuSlot1</Key><Value>CPU Staging 1</Value></Record>
+    <Record><Key>WorkbenchCpuSlot2</Key><Value>CPU Staging 2</Value></Record>
+
+    <Record><Key>CpuSlot1</Key><Value>CPU Socket 1</Value></Record>
+    <Record><Key>CpuSlot2</Key><Value>CPU Socket 2</Value></Record>
+
+    <Record><Key>RamSlot1</Key><Value>RAM Slot 1</Value></Record>
+    <Record><Key>RamSlot2</Key><Value>RAM Slot 2</Value></Record>
+    <Record><Key>RamSlot3</Key><Value>RAM Slot 3</Value></Record>
+    <Record><Key>RamSlot4</Key><Value>RAM Slot 4</Value></Record>
+    <Record><Key>RamSlot5</Key><Value>RAM Slot 5</Value></Record>
+    <Record><Key>RamSlot6</Key><Value>RAM Slot 6</Value></Record>
+    <Record><Key>RamSlot7</Key><Value>RAM Slot 7</Value></Record>
+    <Record><Key>RamSlot8</Key><Value>RAM Slot 8</Value></Record>
+
+    <Record><Key>GpuSlot1</Key><Value>GPU Bay 1</Value></Record>
+    <Record><Key>GpuSlot2</Key><Value>GPU Bay 2</Value></Record>
+    <Record><Key>GpuSlot3</Key><Value>GPU Bay 3</Value></Record>
+    <Record><Key>GpuSlot4</Key><Value>GPU Bay 4</Value></Record>
+
+    <Record><Key>SsdBay1</Key><Value>SSD Bay 1</Value></Record>
+    <Record><Key>SsdBay2</Key><Value>SSD Bay 2</Value></Record>
+    <Record><Key>SsdBay3</Key><Value>SSD Bay 3</Value></Record>
+    <Record><Key>SsdBay4</Key><Value>SSD Bay 4</Value></Record>
+    <Record><Key>SsdBay5</Key><Value>SSD Bay 5</Value></Record>
+    <Record><Key>SsdBay6</Key><Value>SSD Bay 6</Value></Record>
+    <Record><Key>SsdBay7</Key><Value>SSD Bay 7</Value></Record>
+    <Record><Key>SsdBay8</Key><Value>SSD Bay 8</Value></Record>
+
+    <Record><Key>ModuleBay1</Key><Value>Module Bay 1</Value></Record>
+    <Record><Key>ModuleBay2</Key><Value>Module Bay 2</Value></Record>
+    <Record><Key>ModuleBay3</Key><Value>Module Bay 3</Value></Record>
+    <Record><Key>ModuleBay4</Key><Value>Module Bay 4</Value></Record>
+  </Slots>
+
+  <Interactables>
+    <Record><Key>WorkbenchGpuSlot1</Key><Value>GPU Staging 1</Value></Record>
+    <Record><Key>WorkbenchGpuSlot2</Key><Value>GPU Staging 2</Value></Record>
+    <Record><Key>WorkbenchGpuSlot3</Key><Value>GPU Staging 3</Value></Record>
+    <Record><Key>WorkbenchGpuSlot4</Key><Value>GPU Staging 4</Value></Record>
+
+    <Record><Key>WorkbenchRamSlot1</Key><Value>RAM Staging 1</Value></Record>
+    <Record><Key>WorkbenchRamSlot2</Key><Value>RAM Staging 2</Value></Record>
+    <Record><Key>WorkbenchRamSlot3</Key><Value>RAM Staging 3</Value></Record>
+    <Record><Key>WorkbenchRamSlot4</Key><Value>RAM Staging 4</Value></Record>
+    <Record><Key>WorkbenchRamSlot5</Key><Value>RAM Staging 5</Value></Record>
+    <Record><Key>WorkbenchRamSlot6</Key><Value>RAM Staging 6</Value></Record>
+    <Record><Key>WorkbenchRamSlot7</Key><Value>RAM Staging 7</Value></Record>
+    <Record><Key>WorkbenchRamSlot8</Key><Value>RAM Staging 8</Value></Record>
+
+    <Record><Key>WorkbenchCpuSlot1</Key><Value>CPU Staging 1</Value></Record>
+    <Record><Key>WorkbenchCpuSlot2</Key><Value>CPU Staging 2</Value></Record>
+
+    <Record><Key>CpuSlot1</Key><Value>CPU Socket 1</Value></Record>
+    <Record><Key>CpuSlot2</Key><Value>CPU Socket 2</Value></Record>
+
+    <Record><Key>RamSlot1</Key><Value>RAM Slot 1</Value></Record>
+    <Record><Key>RamSlot2</Key><Value>RAM Slot 2</Value></Record>
+    <Record><Key>RamSlot3</Key><Value>RAM Slot 3</Value></Record>
+    <Record><Key>RamSlot4</Key><Value>RAM Slot 4</Value></Record>
+    <Record><Key>RamSlot5</Key><Value>RAM Slot 5</Value></Record>
+    <Record><Key>RamSlot6</Key><Value>RAM Slot 6</Value></Record>
+    <Record><Key>RamSlot7</Key><Value>RAM Slot 7</Value></Record>
+    <Record><Key>RamSlot8</Key><Value>RAM Slot 8</Value></Record>
+
+    <Record><Key>GpuSlot1</Key><Value>GPU Bay 1</Value></Record>
+    <Record><Key>GpuSlot2</Key><Value>GPU Bay 2</Value></Record>
+    <Record><Key>GpuSlot3</Key><Value>GPU Bay 3</Value></Record>
+    <Record><Key>GpuSlot4</Key><Value>GPU Bay 4</Value></Record>
+
+    <Record><Key>SsdBay1</Key><Value>SSD Bay 1</Value></Record>
+    <Record><Key>SsdBay2</Key><Value>SSD Bay 2</Value></Record>
+    <Record><Key>SsdBay3</Key><Value>SSD Bay 3</Value></Record>
+    <Record><Key>SsdBay4</Key><Value>SSD Bay 4</Value></Record>
+    <Record><Key>SsdBay5</Key><Value>SSD Bay 5</Value></Record>
+    <Record><Key>SsdBay6</Key><Value>SSD Bay 6</Value></Record>
+    <Record><Key>SsdBay7</Key><Value>SSD Bay 7</Value></Record>
+    <Record><Key>SsdBay8</Key><Value>SSD Bay 8</Value></Record>
+
+    <Record><Key>ModuleBay1</Key><Value>Module Bay 1</Value></Record>
+    <Record><Key>ModuleBay2</Key><Value>Module Bay 2</Value></Record>
+    <Record><Key>ModuleBay3</Key><Value>Module Bay 3</Value></Record>
+    <Record><Key>ModuleBay4</Key><Value>Module Bay 4</Value></Record>
+  </Interactables>
+
+  <Things>
+    <!-- ================================================================ -->
+    <!-- CORE STRUCTURES & RACK-MOUNTED SERVERS                           -->
+    <!-- ================================================================ -->
+    <RecordThing>
+      <Key>StructureMsrRack12U</Key>
+      <Value>12U Server Rack</Value>
+      <Description>Full-height 12U enterprise datacenter cabinet built to match standard floor framing and cabling. Mounts any combination of 1U and 2U rack units totaling up to 12U — including {THING:StructureMsrComputeServer2U}, {THING:StructureMsrStorageServer2U}, {THING:StructureMsrNetworkChassis1U}, and {THING:StructureMsrBlankingPlate1U}.
+
+{HEADER:CONSTRUCTION &amp; WIRING}
+Requires a completed {THING:StructureFrameIron} beneath its 2x2 footprint. Place Stage 1 with {THING:ItemMsrKitRack12U} and finish the enclosure using 2x {THING:ItemIronSheets}. Connect rear Power and Data ports with {THING:ItemCableCoil} or {THING:ItemCableCoilHeavy}, then toggle the front header power switch to energize all mounted rack units.
+
+{HEADER:COOLING, ROOM SEAL &amp; IC10 AUTOMATION}
+Must be placed inside an enclosed, sealed Stationeers Room — racks left outdoors or in breached walls halt immediately (NO ROOM fault). A hard low-pressure safety interlock halts servers below 20 kPa (recovers at 22 kPa); thin air between 20–50 kPa severely starves cooling (7%–40% airflow), while 80+ kPa provides full 100% forced-air convection. Active servers draw dynamic idle-to-peak wattage and dump real waste heat into the room. Racks warn at 45°C, thermally throttle from 60°C to 75°C, and enter emergency Thermal Shutdown above 75°C until cooled below 60°C.
+IC10 Logic Pins: On (read/write), Power, PowerActual, RequiredPower, Temperature (K), Ratio (live rack load 0.0–1.0), and Error (1 during outdoor/unsealed room, low-pressure interlock, thermal throttling, overheat shutdown, or power fault).
+
+{HEADER:CUSTOMIZATION}
+Use a {THING:ItemLabeller} to engrave a live custom nameplate on the top header, and use a Spray Can to color the top header cap (or rename racks directly from the Datacenter Console). All mounted units must be removed before deconstructing the rack with an {THING:ItemAngleGrinder} and {THING:ItemWrench}. See the {LINK:ModularServerRackGuide;Modular Server Racks Guide} for full datacenter setup instructions.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrWorkbench</Key>
+      <Value>Server Assembly Workbench</Value>
+      <Description>Low-profile 3x2 anti-static assembly table designed specifically for building, upgrading, and maintaining {THING:StructureMsrComputeServer2U} chassis.
+
+{HEADER:WORKFLOW}
+Requires floor frame support beneath its footprint. Aim anywhere on the ESD mat while holding {THING:ItemMsrPortableComputeServer} to seat a Compute Server directly onto the workbench — its top service lid opens automatically to expose 2 CPU sockets, 8 RAM slots, and 4 PCIe GPU bays. The right-side 14-slot typed ESD staging organizer holds 4 GPUs (top), 8 RAM DIMMs (middle), and 2 CPUs (bottom) — including component stacks — so you can prep parts before assembling servers.
+
+When assembly is complete, use any {THING:ItemWrench} on the Compute Server to seal the chassis and pack it into a portable {THING:ItemMsrPortableComputeServer} carrying all installed parts and its custom {THING:ItemLabeller} nameplate directly to a {THING:StructureMsrRack12U}. Disassembling the workbench itself requires an {THING:ItemAngleGrinder} (preventing accidental bench removal while wrenching servers).</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrComputeServer2U</Key>
+      <Value>2U Compute Server</Value>
+      <Description>Full-depth 2U high-density compute blade supporting up to 2 Server CPUs, 8 ECC RAM Modules, and 4 Enterprise GPU Accelerators.
+
+{HEADER:WORKBENCH ASSEMBLY &amp; PORTABILITY}
+Constructed and transported via its dedicated {THING:ItemMsrPortableComputeServer}. Place onto a {THING:StructureMsrWorkbench} to automatically open the top service lid for internal hardware installation; place into a {THING:StructureMsrRack12U} to run with the lid closed. Packing the server with any {THING:ItemWrench} preserves every installed CPU, RAM stick, GPU, and custom {THING:ItemLabeller} nameplate.
+
+{HEADER:CUSTOMIZATION}
+Name the server directly with a {THING:ItemLabeller} while mounted in a rack, on the workbench, or resting on the floor. Use a Spray Can to paint the top front accent rail.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrStorageServer2U</Key>
+      <Value>2U Storage Server</Value>
+      <Description>Full-depth 2U enterprise all-flash storage chassis with 8 front-accessible vertical hot-swap SSD bays.
+
+{HEADER:OPERATION}
+Mounts directly into any 2U opening inside a {THING:StructureMsrRack12U} using {THING:ItemMsrKitServers}. Click any front bay while holding a {THING:ItemMsrDriveT1} through {THING:ItemMsrDriveT4} stack to insert one drive at a time; activity LEDs illuminate automatically when the parent rack is powered on. All drives must be removed before deconstructing with a {THING:ItemWrench}. Supports {THING:ItemLabeller} naming and Spray Can top-rail tinting.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrNetworkChassis1U</Key>
+      <Value>1U Modular Network Chassis</Value>
+      <Description>Full-depth 1U enterprise switching and uplink chassis featuring 4 universal front hot-swap module bays.
+
+{HEADER:MODULAR LINE CARDS}
+Mounts directly into any 1U slot inside a {THING:StructureMsrRack12U} using {THING:ItemMsrKitServers}. Every bay accepts a Hot-Swap LAN Switch Module ({THING:ItemMsrLanModuleT1}–{THING:ItemMsrLanModuleT4}), a Hot-Swap WAN Uplink Module ({THING:ItemMsrWanModuleT1}–{THING:ItemMsrWanModuleT4}), or a {THING:ItemMsrFirewallModule} for PIN security and wireless {THING:ItemLaptop} management — mix and match freely in any ratio. Module activity LEDs respond to rack power. Empty all 4 bays before removing with a {THING:ItemWrench}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrBlankingPlate1U</Key>
+      <Value>1U Blanking Plate</Value>
+      <Description>Enterprise 1U airflow baffle panel built to seal unused U-slots inside a {THING:StructureMsrRack12U} for clean front-to-back rack presentation and airflow discipline.
+
+Constructed directly on any open 1U rail slot using {THING:ItemMsrKitServers} and removed with any {THING:ItemWrench}. Top accent rail supports Spray Can painting to match neighboring servers.</Description>
+    </RecordThing>
+
+    <!-- ================================================================ -->
+    <!-- CONSTRUCTION KITS & CONTROL MOTHERBOARD                          -->
+    <!-- ================================================================ -->
+    <RecordThing>
+      <Key>ItemMsrKitRack12U</Key>
+      <Value>Kit (12U Server Rack)</Value>
+      <Description>Heavy orange-banded freight crate containing the structural frame and backplane kit for constructing a {THING:StructureMsrRack12U}. Printed in the {THING:StructureElectronicsPrinter}. Requires floor frame support and 2x {THING:ItemIronSheets} to finish assembly.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrKitWorkbench</Key>
+      <Value>Kit (Server Assembly Workbench)</Value>
+      <Description>Wide red-banded workshop chest containing everything needed to construct a {THING:StructureMsrWorkbench} for assembling {THING:StructureMsrComputeServer2U} hardware. Printed in the {THING:StructureElectronicsPrinter}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrKitServers</Key>
+      <Value>Kit (Rack Servers)</Value>
+      <Description>Low-profile blue-banded equipment flight case used to mount rack-direct 1U and 2U units straight into a {THING:StructureMsrRack12U}: {THING:StructureMsrStorageServer2U}, {THING:StructureMsrNetworkChassis1U}, and {THING:StructureMsrBlankingPlate1U}. Printed in the {THING:StructureElectronicsPrinter}.
+
+For 2U Compute Servers, use the dedicated {THING:ItemMsrPortableComputeServer}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrPortableComputeServer</Key>
+      <Value>Kit (2U Compute Server)</Value>
+      <Description>Dedicated chassis kit and portable transport carrier for a {THING:StructureMsrComputeServer2U}. Printed empty in the {THING:StructureElectronicsPrinter}.
+
+{HEADER:WORKBENCH-TO-RACK TRANSFER}
+Place onto a {THING:StructureMsrWorkbench} to open the top service lid and install CPUs, RAM, and GPUs. Wrenching a built Compute Server packs it back into this portable carrier with all installed hardware and its custom {THING:ItemLabeller} nameplate intact, ready to slide straight into any 2U bay inside a {THING:StructureMsrRack12U}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrRackControlMotherboard</Key>
+      <Value>Rack Control Motherboard</Value>
+      <Description>Specialized datacenter management motherboard engineered for installation inside a {THING:StructureComputer} or a handheld {THING:ItemLaptop} to monitor, secure, and control {THING:StructureMsrRack12U} infrastructure. Printed in the {THING:StructureElectronicsPrinter}.
+
+{HEADER:DESKTOP &amp; LAPTOP OPERATION}
+Inside a wired {THING:StructureComputer}, the motherboard controls every {THING:StructureMsrRack12U} on that Data Cable network and configures any installed {THING:ItemMsrFirewallModule}. Inside an open, powered {THING:ItemLaptop} (Right-Click or O to power on), Left-Click any rack or mounted server for an instant Crash-Cart Direct Tap, or Left-Click in open air to roam wirelessly within 35 m of any Firewall-enabled datacenter network. Authenticated network PINs are saved directly on the Laptop's motherboard until rotated or revoked.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrFirewallModule</Key>
+      <Value>Hot-Swap Firewall &amp; Mgmt Module</Value>
+      <Description>Enterprise security and wireless management line card (8 W idle / 18 W load) that plugs into any universal bay of a {THING:StructureMsrNetworkChassis1U}. Printed in the {THING:StructureElectronicsPrinter}.
+
+{HEADER:SECURITY LEVELS &amp; WIRELESS ROAMING}
+Configure from the Security tab of any wired {THING:StructureComputer} running {THING:ItemMsrRackControlMotherboard}: assign a Network ID, set a 4–8 character Access PIN, toggle 35 m wireless {THING:ItemLaptop} access, enable Stealth mode, or revoke saved Laptop tokens instantly.
+- L0 Unprotected: No online Firewall Module (air-gapped wired &amp; direct crash-cart tap only).
+- L1 Encrypted: Online Firewall Module installed.
+- L2 Hardened Black Box: Online Firewall with PIN Lock ON and Wireless OFF — required for Classified Black Box Defense contracts.</Description>
+    </RecordThing>
+
+    <!-- ================================================================ -->
+    <!-- SERVER CPUS (TIERS 1-4)                                          -->
+    <!-- ================================================================ -->
+    <RecordThing>
+      <Key>ItemMsrCpuT1</Key>
+      <Value>Server CPU (Tier 1)</Value>
+      <Description>Entry-grade Tier 1 server processor (Black trim) for the dual CPU sockets of a {THING:StructureMsrComputeServer2U}. Specs: 8 pCPU @ 2.4 GHz (19.2 GHz clock pool) · 8 W idle / 25 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrCpuT2</Key>
+      <Value>Server CPU (Tier 2)</Value>
+      <Description>Mid-grade Tier 2 server processor (Gray trim) with an expanded vertical fin stack for a {THING:StructureMsrComputeServer2U}. Specs: 16 pCPU @ 3.0 GHz (48.0 GHz clock pool) · 12 W idle / 40 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Compute Architecture R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrCpuT3</Key>
+      <Value>Server CPU (Tier 3)</Value>
+      <Description>High-performance Tier 3 enterprise processor (Bronze/Copper trim) with a tall copper-core thermal stack for a {THING:StructureMsrComputeServer2U}. Specs: 32 pCPU @ 3.6 GHz (115.2 GHz clock pool) · 18 W idle / 60 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Enterprise Compute R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrCpuT4</Key>
+      <Value>Server CPU (Tier 4)</Value>
+      <Description>Flagship Tier 4 datacenter processor (Gold trim) built with a full-height gold-core heatsink for maximum compute density inside a {THING:StructureMsrComputeServer2U}. Specs: 64 pCPU @ 4.4 GHz (281.6 GHz clock pool) · 25 W idle / 85 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Flagship Compute R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <!-- ================================================================ -->
+    <!-- SERVER ECC RAM MODULES (TIERS 1-4)                               -->
+    <!-- ================================================================ -->
+    <RecordThing>
+      <Key>ItemMsrRamT1</Key>
+      <Value>Server RAM Module (Tier 1)</Value>
+      <Description>Entry-grade Tier 1 ECC server memory module (Black, 4-chip array) for the 8 DIMM slots of a {THING:StructureMsrComputeServer2U}. Specs: 16 GB ECC (strict 1:1 allocation) · 1 W idle / 3 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 16.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrRamT2</Key>
+      <Value>Server RAM Module (Tier 2)</Value>
+      <Description>Mid-grade Tier 2 ECC server memory module (Gray, 6-chip array) for a {THING:StructureMsrComputeServer2U}. Specs: 32 GB ECC · 2 W idle / 5 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Compute Architecture R&amp;D. Stacks up to 16.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrRamT3</Key>
+      <Value>Server RAM Module (Tier 3)</Value>
+      <Description>High-capacity Tier 3 ECC server memory module (Bronze/Copper, 8-chip array) for memory-intensive {THING:StructureMsrComputeServer2U} deployments. Specs: 64 GB ECC · 3 W idle / 7 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Enterprise Compute R&amp;D. Stacks up to 16.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrRamT4</Key>
+      <Value>Server RAM Module (Tier 4)</Value>
+      <Description>Flagship Tier 4 ECC server memory module (Gold, dense 12-chip array) delivering maximum memory density inside a {THING:StructureMsrComputeServer2U}. Specs: 128 GB ECC · 4 W idle / 10 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Flagship Compute R&amp;D. Stacks up to 16.</Description>
+    </RecordThing>
+
+    <!-- ================================================================ -->
+    <!-- COMPUTE GPU ACCELERATORS (TIERS 1-4)                             -->
+    <!-- ================================================================ -->
+    <RecordThing>
+      <Key>ItemMsrGpuT1</Key>
+      <Value>Compute GPU Accelerator (Tier 1)</Value>
+      <Description>Entry-grade Tier 1 enterprise blower-shroud PCIe accelerator (Black trim) for the 4 GPU bays inside a {THING:StructureMsrComputeServer2U}. Specs: 15 TFLOPS · 12 GB VRAM · 10 W idle / 45 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrGpuT2</Key>
+      <Value>Compute GPU Accelerator (Tier 2)</Value>
+      <Description>Mid-grade Tier 2 enterprise datacenter GPU accelerator (Gray trim) for CAD rendering and AI workloads inside a {THING:StructureMsrComputeServer2U}. Specs: 40 TFLOPS · 24 GB VRAM · 15 W idle / 70 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Compute Architecture R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrGpuT3</Key>
+      <Value>Compute GPU Accelerator (Tier 3)</Value>
+      <Description>High-density Tier 3 enterprise GPU accelerator (Bronze/Copper trim) built for heavy parallel simulation and AI clusters inside a {THING:StructureMsrComputeServer2U}. Specs: 100 TFLOPS · 48 GB VRAM · 22 W idle / 105 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Enterprise Compute R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrGpuT4</Key>
+      <Value>Compute GPU Accelerator (Tier 4)</Value>
+      <Description>Flagship Tier 4 datacenter GPU accelerator (Gold trim) offering peak parallel compute acceleration inside a {THING:StructureMsrComputeServer2U}. Specs: 240 TFLOPS · 96 GB VRAM · 30 W idle / 150 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Flagship Compute R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <!-- ================================================================ -->
+    <!-- HOT-SWAP ENTERPRISE SSDS (TIERS 1-4)                             -->
+    <!-- ================================================================ -->
+    <RecordThing>
+      <Key>ItemMsrDriveT1</Key>
+      <Value>Hot-Swap Enterprise SSD (Tier 1)</Value>
+      <Description>Entry-grade Tier 1 hot-swap all-flash storage blade (Black tier bar) for the 8 vertical front bays of a {THING:StructureMsrStorageServer2U}. Specs: 4 TB · 1.0 GB/s SAN I/O · 2 W idle / 5 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 16.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrDriveT2</Key>
+      <Value>Hot-Swap Enterprise SSD (Tier 2)</Value>
+      <Description>Mid-grade Tier 2 hot-swap all-flash enterprise SSD (Gray tier bar) for a {THING:StructureMsrStorageServer2U}. Specs: 12 TB · 2.5 GB/s SAN I/O · 3 W idle / 7 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 All-Flash SAN R&amp;D. Stacks up to 16.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrDriveT3</Key>
+      <Value>Hot-Swap Enterprise SSD (Tier 3)</Value>
+      <Description>High-speed Tier 3 enterprise all-flash SSD blade (Bronze/Copper tier bar) for high-throughput {THING:StructureMsrStorageServer2U} arrays. Specs: 32 TB · 6.0 GB/s SAN I/O · 4 W idle / 10 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Enterprise SAN R&amp;D. Stacks up to 16.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrDriveT4</Key>
+      <Value>Hot-Swap Enterprise SSD (Tier 4)</Value>
+      <Description>Flagship Tier 4 datacenter all-flash NVMe SSD blade (Gold tier bar) delivering maximum capacity and sustained IOPS inside a {THING:StructureMsrStorageServer2U}. Specs: 80 TB · 14.0 GB/s SAN I/O · 5 W idle / 14 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Flagship NVMe R&amp;D. Stacks up to 16.</Description>
+    </RecordThing>
+
+    <!-- ================================================================ -->
+    <!-- HOT-SWAP LAN SWITCH MODULES (TIERS 1-4)                          -->
+    <!-- ================================================================ -->
+    <RecordThing>
+      <Key>ItemMsrLanModuleT1</Key>
+      <Value>Hot-Swap LAN Switch Module (Tier 1)</Value>
+      <Description>Entry-grade Tier 1 4-port RJ45 LAN switching line card (Black ejector lever) for any universal bay of a {THING:StructureMsrNetworkChassis1U}. Specs: 6 Servers · 20 Gbps internal fabric · 5 W idle / 12 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrLanModuleT2</Key>
+      <Value>Hot-Swap LAN Switch Module (Tier 2)</Value>
+      <Description>Mid-grade Tier 2 8-port RJ45 LAN switching line card (Gray ejector lever) for a {THING:StructureMsrNetworkChassis1U}. Specs: 14 Servers · 80 Gbps internal fabric · 8 W idle / 20 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Optical Networking R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrLanModuleT3</Key>
+      <Value>Hot-Swap LAN Switch Module (Tier 3)</Value>
+      <Description>High-throughput Tier 3 hybrid LAN switching line card (Bronze/Copper ejector lever) with 6x RJ45 + 2x SFP+ fiber trunks for a {THING:StructureMsrNetworkChassis1U}. Specs: 30 Servers · 250 Gbps internal fabric · 12 W idle / 32 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Spine-Leaf Fabric R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrLanModuleT4</Key>
+      <Value>Hot-Swap LAN Switch Module (Tier 4)</Value>
+      <Description>Flagship Tier 4 spine-fabric LAN line card (Gold ejector lever) with 4x QSFP28 optical cages for large multi-rack {THING:StructureMsrNetworkChassis1U} clusters. Specs: 64 Servers · 800 Gbps internal fabric · 18 W idle / 50 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Quantum Optical Fabric R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <!-- ================================================================ -->
+    <!-- HOT-SWAP WAN UPLINK MODULES (TIERS 1-4)                          -->
+    <!-- ================================================================ -->
+    <RecordThing>
+      <Key>ItemMsrWanModuleT1</Key>
+      <Value>Hot-Swap WAN Uplink Module (Tier 1)</Value>
+      <Description>Entry-grade Tier 1 armored optical WAN uplink card (Black ejector lever) for any universal bay of a {THING:StructureMsrNetworkChassis1U}. Specs: 1 Gbps · 2 Uplinks · 40 ms Standard latency · 5 W idle / 14 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrWanModuleT2</Key>
+      <Value>Hot-Swap WAN Uplink Module (Tier 2)</Value>
+      <Description>Mid-grade Tier 2 dual-channel optical WAN uplink card (Gray ejector lever) for a {THING:StructureMsrNetworkChassis1U}. Specs: 5 Gbps · 6 Uplinks · 20 ms Low latency (qualifies for Financial Trading) · 8 W idle / 24 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Optical Networking R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrWanModuleT3</Key>
+      <Value>Hot-Swap WAN Uplink Module (Tier 3)</Value>
+      <Description>High-bandwidth Tier 3 quad-channel carrier optical WAN line card (Bronze/Copper ejector lever) for a {THING:StructureMsrNetworkChassis1U}. Specs: 20 Gbps · 16 Uplinks · 8 ms Ultra-Low latency · 14 W idle / 40 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Spine-Leaf Fabric R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrWanModuleT4</Key>
+      <Value>Hot-Swap WAN Uplink Module (Tier 4)</Value>
+      <Description>Flagship Tier 4 8-channel OSFP optical WAN line card (Gold ejector lever) engineered for peak datacenter external bandwidth inside a {THING:StructureMsrNetworkChassis1U}. Specs: 80 Gbps · 40 Uplinks · 2 ms Quantum-Sync latency · 22 W idle / 65 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Quantum Optical Fabric R&amp;D. Stacks up to 8.</Description>
+    </RecordThing>
+  </Things>
+
+  <HelpPage>
+    <StationpediaPage>
+      <Key>ModularServerRackGuide</Key>
+      <DisplayFilter>Guides</DisplayFilter>
+      <Title>Modular Server Racks</Title>
+      <Text>Build, cool, secure, and operate full-scale enterprise datacenters inside your station — from your first Tier 1 starter rack up to multi-room Tier 4 compute farms hosting paying off-world Contracts and long-term Server R&amp;D.
+
+{HEADER:1. BUILDING, COOLING &amp; IC10 AUTOMATION}
+{LIST}- Print {THING:ItemMsrKitRack12U} in the {THING:StructureElectronicsPrinter}, place Stage 1 onto a completed {THING:StructureFrameIron} (Smart Rotate aligns the front rails), and finish with 2x {THING:ItemIronSheets}.
+- Connect the rear Power and Data ports with {THING:ItemCableCoil} or {THING:ItemCableCoilHeavy}, then flip the front header power switch.
+- Sealed Room &amp; Thermal Physics: Racks must stand inside a sealed Stationeers Room (outdoor or breached racks halt with NO ROOM fault) pressurized to at least 20 kPa (hard LOW AIR interlock halts servers below 20 kPa, recovers at 22 kPa). Thin air (20–50 kPa) collapses cooling to 7%–40%; maintain 80+ kPa for full 100% forced-air cooling. Racks warn at 45°C, throttle from 60°C–75°C, and shut down above 75°C until cooled below 60°C.
+- IC10 Logic Pins on {THING:StructureMsrRack12U}: On (read/write), Power, PowerActual, RequiredPower, Temperature (K), Ratio (live load 0.0–1.0), and Error (1 during NO ROOM, LOW AIR, throttling, thermal shutdown, or power fault).{/LIST}
+
+{HEADER:2. ASSEMBLING 2U COMPUTE SERVERS}
+{LIST}- Print {THING:ItemMsrKitWorkbench} and {THING:ItemMsrPortableComputeServer}, then place your {THING:StructureMsrWorkbench} on floor frames.
+- Aim at the workbench with {THING:ItemMsrPortableComputeServer} to place a {THING:StructureMsrComputeServer2U}. Its top lid opens automatically, exposing 2 CPU sockets, 8 ECC RAM slots, and 4 PCIe GPU bays.
+- Prep components in the 14-slot typed ESD staging organizer on the right side of the workbench (4 GPU cradles top, 8 RAM slots middle, 2 CPU pads bottom — stacks supported), then click motherboard slots to install matching parts one at a time.
+- Use any {THING:ItemWrench} to close and pack the server back into {THING:ItemMsrPortableComputeServer} — every installed component and custom {THING:ItemLabeller} nameplate travels intact straight into any open 2U bay on a {THING:StructureMsrRack12U}.{/LIST}
+
+{HEADER:3. STORAGE, NETWORKING, FIREWALL &amp; LAPTOP NOC}
+{LIST}- Use {THING:ItemMsrKitServers} to mount rack-direct units straight onto a {THING:StructureMsrRack12U}: {THING:StructureMsrStorageServer2U} (8 vertical hot-swap SSD bays), {THING:StructureMsrNetworkChassis1U} (4 universal bays mixing LAN Switch, WAN Uplink, and {THING:ItemMsrFirewallModule} cards), and {THING:StructureMsrBlankingPlate1U}.
+- Install {THING:ItemMsrRackControlMotherboard} in a wired {THING:StructureComputer} to open the Datacenter Console for all racks on that Data Cable network (separate cable networks operate as independent datacenter zones).
+- Install {THING:ItemMsrRackControlMotherboard} in a {THING:ItemLaptop} for mobile floor ops: Right-Click or press O to power on, Left-Click any rack or server for a Direct Crash-Cart Tap, or Left-Click in open air to connect wirelessly within 35 m of any Firewall-enabled network.
+- Security Levels: Install a {THING:ItemMsrFirewallModule} for L1 Encrypted perimeter security, or enable PIN Lock + disable Wireless for an air-gapped L2 Hardened Black Box enclave.{/LIST}
+
+{HEADER:4. SERVER GROUPS, CPU OVERCOMMITMENT &amp; LIVE MHz}
+{LIST}- Open the Groups tab to organize 2U Compute and 2U Storage servers into pooled clusters (1U Network Chassis remain shared across the cable network). Putting 2+ Compute or 2+ Storage servers in a Group grants N+1 redundancy.
+- Real CPU Clock Pools: Every CPU provides physical cores (pCPU) and real clock capacity (GHz / MHz). ECC RAM, GPU VRAM, and SAN Storage are strict 1:1, while CPU supports configurable per-Group vCPU Overcommitment (1:1 Dedicated, 2:1 Conservative, 4:1 Enterprise default, or 6:1 High Density).
+- Organic Busyness &amp; Contention: Each Contract spawns named multi-role microservice VMs (lb, web, api, db, tsdb, cfd, mtch, hsm, etc.) whose live MHz demand breathes organically with role-specific traffic waves and bursts. Overcommitting light Cloud/Web clusters saves racks and power — but if combined customer demand spikes above 100% of physical GHz, VMs hit CPU Contention (DEGRADED) and SLA drops until the burst subsides, you Live Migrate a contract out, or you add Compute.{/LIST}
+
+{HEADER:5. HOSTING PATHS, CONTRACTS, LIVE MIGRATION &amp; PAYOUTS}
+{LIST}- 8 Hosting Paths: Cloud VMs, Scientific &amp; Terraforming Sims, Cold Storage, AI Training &amp; Hosting, Financial Trading (requires T2+ low-latency WAN + PIN Firewall + zero throttle), Media/VR CDN, CAD Rendering Farms, and Black Box Defense (requires L2 Air-Gapped Firewall).
+- VM Lifecycle: Accepted Contracts download golden templates over WAN to Group SAN, then stagger-clone and boot VMs onto physical Compute hosts. SLA Contracts generate periodic Scale-Up / Scale-Down Change Orders within their declared Min–Max bounds (approve manually or toggle per-Contract Auto-Approve).
+- Live Migration: Migrate individual Contracts or evacuate an entire Group seamlessly to another Group on the same network (transfer speed is bounded by Source SAN, Destination SAN, and shared LAN fabric GB/s).
+- Credit Card Payouts: Contract earnings accumulate in your Datacenter Account. Carry one or more {THING:ItemCreditCard}s in your hands, suit, belt, or backpack and use the Payout Bar in the Contracts tab to withdraw Credits (automatically supports 100,000 Cr/card spillover across multiple cards).{/LIST}
+
+{HEADER:6. 4-PHASE SERVER R&amp;D TECH TREE (TIER 1 → TIER 4)}
+{LIST}- You begin with all Tier 1 hardware blueprints unlocked in the {THING:StructureElectronicsPrinter}. Tier 2, Tier 3, and Tier 4 blueprints stay hidden until researched across 3 independent branches: Compute Architecture, All-Flash SAN, and Optical Networking.
+- Enable R&amp;D: ON on any Server Group in the Groups or Research tab. Preemptible R&amp;D Worker VMs automatically clone onto spare physical GHz &amp; GPU headroom (and immediately yield to paying Contracts without blocking them).
+- 4-Phase Research Pipeline: (1) Downloading seed schematics over WAN to R&amp;D SAN → (2) Computing exponential RP while accumulating large telemetry datasets across your R&amp;D Storage Racks (expect ~2+ full Storage Racks per tier) → (3) Uploading compact distilled telemetry to the Orbital Verification Lab (frees local SAN &amp; servers immediately) → (4) Independent Orbital Lab Verification, after which the new tier blueprints unlock live in every {THING:StructureElectronicsPrinter}!{/LIST}
+
+{HEADER:7. HARDWARE TIER COLOR CODE &amp; DIRECTORY}
+Every modular component shares one industrial non-emissive tier code alongside escalating physical density and alloy crafting recipes:
+{LIST}- Tier 1 (Black): Starting blueprints (base metals)
+- Tier 2 (Gray): Steel &amp; Electrum alloys (unlocked via T2 R&amp;D)
+- Tier 3 (Bronze / Copper): Invar, Constantan &amp; Solder alloys (unlocked via T3 R&amp;D)
+- Tier 4 (Gold): Astroloy, Stellite &amp; Waspaloy superalloys (unlocked via T4 R&amp;D){/LIST}
+
+Structures:
+{LIST}- {THING:StructureMsrRack12U}
+- {THING:StructureMsrWorkbench}
+- {THING:StructureMsrComputeServer2U}
+- {THING:StructureMsrStorageServer2U}
+- {THING:StructureMsrNetworkChassis1U}
+- {THING:StructureMsrBlankingPlate1U}{/LIST}
+
+Kits &amp; Control:
+{LIST}- {THING:ItemMsrKitRack12U}
+- {THING:ItemMsrKitWorkbench}
+- {THING:ItemMsrKitServers}
+- {THING:ItemMsrPortableComputeServer}
+- {THING:ItemMsrRackControlMotherboard}
+- {THING:ItemMsrFirewallModule}{/LIST}
+
+Compute Components:
+{LIST}- CPUs: {THING:ItemMsrCpuT1}, {THING:ItemMsrCpuT2}, {THING:ItemMsrCpuT3}, {THING:ItemMsrCpuT4}
+- RAM: {THING:ItemMsrRamT1}, {THING:ItemMsrRamT2}, {THING:ItemMsrRamT3}, {THING:ItemMsrRamT4}
+- GPUs: {THING:ItemMsrGpuT1}, {THING:ItemMsrGpuT2}, {THING:ItemMsrGpuT3}, {THING:ItemMsrGpuT4}{/LIST}
+
+Hot-Swap Rack Modules:
+{LIST}- SSDs: {THING:ItemMsrDriveT1}, {THING:ItemMsrDriveT2}, {THING:ItemMsrDriveT3}, {THING:ItemMsrDriveT4}
+- LAN Modules: {THING:ItemMsrLanModuleT1}, {THING:ItemMsrLanModuleT2}, {THING:ItemMsrLanModuleT3}, {THING:ItemMsrLanModuleT4}
+- WAN Modules: {THING:ItemMsrWanModuleT1}, {THING:ItemMsrWanModuleT2}, {THING:ItemMsrWanModuleT3}, {THING:ItemMsrWanModuleT4}{/LIST}</Text>
+    </StationpediaPage>
+  </HelpPage>
+</Language>

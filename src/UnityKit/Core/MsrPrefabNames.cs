@@ -1,0 +1,109 @@
+using System.Collections.Generic;
+
+namespace ModularServerRack
+{
+    public enum MsrComponentKind
+    {
+        None = 0,
+        Cpu = 1,
+        Ram = 2,
+        Gpu = 3,
+        Drive = 4,
+        LanModule = 5,
+        WanModule = 6,
+        FirewallModule = 7
+    }
+
+    /// <summary>
+    /// Canonical v2 PrefabNames and human-readable display strings (unique Msr* prefix prevents
+    /// any collision with legacy v1 ModularServerRackMod prefabs).
+    /// </summary>
+    public static class MsrPrefabNames
+    {
+        // Structures
+        public const string Rack12U = "StructureMsrRack12U";
+        public const string Workbench = "StructureMsrWorkbench";
+        public const string ComputeServer2U = "StructureMsrComputeServer2U";
+        public const string StorageServer2U = "StructureMsrStorageServer2U";
+        public const string NetworkChassis1U = "StructureMsrNetworkChassis1U";
+        public const string BlankingPlate1U = "StructureMsrBlankingPlate1U";
+
+        // Construction Kits & Portable Assembled Server
+        public const string KitRack12U = "ItemMsrKitRack12U";
+        public const string KitWorkbench = "ItemMsrKitWorkbench";
+        public const string KitServers = "ItemMsrKitServers";
+        public const string PortableComputeServer = "ItemMsrPortableComputeServer";
+        public const string RackControlMotherboard = "ItemMsrRackControlMotherboard";
+        public const string FirewallModule = "ItemMsrFirewallModule";
+
+        // Handheld Component Items (T1..T4)
+        public static string Cpu(int tier) => $"ItemMsrCpuT{tier}";
+        public static string Ram(int tier) => $"ItemMsrRamT{tier}";
+        public static string Gpu(int tier) => $"ItemMsrGpuT{tier}";
+        public static string Drive(int tier) => $"ItemMsrDriveT{tier}";
+        public static string LanModule(int tier) => $"ItemMsrLanModuleT{tier}";
+        public static string WanModule(int tier) => $"ItemMsrWanModuleT{tier}";
+
+        public static readonly Dictionary<string, string> DisplayNames = new Dictionary<string, string>
+        {
+            [Rack12U] = "12U Server Rack",
+            [Workbench] = "Server Assembly Workbench",
+            [ComputeServer2U] = "2U Compute Server",
+            [StorageServer2U] = "2U Storage Server",
+            [NetworkChassis1U] = "1U Modular Network Chassis",
+            [BlankingPlate1U] = "1U Blanking Plate",
+
+            [KitRack12U] = "Kit (12U Server Rack)",
+            [KitWorkbench] = "Kit (Server Assembly Workbench)",
+            [KitServers] = "Kit (Rack Servers)",
+            [PortableComputeServer] = "Kit (2U Compute Server)",
+            [RackControlMotherboard] = "Rack Control Motherboard",
+            [FirewallModule] = "Hot-Swap Firewall & Mgmt Module",
+
+            ["ItemMsrCpuT1"] = "Server CPU (Tier 1)",
+            ["ItemMsrCpuT2"] = "Server CPU (Tier 2)",
+            ["ItemMsrCpuT3"] = "Server CPU (Tier 3)",
+            ["ItemMsrCpuT4"] = "Server CPU (Tier 4)",
+
+            ["ItemMsrRamT1"] = "Server RAM Module (Tier 1)",
+            ["ItemMsrRamT2"] = "Server RAM Module (Tier 2)",
+            ["ItemMsrRamT3"] = "Server RAM Module (Tier 3)",
+            ["ItemMsrRamT4"] = "Server RAM Module (Tier 4)",
+
+            ["ItemMsrGpuT1"] = "Compute GPU Accelerator (Tier 1)",
+            ["ItemMsrGpuT2"] = "Compute GPU Accelerator (Tier 2)",
+            ["ItemMsrGpuT3"] = "Compute GPU Accelerator (Tier 3)",
+            ["ItemMsrGpuT4"] = "Compute GPU Accelerator (Tier 4)",
+
+            ["ItemMsrDriveT1"] = "Hot-Swap Enterprise SSD (Tier 1)",
+            ["ItemMsrDriveT2"] = "Hot-Swap Enterprise SSD (Tier 2)",
+            ["ItemMsrDriveT3"] = "Hot-Swap Enterprise SSD (Tier 3)",
+            ["ItemMsrDriveT4"] = "Hot-Swap Enterprise SSD (Tier 4)",
+
+            ["ItemMsrLanModuleT1"] = "Hot-Swap LAN Switch Module (Tier 1)",
+            ["ItemMsrLanModuleT2"] = "Hot-Swap LAN Switch Module (Tier 2)",
+            ["ItemMsrLanModuleT3"] = "Hot-Swap LAN Switch Module (Tier 3)",
+            ["ItemMsrLanModuleT4"] = "Hot-Swap LAN Switch Module (Tier 4)",
+
+            ["ItemMsrWanModuleT1"] = "Hot-Swap WAN Uplink Module (Tier 1)",
+            ["ItemMsrWanModuleT2"] = "Hot-Swap WAN Uplink Module (Tier 2)",
+            ["ItemMsrWanModuleT3"] = "Hot-Swap WAN Uplink Module (Tier 3)",
+            ["ItemMsrWanModuleT4"] = "Hot-Swap WAN Uplink Module (Tier 4)",
+        };
+
+        public static IEnumerable<string> AllPrefabNames() => DisplayNames.Keys;
+
+        /// <summary>
+        /// Returns true for prefabs belonging to the Datacenter Servers module (Workbench, Compute/Storage/Network
+        /// servers, T1-T4 components, server kits, and control motherboard). Core rack cabinet prefabs
+        /// (Rack12U, KitRack12U, BlankingPlate1U) always remain enabled.
+        /// </summary>
+        public static bool IsServerModulePrefab(string prefabName)
+        {
+            if (string.IsNullOrEmpty(prefabName)) return false;
+            if (prefabName == Rack12U || prefabName == KitRack12U || prefabName == BlankingPlate1U)
+                return false;
+            return DisplayNames.ContainsKey(prefabName);
+        }
+    }
+}

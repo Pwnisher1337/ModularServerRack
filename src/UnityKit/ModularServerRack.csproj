@@ -1,0 +1,102 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Optional per-machine override (gitignored) for custom Steam / Stationeers install paths -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\Directory.Build.props.user"
+          Condition="Exists('$(MSBuildThisFileDirectory)..\..\Directory.Build.props.user')" />
+
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>ModularServerRack</AssemblyName>
+    <RootNamespace>ModularServerRack</RootNamespace>
+    <OutputType>Library</OutputType>
+    <Optimize>true</Optimize>
+    <DebugType>portable</DebugType>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Version>0.1.3</Version>
+
+    <!-- Override via Directory.Build.props.user, STATIONEERS_DIR env var, or -p:StationeersDir=... -->
+    <StationeersDir Condition="'$(StationeersDir)' == '' and '$(STATIONEERS_DIR)' != ''">$(STATIONEERS_DIR)</StationeersDir>
+    <StationeersDir Condition="'$(StationeersDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Stationeers</StationeersDir>
+    <ManagedDir>$(StationeersDir)\rocketstation_Data\Managed</ManagedDir>
+    <BepInExCoreDir>$(StationeersDir)\BepInEx\core</BepInExCoreDir>
+    <LaunchPadDir>$(StationeersDir)\BepInEx\plugins\StationeersLaunchPad</LaunchPadDir>
+    <LibConstructDll Condition="'$(LibConstructDll)' == ''">$(StationeersDir)\..\..\workshop\content\544550\3751750326\LibConstruct.dll</LibConstructDll>
+  </PropertyGroup>
+
+  <!-- Compile pure-C# ProcMeshKit and Models (Core + Servers + future Logic) straight into our single self-contained mod DLL -->
+  <ItemGroup>
+    <Compile Include="..\ProcMeshKit\*.cs" Link="ProcMeshKit\%(Filename)%(Extension)" />
+    <Compile Include="..\Models\**\*.cs" Exclude="..\Models\bin\**;..\Models\obj\**" Link="Models\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx">
+      <HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(BepInExCoreDir)\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="LaunchPadBooster">
+      <HintPath>$(LaunchPadDir)\LaunchPadBooster.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="LibConstruct">
+      <HintPath>$(LibConstructDll)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(ManagedDir)\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(ManagedDir)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(ManagedDir)\UnityEngine.AnimationModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AudioModule">
+      <HintPath>$(ManagedDir)\UnityEngine.AudioModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(ManagedDir)\UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(ManagedDir)\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(ManagedDir)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(ManagedDir)\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(ManagedDir)\UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(ManagedDir)\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RG.ImGui">
+      <HintPath>$(ManagedDir)\RG.ImGui.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

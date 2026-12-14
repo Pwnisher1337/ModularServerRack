@@ -1,0 +1,1047 @@
+using System;
+using System.Collections.Generic;
+using System.Text;
+using Assets.Scripts;
+using Assets.Scripts.Networking;
+using Assets.Scripts.Objects;
+using Assets.Scripts.Objects.Electrical;
+using Assets.Scripts.Objects.Items;
+using Assets.Scripts.Util;
+using HarmonyLib;
+using LibConstruct;
+using Reagents;
+using UnityEngine;
+
+namespace ModularServerRack
+{
+    // =========================================================================
+    // 1. BASE DATACENTER SERVER UNIT (Stackable 1-at-a-time Hardware Slot Switching)
+    // =========================================================================
+    public abstract class MsrServerUnitBase : MsrRackUnit
+    {
+        protected virtual bool IsComponentAllowedInSlot(MsrComponentItem comp, int slotIndex) => false;
+
+        protected virtual void OnSingleComponentInstalled(MsrComponentItem spawned) { }
+
+        /// <summary>
+        /// Ergonomic 1-at-a-time stackable hardware slot interaction:
+        ///   - Holding a stack (Qty &gt; 1) and clicking an empty slot installs 1 part and leaves Qty-1 in hand.
+        ///   - Holding a matching stack and clicking an occupied slot pulls the 1 installed part into your hand stack
+        ///     (never merging multiple parts into a single physical CPU/RAM/GPU/SSD/Network bay!).
+        /// </summary>
+        protected DelayedActionInstance HandleHardwareSlotSwitch(
+            Interaction interaction, int slotIndex, DelayedActionInstance result, bool doAction, bool force)
+        {
+            if (Slots == null || slotIndex < 0 || slotIndex >= Slots.Count || interaction.SourceSlot == null)
+                return base.HandleSwitch(interaction, slotIndex, result, doAction, force);
+
+            Slot targetSlot = Slots[slotIndex];
+            Slot sourceSlot = interaction.SourceSlot;
+            if (targetSlot == null || (!force && (!targetSlot.IsInteractable || targetSlot.IsLocked)))
+                return base.HandleSwitch(interaction, slotIndex, result, doAction, force);
+
+            DynamicThing handThing = sourceSlot.Get();
+            DynamicThing slotThing = targetSlot.Get();
+
+            if (handThing == null)
+                return base.HandleSwitch(interaction, slotIndex, result, doAction, force);
+
+            if (!(handThing is MsrComponentItem handComp) || !IsComponentAllowedInSlot(handComp, slotIndex))
+                return base.HandleSwitch(interaction, slotIndex, result, doAction, force);
+
+            // Empty slot + multi-item stack in hand -> install exactly 1 part, keep remainder in hand!
+            if (slotThing == null && handComp.Quantity > 1)
+            {
+                result.ActionMessage = $"Install 1x {handComp.DisplayName}";
+                if (!doAction)
+                    return result.Succeed();
+
+                if (sourceSlot.Parent != null && sourceSlot.Parent.HasAuthority)
+                    targetSlot.PlaySlotEnterUiSound();
+
+                if (GameManager.RunSimulation)
+                {
+                    Thing prefab = Prefab.Find(handComp.PrefabHash);
+                    if (prefab != null)
+                    {
+                        var spawned = OnServer.Create<MsrComponentItem>(prefab, targetSlot);
+                        if (spawned != null)
+                        {
+                            spawned.SetQuantity(1);
+                            handComp.Quantity--;
+                            OnSingleComponentInstalled(spawned);
+                        }
+                    }
+                }
+                return result.Succeed();
+            }
+
+            // Occupied slot + matching stack in hand -> pull installed part cleanly into hand stack!
+            if (slotThing is MsrComponentItem slotComp && handComp.CanStack(slotComp))
+            {
+                if (handComp.IsStackFull)
+                    return result.Fail("Hand stack is full");
+
+                result.ActionMessage = $"Remove {slotComp.DisplayName}";
+                if (!doAction)
+                    return result.Succeed();
+
+                if (sourceSlot.Parent != null && sourceSlot.Parent.HasAuthority)
+                    sourceSlot.PlaySlotEnterUiSound();
+
+                if (GameManager.RunSimulation)
+                {
+                    int available = Math.Max(1, slotComp.Quantity);
+                    int space = handComp.MaxQuantity - handComp.Quantity;
+                    int move = Math.Min(available, space);
+                    if (move > 0)
+                    {
+                        handComp.AddQuantity(move);
+                        if (move >= slotComp.Quantity)
+                            OnServer.Destroy(slotComp);
+                        else
+                            slotComp.Quantity -= move;
+                    }
+                }
+                return result.Succeed();
+            }
+
+            // Occupied slot + different multi-item stack in hand -> prevent cramming a whole stack into 1 socket!
+            if (slotThing != null && handComp.Quantity > 1)
+                return result.Fail("Remove installed part first or hold a single part to swap");
+
+            return base.HandleSwitch(interaction, slotIndex, result, doAction, force);
+        }
+    }
+
+    // =========================================================================
+    // 2. 2U COMPUTE SERVER (Open-Lid on Workbench / Closed-Lid in Rack + 14 Slots!)
+    // =========================================================================
+    public class MsrComputeServer : MsrServerUnitBase
+    {
+        public const int SlotIndexCpuFirst = 0;  // 0..1  (2 CPUs)
+        public const int SlotIndexRamFirst = 2;  // 2..9  (8 RAM DIMMs)
+        public const int SlotIndexGpuFirst = 10; // 10..13 (4 PCIe GPUs)
+        public const int TotalComponentSlots = 14;
+
+        public Mesh ClosedMesh;
+        public Material[] ClosedMaterials;
+        public Mesh OpenMesh;
+        public Material[] OpenMaterials;
+
+        public bool IsLidOpen { get; private set; }
+
+        public override void OnMountedToBoard(PlacementBoard board)
+        {
+            base.OnMountedToBoard(board);
+            SetLidState(board is WorkbenchMountBoard);
+        }
+
+        public override void OnFinishedLoad()
+        {
+            base.OnFinishedLoad();
+            if (!IsCursor)
+                SetLidState(Board is WorkbenchMountBoard);
+        }
+
+        public void SetLidState(bool open)
+        {
+            IsLidOpen = open;
+
+            var mf = GetComponent<MeshFilter>();
+            var mr = GetComponent<MeshRenderer>();
+            if (mf != null && mr != null)
+            {
+                Material[] srcMats = null;
+                if (open && OpenMesh != null)
+                {
+                    mf.sharedMesh = OpenMesh;
+                    srcMats = OpenMaterials;
+                }
+                else if (!open && ClosedMesh != null)
+                {
+                    mf.sharedMesh = ClosedMesh;
+                    srcMats = ClosedMaterials;
+                }
+
+                if (srcMats != null)
+                {
+                    // Critical: Stationeers Thing.Awake() replaces PaintableMaterial with GameManager.GetTextureArrayColorMaterial()
+                    // and drives Spray Can colors via _DiffuseIndex MaterialPropertyBlock. Preserve the Texture2DArray paint
+                    // material when swapping Open/Closed meshes so Spray Can colors never reset to white!
+                    Material texArrayMat = GameManager.GetTextureArrayColorMaterial();
+                    Material paintMat = VanillaKitbash.GetMattePaintMaterial(texArrayMat != null ? texArrayMat : PaintableMaterial);
+                    var mats = new Material[srcMats.Length];
+                    int paintIdx = -1;
+                    for (int i = 0; i < srcMats.Length; i++)
+                    {
+                        Material m = srcMats[i];
+                        bool isPaintSlot = m != null && (m == PaintableMaterial || m == VanillaKitbash.PaintableMaterial || m.mainTexture is Texture2DArray);
+                        if (isPaintSlot && paintMat != null)
+                        {
+                            mats[i] = paintMat;
+                            if (paintIdx < 0) paintIdx = i;
+                        }
+                        else
+                        {
+                            mats[i] = m;
+                        }
+                    }
+                    mr.sharedMaterials = mats;
+
+                    // Keep Stationeers' _customMaterials MaterialIndex synced with the active Open/Closed submesh layout
+                    if (paintIdx >= 0 && _customMaterials != null)
+                    {
+                        for (int c = 0; c < _customMaterials.Count; c++)
+                        {
+                            if (_customMaterials[c] != null && _customMaterials[c].ThingRenderer?.GetRenderer() == mr)
+                                _customMaterials[c].MaterialIndex = paintIdx;
+                        }
+                    }
+                }
+
+                // Re-apply Spray Can tint + dead-matte powder-coat finish after swapping Open/Closed meshes
+                if (CustomColor != null)
+                    SetCustomColor(CustomColor.Index);
+                else
+                    VanillaKitbash.ApplyMatteHullToThing(this);
+            }
+
+            // Enable CPU/RAM/GPU slot triggers and show internal hardware only while open on the Workbench
+            if (Slots != null)
+            {
+                for (int i = 0; i < Slots.Count; i++)
+                {
+                    Slot slot = Slots[i];
+                    if (slot == null) continue;
+                    slot.IsInteractable = open;
+                    slot.HidesOccupant = !open;
+                    slot.OccupantAlwaysVisible = open;
+                    if (slot.Collider != null)
+                        slot.Collider.enabled = open;
+                    DynamicThing occ = slot.Get();
+                    if (occ != null)
+                        SetThingRenderersEnabled(occ, open);
+                }
+            }
+        }
+
+        private static void SetThingRenderersEnabled(Thing thing, bool enabled)
+        {
+            if (thing == null) return;
+            Renderer[] rends = thing.GetComponentsInChildren<Renderer>(includeInactive: true);
+            for (int r = 0; r < rends.Length; r++)
+            {
+                if (rends[r] != null) rends[r].enabled = enabled;
+            }
+        }
+
+        public static MsrComponentKind ExpectedKindForSlot(int slotIndex)
+        {
+            if (slotIndex >= SlotIndexCpuFirst && slotIndex < SlotIndexRamFirst) return MsrComponentKind.Cpu;
+            if (slotIndex >= SlotIndexRamFirst && slotIndex < SlotIndexGpuFirst) return MsrComponentKind.Ram;
+            if (slotIndex >= SlotIndexGpuFirst && slotIndex < TotalComponentSlots) return MsrComponentKind.Gpu;
+            return MsrComponentKind.None;
+        }
+
+        protected override bool IsComponentAllowedInSlot(MsrComponentItem comp, int slotIndex)
+        {
+            return IsLidOpen && comp != null && comp.Kind == ExpectedKindForSlot(slotIndex);
+        }
+
+        public override void OnChildEnterInventory(DynamicThing newChild)
+        {
+            base.OnChildEnterInventory(newChild);
+            SetThingRenderersEnabled(newChild, IsLidOpen);
+            NotifyParentRackHardwareChanged();
+        }
+
+        public override void OnChildExitInventory(DynamicThing previousChild)
+        {
+            base.OnChildExitInventory(previousChild);
+            SetThingRenderersEnabled(previousChild, true);
+            NotifyParentRackHardwareChanged();
+        }
+
+        private void NotifyParentRackHardwareChanged()
+        {
+            if (Board is RackRailBoard rb && rb.Origin != null)
+                rb.Origin.GetComponentInParent<MsrRack12U>()?.NotifyHardwareChanged();
+        }
+
+        public override DelayedActionInstance HandleSwitch(
+            Interaction interaction, int slot, DelayedActionInstance result, bool doAction = true, bool force = false)
+        {
+            return HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
+        }
+
+        /// <summary>
+        /// Safely upgrades legacy 7-slot saved portable server arrays (1 CPU, 4 RAM, 2 GPU)
+        /// into the current 14-slot layout (2 CPU, 8 RAM, 4 GPU) without losing installed hardware.
+        /// </summary>
+        public static int[] NormalizeComponentHashes(int[] hashes)
+        {
+            var normalized = new int[TotalComponentSlots];
+            if (hashes == null) return normalized;
+
+            if (hashes.Length == 7)
+            {
+                normalized[SlotIndexCpuFirst] = hashes[0];
+                for (int r = 0; r < 4; r++) normalized[SlotIndexRamFirst + r] = hashes[1 + r];
+                for (int g = 0; g < 2; g++) normalized[SlotIndexGpuFirst + g] = hashes[5 + g];
+                return normalized;
+            }
+
+            int copy = Math.Min(hashes.Length, TotalComponentSlots);
+            Array.Copy(hashes, normalized, copy);
+            return normalized;
+        }
+
+        public bool HasAnyInstalledComponents()
+        {
+            if (Slots == null) return false;
+            for (int i = 0; i < Slots.Count && i < TotalComponentSlots; i++)
+            {
+                if (Slots[i] != null && Slots[i].Get() != null)
+                    return true;
+            }
+            return false;
+        }
+
+        public int[] SnapshotInstalledHashes()
+        {
+            var hashes = new int[TotalComponentSlots];
+            if (Slots == null) return hashes;
+            for (int i = 0; i < Slots.Count && i < TotalComponentSlots; i++)
+            {
+                Thing occ = Slots[i]?.Get();
+                hashes[i] = occ != null ? occ.PrefabHash : 0;
+            }
+            return hashes;
+        }
+
+        public void UnpackInstalledComponents(int[] hashes)
+        {
+            if (!GameManager.RunSimulation || hashes == null || Slots == null) return;
+            int[] normalized = NormalizeComponentHashes(hashes);
+            for (int i = 0; i < normalized.Length && i < Slots.Count; i++)
+            {
+                int hash = normalized[i];
+                if (hash == 0 || Slots[i] == null || Slots[i].Get() != null) continue;
+                Thing prefab = Prefab.Find(hash);
+                if (prefab != null)
+                {
+                    Item spawned = OnServer.Create<Item>(prefab, Slots[i]);
+                    if (spawned != null && !IsLidOpen)
+                        SetThingRenderersEnabled(spawned, false);
+                }
+            }
+        }
+
+        private bool IsWrenchDeconstructTool(DynamicThing sourceItem)
+        {
+            if (sourceItem == null) return false;
+            // Honor Stationeers' native ToolUse.IsToolExit so EVERY wrench variant works
+            // (basic Wrench, Powered Wrench, Heavy Wrench, MKII Wrench via Tool.ReplacementOf)!
+            if (sourceItem is Item item && BuildStates != null && BuildStates.Count > 0 && BuildStates[0]?.Tool != null)
+            {
+                if (BuildStates[0].Tool.IsToolExit(item))
+                    return true;
+            }
+            return string.Equals(sourceItem.PrefabName, "ItemWrench", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Wrenching a Compute Server (with ANY wrench: standard, Heavy, or Powered) that has installed
+        /// CPU/RAM/GPU cleanly packs it into an ItemMsrPortableComputeServer (preserving all installed parts
+        /// for smooth Workbench &lt;-&gt; Rack carry, delivered straight to the player's free offhand if available!).
+        /// Empty Compute Servers deconstruct normally back into Kit (2U Compute Server).
+        /// </summary>
+        public override DelayedActionInstance AttackWith(Attack attack, bool doAction = true)
+        {
+            if (UI.MsrLaptopBridge.TryHandleLaptopRackTap(this, attack, doAction, out DelayedActionInstance laptopAction))
+                return laptopAction;
+
+            if (DiegeticLabelKit.TryHandleLabellerAttack(this, attack, doAction, out DelayedActionInstance labelAction))
+                return labelAction;
+
+            bool hasParts = HasAnyInstalledComponents();
+            bool hasName = DiegeticLabelKit.TryGetCustomLabel(this, out string customName);
+            string savedGroup = Simulation.MsrServerGroups.SanitizeGroupName(GroupName);
+            bool hasGroup = !string.IsNullOrEmpty(savedGroup);
+            if (IsWrenchDeconstructTool(attack.SourceItem) && (hasParts || hasName || hasGroup))
+            {
+                Tool tool = attack.SourceItem as Tool;
+                float speed = Mathf.Clamp(tool != null ? tool.getToolSpeed() : 1f, 0.2f, 5f);
+                var action = new DelayedActionInstance
+                {
+                    Duration = 0.65f / speed,
+                    ActionMessage = hasParts ? "Pack Assembled Compute Server" : "Pack Compute Server"
+                };
+
+                if (tool != null && !tool.IsOperable)
+                    return action.Fail("Tool is inoperable");
+
+                if (!doAction)
+                    return action.Succeed();
+
+                if (tool != null && BuildStates != null && BuildStates.Count > 0 && BuildStates[0]?.Tool != null)
+                {
+                    if (!tool.OnUseItem(BuildStates[0].Tool.ExitQuantity, this))
+                        return null;
+                }
+
+                if (GameManager.RunSimulation)
+                {
+                    int[] snapshot = SnapshotInstalledHashes();
+                    int colorIdx = CustomColor != null ? CustomColor.Index : 0;
+                    Vector3 spawnPos = transform.position + transform.rotation * new Vector3(0f, 0.08f, -0.32f);
+                    Quaternion spawnRot = transform.rotation;
+
+                    // Destroy loose slotted components cleanly (they are now packed inside the Portable Server!)
+                    for (int i = 0; i < Slots.Count; i++)
+                    {
+                        Thing occ = Slots[i]?.Get();
+                        if (occ != null)
+                            OnServer.Destroy(occ);
+                    }
+
+                    Thing portablePrefab = Prefab.Find(MsrPrefabNames.PortableComputeServer);
+                    if (portablePrefab != null)
+                    {
+                        var portable = OnServer.Create<MsrPortableComputeServer>(portablePrefab, spawnPos, spawnRot);
+                        if (portable != null)
+                        {
+                            portable.InstalledComponentHashes = snapshot;
+                            portable.GroupName = savedGroup;
+                            portable.MarkNetworkDirty();
+                            if (colorIdx >= 0) portable.SetCustomColor(colorIdx);
+                            if (hasName) Thing.RenameThing(portable.ReferenceId, customName);
+                            if (attack.OtherHand != null && attack.OtherHand.Get() == null)
+                                OnServer.MoveToSlot(portable, attack.OtherHand);
+                            Debug.Log($"[ModularServerRack] Packed Compute Server '{(hasName ? customName : "default")}'{portable.BuildSummarySuffix()} into PortableComputeServer.");
+                        }
+                    }
+
+                    OnServer.Destroy(this);
+                }
+
+                return action.Succeed();
+            }
+
+            return base.AttackWith(attack, doAction);
+        }
+    }
+
+    // =========================================================================
+    // 3. 2U ALL-FLASH STORAGE SERVER (8 Vertical Front-Facing Hot-Swap SSD Bays!)
+    // =========================================================================
+    public class MsrStorageServer : MsrServerUnitBase
+    {
+        public const int DriveBayCount = Models.RackSpecs.StorageDriveBayCount; // 8
+        private bool _isPowerLit;
+
+        public override void SetStatusVisuals(bool powerLit, bool busyLit, bool warnLit)
+        {
+            _isPowerLit = powerLit;
+            base.SetStatusVisuals(powerLit, busyLit, warnLit);
+            SyncInstalledDriveLeds(powerLit);
+        }
+
+        public override void SetLocateVisual(bool blinkOn)
+        {
+            base.SetLocateVisual(blinkOn);
+            SyncInstalledDriveLeds(blinkOn);
+        }
+
+        public override void OnFinishedLoad()
+        {
+            base.OnFinishedLoad();
+            if (!IsCursor)
+                SyncInstalledDriveLeds(_isPowerLit);
+        }
+
+        public override void OnChildEnterInventory(DynamicThing newChild)
+        {
+            base.OnChildEnterInventory(newChild);
+            if (newChild is MsrComponentItem drive)
+                drive.SetPowerVisual(_isPowerLit);
+            NotifyParentRackHardwareChanged();
+        }
+
+        public override void OnChildExitInventory(DynamicThing previousChild)
+        {
+            base.OnChildExitInventory(previousChild);
+            if (previousChild is MsrComponentItem drive)
+                drive.SetPowerVisual(false);
+            NotifyParentRackHardwareChanged();
+        }
+
+        private void NotifyParentRackHardwareChanged()
+        {
+            if (Board is RackRailBoard rb && rb.Origin != null)
+                rb.Origin.GetComponentInParent<MsrRack12U>()?.NotifyHardwareChanged();
+        }
+
+        protected override bool IsComponentAllowedInSlot(MsrComponentItem comp, int slotIndex)
+        {
+            return comp != null && comp.Kind == MsrComponentKind.Drive;
+        }
+
+        protected override void OnSingleComponentInstalled(MsrComponentItem spawned)
+        {
+            spawned?.SetPowerVisual(_isPowerLit);
+        }
+
+        public override DelayedActionInstance HandleSwitch(
+            Interaction interaction, int slot, DelayedActionInstance result, bool doAction = true, bool force = false)
+        {
+            return HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
+        }
+
+        protected override CanConstructInfo CanDeconstruct()
+        {
+            if (Slots != null)
+            {
+                for (int i = 0; i < Slots.Count; i++)
+                {
+                    if (Slots[i] != null && Slots[i].Get() != null)
+                        return CanConstructInfo.InvalidPlacement("Remove all installed SSDs before removing this storage server.");
+                }
+            }
+            return base.CanDeconstruct();
+        }
+
+        private void SyncInstalledDriveLeds(bool lit)
+        {
+            if (Slots == null) return;
+            for (int i = 0; i < Slots.Count; i++)
+            {
+                if (Slots[i]?.Get() is MsrComponentItem drive)
+                    drive.SetPowerVisual(lit);
+            }
+        }
+    }
+
+    // =========================================================================
+    // 4. 1U MODULAR NETWORK CHASSIS (4 Universal Front Hot-Swap Module Bays!)
+    // =========================================================================
+    public class MsrNetworkChassis : MsrServerUnitBase
+    {
+        public const int ModuleBayCount = Models.RackSpecs.NetworkModuleBayCount; // 4
+        private bool _isPowerLit;
+
+        public override void SetStatusVisuals(bool powerLit, bool busyLit, bool warnLit)
+        {
+            _isPowerLit = powerLit;
+            base.SetStatusVisuals(powerLit, busyLit, warnLit);
+            SyncInstalledModuleLeds(powerLit, locateOverride: false);
+        }
+
+        public override void SetLocateVisual(bool blinkOn)
+        {
+            base.SetLocateVisual(blinkOn);
+            SyncInstalledModuleLeds(blinkOn, locateOverride: true);
+        }
+
+        public override void OnFinishedLoad()
+        {
+            base.OnFinishedLoad();
+            if (!IsCursor)
+                SyncInstalledModuleLeds(_isPowerLit, locateOverride: false);
+        }
+
+        public override void OnChildEnterInventory(DynamicThing newChild)
+        {
+            base.OnChildEnterInventory(newChild);
+            if (newChild is MsrComponentItem mod)
+                ApplyModuleLedState(mod, _isPowerLit, locateOverride: false);
+            NotifyParentRackHardwareChanged();
+        }
+
+        public override void OnChildExitInventory(DynamicThing previousChild)
+        {
+            base.OnChildExitInventory(previousChild);
+            if (previousChild is MsrComponentItem mod)
+                mod.SetPowerVisual(false);
+            NotifyParentRackHardwareChanged();
+        }
+
+        private void NotifyParentRackHardwareChanged()
+        {
+            if (Board is RackRailBoard rb && rb.Origin != null)
+                rb.Origin.GetComponentInParent<MsrRack12U>()?.NotifyHardwareChanged();
+        }
+
+        protected override bool IsComponentAllowedInSlot(MsrComponentItem comp, int slotIndex)
+        {
+            return comp != null && (comp.Kind == MsrComponentKind.LanModule ||
+                                    comp.Kind == MsrComponentKind.WanModule ||
+                                    comp.Kind == MsrComponentKind.FirewallModule);
+        }
+
+        protected override void OnSingleComponentInstalled(MsrComponentItem spawned)
+        {
+            if (spawned != null)
+                ApplyModuleLedState(spawned, _isPowerLit, locateOverride: false);
+        }
+
+        public override DelayedActionInstance HandleSwitch(
+            Interaction interaction, int slot, DelayedActionInstance result, bool doAction = true, bool force = false)
+        {
+            return HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
+        }
+
+        protected override CanConstructInfo CanDeconstruct()
+        {
+            if (Slots != null)
+            {
+                for (int i = 0; i < Slots.Count; i++)
+                {
+                    if (Slots[i] != null && Slots[i].Get() != null)
+                        return CanConstructInfo.InvalidPlacement("Remove all installed network modules before removing this network chassis.");
+                }
+            }
+            return base.CanDeconstruct();
+        }
+
+        private void SyncInstalledModuleLeds(bool lit, bool locateOverride)
+        {
+            if (Slots == null) return;
+            for (int i = 0; i < Slots.Count; i++)
+            {
+                if (Slots[i]?.Get() is MsrComponentItem mod)
+                    ApplyModuleLedState(mod, lit, locateOverride);
+            }
+        }
+
+        private static void ApplyModuleLedState(MsrComponentItem mod, bool lit, bool locateOverride)
+        {
+            if (mod == null) return;
+            if (!locateOverride && mod is MsrFirewallModuleItem fw)
+            {
+                if (fw.LedGroup == null)
+                    fw.LedGroup = fw.GetComponentInChildren<MsrDynamicLedGroup>(includeInactive: true);
+                if (fw.LedGroup != null)
+                {
+                    if (!lit) fw.LedGroup.SetLit(false);
+                    else fw.LedGroup.SetChannels(green: true, cyan: false, amber: fw.HasPin, red: false);
+                }
+                return;
+            }
+            mod.SetPowerVisual(lit);
+        }
+    }
+
+    // =========================================================================
+    // 5. HANDHELD STACKABLE COMPONENT ITEMS (CPU / RAM / GPU / SSD / LAN / WAN — T1..T4)
+    // =========================================================================
+    public class MsrComponentItem : Stackable
+    {
+        public MsrComponentKind Kind;
+        public int Tier = 1;
+        public MsrDynamicLedGroup LedGroup;
+
+        public override string GetStationpediaCategoryKey() => MsrRack12U.StationpediaCategoryKey;
+        public override string GetStationpediaCategory() => MsrRack12U.ResolveStationpediaCategory();
+
+        public override bool CanCacheRenderer(Renderer selectedRenderer)
+        {
+            if (selectedRenderer != null && selectedRenderer.gameObject.name == "DynamicLeds")
+                return false;
+            return base.CanCacheRenderer(selectedRenderer);
+        }
+
+        public void SetPowerVisual(bool lit)
+        {
+            if (LedGroup == null)
+                LedGroup = GetComponentInChildren<MsrDynamicLedGroup>(includeInactive: true);
+            LedGroup?.SetLit(lit);
+        }
+    }
+
+    // =========================================================================
+    // 5B. HOT-SWAP FIREWALL & MANAGEMENT MODULE (Network ID + PIN + 35m Wireless)
+    // =========================================================================
+    public class MsrFirewallModuleItem : MsrComponentItem
+    {
+        public const string DefaultNetworkId = "MSR-NET";
+        public static readonly HashSet<MsrFirewallModuleItem> ActiveModules = new HashSet<MsrFirewallModuleItem>();
+
+        public string MgmtNetworkId = DefaultNetworkId;
+        public string AccessPin = string.Empty; // Empty = open network; 1..8 chars = PIN-protected
+        public bool WirelessEnabled = true;
+        public bool HideNetworkId = false;
+        public int AuthEpoch = 1;
+
+        public bool HasPin => !string.IsNullOrEmpty(AccessPin);
+
+        public override void Awake()
+        {
+            base.Awake();
+            if (!IsCursor)
+                ActiveModules.Add(this);
+        }
+
+        public override void OnFinishedLoad()
+        {
+            base.OnFinishedLoad();
+            if (!IsCursor)
+                ActiveModules.Add(this);
+        }
+
+        public override void OnDestroy()
+        {
+            ActiveModules.Remove(this);
+            base.OnDestroy();
+        }
+
+        public override bool CanStack(IMergeable targetStack) => false;
+
+        public MsrRack12U GetParentRack()
+        {
+            if (ParentSlot?.Parent is MsrNetworkChassis net &&
+                net.Board is RackRailBoard railBoard &&
+                railBoard.Origin != null)
+            {
+                return railBoard.Origin.GetComponentInParent<MsrRack12U>();
+            }
+            return null;
+        }
+
+        public bool IsSeatedInOnlineRack(out MsrRack12U rack)
+        {
+            rack = GetParentRack();
+            return rack != null && !rack.IsBeingDestroyed && rack.IsStructureCompleted && rack.OnOff && rack.Powered;
+        }
+
+        public static string SanitizeNetworkId(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return DefaultNetworkId;
+            var sb = new StringBuilder(24);
+            string trimmed = raw.Trim();
+            for (int i = 0; i < trimmed.Length && sb.Length < 24; i++)
+            {
+                char c = trimmed[i];
+                if (char.IsLetterOrDigit(c) || c == '-' || c == '_' || c == '.' || c == ' ')
+                    sb.Append(c);
+            }
+            string cleaned = sb.ToString().Trim();
+            return string.IsNullOrEmpty(cleaned) ? DefaultNetworkId : cleaned;
+        }
+
+        public static string SanitizePin(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            var sb = new StringBuilder(8);
+            string trimmed = raw.Trim();
+            for (int i = 0; i < trimmed.Length && sb.Length < 8; i++)
+            {
+                char c = trimmed[i];
+                if (!char.IsControl(c) && c != '|' && c != '\n' && c != '\r' && c != '=')
+                    sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        public bool VerifyPin(string pin)
+        {
+            if (!HasPin) return true;
+            return string.Equals(AccessPin, pin ?? string.Empty, StringComparison.Ordinal);
+        }
+
+        public bool VerifyCredential(string savedPin, int savedEpoch)
+        {
+            if (!HasPin) return true;
+            return savedEpoch == AuthEpoch && string.Equals(AccessPin, savedPin ?? string.Empty, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Epoch that results from applying this change. The sender computes it once and transmits the absolute value:
+        /// a multiplayer client runs each MotherboardCommand twice (locally + server echo), so ApplyConfig must be idempotent.
+        /// </summary>
+        public int NextAuthEpoch(string networkId, string accessPin, bool forceRevoke)
+        {
+            bool credentialChanged = !string.Equals(AccessPin, SanitizePin(accessPin), StringComparison.Ordinal) ||
+                                     !string.Equals(MgmtNetworkId, SanitizeNetworkId(networkId), StringComparison.Ordinal);
+            return forceRevoke || credentialChanged ? AuthEpoch + 1 : AuthEpoch;
+        }
+
+        public void ApplyConfig(string networkId, string accessPin, bool wirelessEnabled, bool hideNetworkId, int authEpoch)
+        {
+            string cleanId = SanitizeNetworkId(networkId);
+            string cleanPin = SanitizePin(accessPin);
+            MgmtNetworkId = cleanId;
+            AccessPin = cleanPin;
+            WirelessEnabled = wirelessEnabled;
+            HideNetworkId = hideNetworkId;
+            AuthEpoch = Math.Max(AuthEpoch, authEpoch); // never moves backwards, safe to apply repeatedly
+        }
+
+        public override ThingSaveData SerializeSave()
+        {
+            ThingSaveData save = new MsrFirewallModuleSaveData();
+            InitialiseSaveData(ref save);
+            var data = (MsrFirewallModuleSaveData)save;
+            data.NetworkId = MgmtNetworkId;
+            data.AccessPin = AccessPin;
+            data.WirelessEnabled = WirelessEnabled;
+            data.HideNetworkId = HideNetworkId;
+            data.AuthEpoch = AuthEpoch;
+            return data;
+        }
+
+        public override void DeserializeSave(ThingSaveData savedData)
+        {
+            base.DeserializeSave(savedData);
+            if (savedData is MsrFirewallModuleSaveData fwData)
+            {
+                MgmtNetworkId = SanitizeNetworkId(fwData.NetworkId);
+                AccessPin = SanitizePin(fwData.AccessPin);
+                WirelessEnabled = fwData.WirelessEnabled;
+                HideNetworkId = fwData.HideNetworkId;
+                AuthEpoch = Math.Max(1, fwData.AuthEpoch);
+            }
+        }
+
+        public override void SerializeOnJoin(RocketBinaryWriter writer)
+        {
+            base.SerializeOnJoin(writer);
+            writer.WriteString(MgmtNetworkId ?? DefaultNetworkId);
+            writer.WriteString(AccessPin ?? string.Empty);
+            writer.WriteBoolean(WirelessEnabled);
+            writer.WriteBoolean(HideNetworkId);
+            writer.WriteInt32(AuthEpoch);
+        }
+
+        public override void DeserializeOnJoin(RocketBinaryReader reader)
+        {
+            base.DeserializeOnJoin(reader);
+            MgmtNetworkId = SanitizeNetworkId(reader.ReadString());
+            AccessPin = SanitizePin(reader.ReadString());
+            WirelessEnabled = reader.ReadBoolean();
+            HideNetworkId = reader.ReadBoolean();
+            AuthEpoch = Math.Max(1, reader.ReadInt32());
+        }
+    }
+
+    // =========================================================================
+    // 6. DEDICATED KIT (2U COMPUTE SERVER) — ALSO CARRIES INSTALLED CPU/RAM/GPU!
+    // =========================================================================
+    public class MsrPortableComputeServer : MultiConstructor, IMsrCustomDisplayNameThing
+    {
+        private const ushort NetFlagPortablePayload = 512;
+
+        public int[] InstalledComponentHashes = new int[MsrComputeServer.TotalComponentSlots];
+        public string GroupName = string.Empty;
+
+        public void MarkNetworkDirty()
+        {
+            if (NetworkManager.IsServer)
+                NetworkUpdateFlags |= NetFlagPortablePayload;
+        }
+
+        public override void Awake()
+        {
+            base.Awake();
+            VanillaKitbash.ApplyMatteHullToThing(this);
+        }
+
+        public override bool CanCacheRenderer(Renderer selectedRenderer)
+        {
+            if (selectedRenderer != null && selectedRenderer.gameObject.name == "DynamicLeds")
+                return false;
+            return base.CanCacheRenderer(selectedRenderer);
+        }
+
+        public override Material SelectColorSwatchMaterial(bool emissive)
+        {
+            Material mat = base.SelectColorSwatchMaterial(emissive);
+            return emissive ? mat : VanillaKitbash.GetMattePaintMaterial(mat);
+        }
+
+        public override void SetCustomColor(int index, bool emissive = false)
+        {
+            base.SetCustomColor(index, emissive);
+            if (!emissive) VanillaKitbash.ApplyMatteHullToThing(this);
+        }
+
+        public override void SetCustomColor(bool emissive)
+        {
+            base.SetCustomColor(emissive);
+            if (!emissive) VanillaKitbash.ApplyMatteHullToThing(this);
+        }
+
+        public override void OnRenamed()
+        {
+            // Strip any auto-appended "(X CPU, Y RAM, Z GPU)" summary if the player edited the pre-filled Labeller string
+            if (!string.IsNullOrEmpty(CustomName))
+            {
+                string summary = BuildPopulatedSummarySuffix();
+                if (!string.IsNullOrEmpty(summary) && CustomName.EndsWith(summary, StringComparison.Ordinal))
+                    CustomName = CustomName.Substring(0, CustomName.Length - summary.Length).Trim();
+            }
+            base.OnRenamed();
+            GetComponentInChildren<MsrLabellerNameplate>(includeInactive: true)?.RefreshText(force: true);
+        }
+
+        public override DelayedActionInstance AttackWith(Attack attack, bool doAction = true)
+        {
+            if (DiegeticLabelKit.TryHandleLabellerAttack(this, attack, doAction, out DelayedActionInstance labelAction))
+                return labelAction;
+            return base.AttackWith(attack, doAction);
+        }
+
+        public string BuildPopulatedSummarySuffix()
+        {
+            int[] hashes = MsrComputeServer.NormalizeComponentHashes(InstalledComponentHashes);
+            int cpus = 0, rams = 0, gpus = 0;
+            for (int i = 0; i < hashes.Length; i++)
+            {
+                if (hashes[i] == 0) continue;
+                var kind = MsrComputeServer.ExpectedKindForSlot(i);
+                if (kind == MsrComponentKind.Cpu) cpus++;
+                else if (kind == MsrComponentKind.Ram) rams++;
+                else if (kind == MsrComponentKind.Gpu) gpus++;
+            }
+            if (cpus == 0 && rams == 0 && gpus == 0) return string.Empty;
+            return $" ({cpus} CPU, {rams} RAM, {gpus} GPU)";
+        }
+
+        public string FormatDisplayName(string localizedBaseName) => BuildDisplayName(localizedBaseName);
+
+        public string BuildDisplayName(string defaultEmptyName)
+        {
+            string summary = BuildPopulatedSummarySuffix();
+            if (DiegeticLabelKit.TryGetCustomLabel(this, out string custom))
+                return string.IsNullOrEmpty(summary) ? custom : custom + summary;
+
+            if (string.IsNullOrEmpty(summary)) return defaultEmptyName;
+            return "2U Compute Server" + summary;
+        }
+
+        public string BuildSummarySuffix()
+        {
+            string summary = BuildPopulatedSummarySuffix();
+            return string.IsNullOrEmpty(summary) ? " (Empty)" : summary;
+        }
+
+        public override ThingSaveData SerializeSave()
+        {
+            ThingSaveData save = new MsrPortableServerSaveData();
+            InitialiseSaveData(ref save);
+            var data = (MsrPortableServerSaveData)save;
+            data.InstalledComponentHashes = MsrComputeServer.NormalizeComponentHashes(InstalledComponentHashes);
+            data.GroupName = Simulation.MsrServerGroups.SanitizeGroupName(GroupName);
+            return data;
+        }
+
+        public override void DeserializeSave(ThingSaveData savedData)
+        {
+            base.DeserializeSave(savedData);
+            if (savedData is MsrPortableServerSaveData pData)
+            {
+                if (pData.InstalledComponentHashes != null)
+                    InstalledComponentHashes = MsrComputeServer.NormalizeComponentHashes(pData.InstalledComponentHashes);
+                GroupName = Simulation.MsrServerGroups.SanitizeGroupName(pData.GroupName);
+            }
+        }
+
+        public override void SerializeOnJoin(RocketBinaryWriter writer)
+        {
+            base.SerializeOnJoin(writer);
+            int[] hashes = MsrComputeServer.NormalizeComponentHashes(InstalledComponentHashes);
+            writer.WriteInt32(hashes.Length);
+            for (int i = 0; i < hashes.Length; i++)
+                writer.WriteInt32(hashes[i]);
+            writer.WriteString(Simulation.MsrServerGroups.SanitizeGroupName(GroupName));
+        }
+
+        public override void DeserializeOnJoin(RocketBinaryReader reader)
+        {
+            base.DeserializeOnJoin(reader);
+            int len = reader.ReadInt32();
+            if (len > 0 && len <= 32)
+            {
+                var hashes = new int[len];
+                for (int i = 0; i < len; i++)
+                    hashes[i] = reader.ReadInt32();
+                InstalledComponentHashes = MsrComputeServer.NormalizeComponentHashes(hashes);
+            }
+            GroupName = Simulation.MsrServerGroups.SanitizeGroupName(reader.ReadString());
+        }
+
+        public override void BuildUpdate(RocketBinaryWriter writer, ushort networkUpdateType)
+        {
+            base.BuildUpdate(writer, networkUpdateType);
+            if (IsNetworkUpdateRequired(NetFlagPortablePayload, networkUpdateType))
+            {
+                int[] hashes = MsrComputeServer.NormalizeComponentHashes(InstalledComponentHashes);
+                writer.WriteInt32(hashes.Length);
+                for (int i = 0; i < hashes.Length; i++)
+                    writer.WriteInt32(hashes[i]);
+                writer.WriteString(Simulation.MsrServerGroups.SanitizeGroupName(GroupName));
+            }
+        }
+
+        public override void ProcessUpdate(RocketBinaryReader reader, ushort networkUpdateType)
+        {
+            base.ProcessUpdate(reader, networkUpdateType);
+            if (IsNetworkUpdateRequired(NetFlagPortablePayload, networkUpdateType))
+            {
+                int len = reader.ReadInt32();
+                if (len > 0 && len <= 32)
+                {
+                    var hashes = new int[len];
+                    for (int i = 0; i < len; i++)
+                        hashes[i] = reader.ReadInt32();
+                    InstalledComponentHashes = MsrComputeServer.NormalizeComponentHashes(hashes);
+                }
+                GroupName = Simulation.MsrServerGroups.SanitizeGroupName(reader.ReadString());
+                GetComponentInChildren<MsrLabellerNameplate>(includeInactive: true)?.RefreshText(force: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ensures recycling a packed <see cref="MsrPortableComputeServer"/> refunds the recycle reagent
+    /// mixtures of all installed internal CPUs, ECC RAM, and GPUs in addition to the empty server chassis
+    /// (matching vanilla Stationeers backpack/crate behavior instead of silently destroying internal parts).
+    /// </summary>
+    [HarmonyPatch(typeof(Recycler), "GetSafeMixture", new[] { typeof(DynamicThing) })]
+    internal static class PortableServerRecyclerPatch
+    {
+        [HarmonyPostfix]
+        private static void Postfix(DynamicThing occupant, ref ReagentMixture __result)
+        {
+            if (!(occupant is MsrPortableComputeServer portable) || portable.InstalledComponentHashes == null)
+                return;
+
+            bool hasInstalled = false;
+            for (int i = 0; i < portable.InstalledComponentHashes.Length; i++)
+            {
+                if (portable.InstalledComponentHashes[i] != 0)
+                {
+                    hasInstalled = true;
+                    break;
+                }
+            }
+            if (!hasInstalled) return;
+
+            // Always copy the cached chassis ReagentMixture so Recycler.RecycleRecipes is never mutated!
+            ReagentMixture total = __result != null ? new ReagentMixture(__result) : new ReagentMixture();
+            for (int i = 0; i < portable.InstalledComponentHashes.Length; i++)
+            {
+                int hash = portable.InstalledComponentHashes[i];
+                if (hash != 0 &&
+                    Recycler.RecycleRecipes.TryGetValue(hash, out ReagentMixture compMix) &&
+                    compMix != null &&
+                    compMix.TotalReagents > 0.0)
+                {
+                    total.Add(compMix);
+                }
+            }
+            __result = total;
+        }
+    }
+}

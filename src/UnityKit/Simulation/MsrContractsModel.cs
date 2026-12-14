@@ -1,0 +1,597 @@
+using System;
+using System.Collections.Generic;
+
+namespace ModularServerRack.Simulation
+{
+    public enum MsrWorkloadMode
+    {
+        SlaContinuous = 0,
+        BatchJob      = 1
+    }
+
+    public enum MsrContractPhase
+    {
+        Downloading = 0, // Initial WAN -> Group SAN payload ingest
+        Running     = 1, // Active VMs hosted on Group Compute/Storage pool
+        Migrating   = 2, // Contract-level Live Migration (Source Group -> Dest Group over LAN + SAN)
+        Uploading   = 3, // Batch Job result upload (Group SAN -> WAN)
+        Completed   = 4,
+        Failed      = 5,
+        Terminating = 6  // Graceful SLA termination notice: exporting VMs & SAN off-world over WAN + staggered shutdown
+    }
+
+    public enum MsrVmStatus
+    {
+        Downloading  = 0, // Initial or expansion VM image downloading over WAN
+        Running      = 1, // Hosted on an online physical 2U Compute Server
+        Migrating    = 2, // Live migrating with its parent Contract
+        Degraded     = 3, // Host throttling, LAN over-subscribed, or partial resource shortfall
+        Offline      = 4, // Missing online Compute / Storage / WAN / Security requirement
+        Provisioning = 5, // Cloning from SAN golden template & booting OS onto host
+        ShuttingDown = 6  // Gracefully draining sessions/state & shutting down
+    }
+
+    /// <summary>
+    /// Enterprise VM hardware class derived from each VM's microservice role so lightweight control/identity
+    /// nodes stay compact (2-4 vCPU, 0 GPU) while databases pull heavy RAM/SAN and accelerators hold GPU load.
+    /// </summary>
+    public enum MsrVmClass
+    {
+        Control     = 0, // CTL: lb, gw, auth, dir, ctrl, sched, disp, ps, fix, kms, hsm, aud, mon, alrt, pub, norm, rep
+        App         = 1, // APP: web, portal, api, erp, app, wrk, nav, sync, scada, asr, meteo, tok, eval, val, emb, c2, enc, airg, cryp, rel, vr
+        Memory      = 2, // MEM: db, tsdb, cache, ledg, book, setl, clr, bio, shrd, spec, ephem, lake
+        Storage     = 3, // STO: idx, cat, meta, vault, arch, mirr, repl, scrub, seq, comp, org, drm, vlt, tex
+        EdgeNet     = 4, // NET: ing, cdn, edge, mux, feed, sig, rdr
+        Compute     = 5, // HPC: cfd, nbody, assay, therm, mesh, fem, rad, calc, seis, grid, clim, hydro, arb, mtch, exec, risk, dec, tac
+        Accelerator = 6  // GPU: vis, hvac, trn, rl, diff, llm, inf, rsn, rnd, rt, bake, fea, cad, sim, den, xcod, fold, mhd, plasma, mag, qnt, gpu
+    }
+
+    public readonly struct MsrVmSpec
+    {
+        public readonly string Role;
+        public readonly MsrVmClass Class;
+        public readonly int CpuCores;
+        public readonly int RamGb;
+        public readonly float GpuTflops;
+        public readonly int GpuVramGb;
+        public readonly float StorageTb;
+        public readonly float StorageIoGbps;
+        public readonly float WanGbps;
+
+        public MsrVmSpec(
+            string role, MsrVmClass vmClass,
+            int cpuCores, int ramGb, float gpuTflops, int gpuVramGb,
+            float storageTb, float storageIoGbps, float wanGbps)
+        {
+            Role = role ?? string.Empty;
+            Class = vmClass;
+            CpuCores = cpuCores;
+            RamGb = ramGb;
+            GpuTflops = gpuTflops;
+            GpuVramGb = gpuVramGb;
+            StorageTb = storageTb;
+            StorageIoGbps = storageIoGbps;
+            WanGbps = wanGbps;
+        }
+    }
+
+    public readonly struct MsrVmAggregateSpec
+    {
+        public readonly int CpuCores;
+        public readonly int RamGb;
+        public readonly float GpuTflops;
+        public readonly int GpuVramGb;
+        public readonly float StorageTb;
+        public readonly float StorageIoGbps;
+        public readonly float WanGbps;
+
+        public MsrVmAggregateSpec(
+            int cpuCores, int ramGb, float gpuTflops, int gpuVramGb,
+            float storageTb, float storageIoGbps, float wanGbps)
+        {
+            CpuCores = cpuCores;
+            RamGb = ramGb;
+            GpuTflops = gpuTflops;
+            GpuVramGb = gpuVramGb;
+            StorageTb = storageTb;
+            StorageIoGbps = storageIoGbps;
+            WanGbps = wanGbps;
+        }
+    }
+
+    /// <summary>
+    /// Individual Virtual Machine / Workload Node spawned by an active Contract.
+    /// Placed onto a specific online 2U Compute Server inside its Contract's Server Group
+    /// (with automatic N+1 failover onto spare servers in the same Group).
+    /// </summary>
+    public sealed class MsrVmInstance
+    {
+        public int VmId;
+        public string Name = "vm-01";
+
+        public int CpuCores;
+        public int RamGb;
+        public float GpuTflops;
+        public int GpuVramGb;
+        public float StorageTb;
+        public float StorageIoGbps;
+        public float WanGbps;
+
+        public MsrVmStatus Status = MsrVmStatus.Downloading;
+        public string StatusNote = string.Empty;
+
+        // Live physical host placement inside the Contract's Server Group
+        public long HostComputeRefId;
+        public string HostComputeName = string.Empty;
+        public string HostRackName = string.Empty;
+
+        // Per-VM download progress (used when a Scale-Up Change Order spawns additional VMs on a Running contract)
+        public float DownloadTotalGb;
+        public float DownloadDoneGb;
+
+        // Per-VM template cloning / graceful shutdown progress (0..1)
+        public float LifecycleProgress;
+        public float LifecycleDurationSec;
+
+        // Live role-driven CPU MHz telemetry (transient, computed each hypervisor tick!)
+        public float DemandCpuMhz; // Desired MHz based on VM microservice role + traffic waves/bursts
+        public float LiveCpuMhz;   // Delivered MHz after physical host/cluster contention cap
+        public float LiveCpuDuty;  // Current busyness duty cycle (0..1)
+        public float ContentionPct;// CPU Ready starvation percentage (0..100%) when overcommitted cluster > 100% MHz
+
+        public bool IsDownloadingExpansion => Status == MsrVmStatus.Downloading && DownloadTotalGb > 0.01f && DownloadDoneGb < DownloadTotalGb;
+        public float DownloadFraction => DownloadTotalGb > 0.01f ? Math.Min(1f, Math.Max(0f, DownloadDoneGb / DownloadTotalGb)) : 1f;
+
+        /// <summary>
+        /// True when this VM is actively occupying Compute CPU/RAM/GPU pool slots
+        /// (excludes VMs still waiting in the clone queue or in final shutdown teardown).
+        /// </summary>
+        public bool IsHoldingPoolResources =>
+            Status == MsrVmStatus.Running ||
+            Status == MsrVmStatus.Migrating ||
+            Status == MsrVmStatus.Degraded ||
+            Status == MsrVmStatus.Downloading ||
+            (Status == MsrVmStatus.Provisioning && LifecycleProgress > 0.001f) ||
+            (Status == MsrVmStatus.ShuttingDown && LifecycleProgress < 0.65f);
+    }
+
+    /// <summary>
+    /// Customer Scale-Up or Scale-Down ticket strictly within the Contract's declared Min..Max bounds.
+    /// Players can review capacity, migrate other contracts if needed, and Approve/Decline —
+    /// or enable per-Contract Auto-Approve when the Group has sufficient headroom.
+    /// </summary>
+    public sealed class MsrChangeOrder
+    {
+        public int OrderId;
+        public int DeltaVms;              // >0 scale-up, <0 scale-down
+        public float DeltaExtraStorageTb; // >0 add SAN volume TB, <0 release SAN TB
+        public int DeltaPayoutPerCycle;
+        public float ExpiresInSeconds;
+        public float TotalWindowSeconds;
+        public string Reason = string.Empty;
+
+        public bool IsScaleDown => DeltaVms < 0 || (DeltaVms == 0 && DeltaExtraStorageTb < -0.01f);
+        public bool IsScaleUp => !IsScaleDown;
+    }
+
+    /// <summary>
+    /// Available Client Contract offer listed on the Contract Board.
+    /// Declares upfront Min-Max VM and Storage bounds, per-VM hardware footprint,
+    /// initial WAN download size, and security/latency gates.
+    /// </summary>
+    public sealed class MsrContractOffer
+    {
+        public int OfferId;
+        public string ClientName = string.Empty;
+        public string Title = string.Empty;
+        public string VmPrefix = "vm";
+        public MsrHostingPathKind Path;
+        public MsrWorkloadMode Mode;
+        public int Tier = 1; // 1..4
+
+        // Upfront Min-Max scaling envelope
+        public int MinVms = 1;
+        public int StartVms = 1;
+        public int MaxVms = 1;
+        public float MinExtraStorageTb;
+        public float StartExtraStorageTb;
+        public float MaxExtraStorageTb;
+
+        // Per-VM hardware footprint
+        public int VmCpuCores = 4;
+        public int VmRamGb = 8;
+        public float VmGpuTflops;
+        public int VmGpuVramGb;
+        public float VmStorageTb = 1f;
+        public float VmStorageIoGbps = 0.5f;
+        public float VmWanGbps = 0.25f;
+
+        // Network & Security requirements
+        public int MinWanTier;
+        public bool RequiresPinFirewall;
+        public bool RequiresBlackBoxL2;
+        public bool StrictZeroThrottle;
+
+        // Snappy transfer & compute payloads (calibrated for 10-90 s on T1-T4 hardware)
+        public float InitialDownloadGb = 4f;
+        public float ExpansionVmDownloadGb = 1.5f;
+        public float UploadResultGb;
+        public float BatchComputeWorkUnits;
+        public float BatchDeadlineSeconds;
+
+        // Economy & Progression
+        public int PayoutPerCycle = 25; // SLA credit payout per 60 s cycle (or Batch completion payout)
+        public int ReputationReward = 25;
+
+        public int StartCpuCores => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).CpuCores;
+        public int StartRamGb => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).RamGb;
+        public float StartGpuTflops => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).GpuTflops;
+        public int StartGpuVramGb => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).GpuVramGb;
+        public float StartTotalStorageTb => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).StorageTb + StartExtraStorageTb;
+        public float StartStorageIoGbps => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).StorageIoGbps;
+        public float StartWanGbps => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).WanGbps;
+
+        public int MaxCpuCores => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).CpuCores;
+        public int MaxRamGb => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).RamGb;
+        public float MaxGpuTflops => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).GpuTflops;
+        public int MaxGpuVramGb => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).GpuVramGb;
+        public float MinTotalStorageTb => MsrContractGenerator.ComputeOfferAggregate(this, MinVms).StorageTb + MinExtraStorageTb;
+        public float MaxTotalStorageTb => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).StorageTb + MaxExtraStorageTb;
+    }
+
+    /// <summary>
+    /// Live active Contract owned by a Server Group. All VMs of a Contract live together in one
+    /// Server Group and Live Migrate together across Groups over LAN + Storage.
+    /// </summary>
+    public sealed class MsrActiveContract
+    {
+        public int ContractId;
+        public string ClientName = string.Empty;
+        public string Title = string.Empty;
+        public string VmPrefix = "vm";
+        public MsrHostingPathKind Path;
+        public MsrWorkloadMode Mode;
+        public int Tier = 1;
+
+        // Group binding (empty OwnerAnchorRackId = unbound fallback; normal contracts bind to a GroupName + anchor rack)
+        public string GroupName = string.Empty;
+        public long AnchorRackRefId;
+        public bool AutoApproveScaling;
+
+        // Scaling envelope
+        public int MinVms = 1;
+        public int MaxVms = 1;
+        public float MinExtraStorageTb;
+        public float MaxExtraStorageTb;
+        public float CurrentExtraStorageTb;
+
+        // Per-VM template (used when approving +VM scale-up Change Orders)
+        public int VmCpuCores = 4;
+        public int VmRamGb = 8;
+        public float VmGpuTflops;
+        public int VmGpuVramGb;
+        public float VmStorageTb = 1f;
+        public float VmStorageIoGbps = 0.5f;
+        public float VmWanGbps = 0.25f;
+
+        // Network & Security requirements
+        public int MinWanTier;
+        public bool RequiresPinFirewall;
+        public bool RequiresBlackBoxL2;
+        public bool StrictZeroThrottle;
+
+        public float ExpansionVmDownloadGb = 1.5f;
+        public float UploadResultGb;
+
+        // Live Phase & Timers
+        public MsrContractPhase Phase = MsrContractPhase.Downloading;
+        public float AgeSeconds;
+        public float CycleTimerSeconds;
+        public float SlaHealth = 100f; // 0..100%
+
+        // Download / Upload progress (WAN <-> SAN)
+        public float TransferTotalGb;
+        public float TransferDoneGb;
+        public float LastTransferRateGBps;
+        public string TransferBottleneck = string.Empty;
+
+        // Batch Job compute tracking
+        public float BatchTotalUnits;
+        public float BatchProgressUnits;
+        public float BatchDeadlineRemainingSec;
+
+        // Contract-Level Live Migration (Source Group -> MigratingToGroup over LAN + Storage)
+        public string MigratingToGroup = string.Empty;
+        public float MigrationTotalGb;
+        public float MigrationDoneGb;
+        public float LastMigrationRateGBps;
+        public string MigrationBottleneck = string.Empty;
+
+        // Economy & Payouts
+        public int BasePayoutPerCycle = 25;
+        public int CurrentPayoutPerCycle = 25;
+        public int ReputationReward = 25;
+        public long TotalEarnedCredits;
+        public int CyclesPaid;
+
+        // Live Status Summary
+        public string HealthNote = string.Empty;
+
+        // Spawned VMs & Pending Customer Change Order
+        public int NextVmSequence = 1;
+        public readonly List<MsrVmInstance> Vms = new List<MsrVmInstance>();
+        public MsrChangeOrder PendingOrder;
+        public float NextScalingTimerSec = 90f;
+
+        // Computed aggregate footprints
+        public int TotalCpuCores
+        {
+            get
+            {
+                int sum = 0;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].CpuCores;
+                return sum;
+            }
+        }
+
+        public int TotalRamGb
+        {
+            get
+            {
+                int sum = 0;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].RamGb;
+                return sum;
+            }
+        }
+
+        public float TotalGpuTflops
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].GpuTflops;
+                return sum;
+            }
+        }
+
+        public int TotalGpuVramGb
+        {
+            get
+            {
+                int sum = 0;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].GpuVramGb;
+                return sum;
+            }
+        }
+
+        public float RawTotalStorageTb
+        {
+            get
+            {
+                float sum = CurrentExtraStorageTb;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].StorageTb;
+                return sum;
+            }
+        }
+
+        public float TotalStorageTb
+        {
+            get
+            {
+                float raw = RawTotalStorageTb;
+                if (Phase == MsrContractPhase.Terminating)
+                    return raw * Math.Max(0f, 1f - TransferFraction);
+                return raw;
+            }
+        }
+
+        public float TotalStorageIoGbps
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].StorageIoGbps;
+                return sum;
+            }
+        }
+
+        public float TotalWanGbps
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].WanGbps;
+                return sum;
+            }
+        }
+
+        public float TotalLiveCpuMhz
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveCpuMhz;
+                return sum;
+            }
+        }
+
+        public float TotalDemandCpuMhz
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].DemandCpuMhz;
+                return sum;
+            }
+        }
+
+        public int RunningVmCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < Vms.Count; i++)
+                    if (Vms[i].Status == MsrVmStatus.Running || Vms[i].Status == MsrVmStatus.Migrating)
+                        count++;
+                return count;
+            }
+        }
+
+        public int ActiveVmCount
+        {
+            get
+            {
+                int count = 0;
+                for (int i = 0; i < Vms.Count; i++)
+                    if (Vms[i].Status != MsrVmStatus.ShuttingDown)
+                        count++;
+                return count;
+            }
+        }
+
+        public bool CanScale => Mode == MsrWorkloadMode.SlaContinuous &&
+                                (MaxVms > MinVms || (MaxExtraStorageTb - MinExtraStorageTb) >= 0.5f);
+
+        public float TransferFraction => TransferTotalGb > 0.01f
+            ? Math.Min(1f, Math.Max(0f, TransferDoneGb / TransferTotalGb))
+            : 1f;
+
+        public float MigrationFraction => MigrationTotalGb > 0.01f
+            ? Math.Min(1f, Math.Max(0f, MigrationDoneGb / MigrationTotalGb))
+            : 1f;
+
+        public float BatchFraction => BatchTotalUnits > 0.01f
+            ? Math.Min(1f, Math.Max(0f, BatchProgressUnits / BatchTotalUnits))
+            : 0f;
+
+        /// <summary>
+        /// Compact active working-set + compressed disk payload (in GB) transferred over LAN + SAN during Live Migration.
+        /// Scales sub-linearly for massive Storage/AI vaults so migrations stay dramatic (~1-3 min) without locking up.
+        /// </summary>
+        public float ComputeMigrationPayloadGb()
+        {
+            float ramGb = TotalRamGb;
+            float rawTb = RawTotalStorageTb;
+            float diskActiveGb = rawTb <= 32f
+                ? rawTb * 12f
+                : 384f + (rawTb - 32f) * 3.5f;
+            return Math.Max(8f, ramGb + diskActiveGb);
+        }
+
+        /// <summary>
+        /// Off-world WAN export payload (GB) when gracefully terminating a long-term SLA Contract
+        /// so the customer migrates their VMs and SAN volumes away over WAN before shutdown.
+        /// </summary>
+        public float ComputeOffboardPayloadGb()
+        {
+            float vmStateGb = TotalRamGb * 0.08f;
+            float sanExportGb = RawTotalStorageTb * 0.18f;
+            return Math.Max(4f, Math.Min(450f, vmStateGb + sanExportGb));
+        }
+    }
+
+    public sealed class MsrPathReputation
+    {
+        public MsrHostingPathKind Path;
+        public int Xp;
+        public int CompletedContracts;
+
+        public int Rank
+        {
+            get
+            {
+                if (Xp >= 800) return 4;
+                if (Xp >= 350) return 3;
+                if (Xp >= 100) return 2;
+                return 1;
+            }
+        }
+
+        public int NextRankXp
+        {
+            get
+            {
+                if (Xp >= 800) return 800;
+                if (Xp >= 350) return 800;
+                if (Xp >= 100) return 350;
+                return 100;
+            }
+        }
+
+        public int CurrentRankFloorXp
+        {
+            get
+            {
+                if (Xp >= 800) return 800;
+                if (Xp >= 350) return 350;
+                if (Xp >= 100) return 100;
+                return 0;
+            }
+        }
+
+        public float RankProgress
+        {
+            get
+            {
+                if (Rank >= 4) return 1f;
+                int span = Math.Max(1, NextRankXp - CurrentRankFloorXp);
+                return Math.Min(1f, Math.Max(0f, (float)(Xp - CurrentRankFloorXp) / span));
+            }
+        }
+    }
+
+    public sealed class MsrCompletedLogEntry
+    {
+        public int ContractId;
+        public string Title = string.Empty;
+        public string ClientName = string.Empty;
+        public MsrHostingPathKind Path;
+        public bool Succeeded;
+        public long TotalEarnedCredits;
+        public int RepDelta;
+        public string OutcomeNote = string.Empty;
+    }
+
+    /// <summary>
+    /// Committed + Reserved resource totals currently allocated against a Server Group
+    /// (includes both active Contracts hosted in this Group AND incoming Live Migrations reserving headroom).
+    /// </summary>
+    public struct MsrGroupAllocation
+    {
+        public int ActiveContractCount;
+        public int IncomingMigrationCount;
+        public int TotalVmCount;
+        public int RunningVmCount;
+        public int PendingOrderCount;
+
+        public int CommittedCpuCores; // Allocated customer vCPUs
+        public int CommittedRamGb;
+        public float CommittedGpuTflops;
+        public int CommittedGpuVramGb;
+        public float CommittedStorageTb;
+        public float RdStorageTb;
+        public float CommittedStorageIoGbps;
+        public float CommittedWanGbps;
+
+        // Live real physical CPU MHz utilization & Overcommit policy telemetry
+        public int OvercommitCapRatio;      // Configured max vCPU:pCPU ratio (1, 2, 4, or 6)
+        public float ContractDemandCpuMhz;  // Live customer demanded MHz across Group
+        public float ContractLiveCpuMhz;    // Live customer delivered MHz across Group
+        public float RdLiveCpuMhz;          // Live R&D Worker MHz absorbing remaining free GHz
+        public bool HasCpuContention;       // True when customer demand > 100% of Group physical MHz
+
+        // Preemptible R&D Worker VMs currently absorbing free headroom (never blocks Contracts!)
+        public int RdVmCount;
+        public int RdCpuCores;
+        public int RdRamGb;
+        public float RdGpuTflops;
+        public int RdGpuVramGb;
+
+        public int TotalUsedCpuCores => CommittedCpuCores + RdCpuCores;
+        public float TotalLiveCpuMhz => ContractLiveCpuMhz + RdLiveCpuMhz;
+        public float TotalDemandCpuMhz => ContractDemandCpuMhz + RdLiveCpuMhz;
+        public int TotalUsedRamGb => CommittedRamGb + RdRamGb;
+        public float TotalUsedGpuTflops => CommittedGpuTflops + RdGpuTflops;
+        public int TotalUsedGpuVramGb => CommittedGpuVramGb + RdGpuVramGb;
+    }
+}

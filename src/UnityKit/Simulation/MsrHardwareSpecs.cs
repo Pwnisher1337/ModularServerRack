@@ -1,0 +1,536 @@
+using System;
+using UnityEngine;
+
+namespace ModularServerRack.Simulation
+{
+    public enum MsrSecurityLevel
+    {
+        AirGappedUnprotected = 0, // L0: No Firewall Module installed
+        EncryptedPerimeter   = 1, // L1: Online Firewall Module installed
+        HardenedBlackBox     = 2  // L2: Online Firewall Module + PIN enabled + Wireless OFF (Air-Gapped)
+    }
+
+    public readonly struct MsrCpuSpec
+    {
+        public readonly int Tier;
+        public readonly int Cores;       // Physical cores (pCPU)
+        public readonly float ClockGhz;  // Base clock speed in GHz
+        public readonly float IdleWatts;
+        public readonly float LoadWatts;
+
+        /// <summary>Total physical clock pool in MHz (Cores * ClockGhz * 1000).</summary>
+        public float TotalMhz => Cores * ClockGhz * 1000f;
+
+        public MsrCpuSpec(int tier, int cores, float clockGhz, float idleWatts, float loadWatts)
+        {
+            Tier = tier;
+            Cores = cores;
+            ClockGhz = clockGhz;
+            IdleWatts = idleWatts;
+            LoadWatts = loadWatts;
+        }
+    }
+
+    public readonly struct MsrRamSpec
+    {
+        public readonly int Tier;
+        public readonly int CapacityGb;
+        public readonly float IdleWatts;
+        public readonly float LoadWatts;
+
+        public MsrRamSpec(int tier, int capacityGb, float idleWatts, float loadWatts)
+        {
+            Tier = tier;
+            CapacityGb = capacityGb;
+            IdleWatts = idleWatts;
+            LoadWatts = loadWatts;
+        }
+    }
+
+    public readonly struct MsrGpuSpec
+    {
+        public readonly int Tier;
+        public readonly float Tflops;
+        public readonly int VramGb;
+        public readonly float IdleWatts;
+        public readonly float LoadWatts;
+
+        public MsrGpuSpec(int tier, float tflops, int vramGb, float idleWatts, float loadWatts)
+        {
+            Tier = tier;
+            Tflops = tflops;
+            VramGb = vramGb;
+            IdleWatts = idleWatts;
+            LoadWatts = loadWatts;
+        }
+    }
+
+    public readonly struct MsrDriveSpec
+    {
+        public readonly int Tier;
+        public readonly float CapacityTb;
+        public readonly float ThroughputGbps; // GB/s
+        public readonly float IdleWatts;
+        public readonly float LoadWatts;
+
+        public MsrDriveSpec(int tier, float capacityTb, float throughputGbps, float idleWatts, float loadWatts)
+        {
+            Tier = tier;
+            CapacityTb = capacityTb;
+            ThroughputGbps = throughputGbps;
+            IdleWatts = idleWatts;
+            LoadWatts = loadWatts;
+        }
+    }
+
+    public readonly struct MsrLanSpec
+    {
+        public readonly int Tier;
+        public readonly int MaxServers;
+        public readonly float FabricGbps;
+        public readonly float IdleWatts;
+        public readonly float LoadWatts;
+
+        public MsrLanSpec(int tier, int maxServers, float fabricGbps, float idleWatts, float loadWatts)
+        {
+            Tier = tier;
+            MaxServers = maxServers;
+            FabricGbps = fabricGbps;
+            IdleWatts = idleWatts;
+            LoadWatts = loadWatts;
+        }
+    }
+
+    public readonly struct MsrWanSpec
+    {
+        public readonly int Tier;
+        public readonly float BandwidthGbps;
+        public readonly int MaxUplinks;
+        public readonly int LatencyMs;
+        public readonly string LatencyLabel;
+        public readonly float IdleWatts;
+        public readonly float LoadWatts;
+
+        public MsrWanSpec(int tier, float bandwidthGbps, int maxUplinks, int latencyMs, string latencyLabel, float idleWatts, float loadWatts)
+        {
+            Tier = tier;
+            BandwidthGbps = bandwidthGbps;
+            MaxUplinks = maxUplinks;
+            LatencyMs = latencyMs;
+            LatencyLabel = latencyLabel;
+            IdleWatts = idleWatts;
+            LoadWatts = loadWatts;
+        }
+    }
+
+    /// <summary>
+    /// Computed live hardware specifications for a single mounted rack unit (Compute / Storage / Network).
+    /// </summary>
+    public struct MsrUnitCapacity
+    {
+        public int CpuCores;        // Physical cores (pCPU)
+        public float CpuMhz;        // Total physical CPU clock pool (MHz)
+        public float MaxCpuClockGhz;
+        public int RamGb;
+        public float GpuTflops;
+        public int GpuVramGb;
+
+        public float AvgCpuClockGhz => CpuCores > 0 ? (CpuMhz / (CpuCores * 1000f)) : 0f;
+
+        public float StorageTb;
+        public float StorageThroughputGbps; // GB/s
+
+        public int LanMaxServers;
+        public float LanFabricGbps;
+
+        public float WanBandwidthGbps;
+        public int WanMaxUplinks;
+        public int BestWanLatencyMs;
+        public int BestWanTier;
+
+        public int FirewallCount;
+
+        public float IdleWatts;
+        public float PeakLoadWatts;
+    }
+
+    /// <summary>
+    /// Computed live hardware specifications summed across all units mounted in a single 12U Server Rack.
+    /// </summary>
+    public struct MsrRackCapacity
+    {
+        public int ComputeServerCount;
+        public int StorageServerCount;
+        public int NetworkChassisCount;
+        public int ManagedServerCount => ComputeServerCount + StorageServerCount;
+
+        public int CpuCores;        // Physical cores (pCPU)
+        public float CpuMhz;        // Total physical CPU clock pool (MHz)
+        public float MaxCpuClockGhz;
+        public int RamGb;
+        public float GpuTflops;
+        public int GpuVramGb;
+
+        public float StorageTb;
+        public float StorageThroughputGbps; // GB/s
+
+        public int LanMaxServers;
+        public float LanFabricGbps;
+
+        public float WanBandwidthGbps;
+        public int WanMaxUplinks;
+        public int BestWanLatencyMs;
+        public int BestWanTier;
+
+        public int FirewallCount;
+
+        public float IdleWatts;
+        public float PeakLoadWatts;
+    }
+
+    /// <summary>
+    /// Authoritative T1..T4 hardware specification registry calibrated for 20-75 Rack Stationeers datacenters
+    /// (see docs/HARDWARE_AND_HOSTING_SPEC.md). Pure C# data &amp; calculations with zero UI dependencies.
+    /// </summary>
+    public static class MsrHardwareSpecs
+    {
+        // Chassis base electrical overhead (Watts, when host rack is online)
+        public const float RackBaseIdleWatts        = 15f;
+        public const float ComputeChassisIdleWatts  = 15f;
+        public const float StorageChassisIdleWatts  = 12f;
+        public const float NetworkChassisIdleWatts  = 10f;
+        public const float BlankingPlateIdleWatts   = 0f;
+
+        // Hot-Swap Firewall & Mgmt Module power draw
+        public const float FirewallIdleWatts = 8f;
+        public const float FirewallLoadWatts = 18f;
+
+        // Reference clock speed (1 reference vCPU core = 2.4 GHz = 2,400 MHz)
+        public const float ReferenceCoreClockGhz = 2.4f;
+        public const float ReferenceCoreClockMhz = 2400f;
+
+        // Server CPUs (2 sockets per 2U Compute Server: physical cores @ base GHz)
+        private static readonly MsrCpuSpec[] CpuTiers =
+        {
+            new MsrCpuSpec(1,  8, 2.4f,  8f, 25f), // 19.2 GHz per CPU  (38.4 GHz dual-socket)
+            new MsrCpuSpec(2, 16, 3.0f, 12f, 40f), // 48.0 GHz per CPU  (96.0 GHz dual-socket)
+            new MsrCpuSpec(3, 32, 3.6f, 18f, 60f), // 115.2 GHz per CPU (230.4 GHz dual-socket)
+            new MsrCpuSpec(4, 64, 4.4f, 25f, 85f), // 281.6 GHz per CPU (563.2 GHz dual-socket)
+        };
+
+        // ECC RAM Modules (8 DIMMs per 2U Compute Server; matches 4/6/8/12 chips visually)
+        private static readonly MsrRamSpec[] RamTiers =
+        {
+            new MsrRamSpec(1,  16, 1f,  3f),
+            new MsrRamSpec(2,  32, 2f,  5f),
+            new MsrRamSpec(3,  64, 3f,  7f),
+            new MsrRamSpec(4, 128, 4f, 10f),
+        };
+
+        // Compute GPU Accelerators (4 PCIe bays per 2U Compute Server)
+        private static readonly MsrGpuSpec[] GpuTiers =
+        {
+            new MsrGpuSpec(1,  15f, 12, 10f,  45f),
+            new MsrGpuSpec(2,  40f, 24, 15f,  70f),
+            new MsrGpuSpec(3, 100f, 48, 22f, 105f),
+            new MsrGpuSpec(4, 240f, 96, 30f, 150f),
+        };
+
+        // Hot-Swap Enterprise SSDs (8 bays per 2U Storage Server)
+        private static readonly MsrDriveSpec[] DriveTiers =
+        {
+            new MsrDriveSpec(1,  4f,  1.0f, 2f,  5f),
+            new MsrDriveSpec(2, 12f,  2.5f, 3f,  7f),
+            new MsrDriveSpec(3, 32f,  6.0f, 4f, 10f),
+            new MsrDriveSpec(4, 80f, 14.0f, 5f, 14f),
+        };
+
+        // Hot-Swap LAN Switch Modules (4 universal bays per 1U Network Chassis)
+        private static readonly MsrLanSpec[] LanTiers =
+        {
+            new MsrLanSpec(1,  6,  20f,  5f, 12f),
+            new MsrLanSpec(2, 14,  80f,  8f, 20f),
+            new MsrLanSpec(3, 30, 250f, 12f, 32f),
+            new MsrLanSpec(4, 64, 800f, 18f, 50f),
+        };
+
+        // Hot-Swap WAN Uplink Modules (4 universal bays per 1U Network Chassis)
+        private static readonly MsrWanSpec[] WanTiers =
+        {
+            new MsrWanSpec(1,  1f,  2, 40, "Standard",     5f, 14f),
+            new MsrWanSpec(2,  5f,  6, 20, "Low",          8f, 24f),
+            new MsrWanSpec(3, 20f, 16,  8, "Ultra-Low",   14f, 40f),
+            new MsrWanSpec(4, 80f, 40,  2, "Quantum-Sync",22f, 65f),
+        };
+
+        private static int ClampTierIndex(int tier) => Mathf.Clamp(tier, 1, 4) - 1;
+
+        public static MsrCpuSpec   GetCpu(int tier)   => CpuTiers[ClampTierIndex(tier)];
+        public static MsrRamSpec   GetRam(int tier)   => RamTiers[ClampTierIndex(tier)];
+        public static MsrGpuSpec   GetGpu(int tier)   => GpuTiers[ClampTierIndex(tier)];
+        public static MsrDriveSpec GetDrive(int tier) => DriveTiers[ClampTierIndex(tier)];
+        public static MsrLanSpec   GetLan(int tier)   => LanTiers[ClampTierIndex(tier)];
+        public static MsrWanSpec   GetWan(int tier)   => WanTiers[ClampTierIndex(tier)];
+
+        public static MsrUnitCapacity ComputeUnitCapacity(MsrRackUnit unit)
+        {
+            var cap = new MsrUnitCapacity();
+            if (ReferenceEquals(unit, null) || unit.IsBeingDestroyed) return cap;
+
+            if (unit is MsrComputeServer compute)
+            {
+                cap.IdleWatts = ComputeChassisIdleWatts;
+                cap.PeakLoadWatts = ComputeChassisIdleWatts;
+
+                if (compute.Slots != null)
+                {
+                    int count = Math.Min(compute.Slots.Count, MsrComputeServer.TotalComponentSlots);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (!(compute.Slots[i]?.Get() is MsrComponentItem comp)) continue;
+                        if (comp.Kind == MsrComponentKind.Cpu)
+                        {
+                            var s = GetCpu(comp.Tier);
+                            cap.CpuCores += s.Cores;
+                            cap.CpuMhz += s.TotalMhz;
+                            if (s.ClockGhz > cap.MaxCpuClockGhz) cap.MaxCpuClockGhz = s.ClockGhz;
+                            cap.IdleWatts += s.IdleWatts;
+                            cap.PeakLoadWatts += s.LoadWatts;
+                        }
+                        else if (comp.Kind == MsrComponentKind.Ram)
+                        {
+                            var s = GetRam(comp.Tier);
+                            cap.RamGb += s.CapacityGb;
+                            cap.IdleWatts += s.IdleWatts;
+                            cap.PeakLoadWatts += s.LoadWatts;
+                        }
+                        else if (comp.Kind == MsrComponentKind.Gpu)
+                        {
+                            var s = GetGpu(comp.Tier);
+                            cap.GpuTflops += s.Tflops;
+                            cap.GpuVramGb += s.VramGb;
+                            cap.IdleWatts += s.IdleWatts;
+                            cap.PeakLoadWatts += s.LoadWatts;
+                        }
+                    }
+                }
+            }
+            else if (unit is MsrStorageServer storage)
+            {
+                cap.IdleWatts = StorageChassisIdleWatts;
+                cap.PeakLoadWatts = StorageChassisIdleWatts;
+
+                if (storage.Slots != null)
+                {
+                    int count = Math.Min(storage.Slots.Count, MsrStorageServer.DriveBayCount);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (!(storage.Slots[i]?.Get() is MsrComponentItem comp)) continue;
+                        if (comp.Kind == MsrComponentKind.Drive)
+                        {
+                            var s = GetDrive(comp.Tier);
+                            cap.StorageTb += s.CapacityTb;
+                            cap.StorageThroughputGbps += s.ThroughputGbps;
+                            cap.IdleWatts += s.IdleWatts;
+                            cap.PeakLoadWatts += s.LoadWatts;
+                        }
+                    }
+                }
+            }
+            else if (unit is MsrNetworkChassis net)
+            {
+                cap.IdleWatts = NetworkChassisIdleWatts;
+                cap.PeakLoadWatts = NetworkChassisIdleWatts;
+
+                if (net.Slots != null)
+                {
+                    int count = Math.Min(net.Slots.Count, MsrNetworkChassis.ModuleBayCount);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (!(net.Slots[i]?.Get() is MsrComponentItem comp)) continue;
+                        if (comp.Kind == MsrComponentKind.LanModule)
+                        {
+                            var s = GetLan(comp.Tier);
+                            cap.LanMaxServers += s.MaxServers;
+                            cap.LanFabricGbps += s.FabricGbps;
+                            cap.IdleWatts += s.IdleWatts;
+                            cap.PeakLoadWatts += s.LoadWatts;
+                        }
+                        else if (comp.Kind == MsrComponentKind.WanModule)
+                        {
+                            var s = GetWan(comp.Tier);
+                            cap.WanBandwidthGbps += s.BandwidthGbps;
+                            cap.WanMaxUplinks += s.MaxUplinks;
+                            if (cap.BestWanTier == 0 || s.Tier > cap.BestWanTier)
+                            {
+                                cap.BestWanTier = s.Tier;
+                                cap.BestWanLatencyMs = s.LatencyMs;
+                            }
+                            cap.IdleWatts += s.IdleWatts;
+                            cap.PeakLoadWatts += s.LoadWatts;
+                        }
+                        else if (comp.Kind == MsrComponentKind.FirewallModule)
+                        {
+                            cap.FirewallCount++;
+                            cap.IdleWatts += FirewallIdleWatts;
+                            cap.PeakLoadWatts += FirewallLoadWatts;
+                        }
+                    }
+                }
+            }
+
+            return cap;
+        }
+
+        public static MsrRackCapacity ComputeRackCapacity(MsrRack12U rack)
+        {
+            var total = new MsrRackCapacity
+            {
+                IdleWatts = RackBaseIdleWatts,
+                PeakLoadWatts = RackBaseIdleWatts
+            };
+
+            if (ReferenceEquals(rack, null) || rack.IsBeingDestroyed || rack.RailBoard?.Structures == null)
+                return total;
+
+            var list = rack.RailBoard.Structures;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!(list[i] is MsrRackUnit unit) || ReferenceEquals(unit, null) || unit.IsBeingDestroyed)
+                    continue;
+
+                if (unit is MsrComputeServer) total.ComputeServerCount++;
+                else if (unit is MsrStorageServer) total.StorageServerCount++;
+                else if (unit is MsrNetworkChassis) total.NetworkChassisCount++;
+
+                MsrUnitCapacity u = ComputeUnitCapacity(unit);
+                total.CpuCores += u.CpuCores;
+                total.CpuMhz += u.CpuMhz;
+                if (u.MaxCpuClockGhz > total.MaxCpuClockGhz) total.MaxCpuClockGhz = u.MaxCpuClockGhz;
+                total.RamGb += u.RamGb;
+                total.GpuTflops += u.GpuTflops;
+                total.GpuVramGb += u.GpuVramGb;
+                total.StorageTb += u.StorageTb;
+                total.StorageThroughputGbps += u.StorageThroughputGbps;
+                total.LanMaxServers += u.LanMaxServers;
+                total.LanFabricGbps += u.LanFabricGbps;
+                total.WanBandwidthGbps += u.WanBandwidthGbps;
+                total.WanMaxUplinks += u.WanMaxUplinks;
+                if (u.BestWanTier > total.BestWanTier)
+                {
+                    total.BestWanTier = u.BestWanTier;
+                    total.BestWanLatencyMs = u.BestWanLatencyMs;
+                }
+                total.FirewallCount += u.FirewallCount;
+                total.IdleWatts += u.IdleWatts;
+                total.PeakLoadWatts += u.PeakLoadWatts;
+            }
+
+            return total;
+        }
+
+        public static MsrSecurityLevel EvaluateSecurityLevel(MsrFirewallModuleItem primaryFw, bool hostRackOnline)
+        {
+            if (primaryFw == null || primaryFw.IsBeingDestroyed || !hostRackOnline)
+                return MsrSecurityLevel.AirGappedUnprotected;
+
+            // Level 2 Hardened Black Box: Online Firewall + PIN Lock ON + Wireless OFF (Air-Gapped)
+            if (primaryFw.HasPin && !primaryFw.WirelessEnabled)
+                return MsrSecurityLevel.HardenedBlackBox;
+
+            return MsrSecurityLevel.EncryptedPerimeter;
+        }
+
+        public static string FormatSecurityLevelShort(MsrSecurityLevel level)
+        {
+            switch (level)
+            {
+                case MsrSecurityLevel.HardenedBlackBox:   return "L2 Black Box";
+                case MsrSecurityLevel.EncryptedPerimeter: return "L1 Encrypted";
+                default:                                  return "L0 Unprotected";
+            }
+        }
+
+        public static string FormatPower(float watts)
+        {
+            if (watts >= 1000f)
+                return $"{watts / 1000f:F2} kW";
+            return $"{watts:F0} W";
+        }
+
+        public static string FormatCapacityGb(int gb)
+        {
+            if (gb >= 1024)
+                return $"{gb / 1024f:F2} TB";
+            return $"{gb} GB";
+        }
+
+        public static string FormatStorageTb(float tb)
+        {
+            if (tb >= 1000f)
+                return $"{tb / 1000f:F2} PB";
+            if (tb < 100f && Math.Abs(tb - Mathf.Round(tb)) >= 0.05f)
+                return $"{tb:F1} TB";
+            return $"{tb:F0} TB";
+        }
+
+        public static string FormatBandwidthGbps(float gbps)
+        {
+            if (gbps >= 1000f)
+                return $"{gbps / 1000f:F2} Tbps";
+            return $"{gbps:F0} Gbps";
+        }
+
+        public static string FormatCpuFreqMhz(float mhz)
+        {
+            if (mhz >= 1_000_000f)
+                return $"{mhz / 1_000_000f:F2} THz";
+            if (mhz >= 10_000f)
+                return $"{mhz / 1000f:F1} GHz";
+            if (mhz >= 1000f)
+                return $"{mhz / 1000f:F2} GHz";
+            return $"{mhz:F0} MHz";
+        }
+
+        public static string FormatComponentSpecBadge(MsrComponentKind kind, int tier)
+        {
+            switch (kind)
+            {
+                case MsrComponentKind.Cpu:
+                {
+                    var s = GetCpu(tier);
+                    return $"{s.Cores} pCPU @ {s.ClockGhz:F1} GHz ({s.TotalMhz / 1000f:F1} GHz)";
+                }
+                case MsrComponentKind.Ram:
+                {
+                    var s = GetRam(tier);
+                    return $"{s.CapacityGb} GB ECC";
+                }
+                case MsrComponentKind.Gpu:
+                {
+                    var s = GetGpu(tier);
+                    return $"{s.Tflops:F0} TF · {s.VramGb} GB VRAM";
+                }
+                case MsrComponentKind.Drive:
+                {
+                    var s = GetDrive(tier);
+                    return $"{s.CapacityTb:F0} TB · {s.ThroughputGbps:F1} GB/s";
+                }
+                case MsrComponentKind.LanModule:
+                {
+                    var s = GetLan(tier);
+                    return $"{s.MaxServers} Srv · {s.FabricGbps:F0} Gbps";
+                }
+                case MsrComponentKind.WanModule:
+                {
+                    var s = GetWan(tier);
+                    return $"{s.BandwidthGbps:F0} Gbps · {s.MaxUplinks} Up · {s.LatencyMs}ms";
+                }
+                case MsrComponentKind.FirewallModule:
+                    return $"{FirewallIdleWatts:F0}-{FirewallLoadWatts:F0} W · Security/Mgmt";
+                default:
+                    return string.Empty;
+            }
+        }
+    }
+}

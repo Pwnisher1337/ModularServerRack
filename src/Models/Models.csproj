@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>ModularServerRack.Models</AssemblyName>
+    <RootNamespace>ModularServerRack.Models</RootNamespace>
+    <Nullable>disable</Nullable>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ProcMeshKit\ProcMeshKit.csproj" />
+  </ItemGroup>
+</Project>
