@@ -2,7 +2,7 @@
 
 ![Modular Server Rack Hero Preview](docs/images/hero_preview.png)
 
-**Early Alpha (`v0.1.3`)** — A datacenter engineering & cloud-hosting mod for **Stationeers**.
+**Early Alpha (`v0.1.4`)** — A datacenter engineering & cloud-hosting mod for **Stationeers**.
 
 Design, assemble, cool, wire, and operate full-scale off-world datacenters inside Stationeers. Start with a single Server Assembly Workbench and a starter rack, then scale into glowing aisles of 12U cabinets serving off-world clients across 8 hosting specialties — from cold-storage archival vaults to power-hungry AI inference and training clusters.
 
@@ -44,8 +44,8 @@ All gameplay & audio settings can be adjusted live in-game via **StationeersLaun
 
 | Section | Setting | Range / Default | Description |
 | --- | --- | --- | --- |
-| `Gameplay` | `ResearchSpeedMultiplier` | `0.1` – `100.0` (`1.0`) | Scales R&D transfer, RP compute, and Orbital Lab verification rates |
-| `Gameplay` | `ContractPayoutMultiplier` | `0.1` – `10.0` (`1.0`) | Scales Contract Credit rewards |
+| `Simulation` | `ResearchSpeedMultiplier` | `0.1` – `100.0` (`1.0`) | Scales R&D transfer, RP compute, and Orbital Lab verification rates |
+| `Simulation` | `ContractPayoutMultiplier` | `0.1` – `50.0` (`1.0`) | Scales Contract Credit rewards live |
 | `Audio` | `RackAudioVolume` | `0.0` – `2.0` (`0.75`) | Master volume for server rack audio (`0.0` mutes) |
 | `Audio` | `LocateBeaconPing` | `true` / `false` (`true`) | Enables gentle directional audio pings when Locate is active |
 

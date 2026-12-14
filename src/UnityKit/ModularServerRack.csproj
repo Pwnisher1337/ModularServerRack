@@ -12,7 +12,7 @@
     <Optimize>true</Optimize>
     <DebugType>portable</DebugType>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>0.1.3</Version>
+    <Version>0.1.4</Version>
 
     <!-- Override via Directory.Build.props.user, STATIONEERS_DIR env var, or -p:StationeersDir=... -->
     <StationeersDir Condition="'$(StationeersDir)' == '' and '$(STATIONEERS_DIR)' != ''">$(STATIONEERS_DIR)</StationeersDir>

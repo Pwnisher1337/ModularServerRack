@@ -2943,6 +2943,9 @@ namespace ModularServerRack.UI
                     ImGui.Spacing();
                     ImGui.Checkbox("Enable Wireless Laptop Management (35 m range)", ref _secEditWireless);
                     ImGui.Checkbox("Hide Network ID (Stealth Mode — requires typing exact ID on Laptop)", ref _secEditHideId);
+                    ImGui.Spacing();
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
+                        "Hosting Policy: PIN ON unlocks Financial Trading  ·  PIN ON + Wireless OFF (Air-Gapped) unlocks Black Box Defense.");
 
                     ImGui.Spacing();
                     ImGui.Separator();
@@ -3109,9 +3112,10 @@ namespace ModularServerRack.UI
                     _snapshot.SecurityLevel == MsrSecurityLevel.HardenedBlackBox
                         ? $"Air-gapped PIN-locked enclave ('{_snapshot.SecurityNetworkId}') — qualifies for Black Box Defense!"
                         : _snapshot.HasFirewall
-                            ? $"ID '{_snapshot.SecurityNetworkId}' · PIN {(_snapshot.HasPin ? "ON" : "OFF")} · Wireless {(_snapshot.WirelessEnabled ? "ON" : "OFF")}"
-                            : "No Firewall Module installed (L0 Unprotected)",
-                    MsrImGuiStyle.StatusErr);
+                            ? $"ID '{_snapshot.SecurityNetworkId}' · PIN {(_snapshot.HasPin ? "ON" : "OFF")} · Wireless {(_snapshot.WirelessEnabled ? "ON" : "OFF")} (configure in Security tab)"
+                            : "No Firewall Module installed",
+                    _snapshot.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
+                        : _snapshot.HasFirewall ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusErr);
 
                 ImGui.EndTable();
             }
@@ -3303,7 +3307,7 @@ namespace ModularServerRack.UI
         {
             ImGuiStylePtr st = ImGui.GetStyle();
             float colModeW  = Mathf.Max(118f, ImGui.CalcTextSize("Hardened SLA").x + st.CellPadding.x * 2f + 12f);
-            float colReadyW = Mathf.Max(124f, MsrImGuiWidgets.MeasureBadgeWidth("NEEDS HW") + st.CellPadding.x * 2f + 8f);
+            float colReadyW = Mathf.Max(124f, MsrImGuiWidgets.MeasureBadgeWidth("SET POLICY") + st.CellPadding.x * 2f + 8f);
 
             ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
@@ -3328,11 +3332,17 @@ namespace ModularServerRack.UI
                     ImGui.TableSetColumnIndex(1);
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, p.Mode);
                     ImGui.TableSetColumnIndex(2);
-                    MsrImGuiWidgets.Badge(p.IsReady ? "READY" : "NEEDS HW", p.IsReady ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn);
+                    string readyBadge = p.IsReady ? "READY" : (p.IsPolicyOnly ? "SET POLICY" : "NEEDS HW");
+                    Vector4 readyCol  = p.IsReady ? MsrImGuiStyle.StatusOk : (p.IsPolicyOnly ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusWarn);
+                    MsrImGuiWidgets.Badge(readyBadge, readyCol);
                     ImGui.TableSetColumnIndex(3);
-                    string detailRaw = p.IsReady ? p.FocusSummary : $"Missing: {p.MissingSummary}";
+                    string detailRaw = p.IsReady
+                        ? p.FocusSummary
+                        : p.IsPolicyOnly
+                            ? p.MissingSummary
+                            : $"Missing: {p.MissingSummary}";
                     string detailFit = MsrImGuiWidgets.TruncateToWidth(detailRaw, Mathf.Max(80f, ImGui.GetContentRegionAvail().x));
-                    MsrImGuiWidgets.TextColored(p.IsReady ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.StatusWarn, detailFit);
+                    MsrImGuiWidgets.TextColored(p.IsReady ? MsrImGuiStyle.TextSecondary : readyCol, detailFit);
                     if (detailFit != detailRaw && ImGui.IsItemHovered())
                         MsrImGuiWidgets.ShowTooltip(detailRaw);
                 }
@@ -3363,7 +3373,8 @@ namespace ModularServerRack.UI
             MsrHypervisorEngine.EnsureOffersPopulated();
             List<MsrActiveContract> netContracts = MsrHypervisorEngine.GetContractsForSnapshot(_snapshot);
 
-            int totalVms = 0, runningVms = 0, pendingOrders = 0, activeXfers = 0, slaIncomePerMin = 0;
+            int totalVms = 0, runningVms = 0, pendingOrders = 0, activeXfers = 0, slaIncomePerHour = 0;
+            float payMult = MsrConfig.ContractPayoutMultiplier;
             for (int i = 0; i < netContracts.Count; i++)
             {
                 MsrActiveContract c = netContracts[i];
@@ -3375,13 +3386,13 @@ namespace ModularServerRack.UI
                     activeXfers++;
                 if (c.Mode == MsrWorkloadMode.SlaContinuous &&
                     c.Phase != MsrContractPhase.Downloading && c.Phase != MsrContractPhase.Terminating)
-                    slaIncomePerMin += c.CurrentPayoutPerCycle;
+                    slaIncomePerHour += Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * payMult));
             }
 
             // 1. Top Contracts KPI Strip
             MsrImGuiWidgets.KpiStrip(
                 new MsrKpiItem("DATACENTER CREDITS", $"{MsrHypervisorEngine.AccountCredits:N0} Cr",
-                    slaIncomePerMin > 0 ? $"+{slaIncomePerMin:N0} Cr/min active SLA" : "Accept contracts to earn Cr", MsrImGuiStyle.AccentOrange),
+                    slaIncomePerHour > 0 ? $"+{slaIncomePerHour:N0} Cr/hr active SLA" : "Accept contracts to earn Cr", MsrImGuiStyle.AccentOrange),
                 new MsrKpiItem("ACTIVE CONTRACTS", $"{netContracts.Count} Active",
                     $"{runningVms} / {totalVms} VMs online", MsrImGuiStyle.UnitCompute),
                 new MsrKpiItem("CHANGE ORDERS", pendingOrders > 0 ? $"{pendingOrders} Pending!" : "None",
@@ -3629,11 +3640,12 @@ namespace ModularServerRack.UI
         {
             (string phTxt, Vector4 phCol) = GetContractPhaseBadge(c);
             string pathShort = MsrContractGenerator.GetPathShortName(c.Path);
+            int dispPayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrConfig.ContractPayoutMultiplier));
             string payoutTxt = c.Phase == MsrContractPhase.Terminating
                 ? $"OFFBOARDING  ·  Notice Window {FormatTimeShort(c.BatchDeadlineRemainingSec)}  ·  Earned {c.TotalEarnedCredits:N0} Cr"
                 : c.Mode == MsrWorkloadMode.SlaContinuous
-                    ? $"SLA {c.SlaHealth:F0}%  ·  +{c.CurrentPayoutPerCycle:N0} Cr/min  ·  Earned {c.TotalEarnedCredits:N0} Cr"
-                    : $"BATCH  ·  Reward {c.CurrentPayoutPerCycle:N0} Cr  ·  Deadline {FormatTimeShort(c.BatchDeadlineRemainingSec)}";
+                    ? $"SLA {c.SlaHealth:F0}%  ·  +{dispPayout:N0} Cr/hr  ·  Earned {c.TotalEarnedCredits:N0} Cr"
+                    : $"BATCH  ·  Reward {dispPayout:N0} Cr  ·  Deadline {FormatTimeShort(c.BatchDeadlineRemainingSec)}";
 
             float minTotalTb = c.MinVms * c.VmStorageTb + c.MinExtraStorageTb;
             float maxTotalTb = c.MaxVms * c.VmStorageTb + c.MaxExtraStorageTb;
@@ -3705,9 +3717,10 @@ namespace ModularServerRack.UI
                         MsrImGuiWidgets.Badge(ord.IsScaleUp ? "SCALE-UP ORDER" : "SCALE-DOWN ORDER",
                             ord.IsScaleUp ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan);
                         ImGui.SameLine();
-                        string deltaSign = ord.DeltaPayoutPerCycle >= 0 ? "+" : "";
+                        int dispDeltaPay = Mathf.RoundToInt(ord.DeltaPayoutPerCycle * MsrConfig.ContractPayoutMultiplier);
+                        string deltaSign = dispDeltaPay >= 0 ? "+" : "";
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary,
-                            $"{ord.Reason}   ({deltaSign}{ord.DeltaPayoutPerCycle:N0} Cr/min  ·  Expires in {FormatTimeShort(ord.ExpiresInSeconds)})");
+                            $"{ord.Reason}   ({deltaSign}{dispDeltaPay:N0} Cr/hr  ·  Expires in {FormatTimeShort(ord.ExpiresInSeconds)})");
 
                         bool canApprove = MsrHypervisorEngine.CanApproveChangeOrder(_snapshot, c, out string blockReason);
                         if (!canApprove)
@@ -3928,9 +3941,10 @@ namespace ModularServerRack.UI
 
                 string modeTag = o.Mode == MsrWorkloadMode.SlaContinuous ? "SLA" : "BATCH";
                 string pathShort = MsrContractGenerator.GetPathShortName(o.Path);
+                int dispOfferPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrConfig.ContractPayoutMultiplier));
                 string payStr = o.Mode == MsrWorkloadMode.SlaContinuous
-                    ? $"+{o.PayoutPerCycle:N0} Cr/min  (+{o.ReputationReward} Rep)"
-                    : $"{o.PayoutPerCycle:N0} Cr on completion  (+{o.ReputationReward} Rep · Deadline {FormatTimeShort(o.BatchDeadlineSeconds)})";
+                    ? $"+{dispOfferPay:N0} Cr/hr  (+{o.ReputationReward} Rep)"
+                    : $"{dispOfferPay:N0} Cr on completion  (+{o.ReputationReward} Rep · Deadline {FormatTimeShort(o.BatchDeadlineSeconds)})";
 
                 string vmMix = MsrContractGenerator.FormatOfferVmClassMix(o);
                 string vmRange = o.MaxVms > o.MinVms
@@ -3959,8 +3973,8 @@ namespace ModularServerRack.UI
 
                 var gates = new List<string>();
                 if (o.MinWanTier >= 2) gates.Add($"T{o.MinWanTier}+ WAN (<={MsrHardwareSpecs.GetWan(o.MinWanTier).LatencyMs}ms)");
-                if (o.RequiresBlackBoxL2) gates.Add("L2 Black Box (PIN + Wireless OFF)");
-                else if (o.RequiresPinFirewall) gates.Add("PIN Firewall");
+                if (o.RequiresBlackBoxL2) gates.Add("Firewall Policy: PIN ON + Wireless OFF");
+                else if (o.RequiresPinFirewall) gates.Add("Firewall Policy: PIN ON");
                 if (o.StrictZeroThrottle) gates.Add("Zero Throttle");
                 string gateLine = gates.Count > 0 ? $"  |  Requires: {string.Join(", ", gates)}" : string.Empty;
 

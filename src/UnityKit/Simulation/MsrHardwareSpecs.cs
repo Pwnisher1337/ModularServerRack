@@ -445,9 +445,9 @@ namespace ModularServerRack.Simulation
         {
             switch (level)
             {
-                case MsrSecurityLevel.HardenedBlackBox:   return "L2 Black Box";
-                case MsrSecurityLevel.EncryptedPerimeter: return "L1 Encrypted";
-                default:                                  return "L0 Unprotected";
+                case MsrSecurityLevel.HardenedBlackBox:   return "Hardened Air-Gap";
+                case MsrSecurityLevel.EncryptedPerimeter: return "Firewall Active";
+                default:                                  return "No Firewall";
             }
         }
 

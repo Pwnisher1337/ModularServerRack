@@ -32,7 +32,7 @@ namespace ModularServerRack
             : UnityEngine.Mathf.Clamp(_researchSpeedMultiplier.Value, 0.1f, 100.0f);
         public static float ContractPayoutMultiplier => _contractPayoutMultiplier == null
             ? 1.0f
-            : UnityEngine.Mathf.Clamp(_contractPayoutMultiplier.Value, 0.1f, 10.0f);
+            : UnityEngine.Mathf.Clamp(_contractPayoutMultiplier.Value, 0.1f, 50.0f);
         public static float RackAudioVolume => _rackAudioVolume == null
             ? 0.75f
             : UnityEngine.Mathf.Clamp(_rackAudioVolume.Value, 0.0f, 2.0f);
@@ -57,7 +57,9 @@ namespace ModularServerRack
                 "Simulation",
                 "ContractPayoutMultiplier",
                 1.0f,
-                "Multiplier for Contract Credit payouts (1.0 = default late-game Stationeers economy pacing; raise or lower to tune Credit income).");
+                new ConfigDescription(
+                    "Multiplier for Contract Credit payouts (1.0 = default Stationeers Trader economy pacing; raise up to 50.0 or lower to 0.1 live without restart).",
+                    new AcceptableValueRange<float>(0.1f, 50.0f)));
 
             _rackAudioVolume = config.Bind(
                 "Audio",

@@ -777,13 +777,22 @@ namespace ModularServerRack.Simulation
 
             if (reqBlackBoxL2 && snap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
             {
-                reason = "Requires L2 Hardened Firewall (PIN ON + Wireless OFF)";
+                if (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
+                    reason = "Install & power a Firewall Module, then set PIN ON + Wireless OFF (Security tab)";
+                else if (!snap.HasPin && snap.WirelessEnabled)
+                    reason = "Security tab: enable PIN + turn Wireless OFF on Firewall";
+                else if (!snap.HasPin)
+                    reason = "Security tab: enable PIN on Firewall";
+                else
+                    reason = "Security tab: turn Wireless OFF on Firewall";
                 return false;
             }
 
             if (reqPinFirewall && !(snap.HasFirewall && snap.HasPin && snap.PrimaryFirewallRackOnline))
             {
-                reason = "Requires online Firewall with PIN enabled";
+                reason = (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
+                    ? "Install & power a Firewall Module, then enable PIN (Security tab)"
+                    : "Security tab: enable PIN on Firewall";
                 return false;
             }
 
@@ -2197,8 +2206,8 @@ namespace ModularServerRack.Simulation
                         vm.LiveCpuMhz = 0f;
                         vm.LiveCpuDuty = 0f;
                         vm.ContentionPct = 0f;
-                        vm.StatusNote = !blackBoxOk ? "L2 Black Box required"
-                                      : !pinOk ? "PIN Firewall offline"
+                        vm.StatusNote = !blackBoxOk ? "Firewall: set PIN ON + Wireless OFF"
+                                      : !pinOk ? "Firewall: enable PIN"
                                       : !storageOk ? "Group SAN shortfall"
                                       : "No online Compute host";
                         eval.OfflineVms++;
@@ -2477,9 +2486,16 @@ namespace ModularServerRack.Simulation
                     {
                         c.CycleTimerSeconds -= SlaCycleSeconds;
                         float slaFactor = Mathf.Clamp(c.SlaHealth / 100f, 0.25f, 1f);
-                        int payout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * slaFactor * MsrConfig.ContractPayoutMultiplier));
-                        AccountCredits += payout;
-                        c.TotalEarnedCredits += payout;
+                        // CurrentPayoutPerCycle is Cr/hour; accrue smoothly every 60 s with fractional carry
+                        double exactTickCr = (c.CurrentPayoutPerCycle / 60.0) * slaFactor * MsrConfig.ContractPayoutMultiplier;
+                        double totalWithCarry = exactTickCr + c.FractionalCreditRemainder;
+                        int payout = (int)Math.Floor(totalWithCarry);
+                        c.FractionalCreditRemainder = (float)(totalWithCarry - payout);
+                        if (payout > 0)
+                        {
+                            AccountCredits += payout;
+                            c.TotalEarnedCredits += payout;
+                        }
                         c.CyclesPaid++;
                         // Steady Reputation growth every 3 paid healthy cycles
                         if (c.SlaHealth >= 90f && (c.CyclesPaid % 3) == 0)
@@ -3693,7 +3709,7 @@ namespace ModularServerRack.Simulation
         private static void AppendCoreSerializedLines(StringBuilder sb)
         {
             var inv = CultureInfo.InvariantCulture;
-            sb.AppendLine($"V1|{AccountCredits}|{_nextOfferId}|{_nextContractId}|{_nextVmId}|{_nextOrderId}");
+            sb.AppendLine($"V2|{AccountCredits}|{_nextOfferId}|{_nextContractId}|{_nextVmId}|{_nextOrderId}");
 
             for (int i = 0; i < Reputations.Length; i++)
                 sb.AppendLine($"REP|{i}|{Reputations[i].Xp}|{Reputations[i].CompletedContracts}");
@@ -3866,6 +3882,7 @@ namespace ModularServerRack.Simulation
 
         private static void ImportCoreSerializedLines(string[] lines, bool allowTelemetry)
         {
+            bool legacyV1Payouts = false;
             MsrActiveContract curContract = null;
             Dictionary<int, MsrActiveContract> contractById = allowTelemetry
                 ? new Dictionary<int, MsrActiveContract>()
@@ -3879,6 +3896,10 @@ namespace ModularServerRack.Simulation
                 switch (p[0])
                 {
                     case "V1":
+                        legacyV1Payouts = true;
+                        goto case "V2";
+
+                    case "V2":
                         if (p.Length >= 6)
                         {
                             AccountCredits = ParseLong(p[1]);
@@ -4155,6 +4176,34 @@ namespace ModularServerRack.Simulation
                         if (allowTelemetry)
                             MsrResearchEngine.ImportNetworkTelemetryLine(p);
                         break;
+                }
+            }
+
+            // One-time seamless migration for legacy V1 saves (SLA switched from Cr/min -> Cr/hr at 90x lower, Batch / 15)
+            if (legacyV1Payouts && !allowTelemetry)
+            {
+                for (int i = 0; i < AvailableOffers.Count; i++)
+                {
+                    MsrContractOffer o = AvailableOffers[i];
+                    o.PayoutPerCycle = o.Mode == MsrWorkloadMode.SlaContinuous
+                        ? Math.Max(10, Mathf.RoundToInt(o.PayoutPerCycle * (2f / 3f)))
+                        : Math.Max(5, Mathf.RoundToInt(o.PayoutPerCycle / 15f));
+                }
+                for (int i = 0; i < ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = ActiveContracts[i];
+                    if (c.Mode == MsrWorkloadMode.SlaContinuous)
+                    {
+                        c.BasePayoutPerCycle = Math.Max(10, Mathf.RoundToInt(c.BasePayoutPerCycle * (2f / 3f)));
+                        c.CurrentPayoutPerCycle = Math.Max(10, Mathf.RoundToInt(c.CurrentPayoutPerCycle * (2f / 3f)));
+                        if (c.PendingOrder != null)
+                            c.PendingOrder.DeltaPayoutPerCycle = Mathf.RoundToInt(c.PendingOrder.DeltaPayoutPerCycle * (2f / 3f));
+                    }
+                    else
+                    {
+                        c.BasePayoutPerCycle = Math.Max(5, Mathf.RoundToInt(c.BasePayoutPerCycle / 15f));
+                        c.CurrentPayoutPerCycle = Math.Max(5, Mathf.RoundToInt(c.CurrentPayoutPerCycle / 15f));
+                    }
                 }
             }
         }

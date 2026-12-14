@@ -167,7 +167,7 @@ namespace ModularServerRack.Simulation
                     baseMinWanTier = 1;
                     baseInitDl = tier == 1 ? 3.5f : (tier == 2 ? 12f : (tier == 3 ? 38f : 110f));
                     baseExpDl = tier == 1 ? 1.5f : (tier == 2 ? 4.5f : (tier == 3 ? 12f : 30f));
-                    basePayout = baseStartVms * (tier == 1 ? 14 : tier == 2 ? 29 : tier == 3 ? 62 : 135);
+                    basePayout = baseStartVms * (tier == 1 ? 9.5f : tier == 2 ? 19.5f : tier == 3 ? 41.5f : 90f);
                     baseRep = 20 * tier;
                     fallbackPrefix = "cloud-vm";
                     break;
@@ -187,7 +187,7 @@ namespace ModularServerRack.Simulation
                     baseExpDl = tier == 1 ? 2.0f : (tier == 2 ? 6f : (tier == 3 ? 16f : 40f));
                     baseUpload = tier == 1 ? 2.5f : (tier == 2 ? 8f : (tier == 3 ? 24f : 70f));
                     baseWorkUnits = tier == 1 ? 110f : (tier == 2 ? 150f : (tier == 3 ? 200f : 260f));
-                    basePayout = tier == 1 ? 145 : (tier == 2 ? 380 : (tier == 3 ? 980 : 2400));
+                    basePayout = tier == 1 ? 10f : (tier == 2 ? 26f : (tier == 3 ? 65f : 160f));
                     baseRep = 35 * tier;
                     fallbackPrefix = "sim-node";
                     break;
@@ -207,7 +207,7 @@ namespace ModularServerRack.Simulation
                     baseMinWanTier = 1;
                     baseInitDl = tier == 1 ? 10f : (tier == 2 ? 32f : (tier == 3 ? 100f : 280f));
                     baseExpDl = tier == 1 ? 2.5f : (tier == 2 ? 8f : (tier == 3 ? 25f : 60f));
-                    basePayout = tier == 1 ? 34 : (tier == 2 ? 86 : (tier == 3 ? 220 : 540));
+                    basePayout = tier == 1 ? 23f : (tier == 2 ? 58f : (tier == 3 ? 148f : 360f));
                     baseRep = 22 * tier;
                     fallbackPrefix = "vault-idx";
                     break;
@@ -240,8 +240,8 @@ namespace ModularServerRack.Simulation
                     baseWorkUnits = isBatch ? (tier == 1 ? 140f : (tier == 2 ? 185f : (tier == 3 ? 230f : 280f))) : 0f;
                     baseDeadlinePad = 160f;
                     basePayout = isBatch
-                        ? (tier == 1 ? 260 : tier == 2 ? 680 : tier == 3 ? 1750 : 4500)
-                        : (tier == 1 ? 65 : tier == 2 ? 165 : tier == 3 ? 420 : 1080);
+                        ? (tier == 1 ? 18f : tier == 2 ? 45f : tier == 3 ? 115f : 300f)
+                        : (tier == 1 ? 44f : tier == 2 ? 110f : tier == 3 ? 280f : 720f);
                     baseRep = 45 * tier;
                     fallbackPrefix = isBatch ? "ai-train" : "ai-infer";
                     break;
@@ -263,7 +263,7 @@ namespace ModularServerRack.Simulation
                     baseZeroThrottle = true;
                     baseInitDl = tier == 1 ? 4f : (tier == 2 ? 10f : (tier == 3 ? 32f : 80f));
                     baseExpDl = tier == 1 ? 2f : (tier == 2 ? 5f : (tier == 3 ? 14f : 32f));
-                    basePayout = tier == 1 ? 72 : (tier == 2 ? 185 : (tier == 3 ? 480 : 1200));
+                    basePayout = tier == 1 ? 48f : (tier == 2 ? 124f : (tier == 3 ? 320f : 800f));
                     baseRep = 40 * tier;
                     fallbackPrefix = "fin-core";
                     break;
@@ -283,7 +283,7 @@ namespace ModularServerRack.Simulation
                     baseMinWanTier = tier <= 2 ? 2 : 3;
                     baseInitDl = tier == 1 ? 14f : (tier == 2 ? 28f : (tier == 3 ? 85f : 240f));
                     baseExpDl = tier == 1 ? 4f : (tier == 2 ? 9f : (tier == 3 ? 25f : 65f));
-                    basePayout = tier == 1 ? 54 : (tier == 2 ? 135 : (tier == 3 ? 350 : 880));
+                    basePayout = tier == 1 ? 36f : (tier == 2 ? 90f : (tier == 3 ? 234f : 585f));
                     baseRep = 30 * tier;
                     fallbackPrefix = "cdn-edge";
                     break;
@@ -307,7 +307,7 @@ namespace ModularServerRack.Simulation
                     baseWorkUnits = tier == 1 ? 95f : (tier == 2 ? 135f : (tier == 3 ? 175f : 220f));
                     baseDeadlineMult = 2.6f;
                     baseDeadlinePad = 130f;
-                    basePayout = tier == 1 ? 165 : (tier == 2 ? 430 : (tier == 3 ? 1120 : 2800));
+                    basePayout = tier == 1 ? 12f : (tier == 2 ? 30f : (tier == 3 ? 75f : 185f));
                     baseRep = 35 * tier;
                     fallbackPrefix = "render-vm";
                     break;
@@ -333,7 +333,7 @@ namespace ModularServerRack.Simulation
                     baseZeroThrottle = tier >= 3;
                     baseInitDl = tier == 1 ? 5.5f : (tier == 2 ? 18f : (tier == 3 ? 55f : 150f));
                     baseExpDl = tier == 1 ? 2.5f : (tier == 2 ? 7f : (tier == 3 ? 20f : 50f));
-                    basePayout = tier == 1 ? 82 : (tier == 2 ? 210 : (tier == 3 ? 560 : 1450));
+                    basePayout = tier == 1 ? 55f : (tier == 2 ? 140f : (tier == 3 ? 375f : 965f));
                     baseRep = 50 * tier;
                     fallbackPrefix = "enclave-vm";
                     break;
@@ -402,16 +402,17 @@ namespace ModularServerRack.Simulation
             bool zeroThrottle = baseZeroThrottle || bp.RequireZeroThrottle;
 
             // Mode conversion when a specialty contract flips Batch <-> SLA relative to path default
+            // (SLA basePayout is in Cr/hour; Batch basePayout is per completed job ~16% of hourly SLA rate)
             float adjustedPayout = basePayout;
             if (isBatch && !pathDefaultBatch)
             {
-                adjustedPayout *= 4.0f;
+                adjustedPayout *= 0.16f;
                 baseWorkUnits = tier == 1 ? 115f : (tier == 2 ? 155f : (tier == 3 ? 200f : 250f));
                 baseUpload = Math.Max(2f, baseInitDl * 0.45f);
             }
             else if (!isBatch && pathDefaultBatch)
             {
-                adjustedPayout *= 0.25f;
+                adjustedPayout *= 6.0f;
             }
 
             // Adjust Cloud payout cleanly when vmCountMul altered startVms
@@ -424,7 +425,7 @@ namespace ModularServerRack.Simulation
             float initDlGb = Math.Max(2.0f, Mathf.Round(baseInitDl * (0.7f + 0.3f * Math.Min(2.0f, bp.StorageMul)) * 2f) * 0.5f);
             float expDlGb = isBatch ? 0f : Math.Max(1.0f, Mathf.Round(baseExpDl * 2f) * 0.5f);
 
-            int finalPayout = Math.Max(12, Mathf.RoundToInt(adjustedPayout * bp.PayoutMul));
+            int finalPayout = Math.Max(5, Mathf.RoundToInt(adjustedPayout * bp.PayoutMul));
             int finalRep = Math.Max(15, Mathf.RoundToInt(baseRep * (0.75f + 0.25f * bp.PayoutMul)));
 
             return new MsrContractOffer

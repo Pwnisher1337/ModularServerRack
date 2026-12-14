@@ -22,16 +22,18 @@ namespace ModularServerRack.Simulation
         public readonly string Name;
         public readonly string Mode;
         public readonly bool IsReady;
+        public readonly bool IsPolicyOnly;
         public readonly string FocusSummary;
         public readonly string MissingSummary;
 
         public MsrHostingPathReadiness(
-            MsrHostingPathKind kind, string name, string mode, bool isReady, string focusSummary, string missingSummary)
+            MsrHostingPathKind kind, string name, string mode, bool isReady, string focusSummary, string missingSummary, bool isPolicyOnly = false)
         {
             Kind = kind;
             Name = name;
             Mode = mode;
             IsReady = isReady;
+            IsPolicyOnly = isPolicyOnly;
             FocusSummary = focusSummary;
             MissingSummary = missingSummary;
         }
@@ -83,6 +85,19 @@ namespace ModularServerRack.Simulation
             bool hasWan = wanBandwidthGbps >= 1f;
             bool hasBaseCompute = cpuCores >= 8 && ramGb >= 16;
 
+            bool hasOnlineFirewall = securityLevel >= MsrSecurityLevel.EncryptedPerimeter;
+            bool finHwOk = cpuCores >= 16 && bestWanTier >= 2 && hasLan && hasOnlineFirewall;
+            string finFwMissing = hasOnlineFirewall
+                ? "Security tab: enable PIN on Firewall"
+                : "Firewall Module (then enable PIN in Security tab)";
+
+            bool bbHwOk = hasBaseCompute && storageTb >= 8f && hasLan && hasWan && hasOnlineFirewall;
+            string bbFwMissing = !hasOnlineFirewall
+                ? "Firewall Module (then set PIN ON + Wireless OFF in Security tab)"
+                : hasOnlinePinFirewall
+                    ? "Security tab: turn Wireless OFF on Firewall"
+                    : "Security tab: enable PIN + turn Wireless OFF on Firewall";
+
             var list = new List<MsrHostingPathReadiness>(8)
             {
                 new MsrHostingPathReadiness(
@@ -121,9 +136,10 @@ namespace ModularServerRack.Simulation
                     MsrHostingPathKind.FinancialTrading,
                     "5. Interplanetary Trading / Financial",
                     "Strict SLA",
-                    cpuCores >= 16 && bestWanTier >= 2 && hasOnlinePinFirewall && hasLan,
-                    "Low-Latency WAN (T2+ <=20ms) + PIN Firewall + Zero Throttle",
-                    BuildMissing(cpuCores >= 16, "16+ vCPU", bestWanTier >= 2, "T2+ WAN (<=20ms)", hasOnlinePinFirewall, "Online PIN Firewall", hasLan, "LAN")),
+                    finHwOk && hasOnlinePinFirewall,
+                    "Low-Latency WAN (T2+ <=20ms) + Firewall PIN Policy + Zero Throttle",
+                    BuildMissing(cpuCores >= 16, "16+ vCPU", bestWanTier >= 2, "T2+ WAN (<=20ms)", hasOnlinePinFirewall, finFwMissing, hasLan, "LAN"),
+                    isPolicyOnly: finHwOk && !hasOnlinePinFirewall),
 
                 new MsrHostingPathReadiness(
                     MsrHostingPathKind.MediaEntertainment,
@@ -145,9 +161,10 @@ namespace ModularServerRack.Simulation
                     MsrHostingPathKind.BlackBoxDefense,
                     "8. Encrypted 'Black Box' Defense",
                     "Hardened SLA",
-                    securityLevel == MsrSecurityLevel.HardenedBlackBox && hasBaseCompute && storageTb >= 8f && hasLan && hasWan,
-                    "L2 Hardened Security (PIN ON + Wireless OFF) + Compute/SAN",
-                    BuildMissing(securityLevel == MsrSecurityLevel.HardenedBlackBox, "L2 Firewall (PIN + Wireless OFF)", hasBaseCompute, "8+ vCPU & 16+ GB RAM", storageTb >= 8f, "8+ TB SSD", hasLan && hasWan, "LAN/WAN"))
+                    bbHwOk && securityLevel == MsrSecurityLevel.HardenedBlackBox,
+                    "Hardened Firewall Policy (PIN ON + Wireless OFF) + Compute/SAN",
+                    BuildMissing(securityLevel == MsrSecurityLevel.HardenedBlackBox, bbFwMissing, hasBaseCompute, "8+ vCPU & 16+ GB RAM", storageTb >= 8f, "8+ TB SSD", hasLan && hasWan, "LAN/WAN"),
+                    isPolicyOnly: bbHwOk && securityLevel != MsrSecurityLevel.HardenedBlackBox)
             };
 
             return list;

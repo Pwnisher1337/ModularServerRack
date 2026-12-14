@@ -220,7 +220,7 @@ namespace ModularServerRack.Simulation
         public float BatchDeadlineSeconds;
 
         // Economy & Progression
-        public int PayoutPerCycle = 25; // SLA credit payout per 60 s cycle (or Batch completion payout)
+        public int PayoutPerCycle = 25; // SLA credit rate in Cr/hour (accrued every 60 s), or Batch completion reward
         public int ReputationReward = 25;
 
         public int StartCpuCores => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).CpuCores;
@@ -307,12 +307,13 @@ namespace ModularServerRack.Simulation
         public float LastMigrationRateGBps;
         public string MigrationBottleneck = string.Empty;
 
-        // Economy & Payouts
+        // Economy & Payouts (SLA: Cr/hour accrued smoothly every 60 s; Batch: completion payout)
         public int BasePayoutPerCycle = 25;
         public int CurrentPayoutPerCycle = 25;
         public int ReputationReward = 25;
         public long TotalEarnedCredits;
         public int CyclesPaid;
+        public float FractionalCreditRemainder;
 
         // Live Status Summary
         public string HealthNote = string.Empty;
