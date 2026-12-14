@@ -35,7 +35,11 @@ Default progression is tuned as a true late-game megaproject — meant to reward
 [list]
 [*][b]BepInEx 5 + StationeersLaunchPad[/b] — Required to load the mod and register items in the Electronics Printer.
 [*][b]LibConstructReloaded[/b] (Workshop ID [b]3751750326[/b]) — Required for rack and workbench assembly.
-[/list]</Description>
+[/list]
+
+[h2]Source Code &amp; Contributions[/h2]
+Modular Server Rack is open source! Bug reports, balance feedback, and pull requests are welcome on GitHub:
+[url=https://github.com/Pwnisher1337/ModularServerRack]https://github.com/Pwnisher1337/ModularServerRack[/url]</Description>
   <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Alpha 0.1</color></b>
 <i>Early Alpha — feedback and balance ideas are always welcome!</i>
 
@@ -54,7 +58,10 @@ Default progression is tuned for ambitious late-game multi-rack datacenters. Sol
 
 <b><color=#66D9FF>Required Mods</color></b>
 • <b>BepInEx 5 + StationeersLaunchPad</b>
-• <b>LibConstructReloaded</b> (Workshop ID: 3751750326)]]></InGameDescription>
+• <b>LibConstructReloaded</b> (Workshop ID: 3751750326)
+
+<b><color=#66D9FF>Source Code & Issues</color></b>
+https://github.com/Pwnisher1337/ModularServerRack]]></InGameDescription>
   <Tags>
     <Tag>StationeersLaunchPad</Tag>
   </Tags>

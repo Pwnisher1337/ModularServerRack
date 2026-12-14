@@ -104,7 +104,7 @@ dotnet run -c Release --project tools/MeshPreview/MeshPreview.csproj -- --audio-
 - `src/UnityKit/` — BepInEx plugin, Harmony patches, prefab factory, thermal/hypervisor/contract/R&D simulation, spatial audio pool, and ImGui Datacenter Console
 - `mod/` — Mod metadata (`About/About.xml`), Electronics Printer recipes (`GameData/electronics.xml`), and localization (`GameData/Language/english.xml`)
 - `tools/MeshPreview/` — Standalone mesh validator, GLB exporter, software renderer, and WAV preview generator
-- `docs/` — Design notes and hardware/hosting specifications
+- `docs/` — Design notes, hardware/hosting specifications, and [planned feature roadmap](docs/ROADMAP.md)
 
 ---
 
