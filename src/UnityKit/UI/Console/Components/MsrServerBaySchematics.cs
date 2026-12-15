@@ -16,32 +16,53 @@ namespace ModularServerRack.UI
         {
             if (unit == null) return;
 
+            int cpuSlots = Mathf.Max(1, unit.CpuSlotCount);
+            int ramSlots = Mathf.Max(1, unit.RamSlotCount);
+            int gpuSlots = Mathf.Max(0, unit.GpuSlotCount);
+            int ramPerSocket = Mathf.Max(1, ramSlots / cpuSlots);
+            int ramStart = cpuSlots;
+            int gpuStart = cpuSlots + ramSlots;
+
+            bool isBlade = unit.Kind == MsrUnitKind.BladeCompute;
+            string title = isBlade
+                ? (unit.BladeKind == BladeModelKind.Heavy ? "BLADE H2 TANDEM DUAL-SOCKET BOARD (2C / 16R)"
+                 : unit.BladeKind == BladeModelKind.Gpu   ? "BLADE G1 ACCELERATOR BOARD (1C / 4R · 90° GPU RISER)"
+                 : "BLADE S1 COMPUTE BOARD (1C / 8R)")
+                : (gpuSlots > 0 ? "INTERNAL MOTHERBOARD & PCIe BAYS" : "INTERNAL 1U COMPACT MOTHERBOARD");
+            string helpTip = isBlade
+                ? "Hot-swap Twin-Node Blade — eject from its 4U Enclosure bay with a Screwdriver (0.65 s), service open-lid on a Blade Assembly Workbench, and seal/remove with a Screwdriver."
+                : (gpuSlots > 0
+                    ? "Internal chassis parts — use any Wrench to pack server (keeps installed CPU/RAM/GPU, name & group) and service open-lid on an Assembly Workbench."
+                    : "Compact 1U chassis (no PCIe GPU bays) — use any Wrench to pack server (keeps installed CPU/RAM, name & group) and service open-lid on an Assembly Workbench.");
+
             MsrImGuiWidgets.BadgedSectionHeader(
-                "INTERNAL MOTHERBOARD & PCIe BAYS",
+                title,
                 $"{unit.PopulatedSlots} / {unit.TotalSlots} Populated",
-                "WORKBENCH SERVICE",
-                MsrImGuiStyle.AccentOrange,
-                "Internal chassis parts — use any Wrench to pack server (keeps installed CPU/RAM/GPU, name & group) and service open-lid on an Assembly Workbench.",
-                MsrImGuiStyle.UnitCompute);
+                isBlade ? "BLADE WORKBENCH" : "WORKBENCH SERVICE",
+                isBlade ? MsrImGuiStyle.GetBladeKindVec(unit.BladeKind) : MsrImGuiStyle.AccentOrange,
+                helpTip,
+                isBlade ? MsrImGuiStyle.GetBladeKindVec(unit.BladeKind) : MsrImGuiStyle.UnitCompute);
             ImGui.Spacing();
 
             float availW = ImGui.GetContentRegionAvail().x;
             float lineH = MsrImGuiWidgets.LineHeight;
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
 
-            bool twoColSockets = availW >= 420f;
+            bool twoColSockets = cpuSlots >= 2 && availW >= 420f;
             const float panelGap = 10f;
             const float pad = 8f;
             const float dimmGap = 5f;
             float panelW = twoColSockets ? Mathf.Floor((availW - panelGap) * 0.5f) : availW;
             float cpuCardW = Mathf.Max(80f, panelW - pad * 2f);
             float cpuH = Mathf.Ceil(lineH * 2f + 16f);
-            float dimmW = Mathf.Max(24f, Mathf.Floor((cpuCardW - dimmGap * 3f) / 4f));
+            int dimmCols = (ramPerSocket > 4 && (twoColSockets || cpuCardW < 420f)) ? 4 : ramPerSocket;
+            int dimmRows = (ramPerSocket + dimmCols - 1) / dimmCols;
+            float dimmW = Mathf.Max(24f, Mathf.Floor((cpuCardW - dimmGap * (dimmCols - 1)) / dimmCols));
             float dimmH = Mathf.Ceil(lineH * 2f + 12f);
-            float panelH = pad + cpuH + 6f + dimmH + pad;
+            float panelH = pad + cpuH + 6f + dimmRows * dimmH + (dimmRows - 1) * dimmGap + pad;
 
             Vector2 origin = ImGui.GetCursorScreenPos();
-            for (int s = 0; s < 2; s++)
+            for (int s = 0; s < cpuSlots; s++)
             {
                 Vector2 pMin = twoColSockets
                     ? origin + new Vector2(s * (panelW + panelGap), 0f)
@@ -51,7 +72,7 @@ namespace ModularServerRack.UI
                 dl.AddRectFilled(pMin, pMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 5f);
                 dl.AddRect(pMin, pMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), 5f, 1f);
 
-                int cpuIdx = MsrComputeServer.SlotIndexCpuFirst + s;
+                int cpuIdx = s;
                 MsrSlotSnapshot cpuSlot = cpuIdx < unit.Slots.Count ? unit.Slots[cpuIdx] : null;
                 Vector2 cMin = pMin + new Vector2(pad, pad);
                 Vector2 cMax = cMin + new Vector2(cpuCardW, cpuH);
@@ -61,7 +82,7 @@ namespace ModularServerRack.UI
                 ImGui.InvisibleButton("##CpuBay", new Vector2(cpuCardW, cpuH));
                 bool cpuHov = ImGui.IsItemHovered();
                 if (cpuHov && Cursor.visible)
-                    MsrHardwareVisuals.DrawHardwareSlotTooltip(cpuSlot, MsrUnitKind.Compute2U);
+                    MsrHardwareVisuals.DrawHardwareSlotTooltip(cpuSlot, unit.Kind);
                 ImGui.PopID();
 
                 bool cpuOcc = cpuSlot != null && cpuSlot.IsOccupied;
@@ -90,12 +111,14 @@ namespace ModularServerRack.UI
                     MsrImGuiStyle.ToU32(cpuOcc ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted),
                     MsrImGuiWidgets.TruncateToWidth(cpuLine2, Mathf.Max(40f, cpuCardW - 18f)));
 
-                for (int d = 0; d < 4; d++)
+                for (int d = 0; d < ramPerSocket; d++)
                 {
-                    int ramNum = s * 4 + d + 1;
-                    int ramIdx = MsrComputeServer.SlotIndexRamFirst + s * 4 + d;
+                    int ramNum = s * ramPerSocket + d + 1;
+                    int ramIdx = ramStart + s * ramPerSocket + d;
+                    int dCol = d % dimmCols;
+                    int dRow = d / dimmCols;
                     MsrSlotSnapshot ramSlot = ramIdx < unit.Slots.Count ? unit.Slots[ramIdx] : null;
-                    Vector2 dMin = pMin + new Vector2(pad + d * (dimmW + dimmGap), pad + cpuH + 6f);
+                    Vector2 dMin = pMin + new Vector2(pad + dCol * (dimmW + dimmGap), pad + cpuH + 6f + dRow * (dimmH + dimmGap));
                     Vector2 dMax = dMin + new Vector2(dimmW, dimmH);
 
                     ImGui.SetCursorScreenPos(dMin);
@@ -103,7 +126,7 @@ namespace ModularServerRack.UI
                     ImGui.InvisibleButton("##RamBay", new Vector2(dimmW, dimmH));
                     bool ramHov = ImGui.IsItemHovered();
                     if (ramHov && Cursor.visible)
-                        MsrHardwareVisuals.DrawHardwareSlotTooltip(ramSlot, MsrUnitKind.Compute2U);
+                        MsrHardwareVisuals.DrawHardwareSlotTooltip(ramSlot, unit.Kind);
                     ImGui.PopID();
 
                     bool ramOcc = ramSlot != null && ramSlot.IsOccupied;
@@ -140,22 +163,26 @@ namespace ModularServerRack.UI
                 }
             }
 
-            float totalSocketBlockH = twoColSockets ? panelH : (panelH * 2f + 8f);
+            float totalSocketBlockH = (twoColSockets || cpuSlots == 1) ? panelH : (panelH * cpuSlots + 8f * (cpuSlots - 1));
             ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + totalSocketBlockH));
             ImGui.Dummy(Vector2.zero);
+
+            if (gpuSlots <= 0)
+                return;
+
             ImGui.Spacing();
 
-            int gpuCols = availW >= 460f ? 4 : 2;
+            int gpuCols = availW >= 460f ? Mathf.Min(4, gpuSlots) : Mathf.Min(2, gpuSlots);
             const float gpuGap = 8f;
             float gpuW = Mathf.Max(90f, Mathf.Floor((availW - gpuGap * (gpuCols - 1)) / gpuCols));
             float gpuH = Mathf.Ceil(lineH * 2.1f + 16f);
             Vector2 gpuOrigin = ImGui.GetCursorScreenPos();
 
-            for (int g = 0; g < 4; g++)
+            for (int g = 0; g < gpuSlots; g++)
             {
                 int col = g % gpuCols;
                 int row = g / gpuCols;
-                int gpuIdx = MsrComputeServer.SlotIndexGpuFirst + g;
+                int gpuIdx = gpuStart + g;
                 MsrSlotSnapshot gpuSlot = gpuIdx < unit.Slots.Count ? unit.Slots[gpuIdx] : null;
 
                 Vector2 gMin = gpuOrigin + new Vector2(col * (gpuW + gpuGap), row * (gpuH + gpuGap));
@@ -166,7 +193,7 @@ namespace ModularServerRack.UI
                 ImGui.InvisibleButton("##GpuBay", new Vector2(gpuW, gpuH));
                 bool gpuHov = ImGui.IsItemHovered();
                 if (gpuHov && Cursor.visible)
-                    MsrHardwareVisuals.DrawHardwareSlotTooltip(gpuSlot, MsrUnitKind.Compute2U);
+                    MsrHardwareVisuals.DrawHardwareSlotTooltip(gpuSlot, unit.Kind);
                 ImGui.PopID();
 
                 bool gpuOcc = gpuSlot != null && gpuSlot.IsOccupied;
@@ -198,7 +225,7 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.TruncateToWidth(gpuLine2, Mathf.Max(30f, gpuW - 18f)));
             }
 
-            int gpuRows = (4 + gpuCols - 1) / gpuCols;
+            int gpuRows = (gpuSlots + gpuCols - 1) / gpuCols;
             float totalGpuH = gpuRows * gpuH + (gpuRows - 1) * gpuGap;
             ImGui.SetCursorScreenPos(new Vector2(gpuOrigin.x, gpuOrigin.y + totalGpuH));
             ImGui.Dummy(Vector2.zero);
@@ -406,6 +433,124 @@ namespace ModularServerRack.UI
             }
 
             int rows = (MsrNetworkChassis.ModuleBayCount + cols - 1) / cols;
+            float totalH = rows * cardH + (rows - 1) * gap;
+            ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + totalH));
+            ImGui.Dummy(Vector2.zero);
+        }
+
+        /// <summary>
+        /// Interactive 2x4 Twin-Node Blade Bay Grid for a 4U Blade Enclosure in Pane 3.
+        /// Clicking any populated bay jumps directly into that Blade's motherboard &amp; VM inspector.
+        /// </summary>
+        public static void DrawBladeEnclosureBays(MsrConsoleContext ctx, MsrRackSnapshot parentRack, MsrUnitSnapshot enclosure)
+        {
+            if (ctx == null || parentRack == null || enclosure == null || enclosure.Blades == null) return;
+
+            bool rackActive = parentRack.IsOnline && !parentRack.IsHalted;
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "FRONT HOT-SWAP TWIN-NODE BLADE BAYS (2×4)",
+                $"{enclosure.SeatedBladeCount} / 8 Seated  ·  {enclosure.LanPortDemand} LAN Port(s)",
+                "FRONT HOT-SWAP",
+                MsrImGuiStyle.StatusOk,
+                "8 universal horizontal bays — snap a populated Blade (S1, H2, or G1) into any empty bay in Placement Mode, or hold a Screwdriver (0.65 s) to eject a seated blade. Click any populated bay below to inspect its motherboard and hosted VMs.",
+                MsrImGuiStyle.UnitCompute);
+            ImGui.Spacing();
+
+            float availW = ImGui.GetContentRegionAvail().x;
+            float lineH = MsrImGuiWidgets.LineHeight;
+            const int rows = 4;
+            const float gap = 8f;
+            float cardW = Mathf.Max(140f, Mathf.Floor((availW - gap) * 0.5f));
+            float cardH = Mathf.Ceil(lineH * 3.1f + 22f);
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            for (int b = 0; b < RackSpecs.BladeBayCount; b++)
+            {
+                int col = b & 1;
+                int row = b >> 1;
+                MsrUnitSnapshot blade = b < enclosure.Blades.Length ? enclosure.Blades[b] : null;
+                Vector2 bMin = origin + new Vector2(col * (cardW + gap), row * (cardH + gap));
+                Vector2 bMax = bMin + new Vector2(cardW, cardH);
+
+                ImGui.SetCursorScreenPos(bMin);
+                ImGui.PushID(b);
+                bool clicked = ImGui.InvisibleButton("##BladeEncBay", new Vector2(cardW, cardH));
+                bool hovered = ImGui.IsItemHovered();
+                ImGui.PopID();
+
+                if (blade != null)
+                {
+                    if (clicked)
+                        ctx.SelectedUnitId = blade.ReferenceId;
+                    if (hovered && Cursor.visible)
+                        MsrConsoleFormatters.DrawUnitHoverTooltip(blade);
+
+                    Vector4 bCol = MsrImGuiStyle.GetBladeKindVec(blade.BladeKind);
+                    MsrHostVmStats hs = rackActive ? MsrConsoleFormatters.GetHostVmStats(blade.ReferenceId) : default;
+                    bool bladeLocated = MsrLocateBeacon.IsTargetUnit(blade.ReferenceId) && MsrLocateBeacon.IsBlinkPhaseOn;
+
+                    dl.AddRectFilled(bMin, bMax, MsrImGuiStyle.ToU32(hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.CardBg), 4f);
+                    dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(bladeLocated ? MsrImGuiStyle.AccentCyan : (hovered ? bCol : MsrImGuiStyle.Border)), 4f, bladeLocated ? 1.8f : 1f);
+                    dl.AddRectFilled(bMin + new Vector2(1f, 3f), new Vector2(bMin.x + 5f, bMax.y - 3f), MsrImGuiStyle.ToU32(bCol), 1.5f);
+
+                    float xL = bMin.x + 11f;
+                    float xR = bMax.x - 9f;
+                    float innerW = Mathf.Max(40f, xR - xL);
+
+                    string codeTag = $"B{b + 1} · {MsrConsoleFormatters.FormatBladeTypeCode(blade.BladeKind)}";
+                    string grpTag = string.IsNullOrEmpty(blade.GroupName) ? "Unassigned" : blade.GroupName;
+                    float grpW = ImGui.CalcTextSize(grpTag).x;
+
+                    dl.AddText(new Vector2(xL, bMin.y + 6f), MsrImGuiStyle.ToU32(bCol), codeTag);
+                    float nameStartX = xL + ImGui.CalcTextSize(codeTag).x + 8f;
+                    float nameMaxW = Mathf.Max(20f, xR - nameStartX - grpW - 10f);
+                    if (nameMaxW >= 24f)
+                    {
+                        dl.AddText(new Vector2(nameStartX, bMin.y + 6f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                            MsrImGuiWidgets.TruncateToWidth(blade.DisplayName, nameMaxW));
+                    }
+                    dl.AddText(new Vector2(xR - grpW, bMin.y + 6f),
+                        MsrImGuiStyle.ToU32(string.IsNullOrEmpty(blade.GroupName) ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.AccentOrange),
+                        grpTag);
+
+                    string specLine = blade.Specs.GpuTflops > 0.01f
+                        ? $"{blade.Specs.CpuCores} pCPU · {MsrHardwareSpecs.FormatCapacityGb(blade.Specs.RamGb)} · {blade.Specs.GpuTflops:F0} TF ({blade.Specs.GpuVramGb}G)"
+                        : $"{blade.Specs.CpuCores} pCPU ({MsrHardwareSpecs.FormatCpuFreqMhz(blade.Specs.CpuMhz)}) · {MsrHardwareSpecs.FormatCapacityGb(blade.Specs.RamGb)}";
+                    dl.AddText(new Vector2(xL, bMin.y + 8f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary),
+                        MsrImGuiWidgets.TruncateToWidth(specLine, innerW));
+
+                    string vmLine = rackActive
+                        ? (hs.VmCount > 0 ? $"{hs.VmCount} VM(s) · Load {hs.UnitLoad * 100f:F0}%" : "Online · Idle")
+                        : "Rack Offline";
+                    Vector4 vmCol = hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr
+                                  : hs.VmCount > 0 ? MsrImGuiStyle.AccentCyan
+                                  : MsrImGuiStyle.TextMuted;
+                    dl.AddText(new Vector2(xL, bMin.y + 10f + lineH * 2f), MsrImGuiStyle.ToU32(vmCol),
+                        MsrImGuiWidgets.TruncateToWidth(vmLine, innerW));
+
+                    // Slim live load bar along bottom edge
+                    float barY1 = bMax.y - 4.5f;
+                    float barY2 = bMax.y - 1.5f;
+                    dl.AddRectFilled(new Vector2(xL, barY1), new Vector2(xR, barY2), MsrImGuiStyle.WithAlpha(MsrImGuiStyle.ChildBg, 0.90f), 1.5f);
+                    float fillW = Mathf.Round((xR - xL) * Mathf.Clamp01(hs.AnyDegradedVm ? Mathf.Max(hs.UnitLoad, 0.25f) : hs.UnitLoad));
+                    if (fillW >= 2f)
+                    {
+                        Vector4 lCol = hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr : (hs.UnitLoad > 0.85f ? MsrImGuiStyle.StatusWarn : bCol);
+                        dl.AddRectFilled(new Vector2(xL, barY1), new Vector2(xL + fillW, barY2), MsrImGuiStyle.WithAlpha(lCol, 0.92f), 1.5f);
+                    }
+                }
+                else
+                {
+                    dl.AddRectFilled(bMin, bMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 4f);
+                    dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), 4f, 1f);
+                    float xL = bMin.x + 10f;
+                    dl.AddText(new Vector2(xL, bMin.y + 6f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), $"B{b + 1} · EMPTY BAY");
+                    dl.AddText(new Vector2(xL, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                        MsrImGuiWidgets.TruncateToWidth("Accepts Blade S1 / H2 / G1", Mathf.Max(40f, cardW - 18f)));
+                }
+            }
+
             float totalH = rows * cardH + (rows - 1) * gap;
             ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + totalH));
             ImGui.Dummy(Vector2.zero);

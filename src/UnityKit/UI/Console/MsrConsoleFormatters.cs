@@ -103,9 +103,21 @@ namespace ModularServerRack.UI
             if (rack.DisplayName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0) return true;
             for (int i = 0; i < rack.Units.Count; i++)
             {
-                string grp = rack.Units[i].GroupName;
-                if (!string.IsNullOrEmpty(grp) && grp.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                MsrUnitSnapshot u = rack.Units[i];
+                if (!string.IsNullOrEmpty(u.GroupName) && u.GroupName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
                     return true;
+                if (u.Blades != null)
+                {
+                    for (int b = 0; b < u.Blades.Length; b++)
+                    {
+                        MsrUnitSnapshot bs = u.Blades[b];
+                        if (bs == null) continue;
+                        if (!string.IsNullOrEmpty(bs.GroupName) && bs.GroupName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                            return true;
+                        if (!string.IsNullOrEmpty(bs.DisplayName) && bs.DisplayName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                            return true;
+                    }
+                }
             }
             return false;
         }
@@ -115,8 +127,9 @@ namespace ModularServerRack.UI
             int count = 0;
             for (int i = 0; i < rack.Units.Count; i++)
             {
-                MsrUnitKind k = rack.Units[i].Kind;
-                if (k == MsrUnitKind.Compute2U || k == MsrUnitKind.Storage2U) count++;
+                MsrUnitSnapshot u = rack.Units[i];
+                if (u.Kind == MsrUnitKind.BladeChassis4U) count += u.SeatedBladeCount;
+                else if (u.IsCompute || u.Kind == MsrUnitKind.Storage2U) count++;
             }
             return count;
         }
@@ -128,7 +141,19 @@ namespace ModularServerRack.UI
             for (int i = 0; i < rack.Units.Count; i++)
             {
                 MsrUnitSnapshot u = rack.Units[i];
-                if (u.Kind != MsrUnitKind.Compute2U && u.Kind != MsrUnitKind.Storage2U) continue;
+                if (u.Kind == MsrUnitKind.BladeChassis4U && u.Blades != null)
+                {
+                    for (int b = 0; b < u.Blades.Length; b++)
+                    {
+                        MsrUnitSnapshot bs = u.Blades[b];
+                        if (bs == null) continue;
+                        if (string.IsNullOrEmpty(bs.GroupName)) hasUnassigned = true;
+                        else if (found == null) found = bs.GroupName;
+                        else if (!string.Equals(found, bs.GroupName, StringComparison.OrdinalIgnoreCase)) return "MIXED GROUPS";
+                    }
+                    continue;
+                }
+                if (!u.IsCompute && u.Kind != MsrUnitKind.Storage2U) continue;
                 if (string.IsNullOrEmpty(u.GroupName))
                 {
                     hasUnassigned = true;
@@ -146,19 +171,40 @@ namespace ModularServerRack.UI
             return hasUnassigned ? "MIXED GROUPS" : found;
         }
 
+        public static string DescribeEnclosureGroupState(MsrUnitSnapshot enclosure)
+        {
+            if (enclosure == null || enclosure.Blades == null || enclosure.SeatedBladeCount == 0)
+                return "EMPTY";
+            string found = null;
+            bool hasUnassigned = false;
+            for (int b = 0; b < enclosure.Blades.Length; b++)
+            {
+                MsrUnitSnapshot bs = enclosure.Blades[b];
+                if (bs == null) continue;
+                if (string.IsNullOrEmpty(bs.GroupName)) hasUnassigned = true;
+                else if (found == null) found = bs.GroupName;
+                else if (!string.Equals(found, bs.GroupName, StringComparison.OrdinalIgnoreCase)) return "MIXED GROUPS";
+            }
+            if (found == null) return "UNASSIGNED";
+            return hasUnassigned ? "MIXED GROUPS" : found;
+        }
+
         public static string FormatUNum(int zeroBasedU) => $"U{zeroBasedU + 1:00}";
 
         public static string FormatUnitURange(MsrUnitSnapshot u, string sep = "–")
         {
             if (u == null) return string.Empty;
-            return u.SpanU >= 2
+            string uSpan = u.SpanU >= 2
                 ? $"U{u.BottomU + 1:00}{sep}U{u.BottomU + u.SpanU:00}"
                 : $"U{u.BottomU + 1:00}";
+            return (u.Kind == MsrUnitKind.BladeCompute && u.BladeBayIndex >= 0)
+                ? $"{uSpan} · B{u.BladeBayIndex + 1}"
+                : uSpan;
         }
 
         public static string FormatMemberCompactSpecs(MsrUnitSnapshot u)
         {
-            if (u.Kind == MsrUnitKind.Compute2U)
+            if (u.IsCompute)
             {
                 MsrHostVmStats st = GetHostVmStats(u.ReferenceId);
                 if (st.VmCount > 0)
@@ -181,12 +227,21 @@ namespace ModularServerRack.UI
             int c = 0, s = 0, n = 0;
             for (int i = 0; i < rack.Units.Count; i++)
             {
-                if (rack.Units[i].Kind == MsrUnitKind.Compute2U) c++;
-                else if (rack.Units[i].Kind == MsrUnitKind.Storage2U) s++;
-                else if (rack.Units[i].Kind == MsrUnitKind.Network1U) n++;
+                MsrUnitSnapshot u = rack.Units[i];
+                if (u.Kind == MsrUnitKind.BladeChassis4U) c += u.SeatedBladeCount;
+                else if (u.IsCompute) c++;
+                else if (u.Kind == MsrUnitKind.Storage2U) s++;
+                else if (u.Kind == MsrUnitKind.Network1U) n++;
             }
             if (c == 0 && s == 0 && n == 0) return "Empty";
             return $"{c} Compute · {s} Storage · {n} Net";
+        }
+
+        public static string FormatBladeTypeCode(BladeModelKind kind)
+        {
+            return kind == BladeModelKind.Heavy ? "H2"
+                 : kind == BladeModelKind.Gpu   ? "G1"
+                 : "S1";
         }
 
         public static string FormatUnitShortSummary(MsrUnitSnapshot u)
@@ -194,6 +249,12 @@ namespace ModularServerRack.UI
             switch (u.Kind)
             {
                 case MsrUnitKind.Compute2U: return $"{u.CpuCount}C · {u.RamCount}R · {u.GpuCount}G";
+                case MsrUnitKind.Compute1U: return $"{u.CpuCount}C · {u.RamCount}R";
+                case MsrUnitKind.BladeChassis4U: return $"{u.SeatedBladeCount}/8 Blades";
+                case MsrUnitKind.BladeCompute:
+                    return u.GpuSlotCount > 0
+                        ? $"[{FormatBladeTypeCode(u.BladeKind)}] {u.CpuCount}C · {u.RamCount}R · {u.GpuCount}G"
+                        : $"[{FormatBladeTypeCode(u.BladeKind)}] {u.CpuCount}C · {u.RamCount}R";
                 case MsrUnitKind.Storage2U: return $"{u.SsdCount}/8 SSDs";
                 case MsrUnitKind.Network1U:
                     return u.FirewallCount > 0
@@ -534,14 +595,35 @@ namespace ModularServerRack.UI
         {
             if (unit == null || !Cursor.visible) return;
             ImGui.BeginTooltip();
-            Vector4 accent = MsrImGuiStyle.GetUnitVec(unit.Kind);
+            Vector4 accent = unit.Kind == MsrUnitKind.BladeCompute
+                ? MsrImGuiStyle.GetBladeKindVec(unit.BladeKind)
+                : MsrImGuiStyle.GetUnitVec(unit.Kind);
             string posStr = FormatUnitURange(unit);
-            MsrImGuiWidgets.TextColored(accent, $"{unit.DisplayName}  ({unit.SpanU}U @ {posStr})");
+            string header = unit.Kind == MsrUnitKind.BladeCompute
+                ? $"{unit.DisplayName}  [{FormatBladeTypeCode(unit.BladeKind)} @ {posStr}]"
+                : $"{unit.DisplayName}  ({unit.SpanU}U @ {posStr})";
+            MsrImGuiWidgets.TextColored(accent, header);
             if (!string.IsNullOrEmpty(unit.GroupName))
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"Server Group: {unit.GroupName}");
+            if (unit.IsCompute)
+            {
+                MsrHostVmStats hs = GetHostVmStats(unit.ReferenceId);
+                string vmInfo = hs.VmCount > 0
+                    ? $"Hosted VMs: {hs.VmCount} VM(s) · Load {hs.UnitLoad * 100f:F0}%"
+                    : "Hosted VMs: 0 (Idle)";
+                Vector4 vmCol = hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr
+                              : hs.VmCount > 0 ? MsrImGuiStyle.StatusOk
+                              : MsrImGuiStyle.TextMuted;
+                MsrImGuiWidgets.TextColored(vmCol, vmInfo);
+            }
             ImGui.Separator();
 
-            if (unit.TotalSlots == 0)
+            if (unit.Kind == MsrUnitKind.BladeChassis4U)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
+                    $"{unit.SeatedBladeCount}/8 Blades Seated · {unit.LanPortDemand} LAN Port(s) · {unit.Specs.CpuCores} pCPU · {MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb)}");
+            }
+            else if (unit.TotalSlots == 0)
             {
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Passive airflow blanking plate.");
             }

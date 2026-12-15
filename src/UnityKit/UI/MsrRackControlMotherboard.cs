@@ -292,11 +292,13 @@ namespace ModularServerRack.UI
             UseComputer(CmdToggleRackPower, ReferenceId, rack.ReferenceId, targetState != 0 ? 1 : 0, sendToAll: true, text: string.Empty);
         }
 
-        internal void SendSetUnitGroup(MsrRackUnit unit, string groupName)
+        internal void SendSetUnitGroup(Thing unitOrBlade, string groupName)
         {
-            if (unit == null || unit.IsBeingDestroyed || !MsrServerGroups.CanBelongToGroup(unit) || !CanControl(out _)) return;
+            if (unitOrBlade == null || unitOrBlade.IsBeingDestroyed || !CanControl(out _)) return;
+            bool allowed = unitOrBlade is IMsrGroupAssignable || unitOrBlade is MsrBladeChassis4U;
+            if (!allowed) return;
             string clean = MsrServerGroups.SanitizeGroupName(groupName);
-            UseComputer(CmdSetUnitGroup, ReferenceId, unit.ReferenceId, 0, sendToAll: true, text: clean);
+            UseComputer(CmdSetUnitGroup, ReferenceId, unitOrBlade.ReferenceId, 0, sendToAll: true, text: clean);
         }
 
         internal void SendSetRackGroup(MsrRack12U rack, string groupName)
@@ -569,12 +571,21 @@ namespace ModularServerRack.UI
                     return;
 
                 case CmdSetUnitGroup:
-                    if (reference is MsrRackUnit grpUnit && !grpUnit.IsBeingDestroyed && MsrServerGroups.CanBelongToGroup(grpUnit))
+                    if (reference != null && !reference.IsBeingDestroyed)
                     {
                         string clean = MsrServerGroups.SanitizeGroupName(text);
-                        grpUnit.SetGroupName(clean);
-                        if (!string.IsNullOrEmpty(clean)) AddDefinedGroupLocal(clean);
-                        RefreshMonitorNow(force: true);
+                        if (reference is IMsrGroupAssignable assignable)
+                        {
+                            assignable.SetHostGroupName(clean);
+                            if (!string.IsNullOrEmpty(clean)) AddDefinedGroupLocal(clean);
+                            RefreshMonitorNow(force: true);
+                        }
+                        else if (reference is MsrBladeChassis4U enc)
+                        {
+                            enc.SetAllBladesGroupName(clean);
+                            if (!string.IsNullOrEmpty(clean)) AddDefinedGroupLocal(clean);
+                            RefreshMonitorNow(force: true);
+                        }
                     }
                     return;
 
@@ -585,8 +596,11 @@ namespace ModularServerRack.UI
                         var list = grpRack.RailBoard.Structures;
                         for (int i = 0; i < list.Count; i++)
                         {
-                            if (list[i] is MsrRackUnit u && !u.IsBeingDestroyed && MsrServerGroups.CanBelongToGroup(u))
-                                u.SetGroupName(clean);
+                            if (!(list[i] is MsrRackUnit u) || u.IsBeingDestroyed) continue;
+                            if (u is IMsrGroupAssignable ga)
+                                ga.SetHostGroupName(clean);
+                            else if (u is MsrBladeChassis4U enc)
+                                enc.SetAllBladesGroupName(clean);
                         }
                         if (!string.IsNullOrEmpty(clean)) AddDefinedGroupLocal(clean);
                         RefreshMonitorNow(force: true);
@@ -959,11 +973,21 @@ namespace ModularServerRack.UI
                 if (structs == null) continue;
                 for (int u = 0; u < structs.Count; u++)
                 {
-                    if (structs[u] is MsrRackUnit unit && !unit.IsBeingDestroyed &&
-                        MsrServerGroups.CanBelongToGroup(unit) &&
-                        string.Equals(MsrServerGroups.SanitizeGroupName(unit.GroupName), oldName, StringComparison.OrdinalIgnoreCase))
+                    if (!(structs[u] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
+                    if (unit is IMsrGroupAssignable ga &&
+                        string.Equals(MsrServerGroups.SanitizeGroupName(ga.HostGroupName), oldName, StringComparison.OrdinalIgnoreCase))
                     {
-                        unit.SetGroupName(newName);
+                        ga.SetHostGroupName(newName);
+                    }
+                    else if (unit is IMsrComputeHostContainer container)
+                    {
+                        var blades = new List<IMsrComputeHost>(8);
+                        container.CollectComputeHosts(blades);
+                        for (int b = 0; b < blades.Count; b++)
+                        {
+                            if (string.Equals(MsrServerGroups.SanitizeGroupName(blades[b].HostGroupName), oldName, StringComparison.OrdinalIgnoreCase))
+                                blades[b].SetHostGroupName(newName);
+                        }
                     }
                 }
             }

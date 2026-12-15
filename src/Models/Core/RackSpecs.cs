@@ -40,10 +40,12 @@ namespace ModularServerRack.Models
 
         public const float Unit1UHeight = 0.124f;     // 6 mm visual seam gap
         public const float Unit2UHeight = 0.254f;     // 2 * 0.130 - 0.006
+        public const float Unit4UHeight = 0.514f;     // 4 * 0.130 - 0.006
 
         public const float ComputeServerDepth = 0.83f;
         public const float StorageServerDepth = 0.83f;
         public const float NetworkUnitDepth = 0.83f;
+        public const float BladeChassisDepth = 0.83f;
 
         // Z reference planes inside the rack (centered at Z = 0, Front = -RackDepth/2 = -0.49)
         public const float RackFrontZ = -RackDepth * 0.5f;   // -0.490 m
@@ -131,6 +133,69 @@ namespace ModularServerRack.Models
         {
             float x = (bayIndex - (NetworkModuleBayCount - 1) * 0.5f) * NetworkModuleBayPitchX;
             return new Vec3(x, NetworkModuleBayCenterY, 0f);
+        }
+
+        // =====================================================================
+        // 4U TWIN-NODE BLADE ENCLOSURE (8 Universal Front Horizontal Bays: 2 cols x 4 rows)
+        // =====================================================================
+        public const int BladeBayCols = 2;
+        public const int BladeBayRows = 4;
+        public const int BladeBayCount = 8;
+
+        public const float BladeWidth = 0.326f;             // 326mm blade outer width (fits inside 331mm bay opening)
+        public const float BladeHeight = 0.106f;            // 106mm blade outer height (99mm clear interior -> clears 90mm T4 CPU!)
+        public const float BladeDepth = 0.770f;             // 770mm blade length (kisses internal midplane at Z = 0.772m)
+        public const float BladeBayHalfSpanX = 0.1705f;     // Left col X = -0.1705, Right col X = +0.1705 (10mm center bulkhead)
+        public const float BladeBayPitchY = 0.111f;         // 4 rows x 111mm pitch (5mm shelf gap between blades)
+        public const float BladeCageCenterY = 0.028f;       // Upper 458mm cage above lower 62mm shared PSU/midplane bar
+        public const float BladeFloorLocalY = -0.044f;      // Motherboard PCB floor inside every open-lid blade
+
+        /// <summary>
+        /// Local position of Blade Bay B1..B8 (index 0..7, row-major top-to-bottom, left-to-right) on faceplate (Z = 0).
+        /// </summary>
+        public static Vec3 GetBladeBayLocalPos(int bayIndex)
+        {
+            int col = bayIndex & 1;
+            int row = bayIndex >> 1;
+            float x = (col == 0 ? -1f : 1f) * BladeBayHalfSpanX;
+            float y = BladeCageCenterY + (1.5f - row) * BladeBayPitchY;
+            return new Vec3(x, y, 0f);
+        }
+
+        // =====================================================================
+        // BLADE ASSEMBLY WORKBENCH (3x2 SmallGrid = 1.46m x 0.98m, Left Blade Cradle + 19-Slot Right Tray)
+        // =====================================================================
+        public const float BladeWorkbenchCradleCenterX = -0.44f;
+        public const float BladeWorkbenchCradleCenterZ = -0.015f;
+        public const float BladeWorkbenchTrayCenterX = 0.24f;
+        public const float BladeWorkbenchTrayCenterZ = -0.010f;
+        public const float BladeWorkbenchTrayWidth = 0.86f;
+        public const float BladeWorkbenchTrayDepth = 0.84f;
+
+        // 19-Slot Typed ESD Staging Layout (matches 1 full Blade H2 [2 CPU + 16 RAM] or Blade G1 [1 CPU + 4 RAM + 1 GPU])
+        public const int BladeWorkbenchCpuCount = 2;        // Slots 0..1   (Top-Left: 2x CPU pads)
+        public const int BladeWorkbenchGpuCount = 1;        // Slot  2      (Top-Right: 1x GPU cradle)
+        public const int BladeWorkbenchRamCount = 16;       // Slots 3..18  (Middle + Front: 2 rows x 8 RAM holsters)
+        public const int BladeWorkbenchTotalSlots = 19;
+
+        public const float BladeWbTopZoneZ = 0.215f;
+        public const float BladeWbRamRowAZ = -0.065f;
+        public const float BladeWbRamRowBZ = -0.295f;
+        public const float BladeWbRamPitchX = 0.090f;
+
+        public static Vec3 GetBladeWorkbenchCpuSlotPos(int i) =>
+            new Vec3(i == 0 ? -0.020f : 0.180f, WorkbenchTrayMatTopY + 0.0095f, BladeWbTopZoneZ);
+
+        public static Vec3 GetBladeWorkbenchGpuSlotPos() =>
+            new Vec3(0.500f, WorkbenchTrayMatTopY + 0.002f, BladeWbTopZoneZ);
+
+        public static Vec3 GetBladeWorkbenchRamSlotPos(int i)
+        {
+            int row = i / 8;
+            int col = i % 8;
+            float x = BladeWorkbenchTrayCenterX + (col - 3.5f) * BladeWbRamPitchX;
+            float z = row == 0 ? BladeWbRamRowAZ : BladeWbRamRowBZ;
+            return new Vec3(x, WorkbenchTrayMatTopY + 0.002f, z);
         }
     }
 }

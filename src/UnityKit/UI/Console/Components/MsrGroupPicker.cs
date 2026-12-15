@@ -72,7 +72,7 @@ namespace ModularServerRack.UI
                 {
                     if (ImGui.Selectable("(Unassigned)##ugrp_none", !hasGroup))
                     {
-                        ctx.Motherboard.SendSetUnitGroup(unit.UnitRef, string.Empty);
+                        ctx.Motherboard.SendSetUnitGroup(unit.TargetThing, string.Empty);
                         ctx.RequestRefresh();
                     }
                     if (ctx.Snapshot.Groups.Count > 0)
@@ -84,7 +84,7 @@ namespace ModularServerRack.UI
                             bool isCur = string.Equals(unit.GroupName, gName, StringComparison.OrdinalIgnoreCase);
                             if (ImGui.Selectable($"{gName}##ugrp_{g}", isCur))
                             {
-                                ctx.Motherboard.SendSetUnitGroup(unit.UnitRef, gName);
+                                ctx.Motherboard.SendSetUnitGroup(unit.TargetThing, gName);
                                 ctx.RequestRefresh();
                             }
                         }
@@ -128,7 +128,7 @@ namespace ModularServerRack.UI
                     string gName = ctx.Snapshot.Groups[g].GroupName;
                     if (ImGui.Selectable($"{gName}##ag_{g}", false))
                     {
-                        ctx.Motherboard.SendSetUnitGroup(unit.UnitRef, gName);
+                        ctx.Motherboard.SendSetUnitGroup(unit.TargetThing, gName);
                         ctx.RequestRefresh();
                     }
                 }

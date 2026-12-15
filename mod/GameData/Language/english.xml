@@ -40,6 +40,14 @@
     <Record><Key>RamSlot6</Key><Value>RAM Slot 6</Value></Record>
     <Record><Key>RamSlot7</Key><Value>RAM Slot 7</Value></Record>
     <Record><Key>RamSlot8</Key><Value>RAM Slot 8</Value></Record>
+    <Record><Key>RamSlot9</Key><Value>RAM Slot 9</Value></Record>
+    <Record><Key>RamSlot10</Key><Value>RAM Slot 10</Value></Record>
+    <Record><Key>RamSlot11</Key><Value>RAM Slot 11</Value></Record>
+    <Record><Key>RamSlot12</Key><Value>RAM Slot 12</Value></Record>
+    <Record><Key>RamSlot13</Key><Value>RAM Slot 13</Value></Record>
+    <Record><Key>RamSlot14</Key><Value>RAM Slot 14</Value></Record>
+    <Record><Key>RamSlot15</Key><Value>RAM Slot 15</Value></Record>
+    <Record><Key>RamSlot16</Key><Value>RAM Slot 16</Value></Record>
 
     <Record><Key>GpuSlot1</Key><Value>GPU Bay 1</Value></Record>
     <Record><Key>GpuSlot2</Key><Value>GPU Bay 2</Value></Record>
@@ -59,6 +67,35 @@
     <Record><Key>ModuleBay2</Key><Value>Module Bay 2</Value></Record>
     <Record><Key>ModuleBay3</Key><Value>Module Bay 3</Value></Record>
     <Record><Key>ModuleBay4</Key><Value>Module Bay 4</Value></Record>
+
+    <Record><Key>BladeBay1</Key><Value>Blade Bay B1</Value></Record>
+    <Record><Key>BladeBay2</Key><Value>Blade Bay B2</Value></Record>
+    <Record><Key>BladeBay3</Key><Value>Blade Bay B3</Value></Record>
+    <Record><Key>BladeBay4</Key><Value>Blade Bay B4</Value></Record>
+    <Record><Key>BladeBay5</Key><Value>Blade Bay B5</Value></Record>
+    <Record><Key>BladeBay6</Key><Value>Blade Bay B6</Value></Record>
+    <Record><Key>BladeBay7</Key><Value>Blade Bay B7</Value></Record>
+    <Record><Key>BladeBay8</Key><Value>Blade Bay B8</Value></Record>
+
+    <Record><Key>BladeWbCpuSlot1</Key><Value>CPU Staging 1</Value></Record>
+    <Record><Key>BladeWbCpuSlot2</Key><Value>CPU Staging 2</Value></Record>
+    <Record><Key>BladeWbGpuSlot1</Key><Value>GPU Staging 1</Value></Record>
+    <Record><Key>BladeWbRamSlot1</Key><Value>RAM Staging 1</Value></Record>
+    <Record><Key>BladeWbRamSlot2</Key><Value>RAM Staging 2</Value></Record>
+    <Record><Key>BladeWbRamSlot3</Key><Value>RAM Staging 3</Value></Record>
+    <Record><Key>BladeWbRamSlot4</Key><Value>RAM Staging 4</Value></Record>
+    <Record><Key>BladeWbRamSlot5</Key><Value>RAM Staging 5</Value></Record>
+    <Record><Key>BladeWbRamSlot6</Key><Value>RAM Staging 6</Value></Record>
+    <Record><Key>BladeWbRamSlot7</Key><Value>RAM Staging 7</Value></Record>
+    <Record><Key>BladeWbRamSlot8</Key><Value>RAM Staging 8</Value></Record>
+    <Record><Key>BladeWbRamSlot9</Key><Value>RAM Staging 9</Value></Record>
+    <Record><Key>BladeWbRamSlot10</Key><Value>RAM Staging 10</Value></Record>
+    <Record><Key>BladeWbRamSlot11</Key><Value>RAM Staging 11</Value></Record>
+    <Record><Key>BladeWbRamSlot12</Key><Value>RAM Staging 12</Value></Record>
+    <Record><Key>BladeWbRamSlot13</Key><Value>RAM Staging 13</Value></Record>
+    <Record><Key>BladeWbRamSlot14</Key><Value>RAM Staging 14</Value></Record>
+    <Record><Key>BladeWbRamSlot15</Key><Value>RAM Staging 15</Value></Record>
+    <Record><Key>BladeWbRamSlot16</Key><Value>RAM Staging 16</Value></Record>
   </Slots>
 
   <Interactables>
@@ -90,6 +127,14 @@
     <Record><Key>RamSlot6</Key><Value>RAM Slot 6</Value></Record>
     <Record><Key>RamSlot7</Key><Value>RAM Slot 7</Value></Record>
     <Record><Key>RamSlot8</Key><Value>RAM Slot 8</Value></Record>
+    <Record><Key>RamSlot9</Key><Value>RAM Slot 9</Value></Record>
+    <Record><Key>RamSlot10</Key><Value>RAM Slot 10</Value></Record>
+    <Record><Key>RamSlot11</Key><Value>RAM Slot 11</Value></Record>
+    <Record><Key>RamSlot12</Key><Value>RAM Slot 12</Value></Record>
+    <Record><Key>RamSlot13</Key><Value>RAM Slot 13</Value></Record>
+    <Record><Key>RamSlot14</Key><Value>RAM Slot 14</Value></Record>
+    <Record><Key>RamSlot15</Key><Value>RAM Slot 15</Value></Record>
+    <Record><Key>RamSlot16</Key><Value>RAM Slot 16</Value></Record>
 
     <Record><Key>GpuSlot1</Key><Value>GPU Bay 1</Value></Record>
     <Record><Key>GpuSlot2</Key><Value>GPU Bay 2</Value></Record>
@@ -109,6 +154,35 @@
     <Record><Key>ModuleBay2</Key><Value>Module Bay 2</Value></Record>
     <Record><Key>ModuleBay3</Key><Value>Module Bay 3</Value></Record>
     <Record><Key>ModuleBay4</Key><Value>Module Bay 4</Value></Record>
+
+    <Record><Key>BladeBay1</Key><Value>Blade Bay B1</Value></Record>
+    <Record><Key>BladeBay2</Key><Value>Blade Bay B2</Value></Record>
+    <Record><Key>BladeBay3</Key><Value>Blade Bay B3</Value></Record>
+    <Record><Key>BladeBay4</Key><Value>Blade Bay B4</Value></Record>
+    <Record><Key>BladeBay5</Key><Value>Blade Bay B5</Value></Record>
+    <Record><Key>BladeBay6</Key><Value>Blade Bay B6</Value></Record>
+    <Record><Key>BladeBay7</Key><Value>Blade Bay B7</Value></Record>
+    <Record><Key>BladeBay8</Key><Value>Blade Bay B8</Value></Record>
+
+    <Record><Key>BladeWbCpuSlot1</Key><Value>CPU Staging 1</Value></Record>
+    <Record><Key>BladeWbCpuSlot2</Key><Value>CPU Staging 2</Value></Record>
+    <Record><Key>BladeWbGpuSlot1</Key><Value>GPU Staging 1</Value></Record>
+    <Record><Key>BladeWbRamSlot1</Key><Value>RAM Staging 1</Value></Record>
+    <Record><Key>BladeWbRamSlot2</Key><Value>RAM Staging 2</Value></Record>
+    <Record><Key>BladeWbRamSlot3</Key><Value>RAM Staging 3</Value></Record>
+    <Record><Key>BladeWbRamSlot4</Key><Value>RAM Staging 4</Value></Record>
+    <Record><Key>BladeWbRamSlot5</Key><Value>RAM Staging 5</Value></Record>
+    <Record><Key>BladeWbRamSlot6</Key><Value>RAM Staging 6</Value></Record>
+    <Record><Key>BladeWbRamSlot7</Key><Value>RAM Staging 7</Value></Record>
+    <Record><Key>BladeWbRamSlot8</Key><Value>RAM Staging 8</Value></Record>
+    <Record><Key>BladeWbRamSlot9</Key><Value>RAM Staging 9</Value></Record>
+    <Record><Key>BladeWbRamSlot10</Key><Value>RAM Staging 10</Value></Record>
+    <Record><Key>BladeWbRamSlot11</Key><Value>RAM Staging 11</Value></Record>
+    <Record><Key>BladeWbRamSlot12</Key><Value>RAM Staging 12</Value></Record>
+    <Record><Key>BladeWbRamSlot13</Key><Value>RAM Staging 13</Value></Record>
+    <Record><Key>BladeWbRamSlot14</Key><Value>RAM Staging 14</Value></Record>
+    <Record><Key>BladeWbRamSlot15</Key><Value>RAM Staging 15</Value></Record>
+    <Record><Key>BladeWbRamSlot16</Key><Value>RAM Staging 16</Value></Record>
   </Interactables>
 
   <Things>
@@ -118,7 +192,7 @@
     <RecordThing>
       <Key>StructureMsrRack12U</Key>
       <Value>12U Server Rack</Value>
-      <Description>Full-height 12U enterprise datacenter cabinet built to match standard floor framing and cabling. Mounts any combination of 1U and 2U rack units totaling up to 12U — including {THING:StructureMsrComputeServer2U}, {THING:StructureMsrStorageServer2U}, {THING:StructureMsrNetworkChassis1U}, and {THING:StructureMsrBlankingPlate1U}.
+      <Description>Full-height 12U enterprise datacenter cabinet built to match standard floor framing and cabling. Mounts any combination of 1U, 2U, and 4U rack units totaling up to 12U — including {THING:StructureMsrComputeServer1U}, {THING:StructureMsrComputeServer2U}, {THING:StructureMsrBladeChassis4U}, {THING:StructureMsrStorageServer2U}, {THING:StructureMsrNetworkChassis1U}, and {THING:StructureMsrBlankingPlate1U}.
 
 {HEADER:CONSTRUCTION &amp; WIRING}
 Requires a completed {THING:StructureFrameIron} beneath its 2x2 footprint. Place Stage 1 with {THING:ItemMsrKitRack12U} and finish the enclosure using 2x {THING:ItemIronSheets}. Connect rear Power and Data ports with {THING:ItemCableCoil} or {THING:ItemCableCoilHeavy}, then toggle the front header power switch to energize all mounted rack units.
@@ -134,12 +208,66 @@ Use a {THING:ItemLabeller} to engrave a live custom nameplate on the top header,
     <RecordThing>
       <Key>StructureMsrWorkbench</Key>
       <Value>Server Assembly Workbench</Value>
-      <Description>Low-profile 3x2 anti-static assembly table designed specifically for building, upgrading, and maintaining {THING:StructureMsrComputeServer2U} chassis.
+      <Description>Low-profile 3x2 anti-static assembly table designed specifically for building, upgrading, and maintaining {THING:StructureMsrComputeServer1U} and {THING:StructureMsrComputeServer2U} chassis.
 
 {HEADER:WORKFLOW}
-Requires floor frame support beneath its footprint. Aim anywhere on the ESD mat while holding {THING:ItemMsrPortableComputeServer} to seat a Compute Server directly onto the workbench — its top service lid opens automatically to expose 2 CPU sockets, 8 RAM slots, and 4 PCIe GPU bays. The right-side 14-slot typed ESD staging organizer holds 4 GPUs (top), 8 RAM DIMMs (middle), and 2 CPUs (bottom) — including component stacks — so you can prep parts before assembling servers.
+Requires floor frame support beneath its footprint. Aim anywhere on the ESD mat while holding {THING:ItemMsrPortableComputeServer1U} or {THING:ItemMsrPortableComputeServer} to seat a Compute Server directly onto the workbench — its top service lid opens automatically to expose internal CPU sockets, ECC RAM slots, and (on 2U servers) PCIe GPU bays. The right-side 14-slot typed ESD staging organizer holds 4 GPUs (top), 8 RAM DIMMs (middle), and 2 CPUs (bottom) — including component stacks — so you can prep parts before assembling servers.
 
-When assembly is complete, use any {THING:ItemWrench} on the Compute Server to seal the chassis and pack it into a portable {THING:ItemMsrPortableComputeServer} carrying all installed parts and its custom {THING:ItemLabeller} nameplate directly to a {THING:StructureMsrRack12U}. Disassembling the workbench itself requires an {THING:ItemAngleGrinder} (preventing accidental bench removal while wrenching servers).</Description>
+When assembly is complete, use any {THING:ItemWrench} on the Compute Server to seal the chassis and pack it into its portable transport kit carrying all installed parts, its Server Group, and its custom {THING:ItemLabeller} nameplate directly to a {THING:StructureMsrRack12U}. Disassembling the workbench itself requires an {THING:ItemAngleGrinder} (preventing accidental bench removal while wrenching servers).</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrBladeWorkbench</Key>
+      <Value>Blade Assembly Workbench</Value>
+      <Description>Precision 3x2 anti-static assembly bench engineered specifically for assembling and servicing hot-swap Twin-Node Compute Blades: {THING:ItemMsrBladeStandard}, {THING:ItemMsrBladeGpu}, and {THING:ItemMsrBladeHeavy}. Unlocked via Tier 2 Compute Architecture R&amp;D.
+
+{HEADER:MANUAL BLADE ASSEMBLY}
+Requires floor frame support beneath its footprint. Aim at the blue-clamped left ESD cradle while holding any Compute Blade to open its top lid flat and expose every internal CPU socket, ECC RAM slot, and (on Blade G1) the 90° horizontal PCIe x16 GPU riser cage. The right-side 19-slot typed ESD organizer stages 2 CPUs (top-left), 1 GPU (top-right), and 16 ECC RAM sticks (middle and front rows) for hands-on 1-at-a-time blade builds.
+
+When finished, use any {THING:ItemScrewdriver} on the mounted blade to seal and pack it cleanly back into your hand with all installed components, Server Group, Spray Can color, and {THING:ItemLabeller} nameplate preserved — ready to snap straight into any bay of a {THING:StructureMsrBladeChassis4U}. Disassembling the workbench requires an {THING:ItemAngleGrinder}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrBladeChassis4U</Key>
+      <Value>4U Twin-Node Blade Enclosure</Value>
+      <Description>Ultra-dense 4U rack-mounted blade enclosure (fits up to 3 per {THING:StructureMsrRack12U} = 24 independent compute nodes per rack!) with 8 universal front hot-swap horizontal blade bays (B1–B8) over a shared redundant power supply and 4-port integrated midplane fabric switch. Unlocked via Tier 2 Compute Architecture R&amp;D.
+
+{HEADER:HOT-SWAP BAYS, POWER &amp; LAN AGGREGATION}
+Mix any combination of {THING:ItemMsrBladeStandard} (1C / 8R), {THING:ItemMsrBladeGpu} (1C / 4R / 1G), and {THING:ItemMsrBladeHeavy} (2C / 16R) in bays B1–B8. Hold a populated blade, Left-Click to snap the green hologram into any empty bay, and Left-Click again to slide it in live. To remove a seated blade safely without accidental pulls, hold a {THING:ItemScrewdriver} on that bay (0.65 s) to unlatch and eject it straight into your off-hand while the other 7 nodes keep running.
+An empty enclosure draws 0 W and stays silent; once populated, the shared midplane draws 40 W base idle plus every seated blade's live component power and consumes only 4 LAN Switch ports for all 8 blades! A maxed 24-blade T4 rack can pull over 8 kW — Heavy Cable and serious chilled-air cooling are mandatory.
+
+{HEADER:CUSTOMIZATION}
+Use a {THING:ItemLabeller} directly on any seated blade bay to rename that individual blade in place, or aim at the lower control bar to rename the 4U enclosure itself. All blades must be ejected with a {THING:ItemScrewdriver} before removing the 4U enclosure with a {THING:ItemWrench}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrBladeAssemblyS1</Key>
+      <Value>Blade S1 (Workbench)</Value>
+      <Description>Open-lid {THING:ItemMsrBladeStandard} seated on a {THING:StructureMsrBladeWorkbench} (1 CPU · 8 ECC RAM). Use any {THING:ItemScrewdriver} to close, pack, and carry to a {THING:StructureMsrBladeChassis4U}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrBladeAssemblyH2</Key>
+      <Value>Blade H2 (Workbench)</Value>
+      <Description>Open-lid {THING:ItemMsrBladeHeavy} seated on a {THING:StructureMsrBladeWorkbench} (2 CPUs · 16 ECC RAM). Use any {THING:ItemScrewdriver} to close, pack, and carry to a {THING:StructureMsrBladeChassis4U}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrBladeAssemblyG1</Key>
+      <Value>Blade G1 (Workbench)</Value>
+      <Description>Open-lid {THING:ItemMsrBladeGpu} seated on a {THING:StructureMsrBladeWorkbench} (1 CPU · 4 ECC RAM · 1 flat 90° PCIe GPU). Use any {THING:ItemScrewdriver} to close, pack, and carry to a {THING:StructureMsrBladeChassis4U}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrComputeServer1U</Key>
+      <Value>1U Compute Server</Value>
+      <Description>Compact single-socket 1U enterprise compute server supporting 1 Server CPU and 4 ECC RAM Modules (10 W chassis idle, zero PCIe GPU bays). Built for starter racks, filling leftover 1U slots beside 1U Network Chassis, Financial Trading nodes, Archival Storage index hosts, and compact Cloud/Edge clusters.
+
+{HEADER:WORKBENCH ASSEMBLY &amp; PORTABILITY}
+Constructed and transported via its dedicated {THING:ItemMsrPortableComputeServer1U}. Place onto a {THING:StructureMsrWorkbench} to automatically open the top service lid for internal CPU and RAM installation; place into any open 1U slot of a {THING:StructureMsrRack12U} to run with the lid closed. Packing the server with any {THING:ItemWrench} preserves every installed CPU, RAM stick, Server Group, and custom {THING:ItemLabeller} nameplate.
+
+{HEADER:CUSTOMIZATION}
+Name the server directly with a {THING:ItemLabeller} while mounted in a rack, on the workbench, or resting on the floor. Use a Spray Can to paint the top front accent rail.</Description>
     </RecordThing>
 
     <RecordThing>
@@ -200,7 +328,16 @@ Constructed directly on any open 1U rail slot using {THING:ItemMsrKitServers} an
       <Value>Kit (Rack Servers)</Value>
       <Description>Low-profile blue-banded equipment flight case used to mount rack-direct 1U and 2U units straight into a {THING:StructureMsrRack12U}: {THING:StructureMsrStorageServer2U}, {THING:StructureMsrNetworkChassis1U}, and {THING:StructureMsrBlankingPlate1U}. Printed in the {THING:StructureElectronicsPrinter}.
 
-For 2U Compute Servers, use the dedicated {THING:ItemMsrPortableComputeServer}.</Description>
+For 1U or 2U Compute Servers, use the dedicated {THING:ItemMsrPortableComputeServer1U} or {THING:ItemMsrPortableComputeServer}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrPortableComputeServer1U</Key>
+      <Value>Kit (1U Compute Server)</Value>
+      <Description>Dedicated chassis kit and portable transport carrier for a compact {THING:StructureMsrComputeServer1U} (1 CPU + 4 ECC RAM, zero GPU bays). Printed empty at Tier 1 in the {THING:StructureElectronicsPrinter}.
+
+{HEADER:WORKBENCH-TO-RACK TRANSFER}
+Place onto a {THING:StructureMsrWorkbench} to open the top service lid and install 1 CPU and up to 4 ECC RAM sticks. Wrenching a built 1U Compute Server packs it back into this portable carrier with all installed hardware, its Server Group, and its custom {THING:ItemLabeller} nameplate intact, ready to slide straight into any open 1U slot inside a {THING:StructureMsrRack12U}.</Description>
     </RecordThing>
 
     <RecordThing>
@@ -210,6 +347,45 @@ For 2U Compute Servers, use the dedicated {THING:ItemMsrPortableComputeServer}.<
 
 {HEADER:WORKBENCH-TO-RACK TRANSFER}
 Place onto a {THING:StructureMsrWorkbench} to open the top service lid and install CPUs, RAM, and GPUs. Wrenching a built Compute Server packs it back into this portable carrier with all installed hardware and its custom {THING:ItemLabeller} nameplate intact, ready to slide straight into any 2U bay inside a {THING:StructureMsrRack12U}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrKitBladeChassis4U</Key>
+      <Value>Kit (4U Blade Enclosure)</Value>
+      <Description>Heavy blue-banded freight crate used to mount a permanent 8-bay {THING:StructureMsrBladeChassis4U} into any open 4U span (U01–U09) of a {THING:StructureMsrRack12U}. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Compute Architecture R&amp;D.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrKitBladeWorkbench</Key>
+      <Value>Kit (Blade Assembly Workbench)</Value>
+      <Description>Blue-banded workshop equipment chest used to deploy a 19-slot {THING:StructureMsrBladeWorkbench} onto iron floor framing. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Compute Architecture R&amp;D.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrBladeStandard</Key>
+      <Value>Compute Blade S1 (1C / 8R)</Value>
+      <Description>Balanced Twin-Node hot-swap compute blade (full-width horizontal intake louvers) supporting 1 Server CPU and 8 ECC RAM Modules (up to 64 pCPU and 1 TB RAM per blade at T4; 2.0 CPU/U density). Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Compute Architecture R&amp;D.
+
+{HEADER:ASSEMBLY &amp; HOT-SWAP}
+Mount onto a {THING:StructureMsrBladeWorkbench} to open the lid and manually populate 1 CPU and up to 8 RAM DIMMs, close &amp; pack with any {THING:ItemScrewdriver}, then snap the hologram into any empty bay (B1–B8) of a {THING:StructureMsrBladeChassis4U} to hot-swap live. Hold a {THING:ItemScrewdriver} (0.65 s) on the cam-lock bezel to eject safely. Preserves all installed hardware, Server Group, Spray Can color, and {THING:ItemLabeller} name.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrBladeGpu</Key>
+      <Value>Compute Blade G1 (1C / 4R / 1G)</Value>
+      <Description>Accelerated Twin-Node hot-swap compute blade (asymmetric GPU turbo intake tunnel) featuring 1 Server CPU, 4 ECC RAM Modules, and a machined 90° horizontal PCIe x16 riser cage supporting 1 full-size Enterprise Compute GPU Accelerator (up to 64 pCPU, 512 GB RAM, and 240 TF / 96 GB VRAM per blade at T4). Ideal for dense single-GPU AI inference and CAD render nodes. Unlocked via Tier 2 Compute Architecture R&amp;D.
+
+{HEADER:ASSEMBLY &amp; HOT-SWAP}
+Mount onto a {THING:StructureMsrBladeWorkbench} to open the lid and install 1 CPU, up to 4 RAM DIMMs, and 1 GPU flat in the rear riser cage, close &amp; pack with any {THING:ItemScrewdriver}, then snap into any empty bay of a {THING:StructureMsrBladeChassis4U} (eject with a {THING:ItemScrewdriver}).</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrBladeHeavy</Key>
+      <Value>Compute Blade H2 (2C / 16R)</Value>
+      <Description>Extreme-density tandem dual-socket Twin-Node compute blade (armored split-core twin intake) packing 2 Server CPUs and 16 ECC RAM Modules into a single 1/8-enclosure cartridge (up to 128 pCPU and 2 TB ECC RAM per single host at T4; 4.0 CPU/U and 32 RAM/U density!). A full 24-blade T4 rack draws ~8.1 kW peak and demands Heavy Cable plus dedicated chilled cooling. Unlocked via Tier 3 Enterprise Compute R&amp;D as a direct hot-swap upgrade for existing 4U Blade Enclosures.
+
+{HEADER:ASSEMBLY &amp; HOT-SWAP}
+Mount onto a {THING:StructureMsrBladeWorkbench} to open the lid and manually populate both tandem CPU banks and all 16 RAM slots, close &amp; pack with any {THING:ItemScrewdriver}, then snap into any empty bay of a {THING:StructureMsrBladeChassis4U} (eject with a {THING:ItemScrewdriver}).</Description>
     </RecordThing>
 
     <RecordThing>
@@ -409,33 +585,32 @@ Configure from the Security tab of any wired {THING:StructureComputer} running {
 - Sealed Room &amp; Thermal Physics: Racks must stand inside a sealed Stationeers Room (outdoor or breached racks halt with NO ROOM fault) pressurized to at least 20 kPa (hard LOW AIR interlock halts servers below 20 kPa, recovers at 22 kPa). Thin air (20–50 kPa) collapses cooling to 7%–40%; maintain 80+ kPa for full 100% forced-air cooling. Racks warn at 45°C, throttle from 60°C–75°C, and shut down above 75°C until cooled below 60°C.
 - IC10 Logic Pins on {THING:StructureMsrRack12U}: On (read/write), Power, PowerActual, RequiredPower, Temperature (K), Ratio (live load 0.0–1.0), Setting (worst hosted contract SLA % 0–100), Mode (0 OK, 1 Off/Unpowered, 2 No Room/Low Air, 3 Throttling, 4 Overheat, 5 SLA Fault), and Error (1 on any hardware fault or hosted SLA fault — ideal for Klaxons, LED Displays, and Hardsuit IC remote alerts).{/LIST}
 
-{HEADER:2. ASSEMBLING 2U COMPUTE SERVERS}
-{LIST}- Print {THING:ItemMsrKitWorkbench} and {THING:ItemMsrPortableComputeServer}, then place your {THING:StructureMsrWorkbench} on floor frames.
-- Aim at the workbench with {THING:ItemMsrPortableComputeServer} to place a {THING:StructureMsrComputeServer2U}. Its top lid opens automatically, exposing 2 CPU sockets, 8 ECC RAM slots, and 4 PCIe GPU bays.
-- Prep components in the 14-slot typed ESD staging organizer on the right side of the workbench (4 GPU cradles top, 8 RAM slots middle, 2 CPU pads bottom — stacks supported), then click motherboard slots to install matching parts one at a time.
-- Use any {THING:ItemWrench} to close and pack the server back into {THING:ItemMsrPortableComputeServer} — every installed component and custom {THING:ItemLabeller} nameplate travels intact straight into any open 2U bay on a {THING:StructureMsrRack12U}.{/LIST}
+{HEADER:2. ASSEMBLING 1U/2U COMPUTE SERVERS &amp; 4U TWIN-NODE BLADES}
+{LIST}- 1U &amp; 2U Compute Servers: Print {THING:ItemMsrKitWorkbench} plus {THING:ItemMsrPortableComputeServer1U} (1 CPU · 4 RAM, Tier 1 starter/odd-U filler) or {THING:ItemMsrPortableComputeServer} (2 CPU · 8 RAM · 4 GPU), then place your {THING:StructureMsrWorkbench} on floor frames.
+- Aim at the workbench ESD mat to seat a {THING:StructureMsrComputeServer1U} or {THING:StructureMsrComputeServer2U} open-lid. Prep parts in the right-side 14-slot ESD staging tray (4 GPU, 8 RAM, 2 CPU — stacks supported), click motherboard sockets to install 1 part at a time, then use any {THING:ItemWrench} to seal and pack it back into your portable carrier with all parts, Server Group, Spray Can color, and {THING:ItemLabeller} nameplate intact.
+- 4U Twin-Node Blade Ecosystem (Tier 2 &amp; Tier 3 Compute R&amp;D): Mount up to 3 {THING:StructureMsrBladeChassis4U} enclosures per rack (24 independent compute nodes per 12U rack!) using {THING:ItemMsrKitBladeChassis4U}. Each populated 4U enclosure draws 40 W shared midplane idle (0 W when empty) and aggregates all 8 blades behind just 4 LAN Switch ports!
+- Assemble hot-swap {THING:ItemMsrBladeStandard} (S1: 1C / 8R, horizontal louvers), {THING:ItemMsrBladeGpu} (G1: 1C / 4R / 1G flat 90° PCIe riser, GPU turbo tunnel), and Tier 3 {THING:ItemMsrBladeHeavy} (H2: 2C / 16R tandem dual-socket, split-core ballistic spine) on the 19-slot {THING:StructureMsrBladeWorkbench}. Use any {THING:ItemScrewdriver} to close &amp; pack blades off the workbench, snap the hologram freely into any empty bay (B1–B8) of a 4U Blade Enclosure, and hold a {THING:ItemScrewdriver} (0.65 s) on any seated blade to unlatch and eject it safely into your off-hand (or aim a {THING:ItemLabeller} directly at a blade to rename it in place).{/LIST}
 
 {HEADER:3. STORAGE, NETWORKING, FIREWALL &amp; LAPTOP NOC}
 {LIST}- Use {THING:ItemMsrKitServers} to mount rack-direct units straight onto a {THING:StructureMsrRack12U}: {THING:StructureMsrStorageServer2U} (8 vertical hot-swap SSD bays), {THING:StructureMsrNetworkChassis1U} (4 universal bays mixing LAN Switch, WAN Uplink, and {THING:ItemMsrFirewallModule} cards), and {THING:StructureMsrBlankingPlate1U}.
 - Install {THING:ItemMsrRackControlMotherboard} in a wired {THING:StructureComputer} to open the Datacenter Console for all racks on that Data Cable network (separate cable networks operate as independent datacenter zones).
 - Install {THING:ItemMsrRackControlMotherboard} in a {THING:ItemLaptop} for mobile floor ops: Right-Click or press O to power on, Left-Click any rack or server for a Direct Crash-Cart Tap, or Left-Click in open air to connect wirelessly within 35 m of any Firewall-enabled network.
-- Security Levels: Install a {THING:ItemMsrFirewallModule} for L1 Encrypted perimeter security, or enable PIN Lock + disable Wireless for an air-gapped L2 Hardened Black Box enclave.{/LIST}
+- Security Levels: Install a {THING:ItemMsrFirewallModule} for L1 Encrypted perimeter security, or enable PIN Lock + disable Wireless for an air-gapped L2 Hardened Black Box enclave (all online Firewalls on bridged networks must enforce PIN ON + Wireless OFF).{/LIST}
 
-{HEADER:4. SERVER GROUPS, CPU OVERCOMMITMENT &amp; LIVE MHz}
-{LIST}- Open the Groups tab to organize 2U Compute and 2U Storage servers into pooled clusters (1U Network Chassis remain shared across the cable network). Putting 2+ Compute or 2+ Storage servers in a Group grants N+1 redundancy.
-- Real CPU Clock Pools: Every CPU provides physical cores (pCPU) and real clock capacity (GHz / MHz). ECC RAM, GPU VRAM, and SAN Storage are strict 1:1, while CPU supports configurable per-Group vCPU Overcommitment (1:1 Dedicated, 2:1 Conservative, 4:1 Enterprise default, or 6:1 High Density).
-- Organic Busyness &amp; Contention: Each Contract spawns named multi-role microservice VMs (lb, web, api, db, tsdb, cfd, mtch, hsm, etc.) whose live MHz demand breathes organically with role-specific traffic waves and bursts. Overcommitting light Cloud/Web clusters saves racks and power — but if combined customer demand spikes above 100% of physical GHz, VMs hit CPU Contention (DEGRADED) and SLA drops until the burst subsides, you Live Migrate a contract out, or you add Compute.{/LIST}
+{HEADER:4. SERVER GROUPS, LIVING VMs, DIURNAL CYCLES &amp; POLICIES}
+{LIST}- Open the Groups tab to organize 1U/2U Compute Servers, seated Compute Blades (supports bulk "Assign All Blades to Group"), and 2U Storage Servers into pooled clusters (1U Network Chassis remain shared across the cable network). Putting 2+ Compute or 2+ Storage hosts in a Group grants N+1 redundancy.
+- 5 Living Virtual Devices &amp; Day/Night Cycles: Every VM simulates live vCPU MHz, dynamic vRAM (above a Guest OS floor under strict 1:1 reservation), optional vGPU duty (Light / Medium / Heavy), growing &amp; compacting vDisk storage, and live vNIC LAN/WAN traffic — modulated by Stationeers' planetary day/night cycle (DAY, NIGHT, and 24/7 profiles) with real per-component Power = Heat.
+- Safe Defaults &amp; Advanced Hypervisor Policies: New groups default to 2:1 vCPU Overcommit, Balanced DRS, and 1:1 Thick SAN. Expand Advanced Hypervisor Policies to push 4:1–6:1 Overcommit, Consolidated DRS + Rebalance, or SAN Thin Provisioning (1.5:1–3:1) — watch for SAN HIGH (85%) and avoid SAN FULL (100%) exhaustion penalties!{/LIST}
 
-{HEADER:5. HOSTING PATHS, CONTRACTS, LIVE MIGRATION &amp; PAYOUTS}
-{LIST}- 8 Hosting Paths: Cloud VMs, Scientific &amp; Terraforming Sims, Cold Storage, AI Training &amp; Hosting, Financial Trading (requires T2+ low-latency WAN + PIN Firewall + zero throttle), Media/VR CDN, CAD Rendering Farms, and Black Box Defense (requires L2 Air-Gapped Firewall).
-- VM Lifecycle: Accepted Contracts download golden templates over WAN to Group SAN, then stagger-clone and boot VMs onto physical Compute hosts. SLA Contracts generate periodic Scale-Up / Scale-Down Change Orders within their declared Min–Max bounds (approve manually or toggle per-Contract Auto-Approve).
-- Live Migration: Migrate individual Contracts or evacuate an entire Group seamlessly to another Group on the same network (transfer speed is bounded by Source SAN, Destination SAN, and shared LAN fabric GB/s).
-- Credit Card Payouts: Contract earnings accumulate in your Datacenter Account. Carry one or more {THING:ItemCreditCard}s in your hands, suit, belt, or backpack and use the Payout Bar in the Contracts tab to withdraw Credits (automatically supports 100,000 Cr/card spillover across multiple cards).{/LIST}
+{HEADER:5. HOSTING PATHS, CONTRACT SIZES, METERED BILLING &amp; PAYOUTS}
+{LIST}- 8 Hosting Paths &amp; 4 Contract Sizes: Cloud VMs, Scientific &amp; Terraforming Sims, Cold Storage, AI Training &amp; Hosting, Financial Trading (T2+ low-latency WAN + PIN Firewall + zero throttle), Media/VR CDN, CAD Rendering Farms, and Black Box Defense (L2 Air-Gapped Firewall) — across Low (3–8 VMs), Medium (8–16 VMs), High (16–28 VMs), and exclusive Dedicated Group private-cloud leases with live minimum hardware floors.
+- Hybrid Metered SLA Billing &amp; Risk: Continuous SLA and Dedicated contracts settle every 60 s using 20% Reserved + 80% Live Usage across compute, GPU, SAN, and network (Batch Jobs pay fixed completion rewards). Mild trouble on Standard SLAs settles toward an 85% floor with partial pay; Severe faults pause pay (0 Cr/hr) and drain SLA toward 0% with financial breach fines (which can create SLA Debt payable from Credit Cards) and Reputation loss. Ending an active SLA contract requires serving a Notice Period.
+- Live Migration &amp; Credit Cards: Migrate contracts or evacuate entire Groups seamlessly over LAN + SAN. Carry one or more {THING:ItemCreditCard}s and use the Contracts payout strip to withdraw Credits (100,000 Cr/card spillover supported) or clear SLA Debt.{/LIST}
 
 {HEADER:6. 4-PHASE SERVER R&amp;D TECH TREE (TIER 1 → TIER 4)}
-{LIST}- You begin with all Tier 1 hardware blueprints unlocked in the {THING:StructureElectronicsPrinter}. Tier 2, Tier 3, and Tier 4 blueprints stay hidden until researched across 3 independent branches: Compute Architecture, All-Flash SAN, and Optical Networking.
-- Enable R&amp;D: ON on any Server Group in the Groups or Research tab. Preemptible R&amp;D Worker VMs automatically clone onto spare physical GHz &amp; GPU headroom (and immediately yield to paying Contracts without blocking them).
-- 4-Phase Research Pipeline: (1) Downloading seed schematics over WAN to R&amp;D SAN → (2) Computing exponential RP while accumulating large telemetry datasets across your R&amp;D Storage Racks (expect ~2+ full Storage Racks per tier) → (3) Uploading compact distilled telemetry to the Orbital Verification Lab (frees local SAN &amp; servers immediately) → (4) Independent Orbital Lab Verification, after which the new tier blueprints unlock live in every {THING:StructureElectronicsPrinter}!{/LIST}
+{LIST}- You begin with Tier 1 hardware blueprints unlocked in the {THING:StructureElectronicsPrinter}. Tier 2, Tier 3, and Tier 4 components — plus the Tier 2 4U Blade Enclosure, Blade Workbench, Blades S1/G1, and Tier 3 Blade H2 — unlock live as you complete nodes across 3 independent branches: Compute Architecture, All-Flash SAN, and Optical Networking (Tier 3–4 items also require the Tier 2 Electronics Printer upgrade).
+- Enable R&amp;D: ON on any eligible Server Group (Black-Box Dedicated groups lock out R&amp;D). Preemptible R&amp;D Workers absorb spare physical GHz &amp; GPU headroom while yielding immediately to commercial Contracts.
+- 4-Phase Research Pipeline: (1) Downloading seed schematics over WAN to R&amp;D SAN → (2) Computing exponential RP while accumulating telemetry datasets across R&amp;D Storage Racks → (3) Uploading distilled telemetry to the Orbital Verification Lab (frees local SAN immediately) → (4) Independent Orbital Lab Verification, unlocking the new tier blueprints live in every {THING:StructureElectronicsPrinter}!{/LIST}
 
 {HEADER:7. HARDWARE TIER COLOR CODE &amp; DIRECTORY}
 Every modular component shares one industrial non-emissive tier code alongside escalating physical density and alloy crafting recipes:
@@ -447,16 +622,23 @@ Every modular component shares one industrial non-emissive tier code alongside e
 Structures:
 {LIST}- {THING:StructureMsrRack12U}
 - {THING:StructureMsrWorkbench}
+- {THING:StructureMsrBladeWorkbench}
+- {THING:StructureMsrComputeServer1U}
 - {THING:StructureMsrComputeServer2U}
+- {THING:StructureMsrBladeChassis4U}
 - {THING:StructureMsrStorageServer2U}
 - {THING:StructureMsrNetworkChassis1U}
 - {THING:StructureMsrBlankingPlate1U}{/LIST}
 
-Kits &amp; Control:
+Kits, Blades &amp; Control:
 {LIST}- {THING:ItemMsrKitRack12U}
 - {THING:ItemMsrKitWorkbench}
+- {THING:ItemMsrKitBladeWorkbench}
 - {THING:ItemMsrKitServers}
+- {THING:ItemMsrKitBladeChassis4U}
+- {THING:ItemMsrPortableComputeServer1U}
 - {THING:ItemMsrPortableComputeServer}
+- {THING:ItemMsrBladeStandard}, {THING:ItemMsrBladeGpu}, {THING:ItemMsrBladeHeavy}
 - {THING:ItemMsrRackControlMotherboard}
 - {THING:ItemMsrFirewallModule}{/LIST}
 

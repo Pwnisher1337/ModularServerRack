@@ -20,15 +20,26 @@ namespace ModularServerRack
 
     /// <summary>
     /// 12U vertical rail PlacementBoard hosted by MsrRack12U.
-    /// GridSize = 0.130 m (exact 1U pitch). Any 1U or 2U MsrRackUnit mounts cleanly onto its U-slots.
+    /// GridSize = 0.130 m (exact 1U pitch). Any 1U, 2U, or 4U MsrRackUnit mounts cleanly onto its U-slots.
     /// </summary>
-    public sealed class RackRailBoard : PlacementBoard
+    public sealed class RackRailBoard : PlacementBoard, IMsrCustomMountBoard
     {
         public override float GridSize => RackSpecs.UnitPitch;
 
         public override IPlacementBoardStructure EquivalentStructure(Structure structure)
         {
+            if (structure is MsrBladeAssemblyUnit)
+                return null;
             return structure is MsrRackUnit unit ? unit : null;
+        }
+
+        public CanConstructInfo ValidateMount(MsrRackUnit unit)
+        {
+            if (unit is MsrBladeAssemblyUnit)
+                return CanConstructInfo.InvalidPlacement("Insert server blades into a 4U Blade Enclosure, or mount on a Blade Assembly Workbench.");
+            if (unit.IsCursor)
+                unit.Board = this;
+            return BoardStructureHooks.CanConstruct(unit);
         }
 
         public override void OnStructureRegistered(IPlacementBoardStructure structure)
@@ -72,7 +83,9 @@ namespace ModularServerRack
         {
             if (PlacementBoard.CursorBoard == null &&
                 CursorManager.Instance != null &&
-                (InventoryManager.ConstructionCursor == null || InventoryManager.ConstructionCursor is MsrRackUnit))
+                (InventoryManager.ConstructionCursor == null ||
+                 (InventoryManager.ConstructionCursor is MsrRackUnit &&
+                  !(InventoryManager.ConstructionCursor is MsrBladeAssemblyUnit))))
             {
                 float dist = CursorManager.CursorHit.distance;
                 if (dist > 0f && dist <= 2.8f &&
@@ -89,10 +102,12 @@ namespace ModularServerRack
 
             if (PlacementBoard.CursorBoard is RackRailBoard &&
                 InventoryManager.ConstructionCursor is MsrRackUnit unit &&
-                unit.SpanUnits >= 2 &&
-                PlacementBoard.CursorGrid.y > 100)
+                unit.SpanUnits >= 2)
             {
-                PlacementBoard.CursorGrid.y = 100;
+                int maxY = (RackSpecs.TotalUnits - unit.SpanUnits) * 10;
+                if (maxY < 0) maxY = 0;
+                if (PlacementBoard.CursorGrid.y > maxY)
+                    PlacementBoard.CursorGrid.y = maxY;
             }
         }
 

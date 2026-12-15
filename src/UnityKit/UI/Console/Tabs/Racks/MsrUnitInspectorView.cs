@@ -50,7 +50,7 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.InfoBox(
                     "EmptyRackInspectorInfo",
                     "No server selected or rack is empty",
-                    "Mount 2U Compute Servers, 2U Storage Servers, or 1U Modular Network Chassis onto this rack's U-rails, then click any block in the 12U Elevation diagram to inspect every installed CPU, RAM DIMM, GPU, SSD, LAN/WAN, and Firewall module.",
+                    "Mount 1U/2U Compute Servers, 2U Storage Servers, or 1U Modular Network Chassis onto this rack's U-rails, then click any block in the 12U Elevation diagram to inspect every installed CPU, RAM DIMM, GPU, SSD, LAN/WAN, and Firewall module.",
                     MsrImGuiStyle.TextSecondary);
             }
             else
@@ -74,7 +74,23 @@ namespace ModularServerRack.UI
             for (int u = 0; u < rack.Units.Count; u++)
             {
                 MsrUnitSnapshot unit = rack.Units[u];
-                if (unit.Kind == MsrUnitKind.Compute2U)
+                if (unit.Kind == MsrUnitKind.BladeChassis4U && unit.Blades != null)
+                {
+                    for (int b = 0; b < unit.Blades.Length; b++)
+                    {
+                        MsrUnitSnapshot bs = unit.Blades[b];
+                        if (bs == null) continue;
+                        List<MsrVmInstance> hvms = MsrHypervisorEngine.GetHostedVms(bs.ReferenceId);
+                        if (hvms != null) rackHostedVms += hvms.Count;
+                        if (!string.IsNullOrEmpty(bs.GroupName) &&
+                            MsrHypervisorEngine.FindDedicatedContractForGroup(ctx.Snapshot, bs.GroupName) != null)
+                        {
+                            rackHasDedicatedFloor = true;
+                        }
+                    }
+                    continue;
+                }
+                if (unit.IsCompute)
                 {
                     List<MsrVmInstance> hvms = MsrHypervisorEngine.GetHostedVms(unit.ReferenceId);
                     if (hvms != null) rackHostedVms += hvms.Count;
@@ -273,10 +289,12 @@ namespace ModularServerRack.UI
             MsrUnitSnapshot unit,
             MsrInlineRenameState renameState)
         {
-            Vector4 accent = MsrImGuiStyle.GetUnitVec(unit.Kind);
+            bool isBlade = unit.Kind == MsrUnitKind.BladeCompute;
+            bool isEnclosure = unit.Kind == MsrUnitKind.BladeChassis4U;
+            Vector4 accent = isBlade ? MsrImGuiStyle.GetBladeKindVec(unit.BladeKind) : MsrImGuiStyle.GetUnitVec(unit.Kind);
             string posStr = MsrConsoleFormatters.FormatUnitURange(unit);
-            bool canRenameUnit = unit.UnitRef != null && unit.Kind != MsrUnitKind.Blanking1U;
-            bool hasGroupControls = unit.Kind == MsrUnitKind.Compute2U || unit.Kind == MsrUnitKind.Storage2U;
+            bool canRenameUnit = unit.TargetThing != null && unit.Kind != MsrUnitKind.Blanking1U;
+            bool hasGroupControls = unit.IsCompute || unit.Kind == MsrUnitKind.Storage2U;
             bool hasGroup = hasGroupControls && !string.IsNullOrEmpty(unit.GroupName);
             string unitKey = $"unit:{unit.ReferenceId}";
 
@@ -288,21 +306,27 @@ namespace ModularServerRack.UI
                 {
                     if (renameState.DrawBar(
                             "RenameUnit",
-                            "Rename Server:",
+                            isBlade ? "Rename Blade:" : "Rename Server:",
                             accent,
                             32,
                             availW,
                             ctx.ViewOnly,
-                            "Leave blank and click Save to restore default name. Updates physical server nameplate immediately.",
+                            "Leave blank and click Save to restore default name. Updates physical nameplate immediately.",
                             out string newName))
                     {
-                        ctx.CommitThingRename(unit.UnitRef, newName);
+                        ctx.CommitThingRename(unit.TargetThing, newName);
                     }
                     return;
                 }
 
                 ImGuiStylePtr st = ImGui.GetStyle();
-                string posBadge = $"{unit.SpanU}U · {posStr}";
+                bool showBackToEnc = isBlade && unit.ParentEnclosure != null;
+                const string backEncLbl = "<- 4U Enclosure##BackToBladeEnc";
+                float backEncW = showBackToEnc ? (MsrImGuiWidgets.MeasureButtonWidth(backEncLbl) + st.ItemSpacing.x) : 0f;
+
+                string posBadge = isBlade
+                    ? $"{MsrConsoleFormatters.FormatBladeTypeCode(unit.BladeKind)} · {posStr}"
+                    : $"{unit.SpanU}U · {posStr}";
                 float posBadgeW = MsrImGuiWidgets.MeasureBadgeWidth(posBadge);
 
                 bool showNetSecBtn = unit.Kind == MsrUnitKind.Network1U && (unit.FirewallCount > 0 || ctx.Snapshot.HasFirewall);
@@ -329,10 +353,17 @@ namespace ModularServerRack.UI
                 float openGrpW = hasGroup ? (st.ItemSpacing.x + MsrImGuiWidgets.MeasureButtonWidth("Open Group")) : 0f;
                 float groupControlsW = hasGroupControls ? (grpLabelW + st.ItemSpacing.x + comboOrBadgeW + openGrpW) : 0f;
 
-                bool groupInline = hasGroupControls && (130f + posBadgeW + groupControlsW + rightBtnsW + 36f <= availW);
+                bool groupInline = hasGroupControls && (130f + backEncW + posBadgeW + groupControlsW + rightBtnsW + 36f <= availW);
                 float rightReserve = rightBtnsW > 0f ? (rightBtnsW + 16f) : 0f;
                 float inlineGroupReserve = groupInline ? (groupControlsW + 16f) : 0f;
-                float nameBudget = Mathf.Max(80f, availW - posBadgeW - inlineGroupReserve - rightReserve - 16f);
+                float nameBudget = Mathf.Max(80f, availW - backEncW - posBadgeW - inlineGroupReserve - rightReserve - 16f);
+
+                if (showBackToEnc)
+                {
+                    if (MsrImGuiWidgets.Button(backEncLbl, MsrImGuiStyle.ToneDark))
+                        ctx.SelectedUnitId = unit.ParentEnclosure.ReferenceId;
+                    ImGui.SameLine();
+                }
 
                 MsrImGuiWidgets.TextColored(accent, MsrImGuiWidgets.TruncateToWidth(unit.DisplayName, nameBudget));
                 ImGui.SameLine();
@@ -361,7 +392,7 @@ namespace ModularServerRack.UI
                         MsrLocateButton.DrawUnitButton("UnitLocateBtn", parentRack, unit);
                         ImGui.SameLine();
                         if (ctx.ControlButton("Rename##UnitRenameBtn", MsrImGuiStyle.ToneDark))
-                            renameState.Begin(unitKey, MsrConsoleContext.GetInitialRenameText(unit.UnitRef));
+                            renameState.Begin(unitKey, MsrConsoleContext.GetInitialRenameText(unit.TargetThing));
                     }
                 }
 
@@ -371,7 +402,11 @@ namespace ModularServerRack.UI
 
             ImGui.Spacing();
 
-            if (unit.Kind == MsrUnitKind.Compute2U)
+            if (isEnclosure)
+            {
+                DrawBladeEnclosureInspector(ctx, parentRack, unit);
+            }
+            else if (unit.IsCompute)
             {
                 DrawComputeServerInspector(ctx, unit);
             }
@@ -393,39 +428,114 @@ namespace ModularServerRack.UI
             }
         }
 
+        private void DrawBladeEnclosureInspector(MsrConsoleContext ctx, MsrRackSnapshot parentRack, MsrUnitSnapshot enclosure)
+        {
+            string encGrpState = MsrConsoleFormatters.DescribeEnclosureGroupState(enclosure);
+            float encLoad = MsrHypervisorEngine.GetUnitLoad(enclosure.ReferenceId);
+            float encCurrWatts = enclosure.SeatedBladeCount > 0
+                ? Mathf.Lerp(enclosure.Specs.IdleWatts, enclosure.Specs.PeakLoadWatts, Mathf.Clamp01(encLoad))
+                : 0f;
+
+            int encVms = 0;
+            if (enclosure.Blades != null)
+            {
+                for (int b = 0; b < enclosure.Blades.Length; b++)
+                {
+                    if (enclosure.Blades[b] != null)
+                        encVms += MsrConsoleFormatters.GetHostVmStats(enclosure.Blades[b].ReferenceId).VmCount;
+                }
+            }
+
+            MsrImGuiWidgets.KpiStrip(
+                new MsrKpiItem("BLADE BAYS", $"{enclosure.SeatedBladeCount} / 8 Seated",
+                    $"{encVms} VM(s) · {enclosure.LanPortDemand} LAN Port(s) · 40 W Midplane", MsrImGuiStyle.UnitCompute),
+                new MsrKpiItem("AGGREGATE CPU", $"{enclosure.Specs.CpuCores} pCPU",
+                    MsrHardwareSpecs.FormatCpuFreqMhz(enclosure.Specs.CpuMhz), MsrImGuiStyle.UnitCompute),
+                new MsrKpiItem("MEMORY / GPU", MsrHardwareSpecs.FormatCapacityGb(enclosure.Specs.RamGb),
+                    enclosure.Specs.GpuTflops > 0.01f ? $"{enclosure.Specs.GpuTflops:F0} TF · {enclosure.Specs.GpuVramGb}G VRAM" : "No GPU Blades",
+                    enclosure.Specs.GpuTflops > 0.01f ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan),
+                new MsrKpiItem("ENCLOSURE POWER", MsrHardwareSpecs.FormatPower(encCurrWatts),
+                    $"Peak {MsrHardwareSpecs.FormatPower(enclosure.Specs.PeakLoadWatts)} · Load {encLoad * 100f:F0}%",
+                    encLoad > 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk));
+            ImGui.Spacing();
+
+            // Bulk-assign all seated blades in this 4U Enclosure to a single Server Group
+            if (enclosure.SeatedBladeCount > 0 && !ctx.ViewOnly && ctx.Snapshot.Groups.Count > 0)
+            {
+                string preview = encGrpState == "UNASSIGNED" ? "Assign All Blades to Group..."
+                               : encGrpState == "MIXED GROUPS" ? "Blades: Mixed (Assign All...)"
+                               : $"All Blades: {encGrpState}";
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Bulk Cluster Assign:");
+                ImGui.SameLine();
+                if (MsrImGuiWidgets.BeginAutoCombo("##EncBulkGrpCombo", preview, minWidth: 215f, maxWidth: 360f))
+                {
+                    for (int g = 0; g < ctx.Snapshot.Groups.Count; g++)
+                    {
+                        string gName = ctx.Snapshot.Groups[g].GroupName;
+                        bool isAll = string.Equals(encGrpState, gName, StringComparison.OrdinalIgnoreCase);
+                        if (ImGui.Selectable($"{gName}##ebg_{g}", isAll))
+                        {
+                            ctx.Motherboard.SendSetUnitGroup(enclosure.TargetThing, gName);
+                            ctx.RequestRefresh();
+                        }
+                    }
+                    ImGui.Separator();
+                    if (ImGui.Selectable("(Unassign All Blades)##ebg_clear", encGrpState == "UNASSIGNED"))
+                    {
+                        ctx.Motherboard.SendSetUnitGroup(enclosure.TargetThing, string.Empty);
+                        ctx.RequestRefresh();
+                    }
+                    ImGui.EndCombo();
+                }
+                ImGui.Spacing();
+            }
+
+            MsrServerBaySchematics.DrawBladeEnclosureBays(ctx, parentRack, enclosure);
+        }
+
         private void DrawComputeServerInspector(MsrConsoleContext ctx, MsrUnitSnapshot unit)
         {
             MsrHostVmStats hs = MsrConsoleFormatters.GetHostVmStats(unit.ReferenceId);
             float hostRatio = unit.Specs.CpuCores > 0 ? (float)hs.AllocVcpu / unit.Specs.CpuCores : 0f;
 
+            int maxCpu = Math.Max(1, unit.CpuSlotCount);
+            int maxRam = Math.Max(1, unit.RamSlotCount);
+            int maxGpu = Math.Max(0, unit.GpuSlotCount);
+
             string cpuSub = unit.Specs.CpuCores > 0
                 ? (hs.AllocVcpu > 0
                     ? $"Live {MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveCpuMhz)} · {hs.AllocVcpu} vCPU ({hostRatio:F1}:1)"
-                    : $"{unit.Specs.AvgCpuClockGhz:F1} GHz base · {unit.CpuCount}/2 CPUs")
+                    : $"{unit.Specs.AvgCpuClockGhz:F1} GHz base · {unit.CpuCount}/{maxCpu} CPUs")
                 : "No CPU installed";
 
             string ramVal = hs.AllocRamGb > 0
                 ? $"{MsrHardwareSpecs.FormatCapacityGb(hs.AllocRamGb)} / {MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb)}"
                 : MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb);
             string ramSub = unit.Specs.RamGb > 0 && hs.AllocRamGb > 0
-                ? $"Live {hs.LiveRamGb:F0} GB ({(float)hs.AllocRamGb / unit.Specs.RamGb * 100f:F0}% res · {unit.RamCount}/8 DIMMs)"
-                : $"{unit.RamCount} / 8 DIMMs";
+                ? $"Live {hs.LiveRamGb:F0} GB ({(float)hs.AllocRamGb / unit.Specs.RamGb * 100f:F0}% res · {unit.RamCount}/{maxRam} DIMMs)"
+                : $"{unit.RamCount} / {maxRam} DIMMs";
 
-            string gpuVal = hs.AllocGpuTflops > 0.01f
-                ? $"{hs.AllocGpuTflops:F0} / {unit.Specs.GpuTflops:F0} TF"
-                : $"{unit.Specs.GpuTflops:F0} TF";
-            string gpuSub = unit.Specs.GpuVramGb > 0 && hs.AllocGpuVramGb > 0
-                ? $"Live {hs.LiveGpuTflops:F0} TF · {hs.AllocGpuVramGb}/{unit.Specs.GpuVramGb}G VRAM"
-                : $"{unit.GpuCount}/4 GPUs · {unit.Specs.GpuVramGb} GB VRAM";
+            var cpuKpi = new MsrKpiItem("COMPUTE CPU", $"{unit.Specs.CpuCores} pCPU · {MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.CpuMhz)}",
+                cpuSub, MsrImGuiStyle.UnitCompute);
+            var ramKpi = new MsrKpiItem("ECC MEMORY", ramVal, ramSub, MsrImGuiStyle.AccentCyan);
+            var loadKpi = new MsrKpiItem("LIVE LOAD", $"{hs.UnitLoad * 100f:F0}%",
+                $"{hs.VmCount} VM(s) · {MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveCpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.CpuMhz)}",
+                hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr : (hs.UnitLoad > 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk));
 
-            MsrImGuiWidgets.KpiStrip(
-                new MsrKpiItem("COMPUTE CPU", $"{unit.Specs.CpuCores} pCPU · {MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.CpuMhz)}",
-                    cpuSub, MsrImGuiStyle.UnitCompute),
-                new MsrKpiItem("ECC MEMORY", ramVal, ramSub, MsrImGuiStyle.AccentCyan),
-                new MsrKpiItem("GPU ACCEL", gpuVal, gpuSub, MsrImGuiStyle.AccentOrange),
-                new MsrKpiItem("LIVE LOAD", $"{hs.UnitLoad * 100f:F0}%",
-                    $"{hs.VmCount} VM(s) · {MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveCpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.CpuMhz)}",
-                    hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr : (hs.UnitLoad > 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk)));
+            if (maxGpu > 0)
+            {
+                string gpuVal = hs.AllocGpuTflops > 0.01f
+                    ? $"{hs.AllocGpuTflops:F0} / {unit.Specs.GpuTflops:F0} TF"
+                    : $"{unit.Specs.GpuTflops:F0} TF";
+                string gpuSub = unit.Specs.GpuVramGb > 0 && hs.AllocGpuVramGb > 0
+                    ? $"Live {hs.LiveGpuTflops:F0} TF · {hs.AllocGpuVramGb}/{unit.Specs.GpuVramGb}G VRAM"
+                    : $"{unit.GpuCount}/{maxGpu} GPUs · {unit.Specs.GpuVramGb} GB VRAM";
+                MsrImGuiWidgets.KpiStrip(cpuKpi, ramKpi, new MsrKpiItem("GPU ACCEL", gpuVal, gpuSub, MsrImGuiStyle.AccentOrange), loadKpi);
+            }
+            else
+            {
+                MsrImGuiWidgets.KpiStrip(cpuKpi, ramKpi, loadKpi);
+            }
             ImGui.Spacing();
 
             MsrServerBaySchematics.DrawComputeMotherboard(unit);

@@ -1,6 +1,6 @@
 # Modular Server Rack (v2) — Hardware Specifications & Hosting Paths
 
-> **Status:** Live Specification (`v0.3.0`) — Matches `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrResearchEngine.cs`, and `Simulation/Hypervisor/`
+> **Status:** Live Specification (`v0.4.0`) — Matches `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrResearchEngine.cs`, and `Simulation/Hypervisor/`
 > **Power & Cooling Design Target:** Scaled explicitly for **20–50 Rack Stationeers datacenters** (and dedicated megabases up to **75 Racks**) so multi-row Heavy Cable (`100 kW`) power distribution and vanilla AC cooling loops are genuinely rewarding and achievable in survival Stationeers.
 
 ---
@@ -23,10 +23,24 @@ In Stationeers, a Standard Cable carries `5 kW`, a Heavy Cable carries `100 kW`,
 | Chassis Prefab | Display Name | Size | Idle Power | Physical Bays / Role |
 |---|---|---|---|---|
 | `StructureMsrRack12U` | 12U Server Rack | 12U | `15 W` | PDU + 12-slot backplane spine + cabinet fans |
-| `StructureMsrComputeServer2U` | 2U Compute Server | 2U | `15 W` | `2× CPU`, `8× RAM`, `4× GPU` (hypervisor host) |
+| `StructureMsrComputeServer1U` | 1U Compute Server | 1U | `10 W` | `1× CPU`, `4× RAM`, `0× GPU` (compact starter/edge/index hypervisor host) |
+| `StructureMsrComputeServer2U` | 2U Compute Server | 2U | `15 W` | `2× CPU`, `8× RAM`, `4× GPU` (versatile & quad-GPU AI hypervisor host) |
+| `StructureMsrBladeChassis4U` | 4U Twin-Node Blade Enclosure | 4U | `40 W` *(0 W empty)* | `8× Universal Hot-Swap Blade Bays (B1–B8)` + integrated `4`-port LAN fabric switch |
 | `StructureMsrStorageServer2U` | 2U Storage Server | 2U | `12 W` | `8× Hot-Swap SSDs` (network SAN pool) |
 | `StructureMsrNetworkChassis1U` | 1U Modular Network Chassis | 1U | `10 W` | `4× Universal Bays` (LAN / WAN / Firewall) |
 | `StructureMsrBlankingPlate1U` | 1U Blanking Plate | 1U | `0 W` | Passive airflow baffle sealing unused U-slots |
+
+### 2.1 Hot-Swap Twin-Node Compute Blades (Seated in `StructureMsrBladeChassis4U`)
+
+Up to `3×` 4U Blade Enclosures fit in one `12U` rack (**24 independent compute nodes per rack**). Each blade draws `0 W` extra chassis overhead (covered by the 4U enclosure's `40 W` shared midplane when populated), mounts open-lid on the **Blade Assembly Workbench** (`StructureMsrBladeWorkbench`, 19-slot ESD tray), closes/packs off the bench with a **Screwdriver**, snaps into any empty bay (`B1–B8`) via hologram placement, and unlatches safely with a **Screwdriver (`0.65 s`)** hold.
+
+| Blade Prefab | Class & Silhouette | Unlock | Sockets | Max T4 Host Specs | Density / U |
+|---|---|---|---|---|---|
+| `ItemMsrBladeStandard` | **Blade S1** *(full-width horizontal intake louvers)* | Tier 2 Compute R&D | `1× CPU · 8× RAM` | `64 pCPU (281.6 GHz) · 1 TB RAM` | `2.0 CPU/U · 16 RAM/U` |
+| `ItemMsrBladeGpu` | **Blade G1** *(asymmetric GPU turbo intake tunnel)* | Tier 2 Compute R&D | `1× CPU · 4× RAM · 1× GPU` *(90° flat riser)* | `64 pCPU · 512 GB RAM · 240 TF / 96 GB VRAM` | `2.0 CPU/U · 2.0 GPU/U` |
+| `ItemMsrBladeHeavy` | **Blade H2** *(split-core twin intake & ballistic spine)* | Tier 3 Enterprise Compute R&D | `2× CPU · 16× RAM` *(tandem dual-socket)* | `128 pCPU (563.2 GHz) · 2 TB RAM` | `4.0 CPU/U · 32 RAM/U` |
+
+*A fully maxed `24×` T4 Blade H2 rack packs `3,072 pCPU · 48 TB ECC RAM` and pulls **`~8.1 kW`** at full load — demanding Heavy Cable power distribution and serious chilled-air cooling loops, while consuming only `12` LAN switch ports across all 24 compute hosts (`4` per populated 4U enclosure).*
 
 ---
 
@@ -86,7 +100,7 @@ All tiered hardware follows one unified non-emissive industrial color code paire
 | **T3** | Copper | 6× RJ45 + 2× SFP+ | **30 Servers** | **250 Gbps** | `12 W` | `32 W` |
 | **T4** | Gold | 4× QSFP28 | **64 Servers** | **800 Gbps** | `18 W` | `50 W` |
 
-*Determines how many Compute & Storage Servers on a Data Cable network can operate at full speed plus internal Compute ↔ SAN fabric bandwidth. One T1 LAN module covers a single full 12U Rack (`6 × 2U` servers); one T4 spine card supports over 10 full racks.*
+*Determines how many Compute & Storage Servers on a Data Cable network can operate at full speed plus internal Compute ↔ SAN fabric bandwidth. Each `1U`/`2U` Compute or `2U` Storage server consumes `1` LAN port; a populated **4U Blade Enclosure** aggregates up to 8 blades behind its integrated switch for only **`4` LAN ports** (`0` when empty). One T1 LAN module covers a single full 12U Rack (`6 × 2U` servers); one T4 spine card supports over 10 full racks.*
 
 ### 3.6 Hot-Swap WAN Uplink Module (`ItemMsrWanModuleT1..T4` — Universal 1U Network Bay)
 | Tier | Trim | Visual Channels | External Bandwidth | Concurrent Uplinks | Latency Class | Idle / Load Power |
@@ -155,9 +169,9 @@ Players are **never locked** into a single specialization. Each of the **8 Hosti
 
 ## 6. Server Groups (Clusters, Strict Bin-Packing, DRS & SAN Thin Provisioning)
 
-To scale cleanly from a starter rack to **20–75 racks**, players organize **2U Compute Servers** and **2U Storage Servers** into named **Server Groups (Clusters)** inside the Datacenter Console's **`Groups`** tab (or inline on any Rack / Server in **`Racks & Servers`**):
+To scale cleanly from a starter rack to **20–75 racks**, players organize **1U / 2U Compute Servers**, **seated Compute Blades (`S1` / `G1` / `H2`)**, and **2U Storage Servers** into named **Server Groups (Clusters)** inside the Datacenter Console's **`Groups`** tab (or inline on any Rack / Server / 4U Blade Enclosure — including bulk **"Assign All Blades to Group"** — in **`Racks & Servers`**):
 
-- **What belongs in a Group:** **2U Compute Servers** and **2U Storage Servers** (`GroupName` persists across Portable Compute Server packing/unpacking on the Workbench). **1U Modular Network Chassis (`LAN`, `WAN`, `Firewall`)** serve the entire Data Cable network automatically.
+- **What belongs in a Group:** **1U/2U Compute Servers**, individual seated **Compute Blades**, and **2U Storage Servers** (`GroupName` persists across Workbench packing/unpacking and blade hot-swapping). **1U Modular Network Chassis (`LAN`, `WAN`, `Firewall`)** serve the entire Data Cable network automatically.
 - **Strict Single-Host Bin-Packing & DRS:** Every VM must fit within a single physical Compute Server's **1:1 ECC RAM** and **1:1 GPU TFLOPS/VRAM** limits (no artificial cluster-splitting). New groups default to safe starter policies (**`2:1` vCPU Overcommit**, **`Balanced`** DRS, **`1:1 Thick`** SAN), with **`4:1–6:1` Overcommit**, **`Consolidated` DRS**, **`Rebalance Now`**, and **`SAN Thin Provisioning (1.5:1 / 2:1 / 3:1)`** available under collapsible **Advanced Hypervisor Policies**.
 - **SAN Thin Provisioning & `SAN FULL` Greed Penalty:** Overselling virtual SAN quotas beyond physical SSD space lets operators pack more contracts onto fewer Storage Racks — firing **`SAN HIGH`** alerts at `>= 85%` physical usage when oversubscribed, and triggering Severe **`SAN FULL`** exhaustion at `100%` physical usage (blocking growth/downloads while keeping accelerated compaction and outgoing evacuations open).
 - **Real N+1 Redundancy:** Adding spare Compute or Storage servers above your committed pool lets the cluster absorb Workbench maintenance or single-rack faults automatically without dropping SLA.

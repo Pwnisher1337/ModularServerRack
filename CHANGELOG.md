@@ -6,15 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [Unreleased]
+## [0.4.0] — 2026-12-15
 
 ### Added
+- **4U Twin-Node Blade Ecosystem (`StructureMsrBladeChassis4U`, `StructureMsrBladeWorkbench`, & Hot-Swap Blades `S1` / `G1` / `H2`):**
+  - **4U Twin-Node Blade Enclosure (`ItemMsrKitBladeChassis4U`, Tier 2 Compute R&D):** Permanent `4U` rack unit (`3×` per `12U` rack = up to `24` independent compute nodes/rack!) with `8` universal front horizontal hot-swap bays (`2×4`, `B1–B8`), triple rear blind-mate rack docks, `40 W` shared midplane idle (silent & `0 W` when `0` blades seated), and an integrated **`4`-port LAN fabric switch** (`4` LAN ports per populated 4U enclosure instead of `8`).
+  - **Blade Assembly Workbench (`ItemMsrKitBladeWorkbench`, Tier 2 Compute R&D):** Precision `3×2` ESD blade station with a left quick-cam blade cradle and a right **19-slot typed ESD organizer tray** (`2× CPU`, `1× GPU`, `16× RAM` across two `8`-slot rows) for hands-on manual 1-at-a-time assembly.
+  - **Three Interchangeable Hot-Swap Compute Blades (Stealth Grayscale Armored Bezels):**
+    - **Blade S1 (`ItemMsrBladeStandard`, Tier 2 Compute R&D):** `1× CPU · 8× RAM` (full-width enterprise horizontal intake louvers + flush vertical cam-lock latch; balanced high-density Cloud/Sim/Trading node).
+    - **Blade G1 (`ItemMsrBladeGpu`, Tier 2 Compute R&D):** `1× CPU · 4× RAM · 1× GPU` mounted flat on a **90° horizontal PCIe x16 riser cage** (asymmetric GPU turbo intake tunnel with recessed turbine core & blast splitters; dense single-GPU inference & CAD render node).
+    - **Blade H2 (`ItemMsrBladeHeavy`, Tier 3 Enterprise Compute R&D):** Tandem dual-socket `2× CPU · 16× RAM` (armored split-core twin intake with bolted ballistic center spine; up to `128 pCPU · 2 TB RAM` per single host and `~8.1 kW` full T4 rack peak — hot-swaps straight into existing Tier 2 4U Enclosures!).
+  - **Zero-Overhead Slot Architecture, Precision Bay Targeting & Unified Screwdriver Workflow:** Blades use a **Screwdriver** consistently everywhere — both to close & pack assembled blades off the Blade Assembly Workbench and to deliberately unlatch & eject seated blades (`0.65 s` hold) from any `B1–B8` bay of a 4U Blade Enclosure (with helpful hover & wrong-tool reminders pointing players to a Screwdriver). Blades snap freely into any empty bay (`B1–B8`) via hologram placement (`BladeEnclosureBoard`), and aiming a Screwdriver, Wrench, or Labeller at an occupied bay snaps the selection wireframe tightly onto that individual blade bezel rather than the whole 4U enclosure. Seated blades run directly as `IMsrComputeHost` nodes inside native Stationeers `Slot`s (zero nested structures), with per-blade live aisle LEDs & individual UID Locate beacons, Recycler component refunds, a `2×4` clickable Blade Elevation grid in `Racks & Servers` displaying live per-blade and aggregate enclosure VM counts + load bars (plus live hosted VM hover tooltips), bulk **"Assign All Blades to Group"** enclosure controls, and full `1C/8R`, `2C/16R`, and `1C/4R/1G` motherboard schematics + VM host tables.
+- **1U Compute Server (`StructureMsrComputeServer1U` & `ItemMsrPortableComputeServer1U`):**
+  - Compact single-socket `1U` compute host (`1× CPU`, `4× ECC RAM`, `0× GPU`, `10 W` chassis idle) unlocked at Tier 1 in the Electronics Printer (`Iron 6, Copper 4, Silicon 5, Gold 1`).
+  - Assembles open-lid on the existing Server Assembly Workbench (5 internal clickable sockets clearing T1–T4 heatsinks, 5 compact high-RPM front cooling cartridges + 1 OS boot NVMe bay), packs into its portable carrier with installed parts/group/nameplate/paint/recycler refund intact, fills leftover odd `1U` rack slots beside `1U` Network Chassis, and renders compact live load bars, hoverable `1C | 4R` elevation pips, and a dedicated 1U motherboard schematic in the Datacenter Console.
 - **Live Spatial Audio Debug Visualizer (`[Diagnostics] -> AudioDebugOverlay`, `MsrAudioDebugOverlay`):**
   - Optional click-through walk-around HUD + 3D screen-space projected overlay (live toggleable in Mod Config, off by default) showing cluster voice centroids, member rack tethers, unselected nearby clusters, Room Bed anchor, player-oriented top-down radar, one-shot cue ripples (`RACK POST`, `PWM STEP`, `CHASSIS`, `BMC WARN`), three-tier occlusion state (`OPEN` / `RACK` / `PIL` / `WALL`), compressor gain, Unity real-voice budget / `isVirtual` warnings, and the live 8-slot voice pool table.
 - **Ambient Thermal & Cooling Detail One-Shots (`UpdateDetailOneShots` & `RackAudioSynth`):**
   - Sparse 3D front-bezel micro-cues on populated racks within `12 m`: slow multi-stage aerodynamic BMC `PWM STEP` cooling swells (`3.8–4.4 s` pure pink-noise ramp/plateau/coast-down with `14–22 s` cooldowns), warm sheet-metal thermal expansion `CHASSIS` micro-ticks (`> 32°C`), and `BMC WARN` status chirps on overheating/throttling racks (`>= 58°C`).
 
 ### Changed
+- **Multi-U Rack Rails, R&D Blueprint Gating & Blade Audio Scaling:**
+  - Generalized `RackRailBoard` top-slot clamping and LibConstruct cell bounds to support `1U`, `2U`, and `4U` rack units cleanly, and extended Electronics Printer R&D gating (`MsrResearchEngine.IsPrefabUnlocked`) to gate unlocked structure kits and compute blades alongside T2–T4 components.
+  - Updated `MsrRackAudioSystem` to scale compute acoustic weight smoothly across seated blades inside populated `4U` enclosures (while keeping empty `0`-blade enclosures completely silent) and added per-blade LED multiplayer sync.
 - **4-Pillar Spatial Server Room Soundstage (`MsrRackAudioSystem` & `RackAudioSynth`):**
   - **Stereo Coprime Room Acoustic Bed:** Upgraded the room foundation to decorrelated stereo `GenerateRoomAmbienceBedStereo` (`6.7 s`, HVAC plenum rush + subtle `60 Hz` mains/transformer hum) and `GenerateRoomLoadWashStereo` (`8.3 s` coprime loop, ~`55 s` combined cycle) at `spatialBlend = 0.72f`, mud-carved around `285–300 Hz` so ambient airflow stays tucked cleanly under footsteps and interactive cues.
   - **8 Uncorrelated 3D Rack Variants & Acoustic Shaping:** Assigned 8 coprime-length (`4.3–5.3 s`), frequency-detuned procedural loop pairs (`ClipsBaseHum` & `ClipsLoadAirflow`) permanently 1-to-1 across the 8-slot voice pool with close-up perforated-bezel air, `PeakingEq` mud/whistle carving, continuous distance high-frequency rolloff (`11.5 kHz -> 1.15 kHz`), custom distance reverb mix curve, and three-tier occlusion (`DifferentRoom`, `SameRoomPillar`, and `RackShadow` cabinet line-of-sight damping).
@@ -23,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - **Silent Empty Rack Frames:** Excluded empty `0`-unit rack cabinets from active audio tracking (no 3D voice slot, Room Bed count/weight/centroid pull, power-on spin-up, or detail cues, with instant same-frame activation when the first unit is mounted) while keeping completed empty frames active as physical `RackShadow` line-of-sight occluders.
 
 ### Fixed
+- **1U & 2U Compute Server Front-Bezel Cooling Cartridge Latch Gap (`ComputeServerModel` & `ComputeServer1UModel`):**
+  - Seated the front cooling cartridge bays proud of the faceplate and embedded the gray latch bars, orange ejector tabs, turbine shrouds, and cross-guards cleanly into each bay so no floating gap appears when inspected up close in the aisle.
 - **Unity 32-Voice Starvation, Wall-Bleed Illusion & Multi-Room Isolation:**
   - Resolved rack audio cutting out under Unity's 32-real-voice budget by grouping racks into `FloorToInt` `2 m` room-aligned grid clusters, stopping silent loop layers with hysteresis, and assigning explicit source priorities (`80–150`).
   - Fixed in-room "sound coming out of the wall" localization by projecting `GetRackAcousticCenter` toward the front server aisle and tightening distance stereo spread.

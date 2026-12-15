@@ -144,29 +144,29 @@ namespace ModularServerRack.Models
                 float cw = 0.106f;
                 float ch = 0.166f;
 
-                // Recessed dark cartridge cavity + sturdy StationHull cassette frame
+                // Recessed dark cartridge cavity + sturdy StationHull cassette frame (Z = -0.011 .. +0.002, embedded 2mm into faceplate!)
                 AddRecessedBay(mesh, MaterialRole.StationHull, MaterialRole.RecessedDark,
-                    new Vec3(cx, 0f, -0.001f), cw, ch, 0.011f, 0.014f, 0.018f, 0.0035f, RackSpecs.FrontSign);
+                    new Vec3(cx, 0f, -0.011f), cw, ch, 0.011f, 0.014f, 0.013f, 0.0030f, RackSpecs.FrontSign);
 
-                // Top quick-release pull latch (brushed metal handle + orange finger tab)
+                // Top quick-release pull latch seated solidly into the top cartridge rail (zero air gap!)
                 AddBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(cx - 0.010f, 0.066f, -0.007f), new Vec3(0.052f, 0.012f, 0.008f));
+                    new Vec3(cx - 0.008f, 0.075f, -0.0115f), new Vec3(0.056f, 0.010f, 0.007f));
                 AddChamferedBox(mesh, MaterialRole.AccentOrange,
-                    new Vec3(cx + 0.028f, 0.066f, -0.008f), new Vec3(0.016f, 0.014f, 0.010f), 0.002f);
+                    new Vec3(cx + 0.026f, 0.075f, -0.0125f), new Vec3(0.018f, 0.012f, 0.008f), 0.002f);
 
-                // Recessed circular turbine shroud + chunky 12mm cross-guard bars (staggered 0.4mm -> zero coplanar overlap!)
+                // Recessed circular turbine shroud & cross-guard bars seated cleanly inside the -0.011..-0.001 bay pocket
                 AddCylinder(mesh, MaterialRole.DarkMetal,
-                    new Vec3(cx, -0.006f, -0.002f), 0.036f, 0.008f, Axis3.Z, 12);
+                    new Vec3(cx, 0f, -0.0035f), 0.036f, 0.005f, Axis3.Z, 12);
                 AddCylinder(mesh, MaterialRole.RecessedDark,
-                    new Vec3(cx, -0.006f, -0.003f), 0.028f, 0.008f, Axis3.Z, 12);
+                    new Vec3(cx, 0f, -0.0040f), 0.028f, 0.005f, Axis3.Z, 12);
                 AddBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(cx, -0.006f, -0.0060f), new Vec3(cw - 0.020f, 0.012f, 0.0080f));
+                    new Vec3(cx, 0f, -0.0075f), new Vec3(cw - 0.016f, 0.012f, 0.0046f));
                 AddBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(cx, -0.006f, -0.0056f), new Vec3(0.012f, ch - 0.048f, 0.0072f));
+                    new Vec3(cx, 0f, -0.0072f), new Vec3(0.012f, ch - 0.022f, 0.0038f));
 
-                // Lower brushed cassette alignment key
+                // Lower brushed cassette alignment key seated solidly into the bottom cartridge rail
                 AddBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(cx, -0.068f, -0.006f), new Vec3(0.032f, 0.007f, 0.004f));
+                    new Vec3(cx, -0.076f, -0.0110f), new Vec3(0.032f, 0.007f, 0.006f));
             }
 
             // ------------------------------------------------------------------

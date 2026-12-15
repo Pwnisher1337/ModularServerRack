@@ -24,6 +24,7 @@ namespace ModularServerRack
             List<Thing> allPrefabs,
             Item wrench,
             Item angleGrinder,
+            Item screwdriver,
             Thing tplLocker,
             Thing tplKitBattery,
             Thing tplCircuit,
@@ -31,31 +32,64 @@ namespace ModularServerRack
             out MultiConstructor kitServers,
             out Thing rackMobo)
         {
-            // 1. Server Module Kits & Portable Assembled Compute Server
+            // 1. Server Module Kits, Portable Compute Servers & Hot-Swap Blades
             MultiConstructor kitWorkbench = BuildKit(MsrPrefabNames.KitWorkbench,
                 KitModels.BuildHardwareKit("ItemKitWorkbench", MaterialRole.AccentRed, KitVariant.WorkbenchChest), tplKitBattery);
+            MultiConstructor kitBladeWorkbench = BuildKit(MsrPrefabNames.KitBladeWorkbench,
+                KitModels.BuildHardwareKit("ItemKitBladeWorkbench", MaterialRole.AccentBlue, KitVariant.WorkbenchChest), tplKitBattery);
             kitServers = BuildKit(MsrPrefabNames.KitServers,
                 KitModels.BuildHardwareKit("ItemKitServers", MaterialRole.AccentBlue, KitVariant.ServerFlightCase), tplKitBattery);
+            MultiConstructor kitBladeChassis = BuildKit(MsrPrefabNames.KitBladeChassis4U,
+                KitModels.BuildHardwareKit("ItemKitBladeChassis4U", MaterialRole.AccentBlue, KitVariant.RackCrate), tplKitBattery);
             MsrPortableComputeServer portableCompute = BuildPortableComputeServer(tplKitBattery);
+            MsrPortableComputeServer1U portableCompute1U = BuildPortableComputeServer1U(tplKitBattery);
+            MsrComputeBladeItem bladeS1 = BuildComputeBladeItem(BladeModelKind.Standard, tplKitBattery);
+            MsrComputeBladeItem bladeH2 = BuildComputeBladeItem(BladeModelKind.Heavy, tplKitBattery);
+            MsrComputeBladeItem bladeG1 = BuildComputeBladeItem(BladeModelKind.Gpu, tplKitBattery);
 
-            // 2. Server Assembly Workbench (Angle Grinder to disassemble so Wrenching a server can never destroy the bench!)
+            // 2. Assembly Workbenches (Angle Grinder to disassemble so Wrenching a server/blade never destroys the bench!)
             MsrWorkbench workbench = BuildWorkbench(kitWorkbench, angleGrinder ?? wrench, tplLocker);
             kitWorkbench.Constructables.Add(workbench);
+            MsrBladeWorkbench bladeWorkbench = BuildBladeWorkbench(kitBladeWorkbench, angleGrinder ?? wrench, tplLocker);
+            kitBladeWorkbench.Constructables.Add(bladeWorkbench);
 
-            // 3. Rack-Mounted Datacenter Servers (2U Compute, 2U Storage, 1U Modular Network Chassis)
+            // 3. Rack-Mounted Datacenter Servers (1U/2U Compute, 4U Blade Enclosure, 2U Storage, 1U Network) & Open-Lid Blade Units
+            MsrComputeServer1U computeServer1U = BuildComputeServer1U(portableCompute1U, wrench, tplCircuit);
             MsrComputeServer computeServer = BuildComputeServer(portableCompute, wrench, tplCircuit);
+            Item bladeTool = screwdriver ?? wrench;
+            MsrBladeChassis4U bladeChassis4U = BuildBladeChassis4U(kitBladeChassis, wrench, tplCircuit);
+            MsrBladeAssemblyUnit bladeAsmS1 = BuildBladeAssemblyUnit(BladeModelKind.Standard, bladeS1, bladeTool, tplCircuit);
+            MsrBladeAssemblyUnit bladeAsmH2 = BuildBladeAssemblyUnit(BladeModelKind.Heavy, bladeH2, bladeTool, tplCircuit);
+            MsrBladeAssemblyUnit bladeAsmG1 = BuildBladeAssemblyUnit(BladeModelKind.Gpu, bladeG1, bladeTool, tplCircuit);
             MsrStorageServer storageServer = BuildStorageServer(kitServers, wrench, tplCircuit);
             MsrNetworkChassis netChassis = BuildNetworkChassis(kitServers, wrench, tplCircuit);
 
             kitServers.Constructables.Add(storageServer);
             kitServers.Constructables.Add(netChassis);
+            kitBladeChassis.Constructables.Add(bladeChassis4U);
             portableCompute.Constructables.Add(computeServer);
+            portableCompute1U.Constructables.Add(computeServer1U);
+            bladeS1.Constructables.Add(bladeAsmS1);
+            bladeH2.Constructables.Add(bladeAsmH2);
+            bladeG1.Constructables.Add(bladeAsmG1);
 
             allPrefabs.Add(kitWorkbench);
+            allPrefabs.Add(kitBladeWorkbench);
             allPrefabs.Add(kitServers);
+            allPrefabs.Add(kitBladeChassis);
             allPrefabs.Add(portableCompute);
+            allPrefabs.Add(portableCompute1U);
+            allPrefabs.Add(bladeS1);
+            allPrefabs.Add(bladeH2);
+            allPrefabs.Add(bladeG1);
             allPrefabs.Add(workbench);
+            allPrefabs.Add(bladeWorkbench);
+            allPrefabs.Add(computeServer1U);
             allPrefabs.Add(computeServer);
+            allPrefabs.Add(bladeChassis4U);
+            allPrefabs.Add(bladeAsmS1);
+            allPrefabs.Add(bladeAsmH2);
+            allPrefabs.Add(bladeAsmG1);
             allPrefabs.Add(storageServer);
             allPrefabs.Add(netChassis);
 
@@ -208,6 +242,124 @@ namespace ModularServerRack
         }
 
         // =====================================================================
+        // BUILDER: BLADE ASSEMBLY WORKBENCH (3x2 SmallGrid, Left Blade Cradle + 19 Staging Slots)
+        // =====================================================================
+        private static MsrBladeWorkbench BuildBladeWorkbench(MultiConstructor kit, Item deconstructTool, Thing tplAudio)
+        {
+            MeshData data = BladeWorkbenchModel.Build(populatedPreview: false);
+            Bounds bounds = UnityMeshBridge.ToUnityBounds(data.ComputeBounds(), Grid3x2Offset);
+
+            var go = CreatePrefabGo(MsrPrefabNames.BladeWorkbench, tplAudio);
+            var wb = go.AddComponent<MsrBladeWorkbench>();
+            InitCommonThing(wb, MsrPrefabNames.BladeWorkbench, bounds, tplAudio);
+
+            wb.GridSize = 0.5f;
+            wb.GridOffset = 0.25f;
+            wb.RotationAxis = RotationAxis.Y;
+            wb.AllowedRotations = AllowedRotations.All;
+            wb.StructureCollisionType = CollisionType.BlockCustom;
+            wb.SmallCollisionType = (SmallGridBlock)23;
+            wb.BoundsGridRatio = 0.80f;
+            wb.structureRenderMode = StructureRenderMode.Standard;
+
+            wb.BuildStates = new List<BuildState>();
+            wb.BrokenBuildStates = new List<BrokenBuildState>();
+            wb.OpenEnds = new List<Connection>();
+            wb.RepairTools = new ToolBasic();
+            BlockingGridsField?.SetValue(wb, Array.Empty<Vector3>());
+
+            MeshRenderer mr = UnityMeshBridge.AttachMesh(go, data, Grid3x2Offset, out Mesh bodyMesh);
+
+            float backZ = RackSpecs.WorkbenchDepth * 0.5f - 0.036f;
+            float backH = 0.135f;
+            float capY = RackSpecs.WorkbenchHeight + backH - 0.019f;
+            GameObject nameplateGo = DiegeticLabelKit.AttachLabellerNameplate(
+                wb, go.transform, "BladeBenchNameplate", "BLADE BENCH",
+                new Vector3(Grid3x2Offset.x + RackSpecs.BladeWorkbenchTrayCenterX, capY, Grid3x2Offset.z + backZ - 0.0455f),
+                Quaternion.identity, 0.37f, 0.020f, Color.black, emissiveInk: false);
+
+            var colliders = new List<Collider>();
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColTableBody",
+                new Vector3(Grid3x2Offset.x, RackSpecs.WorkbenchHeight * 0.5f, Grid3x2Offset.z),
+                new Vector3(RackSpecs.WorkbenchWidth, RackSpecs.WorkbenchHeight, RackSpecs.WorkbenchDepth)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColBackstop",
+                new Vector3(Grid3x2Offset.x, RackSpecs.WorkbenchHeight + backH * 0.5f, Grid3x2Offset.z + backZ - 0.004f),
+                new Vector3(RackSpecs.WorkbenchWidth, backH, 0.080f)));
+
+            // LibConstruct BladeWorkbenchBoardOrigin: Blade sits flat on the ESD rubber mat (Y = WorkbenchHeight + 0.007 + BladeHeight/2)
+            var mountOriginGo = new GameObject("BladeWorkbenchBoardOrigin");
+            mountOriginGo.transform.SetParent(go.transform, worldPositionStays: false);
+            float bladeMountY = RackSpecs.WorkbenchHeight + 0.007f + RackSpecs.BladeHeight * 0.5f;
+            float bladeFrontZ = RackSpecs.BladeWorkbenchCradleCenterZ - RackSpecs.BladeDepth * 0.5f;
+            mountOriginGo.transform.localPosition = new Vector3(
+                Grid3x2Offset.x + RackSpecs.BladeWorkbenchCradleCenterX,
+                bladeMountY,
+                Grid3x2Offset.z + bladeFrontZ);
+            mountOriginGo.transform.localRotation = Quaternion.identity;
+            mountOriginGo.layer = go.layer;
+
+            var matColGo = new GameObject("BladeWorkbenchMountCollider");
+            matColGo.transform.SetParent(mountOriginGo.transform, worldPositionStays: false);
+            matColGo.layer = go.layer;
+            var matCol = matColGo.AddComponent<BoxCollider>();
+            matCol.isTrigger = false;
+            matCol.center = new Vector3(0f, -0.025f, RackSpecs.BladeDepth * 0.5f);
+            matCol.size = new Vector3(0.42f, 0.070f, RackSpecs.BladeDepth + 0.04f);
+            colliders.Add(matCol);
+
+            // 19 Typed Interactive ESD Staging Organizer Slots:
+            //   - Slots 0..1  (Top-Left):  2x CPU Staging Pads
+            //   - Slot  2     (Top-Right): 1x GPU Staging Cradle
+            //   - Slots 3..18 (Mid+Front): 16x RAM Staging Holsters (2 rows x 8 cols)
+            var trayInteractables = new List<Interactable>(MsrBladeWorkbench.TotalStagingSlots);
+
+            for (int c = 0; c < RackSpecs.BladeWorkbenchCpuCount; c++)
+            {
+                Vec3 cp = RackSpecs.GetBladeWorkbenchCpuSlotPos(c);
+                AddHardwareSlot(wb, trayInteractables, MsrBladeWorkbench.SlotIndexCpuFirst + c,
+                    $"BladeWbCpuSlot{c + 1}", $"CPU Staging {c + 1}",
+                    new Vector3(Grid3x2Offset.x + cp.X, cp.Y, Grid3x2Offset.z + cp.Z),
+                    new Vector3(0.145f, 0.105f, 0.145f),
+                    new Vector3(0f, 0.052f, 0f),
+                    startOpen: true);
+            }
+
+            {
+                Vec3 gp = RackSpecs.GetBladeWorkbenchGpuSlotPos();
+                AddHardwareSlot(wb, trayInteractables, MsrBladeWorkbench.SlotIndexGpuFirst,
+                    "BladeWbGpuSlot1", "GPU Staging 1",
+                    new Vector3(Grid3x2Offset.x + gp.X, gp.Y, Grid3x2Offset.z + gp.Z),
+                    new Vector3(0.088f, 0.148f, 0.338f),
+                    new Vector3(0.003f, 0.074f, 0.005f),
+                    startOpen: true);
+            }
+
+            for (int r = 0; r < RackSpecs.BladeWorkbenchRamCount; r++)
+            {
+                Vec3 rp = RackSpecs.GetBladeWorkbenchRamSlotPos(r);
+                AddHardwareSlot(wb, trayInteractables, MsrBladeWorkbench.SlotIndexRamFirst + r,
+                    $"BladeWbRamSlot{r + 1}", $"RAM Staging {r + 1}",
+                    new Vector3(Grid3x2Offset.x + rp.X, rp.Y, Grid3x2Offset.z + rp.Z),
+                    new Vector3(0.068f, 0.082f, 0.185f),
+                    new Vector3(0f, 0.041f, 0f),
+                    startOpen: true);
+            }
+
+            wb.MountOrigin = mountOriginGo.transform;
+            wb.MountSurfaceCollider = matCol;
+
+            BuildState bs = UnityMeshBridge.CreateSafeBuildState(mr, colliders, kit, deconstructTool);
+            bs.Tool.ExitTime = 1.0f;
+            bs.Interactables.AddRange(trayInteractables);
+            if (nameplateGo != null) bs.LinkedGameObjects.Add(nameplateGo);
+            wb.BuildStates.Add(bs);
+
+            wb.Blueprint = DynamicVisualKit.BuildMergedBlueprint(MsrPrefabNames.BladeWorkbench, go, bounds, bodyMesh, _prefabRoot.transform);
+            wb.BlueprintOrientVector = Vector3.zero;
+            return wb;
+        }
+
+        // =====================================================================
         // BUILDER: 2U COMPUTE SERVER (Closed + Open-Lid + Dynamic LEDs + 14 Slots!)
         // =====================================================================
         private static MsrComputeServer BuildComputeServer(MultiConstructor kit, Item wrench, Thing tplAudio)
@@ -299,6 +451,311 @@ namespace ModularServerRack
             Bounds visualBounds = UnityMeshBridge.ToUnityBounds(closedData.ComputeBounds(), Unit2UOffset);
             srv.Blueprint = DynamicVisualKit.BuildMergedBlueprint(MsrPrefabNames.ComputeServer2U, go, visualBounds, closedMesh, _prefabRoot.transform);
             return srv;
+        }
+
+        // =====================================================================
+        // BUILDER: 1U COMPACT COMPUTE SERVER (Closed + Open-Lid + Dynamic LEDs + 5 Slots: 1 CPU, 4 RAM!)
+        // =====================================================================
+        private static MsrComputeServer1U BuildComputeServer1U(MultiConstructor kit, Item wrench, Thing tplAudio)
+        {
+            MeshData closedData = ComputeServer1UModel.Build(openLid: false);
+            MeshData openData = ComputeServer1UModel.Build(openLid: true, populated: false);
+            MeshData openBodyData = openData.FilterByRoles("ComputeServer1U_OpenBody", r => !MeshData.IsDynamicEmissive(r));
+
+            var go = CreatePrefabGo(MsrPrefabNames.ComputeServer1U, tplAudio);
+            var srv = go.AddComponent<MsrComputeServer1U>();
+            srv.SpanUnits = 1;
+
+            // Exact LibConstruct 1U cell reservation bounds: covers cell (0,0) and aligns bottom flush at Y = -0.062m on both Rack & Workbench!
+            Bounds libBounds = new Bounds(Vector3.zero, new Vector3(0.08f, RackSpecs.UnitPitch * 0.78f, 0.08f));
+            InitCommonThing(srv, MsrPrefabNames.ComputeServer1U, libBounds, tplAudio);
+            InitRackUnitDefaults(srv);
+
+            MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
+                go, closedData, Vector3.zero, out Mesh closedMesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+            Material[] closedMats = mr.sharedMaterials;
+            Mesh openMesh = UnityMeshBridge.BuildUnityMesh(openBodyData, Vector3.zero, out Material[] openMats);
+
+            srv.ClosedMesh = closedMesh;
+            srv.ClosedMaterials = closedMats;
+            srv.OpenMesh = openMesh;
+            srv.OpenMaterials = openMats;
+            srv.LedGroup = ledGroup;
+
+            // Live Labeller-reactive nameplate aligned with Compute 2U & Network 1U top rail
+            GameObject badgeGo = DiegeticLabelKit.AttachLabellerNameplate(
+                srv, go.transform, "ModelBadge", "COMPUTE 1U",
+                new Vector3(-0.220f, 0.050f, -0.0058f),
+                Quaternion.identity, 0.15f, 0.012f, Color.black, emissiveInk: false);
+
+            var colliders = new List<Collider>();
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColLeftHandle",
+                new Vector3(-0.330f, 0f, -0.002f), new Vector3(0.072f, RackSpecs.Unit1UHeight, 0.080f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColRightHandle",
+                new Vector3(0.330f, 0f, -0.002f), new Vector3(0.072f, RackSpecs.Unit1UHeight, 0.080f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColFrontFace",
+                new Vector3(0f, 0f, 0.014f), new Vector3(0.588f, RackSpecs.Unit1UHeight, 0.036f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColBottomPan",
+                new Vector3(0f, -RackSpecs.Unit1UHeight * 0.5f + 0.011f, RackSpecs.ComputeServerDepth * 0.5f),
+                new Vector3(RackSpecs.ServerBodyWidth, 0.022f, RackSpecs.ComputeServerDepth)));
+
+            // Build 5 physical internal motherboard Slots (1 CPU + 4 RAM)
+            var slotInteractables = new List<Interactable>(MsrComputeServer1U.Total1UComponentSlots);
+
+            Vec3 cp = ComputeServer1UModel.CpuSlotPositions[0];
+            AddHardwareSlot(srv, slotInteractables, MsrComputeServer1U.Slot1UCpuFirst,
+                "CpuSlot1", "CPU Socket 1",
+                new Vector3(cp.X, cp.Y, cp.Z),
+                new Vector3(0.140f, 0.100f, 0.140f), new Vector3(0f, 0.046f, 0f), startOpen: false);
+
+            for (int r = 0; r < ComputeServer1UModel.RamSlotPositions.Length; r++)
+            {
+                Vec3 rp = ComputeServer1UModel.RamSlotPositions[r];
+                AddHardwareSlot(srv, slotInteractables, MsrComputeServer1U.Slot1URamFirst + r,
+                    $"RamSlot{r + 1}", $"RAM Slot {r + 1}",
+                    new Vector3(rp.X, rp.Y, rp.Z),
+                    new Vector3(0.036f, 0.084f, 0.195f), new Vector3(0f, 0.036f, 0f), startOpen: false);
+            }
+
+            BuildState bs = UnityMeshBridge.CreateSafeBuildState(mr, colliders, kit, wrench);
+            bs.Interactables.AddRange(slotInteractables);
+            if (ledGroup != null) bs.LinkedGameObjects.Add(ledGroup.gameObject);
+            if (badgeGo != null) bs.LinkedGameObjects.Add(badgeGo);
+            srv.BuildStates.Add(bs);
+
+            Bounds visualBounds = UnityMeshBridge.ToUnityBounds(closedData.ComputeBounds(), Vector3.zero);
+            srv.Blueprint = DynamicVisualKit.BuildMergedBlueprint(MsrPrefabNames.ComputeServer1U, go, visualBounds, closedMesh, _prefabRoot.transform);
+            return srv;
+        }
+
+        // =====================================================================
+        // BUILDER: 4U TWIN-NODE BLADE ENCLOSURE (SpanUnits = 4, 8 Front Hot-Swap Bays!)
+        // =====================================================================
+        private static MsrBladeChassis4U BuildBladeChassis4U(MultiConstructor kit, Item wrench, Thing tplAudio)
+        {
+            MeshData emptyData = BladeChassis4UModel.Build(populatedBlades: false);
+
+            var go = CreatePrefabGo(MsrPrefabNames.BladeChassis4U, tplAudio);
+            var chassis = go.AddComponent<MsrBladeChassis4U>();
+            chassis.SpanUnits = 4;
+
+            Bounds libBounds = new Bounds(new Vector3(0f, Unit4UOffset.y, 0f), new Vector3(0.08f, RackSpecs.UnitPitch * 3.78f, 0.08f));
+            InitCommonThing(chassis, MsrPrefabNames.BladeChassis4U, libBounds, tplAudio);
+            InitRackUnitDefaults(chassis);
+
+            MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
+                go, emptyData, Unit4UOffset, out Mesh mesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+            chassis.LedGroup = ledGroup;
+
+            // Live Labeller-reactive nameplate recessed on lower shared PSU/midplane control bar
+            float botBarCenterY = -RackSpecs.Unit4UHeight * 0.5f + 0.031f;
+            GameObject badgeGo = DiegeticLabelKit.AttachLabellerNameplate(
+                chassis, go.transform, "ModelBadge", "BLADE 4U",
+                new Vector3(-0.205f, Unit4UOffset.y + botBarCenterY + 0.009f, -0.0062f),
+                Quaternion.identity, 0.165f, 0.014f, Color.black, emissiveInk: false);
+
+            var colliders = new List<Collider>();
+            // Left & Right ear/handle hitboxes + lower 62mm control bar + top 10mm rail + rear plenum
+            // leaving all 8 front horizontal blade bays (X in [-0.336, +0.336], Y in [-0.195, +0.247]) 100% unobstructed!
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColLeftEar",
+                new Vector3(-0.362f, Unit4UOffset.y, 0.002f), new Vector3(0.050f, RackSpecs.Unit4UHeight, 0.072f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColRightEar",
+                new Vector3(0.362f, Unit4UOffset.y, 0.002f), new Vector3(0.050f, RackSpecs.Unit4UHeight, 0.072f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColLowerControlBar",
+                new Vector3(0f, Unit4UOffset.y + botBarCenterY, 0.016f), new Vector3(RackSpecs.ServerBodyWidth, 0.062f, 0.036f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColTopRail",
+                new Vector3(0f, Unit4UOffset.y + RackSpecs.Unit4UHeight * 0.5f - 0.006f, 0.016f), new Vector3(RackSpecs.ServerBodyWidth, 0.012f, 0.036f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColRearPlenum",
+                new Vector3(0f, Unit4UOffset.y, 0.778f + (RackSpecs.BladeChassisDepth - 0.778f) * 0.5f),
+                new Vector3(RackSpecs.ServerBodyWidth, RackSpecs.Unit4UHeight, RackSpecs.BladeChassisDepth - 0.778f)));
+
+            // 8 Native Hot-Swap Blade Slots (B1..B8, 2 cols x 4 rows):
+            // Occupants remain 100% visible flush inside their bays, while direct bare-hand Slot clicks are disabled
+            // so blades install via hologram snap-placement (BladeEnclosureBoard) and eject deliberately with a Screwdriver!
+            var slotInteractables = new List<Interactable>(MsrBladeChassis4U.BayCount);
+            for (int bay = 0; bay < MsrBladeChassis4U.BayCount; bay++)
+            {
+                Vec3 bp = RackSpecs.GetBladeBayLocalPos(bay);
+                AddHardwareSlot(chassis, slotInteractables, bay,
+                    $"BladeBay{bay + 1}", $"Blade Bay B{bay + 1}",
+                    new Vector3(bp.X, bp.Y + Unit4UOffset.y, 0.001f),
+                    new Vector3(0.316f, 0.100f, 0.160f),
+                    new Vector3(0f, 0f, 0.065f),
+                    startOpen: false);
+                Slot s = chassis.Slots[chassis.Slots.Count - 1];
+                s.IsInteractable = false;
+                s.HidesOccupant = false;
+                s.OccupantAlwaysVisible = true;
+                if (s.Collider != null) s.Collider.enabled = false;
+            }
+
+            // Virtual PlacementBoard origin & front bay face collider for hologram snap-placement + Screwdriver eject
+            var bayBoardOriginGo = new GameObject("BladeBayBoardOrigin");
+            bayBoardOriginGo.transform.SetParent(go.transform, worldPositionStays: false);
+            bayBoardOriginGo.transform.localPosition = Unit4UOffset;
+            bayBoardOriginGo.transform.localRotation = Quaternion.identity;
+            bayBoardOriginGo.layer = go.layer;
+
+            var bayFaceColGo = new GameObject("BladeBaySurfaceCollider");
+            bayFaceColGo.transform.SetParent(bayBoardOriginGo.transform, worldPositionStays: false);
+            bayFaceColGo.layer = go.layer;
+            var bayFaceCol = bayFaceColGo.AddComponent<BoxCollider>();
+            bayFaceCol.isTrigger = false;
+            bayFaceCol.center = new Vector3(0f, RackSpecs.BladeCageCenterY, 0.004f);
+            bayFaceCol.size = new Vector3(0.672f, 0.444f, 0.044f);
+            colliders.Add(bayFaceCol);
+
+            chassis.BayBoardOrigin = bayBoardOriginGo.transform;
+            chassis.BaySurfaceCollider = bayFaceCol;
+
+            BuildState bs = UnityMeshBridge.CreateSafeBuildState(mr, colliders, kit, wrench);
+            // Intentionally do NOT add slotInteractables to BuildState.Interactables so Stationeers never
+            // re-enables disabled bay Slot trigger colliders in front of BladeBaySurfaceCollider!
+            if (ledGroup != null) bs.LinkedGameObjects.Add(ledGroup.gameObject);
+            if (badgeGo != null) bs.LinkedGameObjects.Add(badgeGo);
+            chassis.BuildStates.Add(bs);
+
+            Bounds visualBounds = UnityMeshBridge.ToUnityBounds(emptyData.ComputeBounds(), Unit4UOffset);
+            chassis.Blueprint = DynamicVisualKit.BuildMergedBlueprint(MsrPrefabNames.BladeChassis4U, go, visualBounds, mesh, _prefabRoot.transform);
+            return chassis;
+        }
+
+        // =====================================================================
+        // BUILDER: OPEN-LID BLADE WORKBENCH ASSEMBLY UNITS (S1 / H2 / G1)
+        // =====================================================================
+        private static MsrBladeAssemblyUnit BuildBladeAssemblyUnit(
+            BladeModelKind kind, MsrComputeBladeItem bladeKit, Item wrench, Thing tplAudio)
+        {
+            string prefabName = kind == BladeModelKind.Heavy ? MsrPrefabNames.BladeAssemblyHeavy
+                              : kind == BladeModelKind.Gpu   ? MsrPrefabNames.BladeAssemblyGpu
+                              : MsrPrefabNames.BladeAssemblyStandard;
+            string badgeText  = kind == BladeModelKind.Heavy ? "BLADE H2"
+                              : kind == BladeModelKind.Gpu   ? "BLADE G1"
+                              : "BLADE S1";
+
+            MeshData closedData = ComputeBladeModel.Build(kind, openLid: false);
+            MeshData openData = ComputeBladeModel.Build(kind, openLid: true, populatedHardware: false);
+            MeshData openBodyData = openData.FilterByRoles($"{prefabName}_OpenBody", r => !MeshData.IsDynamicEmissive(r));
+
+            var go = CreatePrefabGo(prefabName, tplAudio);
+            var unit = go.AddComponent<MsrBladeAssemblyUnit>();
+            unit.BladeKind = kind;
+            unit.SpanUnits = 1;
+
+            Bounds libBounds = new Bounds(Vector3.zero, new Vector3(0.08f, 0.08f, 0.08f));
+            InitCommonThing(unit, prefabName, libBounds, tplAudio);
+            InitRackUnitDefaults(unit);
+
+            MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
+                go, closedData, Vector3.zero, out Mesh closedMesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+            Material[] closedMats = mr.sharedMaterials;
+            Mesh openMesh = UnityMeshBridge.BuildUnityMesh(openBodyData, Vector3.zero, out Material[] openMats);
+
+            unit.ClosedMesh = closedMesh;
+            unit.ClosedMaterials = closedMats;
+            unit.OpenMesh = openMesh;
+            unit.OpenMaterials = openMats;
+            unit.LedGroup = ledGroup;
+
+            float topBarY = RackSpecs.BladeHeight * 0.5f - 0.017f;
+            GameObject badgeGo = DiegeticLabelKit.AttachLabellerNameplate(
+                unit, go.transform, "ModelBadge", badgeText,
+                new Vector3(-0.048f, topBarY, -0.0075f),
+                Quaternion.identity, 0.130f, 0.012f, Color.black, emissiveInk: false);
+
+            // Front bezel & bottom floor colliders keep top interior 100% open for clicking every CPU/RAM/GPU socket!
+            var colliders = new List<Collider>();
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColFrontBezel",
+                new Vector3(0f, 0f, 0.010f), new Vector3(RackSpecs.BladeWidth, RackSpecs.BladeHeight, 0.028f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColBottomPan",
+                new Vector3(0f, -RackSpecs.BladeHeight * 0.5f + 0.006f, RackSpecs.BladeDepth * 0.5f),
+                new Vector3(RackSpecs.BladeWidth, 0.012f, RackSpecs.BladeDepth)));
+
+            var slotInteractables = new List<Interactable>(unit.ComponentSlotCount);
+            int slotIdx = 0;
+
+            Vec3[] cpus = ComputeBladeModel.GetCpuSlotPositions(kind);
+            for (int c = 0; c < cpus.Length; c++)
+            {
+                Vec3 cp = cpus[c];
+                AddHardwareSlot(unit, slotInteractables, slotIdx++,
+                    $"CpuSlot{c + 1}", $"CPU Socket {c + 1}",
+                    new Vector3(cp.X, cp.Y, cp.Z),
+                    new Vector3(0.124f, 0.095f, 0.124f), new Vector3(0f, 0.044f, 0f), startOpen: false);
+            }
+
+            Vec3[] rams = ComputeBladeModel.GetRamSlotPositions(kind);
+            float ramTriggerW = kind == BladeModelKind.Gpu ? 0.032f : 0.021f;
+            for (int r = 0; r < rams.Length; r++)
+            {
+                Vec3 rp = rams[r];
+                AddHardwareSlot(unit, slotInteractables, slotIdx++,
+                    $"RamSlot{r + 1}", $"RAM Slot {r + 1}",
+                    new Vector3(rp.X, rp.Y, rp.Z),
+                    new Vector3(ramTriggerW, 0.076f, 0.184f), new Vector3(0f, 0.036f, 0f), startOpen: false);
+            }
+
+            Vec3[] gpus = ComputeBladeModel.GetGpuSlotPositions(kind);
+            for (int g = 0; g < gpus.Length; g++)
+            {
+                Vec3 gp = gpus[g];
+                // Axis-aligned horizontal trigger covering the flat +90 deg PCIe riser GPU card!
+                AddHardwareSlot(unit, slotInteractables, slotIdx++,
+                    $"GpuSlot{g + 1}", $"GPU Riser {g + 1}",
+                    new Vector3(gp.X, gp.Y, gp.Z),
+                    new Vector3(0.152f, 0.064f, 0.320f), new Vector3(-0.072f, 0.002f, 0f), startOpen: false);
+            }
+
+            BuildState bs = UnityMeshBridge.CreateSafeBuildState(mr, colliders, bladeKit, wrench);
+            bs.Interactables.AddRange(slotInteractables);
+            if (ledGroup != null) bs.LinkedGameObjects.Add(ledGroup.gameObject);
+            if (badgeGo != null) bs.LinkedGameObjects.Add(badgeGo);
+            unit.BuildStates.Add(bs);
+
+            Bounds visualBounds = UnityMeshBridge.ToUnityBounds(closedData.ComputeBounds(), Vector3.zero);
+            unit.Blueprint = DynamicVisualKit.BuildMergedBlueprint(prefabName, go, visualBounds, closedMesh, _prefabRoot.transform);
+            return unit;
+        }
+
+        private static MsrComputeBladeItem BuildComputeBladeItem(BladeModelKind kind, Thing tplKit)
+        {
+            string prefabName = kind == BladeModelKind.Heavy ? MsrPrefabNames.BladeHeavy
+                              : kind == BladeModelKind.Gpu   ? MsrPrefabNames.BladeGpu
+                              : MsrPrefabNames.BladeStandard;
+            string badgeText  = kind == BladeModelKind.Heavy ? "BLADE H2"
+                              : kind == BladeModelKind.Gpu   ? "BLADE G1"
+                              : "BLADE S1";
+
+            MeshData data = ComputeBladeModel.Build(kind, openLid: false);
+            Bounds bounds = UnityMeshBridge.ToUnityBounds(data.ComputeBounds(), Vector3.zero);
+
+            var go = CreatePrefabGo(prefabName, tplKit);
+            var item = go.AddComponent<MsrComputeBladeItem>();
+            item.BladeKind = kind;
+            InitCommonThing(item, prefabName, bounds, tplKit);
+
+            item.SlotType = Slot.Class.None;
+            item.SortingClass = SortingClass.Kits;
+            item.MaxQuantity = 1;
+            item.InventoryScale = 0.52f;
+            item.LocalOffSetInHand = new Vector3(0f, -0.02f, 0.12f);
+            item.LocalRotationInHand = new Vector3(0f, 90f, 0f);
+            item.Constructables = new List<Structure>();
+            item.StackedGeneCollections = new List<GeneCollection>();
+
+            UnityMeshBridge.AttachModelWithDynamicLeds(go, data, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+            item.LedGroup = ledGroup;
+
+            float topBarY = RackSpecs.BladeHeight * 0.5f - 0.017f;
+            DiegeticLabelKit.AttachLabellerNameplate(
+                item, go.transform, "ModelBadge", badgeText,
+                new Vector3(-0.048f, topBarY, -0.0075f),
+                Quaternion.identity, 0.130f, 0.012f, Color.black, emissiveInk: false);
+
+            UnityMeshBridge.AddBoxCollider(go, "ColBlade", bounds.center, bounds.size);
+            AttachItemPhysics(item, mass: kind == BladeModelKind.Heavy ? 5.5f : 4.2f);
+            item.Blueprint = DynamicVisualKit.BuildMergedBlueprint(prefabName, go, bounds, mesh, _prefabRoot.transform);
+            return item;
         }
 
         // =====================================================================
@@ -465,6 +922,35 @@ namespace ModularServerRack
             return item;
         }
 
+        private static MsrPortableComputeServer1U BuildPortableComputeServer1U(Thing tplKit)
+        {
+            MeshData data = ComputeServer1UModel.Build(openLid: false);
+            Bounds bounds = UnityMeshBridge.ToUnityBounds(data.ComputeBounds(), Vector3.zero);
+
+            var go = CreatePrefabGo(MsrPrefabNames.PortableComputeServer1U, tplKit);
+            var item = go.AddComponent<MsrPortableComputeServer1U>();
+            InitCommonThing(item, MsrPrefabNames.PortableComputeServer1U, bounds, tplKit);
+
+            item.SlotType = Slot.Class.None;
+            item.SortingClass = SortingClass.Kits;
+            item.MaxQuantity = 1;
+            item.InventoryScale = 0.45f;
+            item.LocalOffSetInHand = new Vector3(0f, -0.02f, 0.08f);
+            item.LocalRotationInHand = new Vector3(0f, 90f, 0f);
+            item.Constructables = new List<Structure>();
+            item.StackedGeneCollections = new List<GeneCollection>();
+
+            UnityMeshBridge.AttachModelWithDynamicLeds(go, data, Vector3.zero, out Mesh mesh, out _, initialLit: false);
+            DiegeticLabelKit.AttachLabellerNameplate(
+                item, go.transform, "ModelBadge", "COMPUTE 1U",
+                new Vector3(-0.220f, 0.050f, -0.0058f),
+                Quaternion.identity, 0.15f, 0.012f, Color.black, emissiveInk: false);
+            UnityMeshBridge.AddBoxCollider(go, "ColPortable", bounds.center, bounds.size);
+            AttachItemPhysics(item, mass: 7.5f);
+            item.Blueprint = DynamicVisualKit.BuildMergedBlueprint(MsrPrefabNames.PortableComputeServer1U, go, bounds, mesh, _prefabRoot.transform);
+            return item;
+        }
+
         private static MsrComponentItem BuildComponentItem(
             string prefabName, MsrComponentKind kind, int tier, MeshData data, float invScale, float mass, Thing tplItem)
         {
@@ -544,7 +1030,7 @@ namespace ModularServerRack
             {
                 if (!compute.IsLidOpen) return false;
                 int slotIdx = compute.Slots != null ? compute.Slots.IndexOf(destinationSlot) : -1;
-                MsrComponentKind expected = MsrComputeServer.ExpectedKindForSlot(slotIdx);
+                MsrComponentKind expected = compute.GetExpectedKindForSlot(slotIdx);
                 if (!(thing is MsrComponentItem comp) || comp.Kind != expected)
                     return false;
                 if (!allowMultiStack && comp.Quantity > 1)
@@ -573,11 +1059,26 @@ namespace ModularServerRack
                 return true;
             }
 
+            if (destinationSlot.Parent is MsrBladeChassis4U)
+            {
+                if (!(thing is MsrComputeBladeItem))
+                    return false;
+                return true;
+            }
+
             if (destinationSlot.Parent is MsrWorkbench wb)
             {
                 // Typed 14-slot ESD Staging Organizer (Top 4x GPU, Middle 8x RAM, Bottom 2x CPU; stacks allowed for batch prep!)
                 int slotIdx = wb.Slots != null ? wb.Slots.IndexOf(destinationSlot) : -1;
                 MsrComponentKind expected = MsrWorkbench.ExpectedKindForSlot(slotIdx);
+                return thing is MsrComponentItem comp && expected != MsrComponentKind.None && comp.Kind == expected;
+            }
+
+            if (destinationSlot.Parent is MsrBladeWorkbench bwb)
+            {
+                // Typed 19-slot Blade ESD Staging Organizer (Top-Left 2x CPU, Top-Right 1x GPU, Mid+Front 16x RAM)
+                int slotIdx = bwb.Slots != null ? bwb.Slots.IndexOf(destinationSlot) : -1;
+                MsrComponentKind expected = MsrBladeWorkbench.ExpectedKindForSlot(slotIdx);
                 return thing is MsrComponentItem comp && expected != MsrComponentKind.None && comp.Kind == expected;
             }
 

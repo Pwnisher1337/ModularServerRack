@@ -141,8 +141,17 @@ namespace ModularServerRack.UI
             if (rack == null) return null;
             for (int i = 0; i < rack.Units.Count; i++)
             {
-                if (rack.Units[i].ReferenceId == refId)
-                    return rack.Units[i];
+                MsrUnitSnapshot u = rack.Units[i];
+                if (u.ReferenceId == refId)
+                    return u;
+                if (u.Blades != null)
+                {
+                    for (int b = 0; b < u.Blades.Length; b++)
+                    {
+                        if (u.Blades[b] != null && u.Blades[b].ReferenceId == refId)
+                            return u.Blades[b];
+                    }
+                }
             }
             return null;
         }

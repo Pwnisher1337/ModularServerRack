@@ -297,6 +297,24 @@ namespace ModularServerRack.Simulation
                             rack.MarkLedsDirty();
                             break;
                         }
+                        if (u is IMsrComputeHostContainer container)
+                        {
+                            var blades = new List<IMsrComputeHost>(8);
+                            container.CollectComputeHosts(blades);
+                            bool bladeChanged = false;
+                            for (int b = 0; b < blades.Count; b++)
+                            {
+                                long bid = blades[b].HostRefId;
+                                byte bCur = MsrHypervisorContext.GetUnitLedFlags(bid);
+                                byte bPrev = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(bid, out byte bpf) ? bpf : (byte)0;
+                                if (bCur != bPrev) { bladeChanged = true; break; }
+                            }
+                            if (bladeChanged)
+                            {
+                                rack.MarkLedsDirty();
+                                break;
+                            }
+                        }
                     }
                 }
 

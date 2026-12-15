@@ -148,6 +148,44 @@ namespace ModularServerRack.Simulation
                         MsrHypervisorContext.UnitLedFlagsByRefId[unit.ReferenceId] =
                             (byte)((netUnitBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (net.LanShortfall ? MsrHypervisorEngine.LedFlagWarn : 0));
                     }
+                    else if (unit is MsrBladeChassis4U enclosure)
+                    {
+                        if (enclosure.SeatedHostCount == 0)
+                        {
+                            unitWatts = 0f;
+                            MsrHypervisorContext.UnitLoadByRefId[enclosure.ReferenceId] = 0f;
+                            MsrHypervisorContext.UnitLedFlagsByRefId[enclosure.ReferenceId] = 0;
+                        }
+                        else
+                        {
+                            float encCurrWatts = MsrHardwareSpecs.BladeChassis4UIdleWatts;
+                            bool anyBladeBusy = false;
+                            bool anyBladeWarn = false;
+                            for (int b = 0; b < MsrBladeChassis4U.BayCount; b++)
+                            {
+                                MsrComputeBladeItem blade = enclosure.GetBladeInBay(b);
+                                if (blade == null || blade.IsBeingDestroyed) continue;
+                                MsrUnitCapacity bCap = blade.ComputeHostCapacity();
+                                float bLoad = MsrHypervisorContext.GetUnitLoad(blade.ReferenceId);
+                                encCurrWatts += Mathf.Lerp(bCap.IdleWatts, bCap.PeakLoadWatts, Mathf.Clamp01(bLoad));
+
+                                byte bCurF = MsrHypervisorContext.GetUnitLedFlags(blade.ReferenceId);
+                                byte bPrevF = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(blade.ReferenceId, out byte bpf) ? bpf : (byte)0;
+                                if (bCurF != bPrevF) anyUnitLedChanged = true;
+                                if ((bCurF & MsrHypervisorEngine.LedFlagBusy) != 0) anyBladeBusy = true;
+                                if ((bCurF & MsrHypervisorEngine.LedFlagWarn) != 0) anyBladeWarn = true;
+                            }
+
+                            unitWatts = encCurrWatts;
+                            float encDeltaPeak = uCap.PeakLoadWatts - uCap.IdleWatts;
+                            float encLoad = encDeltaPeak > 0.01f
+                                ? Mathf.Clamp01((encCurrWatts - uCap.IdleWatts) / encDeltaPeak)
+                                : 0f;
+                            MsrHypervisorContext.UnitLoadByRefId[enclosure.ReferenceId] = encLoad;
+                            MsrHypervisorContext.UnitLedFlagsByRefId[enclosure.ReferenceId] =
+                                (byte)((anyBladeBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (anyBladeWarn ? MsrHypervisorEngine.LedFlagWarn : 0));
+                        }
+                    }
                     else
                     {
                         float uLoad = MsrHypervisorContext.GetUnitLoad(unit.ReferenceId);

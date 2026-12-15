@@ -1,5 +1,4 @@
 using ProcMeshKit;
-using static ProcMeshKit.IndustrialPrimitives;
 
 namespace ModularServerRack.Models
 {
@@ -93,102 +92,10 @@ namespace ModularServerRack.Models
         /// </summary>
         public static MeshData BuildWorkshopHeroScene()
         {
-            var mesh = new MeshData("Workshop_HeroPreview");
-
-            // 1. Disjoint 3D-grooved Stationeers Composite Floor Deck plinth (hides 0..0.145 subfloor vaults with zero Z-fighting!)
-            //    Outer DarkChassis plinth stops at Y = 0.138m; disjoint StationSlate tiles & AccentOrange stripe sit at Y = 0.136..0.1435m
-            //    (5.5mm proud of the plinth, 1.5mm below the 0.145m Rack/Workbench collars, separated by real 4-14mm recessed grooves!).
-            const float deckW = 4.96f;
-            const float deckD = 1.54f;
-            const float deckMinY = -0.015f;
-            const float plinthTopY = 0.138f;
-            const float tileMinY = 0.136f;
-            const float tileTopY = 0.1435f;
-            const float tileH = tileTopY - tileMinY;
-            const float tileCenterY = (tileMinY + tileTopY) * 0.5f;
-            const float deckCenterZ = -0.06f; // Slight 34cm front aisle walkway apron in front of racks & bench
-
-            AddChamferedBox(mesh, MaterialRole.DarkChassis,
-                new Vec3(0f, (deckMinY + plinthTopY) * 0.5f, deckCenterZ),
-                new Vec3(deckW, plinthTopY - deckMinY, deckD), 0.010f);
-
-            // 4 disjoint equipment bay spans along X (real 14mm recessed dark channels at X = -1.25, -0.25, +0.75)
-            (float x0, float x1)[] baySpans =
-            {
-                (-2.445f, -1.257f),
-                (-1.243f, -0.257f),
-                (-0.243f,  0.743f),
-                ( 0.757f,  2.445f),
-            };
-            for (int i = 0; i < baySpans.Length; i++)
-            {
-                // Rear equipment bay tiles (under the 3 Racks & Workbench)
-                AddFloorTile(mesh, MaterialRole.StationSlate, baySpans[i].x0, baySpans[i].x1, -0.538f, 0.675f, tileCenterY, tileH);
-                // Inner front walkway tiles (separated from bays by a 14mm groove at Z = -0.552..-0.538)
-                AddFloorTile(mesh, MaterialRole.StationSlate, baySpans[i].x0, baySpans[i].x1, -0.710f, -0.552f, tileCenterY, tileH);
-            }
-
-            // Disjoint burnt-orange Stationeers safety hazard stripe (Z = -0.738..-0.714) flanked by matching endcaps
-            AddFloorTile(mesh, MaterialRole.AccentOrange, -2.390f,  2.390f, -0.738f, -0.714f, tileCenterY, tileH);
-            AddFloorTile(mesh, MaterialRole.StationSlate, -2.445f, -2.394f, -0.738f, -0.714f, tileCenterY, tileH);
-            AddFloorTile(mesh, MaterialRole.StationSlate,  2.394f,  2.445f, -0.738f, -0.714f, tileCenterY, tileH);
-
-            // Outer front walkway curb strip (Z = -0.795..-0.742)
-            AddFloorTile(mesh, MaterialRole.StationSlate, -2.445f,  2.445f, -0.795f, -0.742f, tileCenterY, tileH);
-
-            // Shared reusable hardware sub-meshes
-            MeshData rackFrame = ServerRackModel.Build();
-            MeshData computeClosed = ComputeServerModel.Build(openLid: false);
-            MeshData blankingPlate = BlankingPlateModel.Build();
-            MeshData storageT1 = StorageServerModel.Build(populatedDrives: true, previewDriveTier: 1);
-            MeshData storageT2 = StorageServerModel.Build(populatedDrives: true, previewDriveTier: 2);
-            MeshData storageT3 = StorageServerModel.Build(populatedDrives: true, previewDriveTier: 3);
-            MeshData storageT4 = StorageServerModel.Build(populatedDrives: true, previewDriveTier: 4);
-            MeshData netSecurity = NetworkChassisModel.Build(populatedModules: true, NetworkChassisModel.PreviewPreset.SecurityEdge);
-            MeshData netLan = NetworkChassisModel.Build(populatedModules: true, NetworkChassisModel.PreviewPreset.LanCoreSwitch);
-            MeshData netMixed = NetworkChassisModel.Build(populatedModules: true, NetworkChassisModel.PreviewPreset.MixedEnterprise);
-
-            // 2. Rack 1 (Left, X = -1.75): All-Flash SAN Storage Rack (T1 -> T4 SSD visual progression!)
-            Vec3 r1 = new Vec3(-1.75f, 0f, 0f);
-            mesh.Append(rackFrame, r1);
-            mesh.Append(storageT4, r1 + RackSpecs.GetRackMountOrigin(10, 2));
-            mesh.Append(storageT3, r1 + RackSpecs.GetRackMountOrigin(8, 2));
-            mesh.Append(storageT3, r1 + RackSpecs.GetRackMountOrigin(6, 2));
-            mesh.Append(storageT2, r1 + RackSpecs.GetRackMountOrigin(4, 2));
-            mesh.Append(storageT2, r1 + RackSpecs.GetRackMountOrigin(2, 2));
-            mesh.Append(storageT1, r1 + RackSpecs.GetRackMountOrigin(0, 2));
-
-            // 3. Rack 2 (Center, X = -0.75): Core Network, Security & Hybrid Rack
-            Vec3 r2 = new Vec3(-0.75f, 0f, 0f);
-            mesh.Append(rackFrame, r2);
-            mesh.Append(netSecurity, r2 + RackSpecs.GetRackMountOrigin(11, 1));
-            mesh.Append(netLan,      r2 + RackSpecs.GetRackMountOrigin(10, 1));
-            mesh.Append(computeClosed, r2 + RackSpecs.GetRackMountOrigin(8, 2));
-            mesh.Append(computeClosed, r2 + RackSpecs.GetRackMountOrigin(6, 2));
-            mesh.Append(storageT4,     r2 + RackSpecs.GetRackMountOrigin(4, 2));
-            mesh.Append(storageT3,     r2 + RackSpecs.GetRackMountOrigin(2, 2));
-            mesh.Append(storageT2,     r2 + RackSpecs.GetRackMountOrigin(0, 2));
-
-            // 4. Rack 3 (Right-Center, X = +0.25): High-Density Compute Cluster Rack
-            Vec3 r3 = new Vec3(0.25f, 0f, 0f);
-            mesh.Append(rackFrame, r3);
-            mesh.Append(netMixed,      r3 + RackSpecs.GetRackMountOrigin(11, 1));
-            mesh.Append(blankingPlate, r3 + RackSpecs.GetRackMountOrigin(10, 1));
-            mesh.Append(computeClosed, r3 + RackSpecs.GetRackMountOrigin(8, 2));
-            mesh.Append(computeClosed, r3 + RackSpecs.GetRackMountOrigin(6, 2));
-            mesh.Append(computeClosed, r3 + RackSpecs.GetRackMountOrigin(4, 2));
-            mesh.Append(computeClosed, r3 + RackSpecs.GetRackMountOrigin(2, 2));
-            mesh.Append(computeClosed, r3 + RackSpecs.GetRackMountOrigin(0, 2));
-
-            // 5. Server Assembly Workbench (Right, X = +1.50): Open-Lid 2U Compute Server + 14 Staged Parts
-            mesh.Append(BuildWorkbenchWithServer(), new Vec3(1.50f, 0f, 0f));
-
-            return mesh;
-        }
-
-        private static void AddFloorTile(MeshData target, MaterialRole role, float x0, float x1, float z0, float z1, float cy, float h)
-        {
-            AddBox(target, role, new Vec3((x0 + x1) * 0.5f, cy, (z0 + z1) * 0.5f), new Vec3(x1 - x0, h, z1 - z0));
+            MeshData hero = StoreGalleryModel.BuildGallery01DatacenterHero();
+            var named = new MeshData("Workshop_HeroPreview");
+            named.Append(hero, Vec3.Zero);
+            return named;
         }
 
         /// <summary>

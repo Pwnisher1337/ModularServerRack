@@ -169,6 +169,38 @@ namespace ProcMeshKit
             }
         }
 
+        /// <summary>
+        /// Appends another MeshData with an offset and Z-axis roll rotation matching Unity's Quaternion.Euler(0, 0, rollDegrees).
+        /// (e.g. +90 deg lays a vertical PCIe GPU card flat with its cooling shroud facing +Y up!)
+        /// </summary>
+        public void AppendRotatedZ(MeshData source, Vec3 offset, float rollDegrees)
+        {
+            int baseIndex = Vertices.Count;
+            float rad = rollDegrees * (float)(Math.PI / 180.0);
+            float c = (float)Math.Cos(rad);
+            float s = (float)Math.Sin(rad);
+
+            for (int i = 0; i < source.Vertices.Count; i++)
+            {
+                Vec3 v = source.Vertices[i];
+                Vec3 n = source.Normals[i];
+                Vec3 rv = new Vec3(v.X * c - v.Y * s, v.X * s + v.Y * c, v.Z);
+                Vec3 rn = new Vec3(n.X * c - n.Y * s, n.X * s + n.Y * c, n.Z);
+                Vertices.Add(rv + offset);
+                Normals.Add(rn.Normalized);
+                Uvs.Add(source.Uvs[i]);
+            }
+
+            for (int r = 0; r < source._roleOrder.Count; r++)
+            {
+                MaterialRole role = source._roleOrder[r];
+                var srcTris = source._submeshes[role];
+                var dstTris = GetOrCreateSubmesh(role);
+                for (int t = 0; t < srcTris.Count; t++)
+                    dstTris.Add(baseIndex + srcTris[t]);
+            }
+        }
+
         public Bounds3 ComputeBounds()
         {
             if (Vertices.Count == 0)

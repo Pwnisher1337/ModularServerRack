@@ -6,25 +6,41 @@ using UnityEngine;
 namespace ModularServerRack.Simulation
 {
     /// <summary>
-    /// Hardware-agnostic contract for compute-capable rack hosts (e.g. 2U Compute Servers or future 4U Blade Chassis).
+    /// Shared contract for any host (Rack Unit or Seated Blade) assignable to a Server Group.
     /// </summary>
-    public interface IMsrComputeHost
+    public interface IMsrGroupAssignable
     {
         long HostRefId { get; }
-        string HostDisplayName { get; }
         string HostGroupName { get; }
+        void SetHostGroupName(string rawGroup);
+    }
+
+    /// <summary>
+    /// Hardware-agnostic contract for compute-capable rack hosts (1U/2U Compute Servers and seated 4U Compute Blades).
+    /// </summary>
+    public interface IMsrComputeHost : IMsrGroupAssignable
+    {
+        string HostDisplayName { get; }
         MsrUnitCapacity ComputeHostCapacity();
     }
 
     /// <summary>
-    /// Hardware-agnostic contract for storage-capable rack hosts (e.g. 2U Storage Servers or future Blade Storage Chassis).
+    /// Hardware-agnostic contract for storage-capable rack hosts (e.g. 2U Storage Servers).
     /// </summary>
-    public interface IMsrStorageHost
+    public interface IMsrStorageHost : IMsrGroupAssignable
     {
-        long HostRefId { get; }
         string HostDisplayName { get; }
-        string HostGroupName { get; }
         MsrUnitCapacity ComputeHostCapacity();
+    }
+
+    /// <summary>
+    /// Rack-mounted enclosure hosting multiple independent slotted compute nodes (such as the 4U Twin-Node Blade Enclosure).
+    /// </summary>
+    public interface IMsrComputeHostContainer
+    {
+        int SeatedHostCount { get; }
+        int LanPortDemand { get; }
+        void CollectComputeHosts(List<IMsrComputeHost> dst);
     }
 
     /// <summary>
@@ -198,6 +214,18 @@ namespace ModularServerRack.Simulation
                         for (int si = 0; si < structs.Count; si++)
                         {
                             if (!(structs[si] is MsrRackUnit u) || u.IsBeingDestroyed) continue;
+                            if (u is IMsrComputeHostContainer container)
+                            {
+                                var blades = new List<IMsrComputeHost>(8);
+                                container.CollectComputeHosts(blades);
+                                for (int b = 0; b < blades.Count; b++)
+                                {
+                                    string bg = MsrServerGroups.SanitizeGroupName(blades[b].HostGroupName);
+                                    if (!string.IsNullOrEmpty(bg) && !MsrHypervisorContext.HasExplicitGroupOvercommit(bucket.ScopeId, bg))
+                                        MsrHypervisorContext.SetGroupOvercommitRatio(bucket.ScopeId, bg, 4);
+                                }
+                                continue;
+                            }
                             string g = (u is IMsrComputeHost ch) ? MsrServerGroups.SanitizeGroupName(ch.HostGroupName)
                                      : (u is IMsrStorageHost sh) ? MsrServerGroups.SanitizeGroupName(sh.HostGroupName)
                                      : string.Empty;
@@ -252,34 +280,20 @@ namespace ModularServerRack.Simulation
                         {
                             MsrUnitCapacity cap = compHost.ComputeHostCapacity();
                             bucket.ManagedServers++;
-                            string g = MsrServerGroups.SanitizeGroupName(compHost.HostGroupName);
-                            if (!string.IsNullOrEmpty(g))
+                            RegisterComputeHostInBucket(bucket, rack, rackActive, compHost, cap);
+                        }
+                        else if (unit is IMsrComputeHostContainer container)
+                        {
+                            int lanDemand = container.LanPortDemand;
+                            if (lanDemand > 0)
+                                bucket.ManagedServers += lanDemand;
+                            var blades = new List<IMsrComputeHost>(8);
+                            container.CollectComputeHosts(blades);
+                            for (int b = 0; b < blades.Count; b++)
                             {
-                                bucket.AllGroupNames.Add(g);
-                                if (rackActive)
-                                {
-                                    if (!bucket.ComputeByGroup.TryGetValue(g, out var list))
-                                    {
-                                        list = new List<MsrComputeHostSlot>();
-                                        bucket.ComputeByGroup[g] = list;
-                                    }
-                                    int ovcCap = MsrHypervisorContext.GetGroupOvercommitRatio(bucket.ScopeId, g);
-                                    float hostPerf = Mathf.Clamp01(rack.Thermal.PerformanceScale);
-                                    list.Add(new MsrComputeHostSlot
-                                    {
-                                        Host = compHost,
-                                        Rack = rack,
-                                        Cap = cap,
-                                        PerformanceScale = hostPerf,
-                                        MaxVcpu = cap.CpuCores * ovcCap,
-                                        FreeCpu = cap.CpuCores * ovcCap,
-                                        TotalCpuMhz = cap.CpuMhz,
-                                        UsedCpuMhz = 0f,
-                                        FreeRam = cap.RamGb,
-                                        FreeGpuTf = cap.GpuTflops,
-                                        FreeGpuVram = cap.GpuVramGb
-                                    });
-                                }
+                                IMsrComputeHost blade = blades[b];
+                                MsrUnitCapacity cap = blade.ComputeHostCapacity();
+                                RegisterComputeHostInBucket(bucket, rack, rackActive, blade, cap);
                             }
                         }
                         else if (unit is IMsrStorageHost storHost)
@@ -362,6 +376,38 @@ namespace ModularServerRack.Simulation
             }
 
             return all;
+        }
+
+        private static void RegisterComputeHostInBucket(
+            MsrNetworkBucket bucket, MsrRack12U rack, bool rackActive, IMsrComputeHost compHost, MsrUnitCapacity cap)
+        {
+            string g = MsrServerGroups.SanitizeGroupName(compHost.HostGroupName);
+            if (string.IsNullOrEmpty(g)) return;
+
+            bucket.AllGroupNames.Add(g);
+            if (!rackActive) return;
+
+            if (!bucket.ComputeByGroup.TryGetValue(g, out var list))
+            {
+                list = new List<MsrComputeHostSlot>();
+                bucket.ComputeByGroup[g] = list;
+            }
+            int ovcCap = MsrHypervisorContext.GetGroupOvercommitRatio(bucket.ScopeId, g);
+            float hostPerf = Mathf.Clamp01(rack.Thermal.PerformanceScale);
+            list.Add(new MsrComputeHostSlot
+            {
+                Host = compHost,
+                Rack = rack,
+                Cap = cap,
+                PerformanceScale = hostPerf,
+                MaxVcpu = cap.CpuCores * ovcCap,
+                FreeCpu = cap.CpuCores * ovcCap,
+                TotalCpuMhz = cap.CpuMhz,
+                UsedCpuMhz = 0f,
+                FreeRam = cap.RamGb,
+                FreeGpuTf = cap.GpuTflops,
+                FreeGpuVram = cap.GpuVramGb
+            });
         }
 
         public static MsrNetworkBucket FindBucketForContract(List<MsrNetworkBucket> buckets, MsrActiveContract c)

@@ -19,7 +19,10 @@ namespace ModularServerRack.UI
         Compute2U = 1,
         Storage2U = 2,
         Network1U = 3,
-        Blanking1U = 4
+        Blanking1U = 4,
+        Compute1U = 5,
+        BladeChassis4U = 6,
+        BladeCompute = 7
     }
 
     internal sealed class MsrSlotSnapshot
@@ -38,18 +41,31 @@ namespace ModularServerRack.UI
     {
         public long ReferenceId;
         public MsrRackUnit UnitRef;
+        public MsrComputeBladeItem BladeRef;
+        public Thing TargetThing => (Thing)BladeRef ?? UnitRef;
         public MsrUnitKind Kind;
         public string DisplayName;
         public int BottomU; // 0..11
-        public int SpanU;   // 1 or 2
+        public int SpanU;   // 1, 2, or 4
         public int PopulatedSlots;
         public int TotalSlots;
+        public int CpuSlotCount, RamSlotCount, GpuSlotCount;
         public readonly List<MsrSlotSnapshot> Slots = new List<MsrSlotSnapshot>();
+
+        // 4U Blade Enclosure <-> Child Blade linkage
+        public int BladeBayIndex = -1; // 0..7 (B1..B8) on BladeCompute; -1 otherwise
+        public BladeModelKind BladeKind;
+        public MsrUnitSnapshot ParentEnclosure;
+        public MsrUnitSnapshot[] Blades; // length 8 on BladeChassis4U; null otherwise
+        public int SeatedBladeCount;
+        public int LanPortDemand;
+
+        public bool IsCompute => Kind == MsrUnitKind.Compute2U || Kind == MsrUnitKind.Compute1U || Kind == MsrUnitKind.BladeCompute;
 
         // Quick summary badges for Compute / Storage / Network
         public int CpuCount, RamCount, GpuCount, SsdCount, LanCount, WanCount, FirewallCount;
 
-        // Server Group / Cluster membership (Compute & Storage Servers only; empty = Unassigned)
+        // Server Group / Cluster membership (Compute, Seated Blades & Storage Servers only; empty = Unassigned)
         public string GroupName = string.Empty;
 
         // Live computed hardware specifications for this unit
@@ -173,10 +189,12 @@ namespace ModularServerRack.UI
         public int EnvFaultRacks;
 
         public int ComputeServers;
+        public int BladeEnclosures;
         public int StorageServers;
         public int NetworkChassis;
         public int BlankingPlates;
-        public int ManagedServers => ComputeServers + StorageServers;
+        public int ManagedLanPorts;
+        public int ManagedServers => ManagedLanPorts;
 
         public int TotalCpus;
         public int TotalRams;
@@ -452,64 +470,19 @@ namespace ModularServerRack.UI
                 for (int u = 0; u < rack.Units.Count; u++)
                 {
                     MsrUnitSnapshot unit = rack.Units[u];
-                    if (unit.Kind != MsrUnitKind.Compute2U && unit.Kind != MsrUnitKind.Storage2U)
+                    if (unit.Kind == MsrUnitKind.BladeChassis4U && unit.Blades != null)
+                    {
+                        for (int b = 0; b < unit.Blades.Length; b++)
+                        {
+                            if (unit.Blades[b] != null)
+                                AddMemberToGroupSnapshot(snap, byName, rack, rackActive, unit.Blades[b]);
+                        }
+                        continue;
+                    }
+                    if (!unit.IsCompute && unit.Kind != MsrUnitKind.Storage2U)
                         continue;
 
-                    MsrGroupSnapshot targetGroup;
-                    if (string.IsNullOrEmpty(unit.GroupName))
-                    {
-                        targetGroup = snap.UnassignedGroup;
-                    }
-                    else
-                    {
-                        if (!byName.TryGetValue(unit.GroupName, out targetGroup))
-                        {
-                            targetGroup = new MsrGroupSnapshot { GroupName = unit.GroupName };
-                            byName[unit.GroupName] = targetGroup;
-                        }
-                    }
-
-                    targetGroup.Members.Add(new MsrGroupMemberSnapshot { Rack = rack, Unit = unit });
-
-                    if (unit.Kind == MsrUnitKind.Compute2U)
-                    {
-                        targetGroup.ComputeCount++;
-                        if (rackActive) targetGroup.OnlineComputeCount++;
-                    }
-                    else
-                    {
-                        targetGroup.StorageCount++;
-                        if (rackActive) targetGroup.OnlineStorageCount++;
-                    }
-
-                    targetGroup.TotalCpuCores += unit.Specs.CpuCores;
-                    targetGroup.TotalCpuMhz += unit.Specs.CpuMhz;
-                    targetGroup.TotalRamGb += unit.Specs.RamGb;
-                    targetGroup.TotalGpuTflops += unit.Specs.GpuTflops;
-                    targetGroup.TotalGpuVramGb += unit.Specs.GpuVramGb;
-                    targetGroup.TotalStorageTb += unit.Specs.StorageTb;
-                    targetGroup.TotalStorageThroughputGbps += unit.Specs.StorageThroughputGbps;
-                    targetGroup.PeakWatts += unit.Specs.PeakLoadWatts;
-
-                    if (rack.IsHalted) targetGroup.HasOverheatMember = true;
-                    if (!rack.IsOnline || rack.IsHalted) targetGroup.HasOfflineMember = true;
-
-                    if (targetGroup.Members.Count == 1 || rack.ChassisTempC > targetGroup.MaxTempC)
-                        targetGroup.MaxTempC = rack.ChassisTempC;
-
-                    if (rackActive)
-                    {
-                        targetGroup.OnlineCpuCores += unit.Specs.CpuCores;
-                        targetGroup.OnlineCpuMhz += unit.Specs.CpuMhz;
-                        if (unit.Specs.MaxCpuClockGhz > targetGroup.MaxCpuClockGhz)
-                            targetGroup.MaxCpuClockGhz = unit.Specs.MaxCpuClockGhz;
-                        targetGroup.OnlineRamGb += unit.Specs.RamGb;
-                        targetGroup.OnlineGpuTflops += unit.Specs.GpuTflops;
-                        targetGroup.OnlineGpuVramGb += unit.Specs.GpuVramGb;
-                        targetGroup.OnlineStorageTb += unit.Specs.StorageTb;
-                        targetGroup.OnlineStorageThroughputGbps += unit.Specs.StorageThroughputGbps;
-                        targetGroup.ActiveWatts += unit.Specs.IdleWatts;
-                    }
+                    AddMemberToGroupSnapshot(snap, byName, rack, rackActive, unit);
                 }
             }
 
@@ -517,6 +490,70 @@ namespace ModularServerRack.UI
             foreach (var kv in byName)
                 snap.Groups.Add(kv.Value);
             snap.Groups.Sort((a, b) => string.Compare(a.GroupName, b.GroupName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static void AddMemberToGroupSnapshot(
+            MsrNetworkSnapshot snap,
+            Dictionary<string, MsrGroupSnapshot> byName,
+            MsrRackSnapshot rack,
+            bool rackActive,
+            MsrUnitSnapshot unit)
+        {
+            MsrGroupSnapshot targetGroup;
+            if (string.IsNullOrEmpty(unit.GroupName))
+            {
+                targetGroup = snap.UnassignedGroup;
+            }
+            else
+            {
+                if (!byName.TryGetValue(unit.GroupName, out targetGroup))
+                {
+                    targetGroup = new MsrGroupSnapshot { GroupName = unit.GroupName };
+                    byName[unit.GroupName] = targetGroup;
+                }
+            }
+
+            targetGroup.Members.Add(new MsrGroupMemberSnapshot { Rack = rack, Unit = unit });
+
+            if (unit.IsCompute)
+            {
+                targetGroup.ComputeCount++;
+                if (rackActive) targetGroup.OnlineComputeCount++;
+            }
+            else
+            {
+                targetGroup.StorageCount++;
+                if (rackActive) targetGroup.OnlineStorageCount++;
+            }
+
+            targetGroup.TotalCpuCores += unit.Specs.CpuCores;
+            targetGroup.TotalCpuMhz += unit.Specs.CpuMhz;
+            targetGroup.TotalRamGb += unit.Specs.RamGb;
+            targetGroup.TotalGpuTflops += unit.Specs.GpuTflops;
+            targetGroup.TotalGpuVramGb += unit.Specs.GpuVramGb;
+            targetGroup.TotalStorageTb += unit.Specs.StorageTb;
+            targetGroup.TotalStorageThroughputGbps += unit.Specs.StorageThroughputGbps;
+            targetGroup.PeakWatts += unit.Specs.PeakLoadWatts;
+
+            if (rack.IsHalted) targetGroup.HasOverheatMember = true;
+            if (!rack.IsOnline || rack.IsHalted) targetGroup.HasOfflineMember = true;
+
+            if (targetGroup.Members.Count == 1 || rack.ChassisTempC > targetGroup.MaxTempC)
+                targetGroup.MaxTempC = rack.ChassisTempC;
+
+            if (rackActive)
+            {
+                targetGroup.OnlineCpuCores += unit.Specs.CpuCores;
+                targetGroup.OnlineCpuMhz += unit.Specs.CpuMhz;
+                if (unit.Specs.MaxCpuClockGhz > targetGroup.MaxCpuClockGhz)
+                    targetGroup.MaxCpuClockGhz = unit.Specs.MaxCpuClockGhz;
+                targetGroup.OnlineRamGb += unit.Specs.RamGb;
+                targetGroup.OnlineGpuTflops += unit.Specs.GpuTflops;
+                targetGroup.OnlineGpuVramGb += unit.Specs.GpuVramGb;
+                targetGroup.OnlineStorageTb += unit.Specs.StorageTb;
+                targetGroup.OnlineStorageThroughputGbps += unit.Specs.StorageThroughputGbps;
+                targetGroup.ActiveWatts += unit.Specs.IdleWatts;
+            }
         }
 
         private void ComputeFingerprint()
@@ -565,6 +602,18 @@ namespace ModularServerRack.UI
                         {
                             MsrSlotSnapshot ss = us.Slots[s];
                             h = h * 31 + ((int)ss.InstalledKind * 8 + ss.InstalledTier);
+                        }
+                        if (us.Blades != null)
+                        {
+                            for (int b = 0; b < us.Blades.Length; b++)
+                            {
+                                MsrUnitSnapshot bs = us.Blades[b];
+                                if (bs == null) { h = h * 31; continue; }
+                                h = h * 31 + bs.ReferenceId.GetHashCode();
+                                h = h * 31 + (bs.DisplayName != null ? StringComparer.Ordinal.GetHashCode(bs.DisplayName) : 0);
+                                h = h * 31 + (bs.GroupName != null ? StringComparer.Ordinal.GetHashCode(bs.GroupName) : 0);
+                                h = h * 31 + ((int)bs.BladeKind * 16 + bs.PopulatedSlots);
+                            }
                         }
                     }
                 }
@@ -630,7 +679,7 @@ namespace ModularServerRack.UI
         private static MsrUnitSnapshot CaptureUnit(RackRailBoard board, MsrRackUnit unit, MsrNetworkSnapshot agg)
         {
             int bottomU = ResolveBottomU(board, unit);
-            int spanU = Mathf.Clamp(unit.SpanUnits, 1, 2);
+            int spanU = Mathf.Clamp(unit.SpanUnits, 1, 4);
 
             var us = new MsrUnitSnapshot
             {
@@ -646,15 +695,30 @@ namespace ModularServerRack.UI
 
             if (unit is MsrComputeServer compute)
             {
-                us.Kind = MsrUnitKind.Compute2U;
+                us.Kind = compute is MsrComputeServer1U ? MsrUnitKind.Compute1U : MsrUnitKind.Compute2U;
                 agg.ComputeServers++;
-                us.TotalSlots = MsrComputeServer.TotalComponentSlots;
+                agg.ManagedLanPorts++;
+                us.TotalSlots = compute.ComponentSlotCount;
+                us.CpuSlotCount = compute.CpuSlotCount;
+                us.RamSlotCount = compute.RamSlotCount;
+                us.GpuSlotCount = compute.GpuSlotCount;
                 CaptureComputeSlots(compute, us, agg);
+            }
+            else if (unit is MsrBladeChassis4U enclosure)
+            {
+                us.Kind = MsrUnitKind.BladeChassis4U;
+                agg.BladeEnclosures++;
+                us.TotalSlots = MsrBladeChassis4U.BayCount;
+                us.Blades = new MsrUnitSnapshot[MsrBladeChassis4U.BayCount];
+                us.LanPortDemand = enclosure.LanPortDemand;
+                agg.ManagedLanPorts += enclosure.LanPortDemand;
+                CaptureBladeEnclosure(enclosure, us, agg);
             }
             else if (unit is MsrStorageServer storage)
             {
                 us.Kind = MsrUnitKind.Storage2U;
                 agg.StorageServers++;
+                agg.ManagedLanPorts++;
                 us.TotalSlots = MsrStorageServer.DriveBayCount;
                 CaptureStorageSlots(storage, us, agg);
             }
@@ -673,6 +737,71 @@ namespace ModularServerRack.UI
 
             us.Specs = MsrHardwareSpecs.ComputeUnitCapacity(unit);
             return us;
+        }
+
+        private static void CaptureBladeEnclosure(MsrBladeChassis4U enclosure, MsrUnitSnapshot encSnap, MsrNetworkSnapshot agg)
+        {
+            for (int bay = 0; bay < MsrBladeChassis4U.BayCount; bay++)
+            {
+                MsrComputeBladeItem blade = enclosure.GetBladeInBay(bay);
+                if (blade == null || blade.IsBeingDestroyed) continue;
+
+                var bs = new MsrUnitSnapshot
+                {
+                    ReferenceId = blade.ReferenceId,
+                    UnitRef = enclosure,
+                    BladeRef = blade,
+                    Kind = MsrUnitKind.BladeCompute,
+                    DisplayName = blade.HostDisplayName,
+                    BottomU = encSnap.BottomU,
+                    SpanU = encSnap.SpanU,
+                    BladeBayIndex = bay,
+                    BladeKind = blade.BladeKind,
+                    ParentEnclosure = encSnap,
+                    TotalSlots = blade.ComponentSlotCount,
+                    CpuSlotCount = blade.CpuSlotCount,
+                    RamSlotCount = blade.RamSlotCount,
+                    GpuSlotCount = blade.GpuSlotCount,
+                    GroupName = MsrServerGroups.SanitizeGroupName(blade.GroupName),
+                    Specs = MsrHardwareSpecs.ComputeBladeCapacity(blade)
+                };
+
+                int[] hashes = blade.NormalizeHashes(blade.InstalledComponentHashes);
+                for (int i = 0; i < hashes.Length; i++)
+                {
+                    MsrComponentKind expected = blade.GetExpectedKindForSlot(i);
+                    string label = expected == MsrComponentKind.Cpu
+                        ? $"CPU {i + 1}"
+                        : expected == MsrComponentKind.Ram
+                            ? $"RAM {i - blade.CpuSlotCount + 1}"
+                            : $"GPU {i - blade.CpuSlotCount - blade.RamSlotCount + 1}";
+
+                    var ss = new MsrSlotSnapshot
+                    {
+                        SlotIndex = i,
+                        SlotLabel = label,
+                        ExpectedKind = expected
+                    };
+
+                    if (hashes[i] != 0 && Prefab.Find(hashes[i]) is MsrComponentItem comp)
+                    {
+                        ss.InstalledKind = comp.Kind;
+                        ss.InstalledTier = comp.Tier;
+                        ss.InstalledName = comp.DisplayName;
+                        bs.PopulatedSlots++;
+                        RecordTier(agg, comp.Tier);
+                        if (comp.Kind == MsrComponentKind.Cpu) { bs.CpuCount++; encSnap.CpuCount++; agg.TotalCpus++; }
+                        else if (comp.Kind == MsrComponentKind.Ram) { bs.RamCount++; encSnap.RamCount++; agg.TotalRams++; }
+                        else if (comp.Kind == MsrComponentKind.Gpu) { bs.GpuCount++; encSnap.GpuCount++; agg.TotalGpus++; }
+                    }
+                    bs.Slots.Add(ss);
+                }
+
+                encSnap.Blades[bay] = bs;
+                encSnap.SeatedBladeCount++;
+                encSnap.PopulatedSlots++;
+                agg.ComputeServers++;
+            }
         }
 
         private static int ResolveBottomU(RackRailBoard board, MsrRackUnit unit)
@@ -701,15 +830,15 @@ namespace ModularServerRack.UI
         private static void CaptureComputeSlots(MsrComputeServer compute, MsrUnitSnapshot us, MsrNetworkSnapshot agg)
         {
             if (compute.Slots == null) return;
-            int count = Math.Min(compute.Slots.Count, MsrComputeServer.TotalComponentSlots);
+            int count = Math.Min(compute.Slots.Count, compute.ComponentSlotCount);
             for (int i = 0; i < count; i++)
             {
-                MsrComponentKind expected = MsrComputeServer.ExpectedKindForSlot(i);
+                MsrComponentKind expected = compute.GetExpectedKindForSlot(i);
                 string label = expected == MsrComponentKind.Cpu
-                    ? $"CPU {i - MsrComputeServer.SlotIndexCpuFirst + 1}"
+                    ? $"CPU {i - compute.CpuSlotStart + 1}"
                     : expected == MsrComponentKind.Ram
-                        ? $"RAM {i - MsrComputeServer.SlotIndexRamFirst + 1}"
-                        : $"GPU {i - MsrComputeServer.SlotIndexGpuFirst + 1}";
+                        ? $"RAM {i - compute.RamSlotStart + 1}"
+                        : $"GPU {i - compute.GpuSlotStart + 1}";
 
                 var ss = ReadSlot(compute.Slots[i], i, label, expected);
                 us.Slots.Add(ss);

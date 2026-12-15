@@ -23,16 +23,28 @@ namespace ModularServerRack
         // Structures
         public const string Rack12U = "StructureMsrRack12U";
         public const string Workbench = "StructureMsrWorkbench";
+        public const string BladeWorkbench = "StructureMsrBladeWorkbench";
+        public const string ComputeServer1U = "StructureMsrComputeServer1U";
         public const string ComputeServer2U = "StructureMsrComputeServer2U";
+        public const string BladeChassis4U = "StructureMsrBladeChassis4U";
+        public const string BladeAssemblyStandard = "StructureMsrBladeAssemblyS1";
+        public const string BladeAssemblyHeavy = "StructureMsrBladeAssemblyH2";
+        public const string BladeAssemblyGpu = "StructureMsrBladeAssemblyG1";
         public const string StorageServer2U = "StructureMsrStorageServer2U";
         public const string NetworkChassis1U = "StructureMsrNetworkChassis1U";
         public const string BlankingPlate1U = "StructureMsrBlankingPlate1U";
 
-        // Construction Kits & Portable Assembled Server
+        // Construction Kits & Portable Assembled Server / Blades
         public const string KitRack12U = "ItemMsrKitRack12U";
         public const string KitWorkbench = "ItemMsrKitWorkbench";
+        public const string KitBladeWorkbench = "ItemMsrKitBladeWorkbench";
         public const string KitServers = "ItemMsrKitServers";
+        public const string KitBladeChassis4U = "ItemMsrKitBladeChassis4U";
         public const string PortableComputeServer = "ItemMsrPortableComputeServer";
+        public const string PortableComputeServer1U = "ItemMsrPortableComputeServer1U";
+        public const string BladeStandard = "ItemMsrBladeStandard";
+        public const string BladeHeavy = "ItemMsrBladeHeavy";
+        public const string BladeGpu = "ItemMsrBladeGpu";
         public const string RackControlMotherboard = "ItemMsrRackControlMotherboard";
         public const string FirewallModule = "ItemMsrFirewallModule";
 
@@ -48,15 +60,27 @@ namespace ModularServerRack
         {
             [Rack12U] = "12U Server Rack",
             [Workbench] = "Server Assembly Workbench",
+            [BladeWorkbench] = "Blade Assembly Workbench",
+            [ComputeServer1U] = "1U Compute Server",
             [ComputeServer2U] = "2U Compute Server",
+            [BladeChassis4U] = "4U Twin-Node Blade Enclosure",
+            [BladeAssemblyStandard] = "Blade S1 (Workbench)",
+            [BladeAssemblyHeavy] = "Blade H2 (Workbench)",
+            [BladeAssemblyGpu] = "Blade G1 (Workbench)",
             [StorageServer2U] = "2U Storage Server",
             [NetworkChassis1U] = "1U Modular Network Chassis",
             [BlankingPlate1U] = "1U Blanking Plate",
 
             [KitRack12U] = "Kit (12U Server Rack)",
             [KitWorkbench] = "Kit (Server Assembly Workbench)",
+            [KitBladeWorkbench] = "Kit (Blade Assembly Workbench)",
             [KitServers] = "Kit (Rack Servers)",
+            [KitBladeChassis4U] = "Kit (4U Blade Enclosure)",
             [PortableComputeServer] = "Kit (2U Compute Server)",
+            [PortableComputeServer1U] = "Kit (1U Compute Server)",
+            [BladeStandard] = "Compute Blade S1 (1C / 8R)",
+            [BladeHeavy] = "Compute Blade H2 (2C / 16R)",
+            [BladeGpu] = "Compute Blade G1 (1C / 4R / 1G)",
             [RackControlMotherboard] = "Rack Control Motherboard",
             [FirewallModule] = "Hot-Swap Firewall & Mgmt Module",
 

@@ -104,7 +104,7 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < grp.Members.Count; i++)
             {
                 MsrGroupMemberSnapshot m = grp.Members[i];
-                if (m.Unit.Kind != MsrUnitKind.Compute2U) continue;
+                if (!m.Unit.IsCompute) continue;
                 bool hostOnline = m.Rack != null && m.Rack.IsOnline && !m.Rack.IsHalted;
                 if (!hostOnline) continue;
 

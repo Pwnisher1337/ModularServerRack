@@ -213,7 +213,23 @@ namespace ModularServerRack
                 if (string.Equals(raw, "2U Compute Server", StringComparison.Ordinal) ||
                     string.Equals(raw, "Kit (2U Compute Server)", StringComparison.Ordinal) ||
                     string.Equals(raw, "COMPUTE 2U", StringComparison.Ordinal) ||
-                    raw.StartsWith("2U Compute Server (", StringComparison.Ordinal))
+                    raw.StartsWith("2U Compute Server (", StringComparison.Ordinal) ||
+                    string.Equals(raw, "1U Compute Server", StringComparison.Ordinal) ||
+                    string.Equals(raw, "Kit (1U Compute Server)", StringComparison.Ordinal) ||
+                    string.Equals(raw, "COMPUTE 1U", StringComparison.Ordinal) ||
+                    raw.StartsWith("1U Compute Server (", StringComparison.Ordinal) ||
+                    string.Equals(raw, "Blade S1", StringComparison.Ordinal) ||
+                    string.Equals(raw, "BLADE S1", StringComparison.Ordinal) ||
+                    raw.StartsWith("Blade S1 (", StringComparison.Ordinal) ||
+                    raw.StartsWith("Compute Blade S1", StringComparison.Ordinal) ||
+                    string.Equals(raw, "Blade H2", StringComparison.Ordinal) ||
+                    string.Equals(raw, "BLADE H2", StringComparison.Ordinal) ||
+                    raw.StartsWith("Blade H2 (", StringComparison.Ordinal) ||
+                    raw.StartsWith("Compute Blade H2", StringComparison.Ordinal) ||
+                    string.Equals(raw, "Blade G1", StringComparison.Ordinal) ||
+                    string.Equals(raw, "BLADE G1", StringComparison.Ordinal) ||
+                    raw.StartsWith("Blade G1 (", StringComparison.Ordinal) ||
+                    raw.StartsWith("Compute Blade G1", StringComparison.Ordinal))
                 {
                     return false;
                 }

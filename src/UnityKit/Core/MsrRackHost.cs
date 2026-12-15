@@ -423,22 +423,8 @@ namespace ModularServerRack
                 {
                     if (RailBoard.Structures[i] is MsrRackUnit unit)
                     {
-                        bool isLocatedUnit = locateUnitMode && MsrLocateBeacon.TargetUnitRefId == unit.ReferenceId;
-                        if (isLocatedUnit)
-                        {
-                            unit.SetLocateVisual(locateBlink);
-                        }
-                        else if (!serversLit)
-                        {
-                            unit.SetStatusVisuals(powerLit: false, busyLit: false, warnLit: false);
-                        }
-                        else
-                        {
-                            byte flags = MsrHypervisorEngine.GetUnitLedFlags(unit.ReferenceId);
-                            bool busy = (flags & MsrHypervisorEngine.LedFlagBusy) != 0;
-                            bool warn = (flags & MsrHypervisorEngine.LedFlagWarn) != 0 || rackThermalWarn;
-                            unit.SetStatusVisuals(powerLit: true, busyLit: busy, warnLit: warn);
-                        }
+                        unit.SyncRackLedState(
+                            serversLit, rackThermalWarn, locateUnitMode, MsrLocateBeacon.TargetUnitRefId, locateBlink);
                     }
                 }
             }
@@ -814,9 +800,34 @@ namespace ModularServerRack
         }
 
         /// <summary>
+        /// Called by parent MsrRack12U during LED sync; containers (such as 4U Blade Enclosures)
+        /// override this to also drive per-blade status &amp; individual blade UID Locate beacons.
+        /// </summary>
+        public virtual void SyncRackLedState(
+            bool serversLit, bool rackThermalWarn, bool locateUnitMode, long locateUnitRefId, bool locateBlink)
+        {
+            bool isLocatedUnit = locateUnitMode && locateUnitRefId == ReferenceId;
+            if (isLocatedUnit)
+            {
+                SetLocateVisual(locateBlink);
+            }
+            else if (!serversLit)
+            {
+                SetStatusVisuals(powerLit: false, busyLit: false, warnLit: false);
+            }
+            else
+            {
+                byte flags = MsrHypervisorEngine.GetUnitLedFlags(ReferenceId);
+                bool busy = (flags & MsrHypervisorEngine.LedFlagBusy) != 0;
+                bool warn = (flags & MsrHypervisorEngine.LedFlagWarn) != 0 || rackThermalWarn;
+                SetStatusVisuals(powerLit: true, busyLit: busy, warnLit: warn);
+            }
+        }
+
+        /// <summary>
         /// Critical: Thing.CachePrefabBounds() normally overwrites Bounds with the full 0.78m visual
         /// mesh renderer bounds, which overflows LibConstruct's 1-column U-rail board cells!
-        /// Always restore exact 1U / 2U LibConstruct cell-reservation bounds right after caching.
+        /// Always restore exact 1U / 2U / 4U LibConstruct cell-reservation bounds right after caching.
         /// </summary>
         public override void CachePrefabBounds()
         {
@@ -824,16 +835,16 @@ namespace ModularServerRack
             ApplyBoardCellBounds();
         }
 
-        protected void ApplyBoardCellBounds()
+        protected virtual void ApplyBoardCellBounds()
         {
-            // Full server width (covering left/right handles) + exact 1U/2U vertical height so LibConstruct
+            // Full server width (covering left/right handles) + exact 1U/2U/4U vertical height so LibConstruct
             // reserves exact U-cells while Stationeers' highlight box cleanly frames the whole front & handles!
             if (SpanUnits >= 2)
             {
                 float fullD = Models.RackSpecs.ComputeServerDepth + 0.04f;
                 Bounds = new Bounds(
-                    new Vector3(0f, Models.RackSpecs.UnitPitch * 0.5f, fullD * 0.5f - 0.04f),
-                    new Vector3(Models.RackSpecs.ServerEarWidth, Models.RackSpecs.UnitPitch * 1.78f, fullD));
+                    new Vector3(0f, Models.RackSpecs.UnitPitch * ((SpanUnits - 1) * 0.5f), fullD * 0.5f - 0.04f),
+                    new Vector3(Models.RackSpecs.ServerEarWidth, Models.RackSpecs.UnitPitch * (SpanUnits - 0.22f), fullD));
             }
             else
             {

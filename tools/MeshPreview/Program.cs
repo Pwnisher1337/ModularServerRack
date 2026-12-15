@@ -12,6 +12,8 @@ namespace ModularServerRack.MeshPreview
         {
             bool heroOnly = Array.Exists(args, a => string.Equals(a, "--hero-only", StringComparison.OrdinalIgnoreCase));
             bool audioOnly = Array.Exists(args, a => string.Equals(a, "--audio-only", StringComparison.OrdinalIgnoreCase));
+            bool storeGallery = Array.Exists(args, a => string.Equals(a, "--store-gallery", StringComparison.OrdinalIgnoreCase));
+            bool storeBanners = Array.Exists(args, a => string.Equals(a, "--store-banners", StringComparison.OrdinalIgnoreCase));
             string customOut = Array.Find(args, a => !a.StartsWith("--", StringComparison.Ordinal));
             string outDir = customOut != null
                 ? Path.GetFullPath(customOut)
@@ -23,6 +25,20 @@ namespace ModularServerRack.MeshPreview
                 Directory.CreateDirectory(audioDir);
                 ExportAudioPreviews(audioDir);
                 return 0;
+            }
+
+            if (storeGallery)
+            {
+                string galleryDir = Path.Combine(outDir, "store_gallery");
+                Directory.CreateDirectory(galleryDir);
+                return ExportStoreGallery(galleryDir);
+            }
+
+            if (storeBanners)
+            {
+                string bannerDir = Path.Combine(outDir, "store_banners");
+                Directory.CreateDirectory(bannerDir);
+                return ExportStoreBanners(bannerDir);
             }
 
             string glbDir = Path.Combine(outDir, "glb");
@@ -54,6 +70,9 @@ namespace ModularServerRack.MeshPreview
             MeshData rack = ServerRackModel.Build();
             MeshData rackSkeleton = ServerRackModel.BuildSkeleton();
             MeshData workbench = WorkbenchModel.Build();
+            MeshData compute1UClosed = ComputeServer1UModel.Build(openLid: false);
+            MeshData compute1UOpenEmpty = ComputeServer1UModel.Build(openLid: true, populated: false);
+            MeshData compute1UOpenPopulated = ComputeServer1UModel.Build(openLid: true, populated: true);
             MeshData computeClosed = ComputeServerModel.Build(openLid: false);
             MeshData computeOpenEmpty = ComputeServerModel.Build(openLid: true, populated: false);
             MeshData computeOpenPopulated = ComputeServerModel.Build(openLid: true, populated: true);
@@ -62,6 +81,19 @@ namespace ModularServerRack.MeshPreview
             MeshData networkPopulated = NetworkChassisModel.Build(populatedModules: true);
             MeshData networkEmpty = NetworkChassisModel.Build(populatedModules: false);
             MeshData blankingPlate = BlankingPlateModel.Build();
+            MeshData bladeChassisPopulated = BladeChassis4UModel.Build(populatedBlades: true);
+            MeshData bladeChassisEmpty = BladeChassis4UModel.Build(populatedBlades: false);
+            MeshData bladeWorkbench = BladeWorkbenchModel.Build(populatedPreview: false);
+            MeshData bladeWorkbenchPopulated = BladeWorkbenchModel.Build(populatedPreview: true, previewBlade: BladeModelKind.Heavy);
+            MeshData bladeS1Closed = ComputeBladeModel.Build(BladeModelKind.Standard, openLid: false);
+            MeshData bladeS1OpenEmpty = ComputeBladeModel.Build(BladeModelKind.Standard, openLid: true, populatedHardware: false);
+            MeshData bladeS1OpenPop = ComputeBladeModel.Build(BladeModelKind.Standard, openLid: true, populatedHardware: true, previewTier: 3);
+            MeshData bladeH2Closed = ComputeBladeModel.Build(BladeModelKind.Heavy, openLid: false);
+            MeshData bladeH2OpenEmpty = ComputeBladeModel.Build(BladeModelKind.Heavy, openLid: true, populatedHardware: false);
+            MeshData bladeH2OpenPop = ComputeBladeModel.Build(BladeModelKind.Heavy, openLid: true, populatedHardware: true, previewTier: 4);
+            MeshData bladeG1Closed = ComputeBladeModel.Build(BladeModelKind.Gpu, openLid: false);
+            MeshData bladeG1OpenEmpty = ComputeBladeModel.Build(BladeModelKind.Gpu, openLid: true, populatedHardware: false);
+            MeshData bladeG1OpenPop = ComputeBladeModel.Build(BladeModelKind.Gpu, openLid: true, populatedHardware: true, previewTier: 4);
 
             (MeshData mesh, bool renderPng, bool topDown)[] catalog =
             {
@@ -73,10 +105,23 @@ namespace ModularServerRack.MeshPreview
                 // Individual Structures & Rack Units
                 (rack,                 true,  false),
                 (rackSkeleton,         true,  false),
-                (workbench,            true,  true),
-                (computeClosed,        true,  false),
+                (workbench,               true,  true),
+                (bladeWorkbench,          true,  true),
+                (bladeWorkbenchPopulated, true,  true),
+                (compute1UClosed,         true,  false),
+                (compute1UOpenEmpty,      true,  true),
+                (compute1UOpenPopulated,  true,  true),
+                (computeClosed,           true,  false),
                 (computeOpenEmpty,     true,  true),
                 (computeOpenPopulated, true,  true),
+                (bladeChassisPopulated,   true,  false),
+                (bladeChassisEmpty,       true,  false),
+                (bladeS1Closed,           true,  false),
+                (bladeS1OpenPop,          true,  true),
+                (bladeH2Closed,           true,  false),
+                (bladeH2OpenPop,          true,  true),
+                (bladeG1Closed,           true,  false),
+                (bladeG1OpenPop,          true,  true),
                 (storagePopulated,     true,  false),
                 (storageEmpty,         true,  false),
                 (networkPopulated,     true,  false),
@@ -152,10 +197,15 @@ namespace ModularServerRack.MeshPreview
             // Automated cross-asset assembly fit & coplanar Z-fighting validator
             failures += AssemblyFitValidator.RunAllChecks(
                 rack, rackSkeleton, workbench,
+                compute1UClosed, compute1UOpenEmpty,
                 computeClosed, computeOpenEmpty,
                 storagePopulated, storageEmpty,
                 networkPopulated, networkEmpty,
-                blankingPlate);
+                blankingPlate,
+                bladeChassisPopulated, bladeChassisEmpty, bladeWorkbench,
+                bladeS1Closed, bladeS1OpenEmpty,
+                bladeH2Closed, bladeH2OpenEmpty,
+                bladeG1Closed, bladeG1OpenEmpty);
 
             Console.WriteLine(new string('-', 72));
             Console.WriteLine($"Exported {catalog.Length} .glb files to: {glbDir}");
@@ -183,6 +233,76 @@ namespace ModularServerRack.MeshPreview
                 }
             }
             return count;
+        }
+
+        private static int ExportStoreBanners(string bannerDir)
+        {
+            Console.WriteLine($"ModularServerRack — Steam Description Ultrawide Banner Renderer (1600px wide, 4x SSAA)");
+            Console.WriteLine($"Output: {bannerDir}");
+            Console.WriteLine(new string('-', 72));
+
+            (MeshData mesh, int outW, int outH, float yaw, float pitch, float fov, float fillX, float fillY)[] banners =
+            {
+                (StoreGalleryModel.BuildBanner01TieredParts(),         1600, 520, 12f, 24f, 26f, 0.94f, 0.86f),
+                (StoreGalleryModel.BuildBanner02WorkbenchesAndRacks(), 1600, 620, 16f, 15f, 28f, 0.93f, 0.88f),
+                (StoreGalleryModel.BuildBanner03ServersAndBlades(),    1600, 580, 14f, 22f, 28f, 0.94f, 0.88f),
+            };
+
+            int failures = 0;
+            foreach (var b in banners)
+            {
+                bool ok = b.mesh.Validate(out string rep);
+                Console.WriteLine((ok ? "[OK]   " : "[FAIL] ") + rep);
+                if (!ok) { failures++; continue; }
+
+                string pngPath = Path.Combine(bannerDir, b.mesh.Name + ".png");
+                SoftwareRenderer.RenderHeroFrame(
+                    b.mesh, pngPath,
+                    outW: b.outW, outH: b.outH,
+                    yawDeg: b.yaw, pitchDeg: b.pitch, fovYDeg: b.fov,
+                    fillX: b.fillX, fillY: b.fillY, ssaa: 4);
+                long kb = new FileInfo(pngPath).Length / 1024;
+                Console.WriteLine($"       -> {b.mesh.Name}.png ({b.outW}x{b.outH}, {kb} KB)");
+            }
+
+            Console.WriteLine(new string('-', 72));
+            return failures == 0 ? 0 : 1;
+        }
+
+        private static int ExportStoreGallery(string galleryDir)
+        {
+            Console.WriteLine($"ModularServerRack — Steam Workshop Store Gallery Renderer (1600x900 4x SSAA)");
+            Console.WriteLine($"Output: {galleryDir}");
+            Console.WriteLine(new string('-', 72));
+
+            (MeshData mesh, float yaw, float pitch, float fov, float fillX, float fillY)[] shots =
+            {
+                (StoreGalleryModel.BuildGallery01DatacenterHero(),    24f, 17f, 32f, 0.90f, 0.86f),
+                (StoreGalleryModel.BuildGallery02BladeEcosystem(),    23f, 18f, 33f, 0.88f, 0.85f),
+                (StoreGalleryModel.BuildGallery03ComputeBlades(),     22f, 26f, 33f, 0.88f, 0.86f),
+                (StoreGalleryModel.BuildGallery04RackServers(),       22f, 24f, 32f, 0.90f, 0.86f),
+                (StoreGalleryModel.BuildGallery05ComponentsAndKits(), 20f, 33f, 32f, 0.90f, 0.86f),
+            };
+
+            int failures = 0;
+            foreach (var s in shots)
+            {
+                bool ok = s.mesh.Validate(out string rep);
+                Console.WriteLine((ok ? "[OK]   " : "[FAIL] ") + rep);
+                if (!ok) { failures++; continue; }
+
+                string pngPath = Path.Combine(galleryDir, s.mesh.Name + ".png");
+                SoftwareRenderer.RenderHeroFrame(
+                    s.mesh, pngPath,
+                    outW: 1600, outH: 900,
+                    yawDeg: s.yaw, pitchDeg: s.pitch, fovYDeg: s.fov,
+                    fillX: s.fillX, fillY: s.fillY, ssaa: 4);
+                long kb = new FileInfo(pngPath).Length / 1024;
+                Console.WriteLine($"       -> {s.mesh.Name}.png ({kb} KB)");
+            }
+
+            Console.WriteLine(new string('-', 72));
+            return failures == 0 ? 0 : 1;
         }
 
         private static void ExportAudioPreviews(string audioDir)

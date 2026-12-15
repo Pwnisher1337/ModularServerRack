@@ -16,13 +16,24 @@ namespace ModularServerRack.MeshPreview
             MeshData rack,
             MeshData rackSkeleton,
             MeshData workbench,
+            MeshData compute1UClosed,
+            MeshData compute1UOpenEmpty,
             MeshData computeClosed,
             MeshData computeOpenEmpty,
             MeshData storagePopulated,
             MeshData storageEmpty,
             MeshData networkPopulated,
             MeshData networkEmpty,
-            MeshData blankingPlate)
+            MeshData blankingPlate,
+            MeshData bladeChassisPopulated,
+            MeshData bladeChassisEmpty,
+            MeshData bladeWorkbench,
+            MeshData bladeS1Closed,
+            MeshData bladeS1OpenEmpty,
+            MeshData bladeH2Closed,
+            MeshData bladeH2OpenEmpty,
+            MeshData bladeG1Closed,
+            MeshData bladeG1OpenEmpty)
         {
             int failures = 0;
 
@@ -31,7 +42,9 @@ namespace ModularServerRack.MeshPreview
 
             // 1. Server ear width == RackSpecs.ServerEarWidth (772mm) & strictly clear of +-0.388m rack tie-plates
             const float tiePlateInnerX = 0.388f;
+            failures += CheckEarWidth(compute1UClosed, tiePlateInnerX);
             failures += CheckEarWidth(computeClosed, tiePlateInnerX);
+            failures += CheckEarWidth(bladeChassisPopulated, tiePlateInnerX);
             failures += CheckEarWidth(storagePopulated, tiePlateInnerX);
             failures += CheckEarWidth(networkPopulated, tiePlateInnerX);
             failures += CheckEarWidth(blankingPlate, tiePlateInnerX);
@@ -40,7 +53,9 @@ namespace ModularServerRack.MeshPreview
             failures += CheckRackRailNotchClearance(rack);
 
             // 3. Rear blind-mate dock vertical + horizontal Z mating with Rack backplane sockets
+            failures += CheckRearDockAlignment(rack, compute1UClosed, bottomU: 9, spanU: 1);
             failures += CheckRearDockAlignment(rack, computeClosed, bottomU: 4, spanU: 2);
+            failures += CheckRearDockAlignment(rack, bladeChassisPopulated, bottomU: 0, spanU: 4);
             failures += CheckRearDockAlignment(rack, storagePopulated, bottomU: 0, spanU: 2);
             failures += CheckRearDockAlignment(rack, networkPopulated, bottomU: 10, spanU: 1);
 
@@ -53,8 +68,18 @@ namespace ModularServerRack.MeshPreview
                 rack,
                 rackSkeleton,
                 workbench,
+                bladeWorkbench,
+                compute1UClosed,
+                compute1UOpenEmpty,
                 computeClosed,
                 computeOpenEmpty,
+                bladeChassisEmpty,
+                bladeS1Closed,
+                bladeS1OpenEmpty,
+                bladeH2Closed,
+                bladeH2OpenEmpty,
+                bladeG1Closed,
+                bladeG1OpenEmpty,
                 storageEmpty,
                 networkEmpty,
                 blankingPlate,

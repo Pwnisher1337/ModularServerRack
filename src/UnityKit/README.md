@@ -6,9 +6,9 @@ Runtime Stationeers BepInEx 5 / StationeersLaunchPad plugin (`net48`) that bridg
 
 - **`ModularServerRackPlugin.cs`** — BepInEx entry point, `LaunchPadBooster` SaveData registration, and isolated per-class Harmony patching.
 - **`Core/`** — Core infrastructure, kitbashing, audio, and diagnostics:
-  - `MsrRackHost.cs` (`MsrRack12U`), `MsrRackRailBoard.cs`, `MsrRackAudioSystem.cs` (procedural 3D spatial fan acoustics & Locate pings), `MsrConfig.cs` (live Mod Config), `MsrPerfProfiler.cs` (zero-overhead runtime profiler), `MsrPrefabFactory.Core.cs`, `MsrCustomKits.cs`, `VanillaKitbash.cs`, `UnityMeshConverter.cs`, and `DiegeticLabelKit.cs`.
-- **`Servers/`** — Workbench, rack-mounted server units, handheld hardware tiers, and slot rules:
-  - `MsrWorkbench.cs`, `MsrServerUnits.cs` (`MsrComputeServer`, `MsrStorageServer`, `MsrNetworkChassis`, `MsrBlankingPlate`, `MsrPortableComputeServer`, `MsrFirewallModuleItem`), `MsrPrefabFactory.Servers.cs`, `MsrServerSlotRules.cs`, and `MsrPortableServerSaveData.cs`.
+  - `MsrRackHost.cs` (`MsrRack12U`, `MsrRackUnit`), `RackRailBoard.cs` (`1U`/`2U`/`4U` rail board), `MsrRackAudioSystem.cs` (4-pillar procedural 3D spatial fan acoustics, detail one-shots & Locate pings), `MsrConfig.cs` (live Mod Config), `MsrPerfProfiler.cs` (zero-overhead runtime profiler), `MsrPrefabFactory.Core.cs`, `MsrPrefabNames.cs`, `MsrSaveData.cs`, `VanillaKitbash.cs`, `UnityMeshBridge.cs`, `DynamicVisualKit.cs`, and `DiegeticLabelKit.cs`.
+- **`Servers/`** — Assembly workbenches, rack-mounted server units, 4U blade ecosystem, handheld hardware tiers, and slot rules:
+  - `MsrWorkbench.cs`, `MsrBladeWorkbench.cs` (19-slot blade ESD station), `MsrServerUnits.cs` (`MsrComputeServer1U`, `MsrComputeServer`, `MsrStorageServer`, `MsrNetworkChassis`, `MsrBlankingPlate`, `MsrPortableComputeServer1U`, `MsrPortableComputeServer`, `MsrComponentItem`, `MsrFirewallModuleItem`), `MsrBladeUnits.cs` (`MsrBladeChassis4U`, `BladeEnclosureBoard`, `MsrComputeBladeItem`, `MsrBladeAssemblyUnit`), and `MsrPrefabFactory.Servers.cs` (prefab builders + `MsrSlotRules`).
 - **`Simulation/`** — Hardware specs, thermal physics, contracts, R&D, and the modular Hypervisor:
   - `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrServerGroups.cs`, `MsrContractsModel.cs`, `MsrContractCatalog.cs`, `MsrContractGenerator.cs`, `MsrCreditCardPayout.cs`, `MsrResearchEngine.cs`.
   - **`Hypervisor/`** — Thin `MsrHypervisorEngine` orchestrator + `MsrHypervisorContext`, `MsrHypervisorNetworkTopology`, `MsrHypervisorPatches`, `MsrHypervisorPersistence`, and focused domain services:
@@ -17,8 +17,8 @@ Runtime Stationeers BepInEx 5 / StationeersLaunchPad plugin (`net48`) that bridg
     - `Billing/` (`MsrContractBillingService`, `MsrMeteredBilling`)
     - `Telemetry/` (`MsrPowerTelemetryPublisher`, `MsrResearchWorkerScheduler`)
 - **`UI/`** — Motherboard bridge, snapshots, widgets, vector charts, and modular ImGui Console:
-  - `MsrRackControlMotherboard.cs`, `MsrNetworkSnapshot.cs`, `MsrImGuiStyle.cs`, `MsrImGuiWidgets.cs`, `MsrImGuiCharts.cs`, `MsrLaptopBridge.cs`.
-  - **`Console/`** — `MsrDatacenterConsole` shell, `MsrConsoleContext`, `IMsrConsoleTab`, `IMsrPopupWindow`, `MsrConsoleFormatters`, reusable `Components/` (Telemetry & Perf popups, server bay schematics, VM tables, dual usage bars, group/rack cards), and 7 self-contained `Tabs/` (`Overview`, `Racks`, `Groups`, `Security`, `Workloads`, `Contracts`, `Research`).
+  - `MsrRackControlMotherboard.cs`, `MsrNetworkSnapshot.cs`, `MsrPrefabFactory.UI.cs`, `MsrImGuiStyle.cs`, `MsrImGuiWidgets.cs`, `MsrImGuiCharts.cs`, `MsrUiBuilder.cs`, `MsrUiTheme.cs`, `MsrLaptopBridge.cs`.
+  - **`Console/`** — `MsrDatacenterConsole` shell, `MsrConsoleContext`, `IMsrConsoleTab`, `IMsrPopupWindow`, `MsrConsoleFormatters`, reusable `Components/` (Telemetry & Perf popups, `MsrAudioDebugOverlay`, server/blade bay schematics, VM tables, dual usage bars, group/rack cards), and 7 self-contained `Tabs/` (`Overview`, `Racks`, `Groups`, `Security`, `Workloads`, `Contracts`, `Research`).
 
 ## Build & Deploy
 

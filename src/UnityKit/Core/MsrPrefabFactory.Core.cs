@@ -29,8 +29,9 @@ namespace ModularServerRack
         private static readonly Vector3 Grid2x2Offset = new Vector3(0.25f, 0f, 0.25f);
         // 3x2 SmallGrid offset matching KitchenTableTall (3 cells centered at X=0; 2 cells at Z=+0.25 -> flush with 12U Rack!)
         private static readonly Vector3 Grid3x2Offset = new Vector3(0f, 0f, 0.25f);
-        // 2U unit vertical offset so local Y=0 sits at the lower U-cell center and spans both U and U+1!
+        // 2U / 4U unit vertical offsets so local Y=0 sits at the lowest U-cell center and spans upward!
         private static readonly Vector3 Unit2UOffset = new Vector3(0f, RackSpecs.UnitPitch * 0.5f, 0f);
+        private static readonly Vector3 Unit4UOffset = new Vector3(0f, RackSpecs.UnitPitch * 1.5f, 0f);
 
         private static readonly FieldInfo BlockingGridsField =
             typeof(Structure).GetField("blockingGrids", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -64,6 +65,7 @@ namespace ModularServerRack
                 Item wrench = VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemWrench") as Item;
                 Item ironSheets = VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemIronSheets") as Item;
                 Item angleGrinder = VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemAngleGrinder") as Item;
+                Item screwdriver = VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemScrewdriver") as Item;
                 Thing tplBatteryLarge = VanillaKitbash.FindPrefab(world.SourcePrefabs, "StructureBatteryLarge");
                 Thing tplLocker = VanillaKitbash.FindPrefab(world.SourcePrefabs, "StructureStorageLocker");
                 Thing tplKitBattery = VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemKitBatteryLarge");
@@ -94,6 +96,7 @@ namespace ModularServerRack
                     allPrefabs,
                     wrench,
                     angleGrinder,
+                    screwdriver,
                     tplLocker,
                     tplKitBattery,
                     tplCircuit,
@@ -121,11 +124,11 @@ namespace ModularServerRack
                     Thing p = allPrefabs[i];
                     if (p == null) continue;
 
-                    p.HideInStationpedia = !MsrConfig.IsPrefabModuleEnabled(p.PrefabName);
+                    p.HideInStationpedia = !MsrConfig.IsPrefabModuleEnabled(p.PrefabName) || (p is MsrBladeAssemblyUnit);
 
                     if (p != rackMobo || p.Thumbnail == null)
                     {
-                        bool isWorkbench = p.PrefabName == MsrPrefabNames.Workbench;
+                        bool isWorkbench = p.PrefabName == MsrPrefabNames.Workbench || p.PrefabName == MsrPrefabNames.BladeWorkbench;
                         float yaw = p is MsrRack12U ? 30f : (isWorkbench ? 34f : 28f);
                         float pitch = p is MsrRack12U ? 14f : (isWorkbench ? 28f : 22f);
                         Sprite thumb = VanillaKitbash.RenderThumbnail(p.gameObject, yaw, pitch);

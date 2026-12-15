@@ -304,8 +304,10 @@ namespace ModularServerRack
 
         public CanConstructInfo ValidateMount(MsrRackUnit unit)
         {
+            if (unit is MsrBladeAssemblyUnit)
+                return CanConstructInfo.InvalidPlacement("Use a Blade Assembly Workbench for Twin-Node Blades.");
             if (!(unit is MsrComputeServer))
-                return CanConstructInfo.InvalidPlacement("Only 2U Compute Servers mount on the Workbench.");
+                return CanConstructInfo.InvalidPlacement("Only 1U or 2U Compute Servers mount on this Workbench.");
 
             for (int i = 0; i < Structures.Count; i++)
             {
@@ -359,7 +361,9 @@ namespace ModularServerRack
         {
             if (PlacementBoard.CursorBoard == null &&
                 CursorManager.Instance != null &&
-                (InventoryManager.ConstructionCursor == null || InventoryManager.ConstructionCursor is MsrRackUnit))
+                (InventoryManager.ConstructionCursor == null ||
+                 (InventoryManager.ConstructionCursor is MsrRackUnit &&
+                  !(InventoryManager.ConstructionCursor is MsrBladeAssemblyUnit))))
             {
                 float dist = CursorManager.CursorHit.distance;
                 if (dist > 0f && dist <= 2.8f &&

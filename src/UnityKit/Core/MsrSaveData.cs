@@ -40,6 +40,9 @@ namespace ModularServerRack
 
         [XmlElement]
         public string GroupName;
+
+        [XmlElement]
+        public PlacementBoardHostSaveData HostedBoard;
     }
 
     [XmlInclude(typeof(MsrPortableServerSaveData))]

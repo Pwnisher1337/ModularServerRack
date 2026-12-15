@@ -119,14 +119,27 @@ namespace ModularServerRack
     // =========================================================================
     public class MsrComputeServer : MsrServerUnitBase, Simulation.IMsrComputeHost
     {
-        public const int SlotIndexCpuFirst = 0;  // 0..1  (2 CPUs)
-        public const int SlotIndexRamFirst = 2;  // 2..9  (8 RAM DIMMs)
-        public const int SlotIndexGpuFirst = 10; // 10..13 (4 PCIe GPUs)
+        public const int SlotIndexCpuFirst = 0;  // 0..1  (2 CPUs on 2U)
+        public const int SlotIndexRamFirst = 2;  // 2..9  (8 RAM DIMMs on 2U)
+        public const int SlotIndexGpuFirst = 10; // 10..13 (4 PCIe GPUs on 2U)
         public const int TotalComponentSlots = 14;
+
+        public virtual int CpuSlotCount => 2;
+        public virtual int RamSlotCount => 8;
+        public virtual int GpuSlotCount => 4;
+        public virtual int ComponentSlotCount => TotalComponentSlots;
+        public virtual float ChassisIdleWatts => Simulation.MsrHardwareSpecs.ComputeChassisIdleWatts;
+        public virtual string PortablePrefabName => MsrPrefabNames.PortableComputeServer;
+        public virtual string DefaultServerLabel => "2U Compute Server";
+
+        public int CpuSlotStart => 0;
+        public int RamSlotStart => CpuSlotCount;
+        public int GpuSlotStart => CpuSlotCount + RamSlotCount;
 
         public long HostRefId => ReferenceId;
         public string HostDisplayName => DisplayName;
         public string HostGroupName => GroupName;
+        public void SetHostGroupName(string rawGroup) => SetGroupName(rawGroup);
         public Simulation.MsrUnitCapacity ComputeHostCapacity() => Simulation.MsrHardwareSpecs.ComputeUnitCapacity(this);
 
         public Mesh ClosedMesh;
@@ -249,9 +262,19 @@ namespace ModularServerRack
             return MsrComponentKind.None;
         }
 
+        public virtual MsrComponentKind GetExpectedKindForSlot(int slotIndex)
+        {
+            if (slotIndex < 0 || slotIndex >= ComponentSlotCount) return MsrComponentKind.None;
+            if (slotIndex < RamSlotStart) return MsrComponentKind.Cpu;
+            if (slotIndex < GpuSlotStart) return MsrComponentKind.Ram;
+            return MsrComponentKind.Gpu;
+        }
+
+        public virtual int[] NormalizeHashes(int[] hashes) => NormalizeComponentHashes(hashes);
+
         protected override bool IsComponentAllowedInSlot(MsrComponentItem comp, int slotIndex)
         {
-            return IsLidOpen && comp != null && comp.Kind == ExpectedKindForSlot(slotIndex);
+            return IsLidOpen && comp != null && comp.Kind == GetExpectedKindForSlot(slotIndex);
         }
 
         public override void OnChildEnterInventory(DynamicThing newChild)
@@ -305,7 +328,8 @@ namespace ModularServerRack
         public bool HasAnyInstalledComponents()
         {
             if (Slots == null) return false;
-            for (int i = 0; i < Slots.Count && i < TotalComponentSlots; i++)
+            int max = ComponentSlotCount;
+            for (int i = 0; i < Slots.Count && i < max; i++)
             {
                 if (Slots[i] != null && Slots[i].Get() != null)
                     return true;
@@ -315,9 +339,10 @@ namespace ModularServerRack
 
         public int[] SnapshotInstalledHashes()
         {
-            var hashes = new int[TotalComponentSlots];
+            int max = ComponentSlotCount;
+            var hashes = new int[max];
             if (Slots == null) return hashes;
-            for (int i = 0; i < Slots.Count && i < TotalComponentSlots; i++)
+            for (int i = 0; i < Slots.Count && i < max; i++)
             {
                 Thing occ = Slots[i]?.Get();
                 hashes[i] = occ != null ? occ.PrefabHash : 0;
@@ -328,7 +353,7 @@ namespace ModularServerRack
         public void UnpackInstalledComponents(int[] hashes)
         {
             if (!GameManager.RunSimulation || hashes == null || Slots == null) return;
-            int[] normalized = NormalizeComponentHashes(hashes);
+            int[] normalized = NormalizeHashes(hashes);
             for (int i = 0; i < normalized.Length && i < Slots.Count; i++)
             {
                 int hash = normalized[i];
@@ -343,7 +368,7 @@ namespace ModularServerRack
             }
         }
 
-        private bool IsWrenchDeconstructTool(DynamicThing sourceItem)
+        protected virtual bool IsDeconstructTool(DynamicThing sourceItem)
         {
             if (sourceItem == null) return false;
             // Honor Stationeers' native ToolUse.IsToolExit so EVERY wrench variant works
@@ -356,11 +381,14 @@ namespace ModularServerRack
             return string.Equals(sourceItem.PrefabName, "ItemWrench", StringComparison.Ordinal);
         }
 
+        protected virtual string GetPackActionMessage(bool hasParts) =>
+            hasParts ? "Pack Assembled Compute Server" : "Pack Compute Server";
+
         /// <summary>
-        /// Wrenching a Compute Server (with ANY wrench: standard, Heavy, or Powered) that has installed
-        /// CPU/RAM/GPU cleanly packs it into an ItemMsrPortableComputeServer (preserving all installed parts
-        /// for smooth Workbench &lt;-&gt; Rack carry, delivered straight to the player's free offhand if available!).
-        /// Empty Compute Servers deconstruct normally back into Kit (2U Compute Server).
+        /// Deconstructing a Compute Server (with its BuildState exit tool: Wrench for 1U/2U Servers,
+        /// Screwdriver for Compute Blades) that has installed CPU/RAM/GPU cleanly packs it into its
+        /// portable carrier (preserving all installed parts, group, paint, and Labeller name, delivered
+        /// straight to the player's free offhand if available!).
         /// </summary>
         public override DelayedActionInstance AttackWith(Attack attack, bool doAction = true)
         {
@@ -374,14 +402,14 @@ namespace ModularServerRack
             bool hasName = DiegeticLabelKit.TryGetCustomLabel(this, out string customName);
             string savedGroup = Simulation.MsrServerGroups.SanitizeGroupName(GroupName);
             bool hasGroup = !string.IsNullOrEmpty(savedGroup);
-            if (IsWrenchDeconstructTool(attack.SourceItem) && (hasParts || hasName || hasGroup))
+            if (IsDeconstructTool(attack.SourceItem) && (hasParts || hasName || hasGroup))
             {
                 Tool tool = attack.SourceItem as Tool;
                 float speed = Mathf.Clamp(tool != null ? tool.getToolSpeed() : 1f, 0.2f, 5f);
                 var action = new DelayedActionInstance
                 {
                     Duration = 0.65f / speed,
-                    ActionMessage = hasParts ? "Pack Assembled Compute Server" : "Pack Compute Server"
+                    ActionMessage = GetPackActionMessage(hasParts)
                 };
 
                 if (tool != null && !tool.IsOperable)
@@ -411,7 +439,7 @@ namespace ModularServerRack
                             OnServer.Destroy(occ);
                     }
 
-                    Thing portablePrefab = Prefab.Find(MsrPrefabNames.PortableComputeServer);
+                    Thing portablePrefab = Prefab.Find(PortablePrefabName);
                     if (portablePrefab != null)
                     {
                         var portable = OnServer.Create<MsrPortableComputeServer>(portablePrefab, spawnPos, spawnRot);
@@ -424,7 +452,7 @@ namespace ModularServerRack
                             if (hasName) Thing.RenameThing(portable.ReferenceId, customName);
                             if (attack.OtherHand != null && attack.OtherHand.Get() == null)
                                 OnServer.MoveToSlot(portable, attack.OtherHand);
-                            Debug.Log($"[ModularServerRack] Packed Compute Server '{(hasName ? customName : "default")}'{portable.BuildSummarySuffix()} into PortableComputeServer.");
+                            Debug.Log($"[ModularServerRack] Packed {DefaultServerLabel} '{(hasName ? customName : "default")}'{portable.BuildSummarySuffix()} into {PortablePrefabName}.");
                         }
                     }
 
@@ -439,6 +467,35 @@ namespace ModularServerRack
     }
 
     // =========================================================================
+    // 2B. 1U COMPACT COMPUTE SERVER (Open-Lid on Workbench / Closed in Rack + 5 Slots: 1 CPU, 4 RAM)
+    // =========================================================================
+    public class MsrComputeServer1U : MsrComputeServer
+    {
+        public const int Slot1UCpuFirst = 0;   // 0    (1 CPU)
+        public const int Slot1URamFirst = 1;   // 1..4 (4 RAM DIMMs)
+        public const int Total1UComponentSlots = 5;
+
+        public override int CpuSlotCount => 1;
+        public override int RamSlotCount => 4;
+        public override int GpuSlotCount => 0;
+        public override int ComponentSlotCount => Total1UComponentSlots;
+        public override float ChassisIdleWatts => Simulation.MsrHardwareSpecs.Compute1UChassisIdleWatts;
+        public override string PortablePrefabName => MsrPrefabNames.PortableComputeServer1U;
+        public override string DefaultServerLabel => "1U Compute Server";
+
+        public override int[] NormalizeHashes(int[] hashes) => Normalize1UHashes(hashes);
+
+        public static int[] Normalize1UHashes(int[] hashes)
+        {
+            var normalized = new int[Total1UComponentSlots];
+            if (hashes == null) return normalized;
+            int copy = Math.Min(hashes.Length, Total1UComponentSlots);
+            Array.Copy(hashes, normalized, copy);
+            return normalized;
+        }
+    }
+
+    // =========================================================================
     // 3. 2U ALL-FLASH STORAGE SERVER (8 Vertical Front-Facing Hot-Swap SSD Bays!)
     // =========================================================================
     public class MsrStorageServer : MsrServerUnitBase, Simulation.IMsrStorageHost
@@ -449,6 +506,7 @@ namespace ModularServerRack
         public long HostRefId => ReferenceId;
         public string HostDisplayName => DisplayName;
         public string HostGroupName => GroupName;
+        public void SetHostGroupName(string rawGroup) => SetGroupName(rawGroup);
         public Simulation.MsrUnitCapacity ComputeHostCapacity() => Simulation.MsrHardwareSpecs.ComputeUnitCapacity(this);
 
         public override void SetStatusVisuals(bool powerLit, bool busyLit, bool warnLit)
@@ -842,8 +900,24 @@ namespace ModularServerRack
     {
         private const ushort NetFlagPortablePayload = 512;
 
-        public int[] InstalledComponentHashes = new int[MsrComputeServer.TotalComponentSlots];
+        public virtual int CpuSlotCount => 2;
+        public virtual int RamSlotCount => 8;
+        public virtual int GpuSlotCount => 4;
+        public virtual int ComponentSlotCount => MsrComputeServer.TotalComponentSlots;
+        public virtual string DefaultServerLabel => "2U Compute Server";
+
+        public int[] InstalledComponentHashes;
         public string GroupName = string.Empty;
+
+        public virtual int[] NormalizeHashes(int[] hashes) => MsrComputeServer.NormalizeComponentHashes(hashes);
+
+        public virtual MsrComponentKind GetExpectedKindForSlot(int slotIndex)
+        {
+            if (slotIndex < 0 || slotIndex >= ComponentSlotCount) return MsrComponentKind.None;
+            if (slotIndex < CpuSlotCount) return MsrComponentKind.Cpu;
+            if (slotIndex < CpuSlotCount + RamSlotCount) return MsrComponentKind.Ram;
+            return MsrComponentKind.Gpu;
+        }
 
         public void MarkNetworkDirty()
         {
@@ -854,6 +928,8 @@ namespace ModularServerRack
         public override void Awake()
         {
             base.Awake();
+            if (InstalledComponentHashes == null || InstalledComponentHashes.Length != ComponentSlotCount)
+                InstalledComponentHashes = NormalizeHashes(InstalledComponentHashes);
             VanillaKitbash.ApplyMatteHullToThing(this);
         }
 
@@ -904,18 +980,20 @@ namespace ModularServerRack
 
         public string BuildPopulatedSummarySuffix()
         {
-            int[] hashes = MsrComputeServer.NormalizeComponentHashes(InstalledComponentHashes);
+            int[] hashes = NormalizeHashes(InstalledComponentHashes);
             int cpus = 0, rams = 0, gpus = 0;
             for (int i = 0; i < hashes.Length; i++)
             {
                 if (hashes[i] == 0) continue;
-                var kind = MsrComputeServer.ExpectedKindForSlot(i);
+                var kind = GetExpectedKindForSlot(i);
                 if (kind == MsrComponentKind.Cpu) cpus++;
                 else if (kind == MsrComponentKind.Ram) rams++;
                 else if (kind == MsrComponentKind.Gpu) gpus++;
             }
             if (cpus == 0 && rams == 0 && gpus == 0) return string.Empty;
-            return $" ({cpus} CPU, {rams} RAM, {gpus} GPU)";
+            return GpuSlotCount > 0
+                ? $" ({cpus} CPU, {rams} RAM, {gpus} GPU)"
+                : $" ({cpus} CPU, {rams} RAM)";
         }
 
         public string FormatDisplayName(string localizedBaseName) => BuildDisplayName(localizedBaseName);
@@ -927,7 +1005,7 @@ namespace ModularServerRack
                 return string.IsNullOrEmpty(summary) ? custom : custom + summary;
 
             if (string.IsNullOrEmpty(summary)) return defaultEmptyName;
-            return "2U Compute Server" + summary;
+            return DefaultServerLabel + summary;
         }
 
         public string BuildSummarySuffix()
@@ -941,7 +1019,7 @@ namespace ModularServerRack
             ThingSaveData save = new MsrPortableServerSaveData();
             InitialiseSaveData(ref save);
             var data = (MsrPortableServerSaveData)save;
-            data.InstalledComponentHashes = MsrComputeServer.NormalizeComponentHashes(InstalledComponentHashes);
+            data.InstalledComponentHashes = NormalizeHashes(InstalledComponentHashes);
             data.GroupName = Simulation.MsrServerGroups.SanitizeGroupName(GroupName);
             return data;
         }
@@ -952,7 +1030,7 @@ namespace ModularServerRack
             if (savedData is MsrPortableServerSaveData pData)
             {
                 if (pData.InstalledComponentHashes != null)
-                    InstalledComponentHashes = MsrComputeServer.NormalizeComponentHashes(pData.InstalledComponentHashes);
+                    InstalledComponentHashes = NormalizeHashes(pData.InstalledComponentHashes);
                 GroupName = Simulation.MsrServerGroups.SanitizeGroupName(pData.GroupName);
             }
         }
@@ -960,7 +1038,7 @@ namespace ModularServerRack
         public override void SerializeOnJoin(RocketBinaryWriter writer)
         {
             base.SerializeOnJoin(writer);
-            int[] hashes = MsrComputeServer.NormalizeComponentHashes(InstalledComponentHashes);
+            int[] hashes = NormalizeHashes(InstalledComponentHashes);
             writer.WriteInt32(hashes.Length);
             for (int i = 0; i < hashes.Length; i++)
                 writer.WriteInt32(hashes[i]);
@@ -976,7 +1054,7 @@ namespace ModularServerRack
                 var hashes = new int[len];
                 for (int i = 0; i < len; i++)
                     hashes[i] = reader.ReadInt32();
-                InstalledComponentHashes = MsrComputeServer.NormalizeComponentHashes(hashes);
+                InstalledComponentHashes = NormalizeHashes(hashes);
             }
             GroupName = Simulation.MsrServerGroups.SanitizeGroupName(reader.ReadString());
         }
@@ -986,7 +1064,7 @@ namespace ModularServerRack
             base.BuildUpdate(writer, networkUpdateType);
             if (IsNetworkUpdateRequired(NetFlagPortablePayload, networkUpdateType))
             {
-                int[] hashes = MsrComputeServer.NormalizeComponentHashes(InstalledComponentHashes);
+                int[] hashes = NormalizeHashes(InstalledComponentHashes);
                 writer.WriteInt32(hashes.Length);
                 for (int i = 0; i < hashes.Length; i++)
                     writer.WriteInt32(hashes[i]);
@@ -1005,12 +1083,26 @@ namespace ModularServerRack
                     var hashes = new int[len];
                     for (int i = 0; i < len; i++)
                         hashes[i] = reader.ReadInt32();
-                    InstalledComponentHashes = MsrComputeServer.NormalizeComponentHashes(hashes);
+                    InstalledComponentHashes = NormalizeHashes(hashes);
                 }
                 GroupName = Simulation.MsrServerGroups.SanitizeGroupName(reader.ReadString());
                 GetComponentInChildren<MsrLabellerNameplate>(includeInactive: true)?.RefreshText(force: true);
             }
         }
+    }
+
+    // =========================================================================
+    // 6B. DEDICATED KIT (1U COMPUTE SERVER) — CARRIES INSTALLED 1 CPU + 4 RAM!
+    // =========================================================================
+    public class MsrPortableComputeServer1U : MsrPortableComputeServer
+    {
+        public override int CpuSlotCount => 1;
+        public override int RamSlotCount => 4;
+        public override int GpuSlotCount => 0;
+        public override int ComponentSlotCount => MsrComputeServer1U.Total1UComponentSlots;
+        public override string DefaultServerLabel => "1U Compute Server";
+
+        public override int[] NormalizeHashes(int[] hashes) => MsrComputeServer1U.Normalize1UHashes(hashes);
     }
 
     /// <summary>

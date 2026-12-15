@@ -24,6 +24,13 @@
       </Recipe>
     </RecipeData>
     <RecipeData>
+      <PrefabName>ItemMsrPortableComputeServer1U</PrefabName>
+      <Recipe>
+        <Time>7</Time><Energy>650</Energy>
+        <Iron>6</Iron><Copper>4</Copper><Silicon>5</Silicon><Gold>1</Gold>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
       <PrefabName>ItemMsrPortableComputeServer</PrefabName>
       <Recipe>
         <Time>9</Time><Energy>900</Energy>
@@ -43,6 +50,46 @@
         <Time>10</Time><Energy>900</Energy>
         <Iron>4</Iron><Copper>6</Copper><Silicon>8</Silicon><Gold>4</Gold>
       </Recipe>
+    </RecipeData>
+
+    <!-- ================================================================== -->
+    <!-- 4U TWIN-NODE BLADE ECOSYSTEM (T2 Compute R&D; Heavy H2 at T3 R&D)  -->
+    <!-- ================================================================== -->
+    <RecipeData>
+      <PrefabName>ItemMsrKitBladeChassis4U</PrefabName>
+      <Recipe>
+        <Time>14</Time><Energy>1500</Energy>
+        <Steel>16</Steel><Copper>10</Copper><Silicon>12</Silicon><Electrum>6</Electrum>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrKitBladeWorkbench</PrefabName>
+      <Recipe>
+        <Time>12</Time><Energy>1200</Energy>
+        <Steel>12</Steel><Copper>8</Copper><Silicon>8</Silicon><Electrum>4</Electrum>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrBladeStandard</PrefabName>
+      <Recipe>
+        <Time>8</Time><Energy>800</Energy>
+        <Steel>6</Steel><Copper>4</Copper><Silicon>6</Silicon><Electrum>2</Electrum>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrBladeGpu</PrefabName>
+      <Recipe>
+        <Time>9</Time><Energy>950</Energy>
+        <Steel>6</Steel><Copper>6</Copper><Silicon>8</Silicon><Gold>2</Gold><Electrum>4</Electrum>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrBladeHeavy</PrefabName>
+      <Recipe>
+        <Time>11</Time><Energy>1300</Energy>
+        <Silicon>10</Silicon><Gold>4</Gold><Electrum>4</Electrum><Invar>4</Invar><Constantan>4</Constantan><Solder>4</Solder>
+      </Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
     </RecipeData>
 
     <!-- ================================================================== -->

@@ -1,6 +1,6 @@
 # Modular Server Rack (v2) — Design & Architecture Blueprint
 
-> **Status:** Early Alpha (`v0.3.0`) — Live hardware, sealed-room thermal physics, per-component `Power = Heat`, modular `Simulation/Hypervisor/` & `UI/Console/` architecture, 5 living VM devices, day/night diurnal load curves, SAN Thin Provisioning, Hybrid Metered SLA billing, Server Groups, 116 contracts across 4 contract sizes & Dedicated Group leases, 4-phase R&D, IC10 SLA pins, status LEDs, procedural spatial rack audio, and built-in performance diagnostics.
+> **Status:** Early Alpha (`v0.4.0`) — Live hardware, sealed-room thermal physics, per-component `Power = Heat`, modular `Simulation/Hypervisor/` & `UI/Console/` architecture, 5 living VM devices, day/night diurnal load curves, SAN Thin Provisioning, Hybrid Metered SLA billing, Server Groups, 116 contracts across 4 contract sizes & Dedicated Group leases, 4-phase R&D, IC10 SLA pins, status LEDs, procedural spatial rack audio, and built-in performance diagnostics.
 > **Workflow:** 100% Pure-C# Procedural 3D Meshes (`ProcMeshKit`) + Runtime Vanilla Stationeers Kitbashing (Zero Blender, Zero Unity Editor AssetBundles)
 > **Art & Implementation Reference:** See [ART_DIRECTION.md](ART_DIRECTION.md) for locked palette swatches, primitives, and runtime integration rules.
 > **Hardware Specs & 8 Hosting Paths:** See [docs/HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md) for locked T1–T4 hardware specifications, 20–75 rack power/cooling scaling, thermal curve, and all 8 hosting specializations.
@@ -14,9 +14,9 @@ Every design pillar below was locked during our `/grill-me` design review and re
 | Pillar | Decision |
 |---|---|
 | **Core Gameplay Loop** | **Physical Datacenter & Semi-Real World Contracts** — players build real Server Racks & Servers in Stationeers, hosting specialized client Virtual Servers (VMs) and batch jobs that drive real electrical power draw (`kW`) and room atmosphere heat (`W = J/s`). |
-| **Terminology** | **Servers** (not Blades): `2U Compute Server`, `2U Storage Server`, `1U Modular Network Chassis` (with hot-swap `LAN Switch Modules` & `WAN Uplink Modules`), and `1U Blanking Plate`. |
-| **Rack Mounting** | **`LibConstruct` Flexible U-Rails** on a **12U Full Server Rack** (`1.852 m` tall, `2×2` SmallGrid footprint, built-in Power & Data backplane). Mix 1U and 2U rack units freely anywhere on the rails. |
-| **Assembly Ergonomics** | **Server Assembly Workbench** (`3×2` SmallGrid, passive mechanical table) — assemble and upgrade internal Compute Server parts (`2 CPU / 8 RAM / 4 GPU`) comfortably looking down into an open top cover, then wrench-pack & carry the assembled `Kit (2U Compute Server)` (preserving all installed parts, color, and custom Labeller name) into any U-slot on a Rack. **Storage Server SSDs** and **Network Modules** hot-swap directly from the front of the Rack. |
+| **Terminology** | **Rack Servers & Twin-Node Blades:** `1U Compute Server`, `2U Compute Server`, `4U Twin-Node Blade Enclosure` (housing up to 8 hot-swap `Compute Blades`: `S1`, `G1`, `H2`), `2U Storage Server`, `1U Modular Network Chassis` (with hot-swap `LAN Switch`, `WAN Uplink`, & `Firewall` modules), and `1U Blanking Plate`. |
+| **Rack Mounting** | **`LibConstruct` Flexible U-Rails** on a **12U Full Server Rack** (`1.852 m` tall, `2×2` SmallGrid footprint, built-in Power & Data backplane). Mix `1U`, `2U`, and `4U` rack units freely anywhere on the rails. |
+| **Assembly Ergonomics** | **Server Assembly Workbench** (`3×2` SmallGrid, 14-slot ESD tray) opens `1U` & `2U` Compute Servers flat for top-down assembly before wrench-packing into portable carriers. **Blade Assembly Workbench** (`3×2` SmallGrid, 19-slot ESD tray: `2 CPU / 1 GPU / 16 RAM`) opens `S1` / `G1` / `H2` blades for 1-at-a-time assembly; blades use a **Screwdriver** consistently everywhere — both to close & pack off the Blade Workbench and to unlatch & eject (`0.65 s` hold) from any `4U` Enclosure bay (`B1–B8`, snapping in freely via hologram placement with per-blade wireframe targeting & in-place Labeller support). **Storage SSDs** and **Network Modules** hot-swap directly from the front of the Rack. |
 | **Internal Rack Connectivity** | **Rack Backplane / Bus** — wire external Heavy Power & Data cables to the Rack cabinet; mounted Servers automatically draw power and link data through the rear blind-mate backplane spine so multi-rack rooms stay clean and scalable. |
 | **Workloads & Contracts** | **8 Hosting Paths** (Cloud VMs, Scientific Sims, Cold Storage, AI Training/Hosting, Financial Nodes, Media/VR, CAD Rendering, and Air-Gapped Black Box Defense) combining **Hybrid Metered SLA VMs** (`20%` Reserved + `80%` Live Usage), fixed-reward **Deadline Batch Jobs**, and exclusive **Dedicated Group Leases** across **4 Contract Sizes** (`Low`, `Medium`, `High`, `Dedicated`) and independent per-sector Reputation tracks. See [docs/HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md). |
 | **VM Allocation & Living Devices** | **Real Hypervisor Model (`Simulation/Hypervisor/`)** — strict single-host physical RAM & GPU bin-packing with configurable **Balanced / Consolidated** DRS placement, **CPU Overcommit (`1:1–6:1`)**, **SAN Thin Provisioning (`1:1–3:1`)**, and **5 living virtual devices per VM** (`vCPU`, `vRAM`, optional `vGPU` Light/Medium/Heavy, growing/compacting `vDisk` + shared SAN, `vNIC`) driven by Stationeers' **day/night clock** (`DAY` / `NIGHT` / `24/7`). |
@@ -41,8 +41,14 @@ Stationeers room ceiling underside is **1.870 m** (`2.000 m` grid minus `0.130 m
   - Rear floor cable ports: live-cropped Station Battery Heavy Power Input (`0.0, 0, 0.750`) & Data/Logic Port (`0.5, 0, 0.750`), feeding a 12-socket vertical Copper/PCB backplane spine (`Z = +0.4160 m`).
 
 - **Server Assembly Workbench (`StructureMsrWorkbench`)**
-  - Outer envelope: **`1.46 m` W × `0.98 m` D × `0.44 m` worktop H** (`3×2` SmallGrid, depth flush with 12U Racks, low worktop keeps an open 2U server well below eye level with zero overhead gantry/lights).
-  - Features: floor-aware legs + elevated lower shelf (`Y = 0.214 m`, clear of `0.145 m` grating), left/center ESD anti-static server clamp bay (automatically opens mounted Compute Servers' lid), right-side 3-slot recessed Component Organizer Tray with per-kind seating for all 6 hardware families, and a rear Labeller nameplate.
+  - Outer envelope: **`1.46 m` W × `0.98 m` D × `0.44 m` worktop H** (`3×2` SmallGrid, depth flush with 12U Racks, low worktop keeps open `1U`/`2U` servers well below eye level with zero overhead gantry/lights).
+  - Features: floor-aware legs + elevated lower shelf (`Y = 0.214 m`, clear of `0.145 m` grating), left/center ESD anti-static server clamp bay (automatically opens mounted `1U`/`2U` Compute Servers' lid), right-side **14-slot typed ESD Staging Organizer** (`4 GPU` top, `8 RAM` middle, `2 CPU` bottom), and a rear Labeller nameplate.
+
+- **Blade Assembly Workbench (`StructureMsrBladeWorkbench`, Tier 2 Compute R&D)**
+  - Same `1.46 × 0.98 × 0.44 m` (`3×2` SmallGrid) footprint with a left quick-cam ESD blade cradle (opens `S1` / `G1` / `H2` blade lids flat) and a right-side **19-slot typed ESD Organizer Tray** (`2× CPU` top-left, `1× GPU` top-right, `16× RAM` across two 8-slot rows).
+
+- **1U Compute Server (`StructureMsrComputeServer1U`)**
+  - Compact full-depth `1U` chassis (`0.772 m` ears / `0.696 m` body × `0.830 m` D × `0.124 m` H, `10 W` idle): `1× CPU`, `4× ECC RAM`, `0× GPU`, 5 compact high-RPM front cooling cartridges + 1 OS boot NVMe bay. Transports via `ItemMsrPortableComputeServer1U` and fills leftover odd `1U` slots beside `1U` Network Chassis.
 
 - **2U Compute Server (`StructureMsrComputeServer2U`)**
   - Outer chassis: **`0.772 m` W (ears) / `0.696 m` W (body) × `0.830 m` full rack D × `0.254 m` H**.
@@ -52,6 +58,14 @@ Stationeers room ceiling underside is **1.870 m** (`2.000 m` grid minus `0.130 m
     - **`8× RAM DIMM Slots`** (4 flanking each CPU at uniform `40 mm` pitch)
     - **`4× Dual-Slot PCIe GPU Bays`** (rear left & right pairs at `96 mm` pitch, flanking dual center hot-swap PSUs)
     - **`4× Internal Hot-Swap Fan Wall`** aligned 1-to-1 behind the 4 front cooling cartridges.
+
+- **4U Twin-Node Blade Enclosure (`StructureMsrBladeChassis4U`) & Hot-Swap Blades (`S1` / `G1` / `H2`)**
+  - Permanent `4U` full-depth enclosure (`0.772 m` ears / `0.696 m` body × `0.830 m` D × `0.514 m` H) with `8` universal horizontal hot-swap bays (`2×4`, `B1–B8`), triple rear blind-mate rack docks, lower shared PSU & 4-port fabric control bar (`40 W` base idle when populated, `0 W` & silent when empty; `4` LAN ports aggregate for all 8 blades).
+  - **Hot-Swap Blade Cartridges (`326 mm` W × `106 mm` H × `770 mm` D):** Stealth grayscale armored bezels with full-height vertical machined cam-lock latches (no wire handles), Spray-Can paintable header strip, per-blade Labeller nameplate & 3-LED pill, and silhouette-differentiated intakes:
+    - **`ItemMsrBladeStandard` (S1, Tier 2 R&D):** `1× CPU · 8× RAM` (full-width 3-vane enterprise louver bank).
+    - **`ItemMsrBladeGpu` (G1, Tier 2 R&D):** `1× CPU · 4× RAM · 1× GPU` flat on a `+90°` horizontal PCIe x16 riser cage (asymmetric CPU louver + brushed-steel GPU turbo intake tunnel).
+    - **`ItemMsrBladeHeavy` (H2, Tier 3 R&D):** Tandem dual-socket `2× CPU · 16× RAM` (dark split-core twin ram-air ducts + bolted ballistic center spine).
+  - **Zero-Overhead Slot Architecture:** Virtual `BladeEnclosureBoard` provides hologram snap-placement across `B1–B8` while redirecting straight into native Stationeers `Slots[0..7]` (zero nested structures), paired with `0.65 s` Screwdriver eject & `MsrBladeChassis4U.GetSelection()` per-blade wireframe highlighting.
 
 - **2U All-Flash Storage Server (`StructureMsrStorageServer2U`)**
   - Same full-depth `2U` envelope (`0.772 m` ears / `0.696 m` body × `0.830 m` D × `0.254 m` H).
@@ -68,8 +82,8 @@ Stationeers room ceiling underside is **1.870 m** (`2.000 m` grid minus `0.130 m
   - Unified non-emissive metal tier coding across all 6 families: **T1 Black → T2 Gray → T3 Bronze/Copper → T4 Gold** (paired with escalating physical hardware density, zero gamer RGB):
   - `ItemMsrCpuT1..T4`, `ItemMsrRamT1..T4`, `ItemMsrGpuT1..T4`, `ItemMsrDriveT1..T4`, `ItemMsrLanModuleT1..T4`, `ItemMsrWanModuleT1..T4`.
 
-- **Construction Kits**
-  - `ItemMsrKitRack12U` (`AccentOrange` freight crate), `ItemMsrKitWorkbench` (`AccentRed` workshop chest), `ItemMsrKitServers` (`AccentBlue` Pelican flight case), and `ItemMsrPortableComputeServer` (`Kit (2U Compute Server)` carrying assembled hardware & custom name between Workbench and Rack).
+- **Construction Kits & Portable Chassis**
+  - `ItemMsrKitRack12U` (`AccentOrange` freight crate), `ItemMsrKitWorkbench` (`AccentRed` workshop chest), `ItemMsrKitBladeWorkbench` (`AccentBlue` blade workshop chest), `ItemMsrKitServers` (`AccentBlue` Pelican flight case), `ItemMsrKitBladeChassis4U` (`AccentBlue` 4U enclosure crate), `ItemMsrPortableComputeServer1U` (`Kit (1U Compute Server)`), `ItemMsrPortableComputeServer` (`Kit (2U Compute Server)`), and hot-swap `ItemMsrBladeStandard` / `ItemMsrBladeGpu` / `ItemMsrBladeHeavy`.
 
 ---
 
@@ -107,12 +121,12 @@ ModularServerRack/
 │   ├── ProcMeshKit/                    # Pure-C# procedural mesh toolkit, DSP rack audio & .glb exporter
 │   ├── Models/
 │   │   ├── Core/                       # RackSpecs, ServerRackModel, BlankingPlateModel, KitModels
-│   │   ├── Servers/                    # Workbench, Compute, Storage, NetworkChassis, ComponentItems
+│   │   ├── Servers/                    # Workbench, BladeWorkbench, Compute1U/2U, BladeChassis4U, ComputeBlade, Storage, NetworkChassis, ComponentItems
 │   │   └── ShowcaseModel.cs            # Diorama & lineup showcases
 │   └── UnityKit/
 │       ├── ModularServerRackPlugin.cs  # BepInEx + LaunchPadBooster entry point
 │       ├── Core/                       # MsrRackHost, RailBoard, AudioSystem, Config, PerfProfiler, Kitbash
-│       ├── Servers/                    # MsrWorkbench, MsrServerUnits, PrefabFactory.Servers, SlotRules
+│       ├── Servers/                    # MsrWorkbench, MsrBladeWorkbench, MsrServerUnits, MsrBladeUnits, PrefabFactory.Servers
 │       ├── Simulation/
 │       │   ├── MsrHardwareSpecs.cs     # T1–T4 specs, per-component watts & security evaluation
 │       │   ├── MsrRackThermalSim.cs    # Sealed-room atmosphere pressure & thermal simulation
@@ -121,16 +135,16 @@ ModularServerRack/
 │       │   └── Hypervisor/             # Facade, Context, Topology, Persistence, Scheduling/, Workloads/, Billing/, Telemetry/
 │       └── UI/
 │           ├── MsrRackControlMotherboard.cs, MsrNetworkSnapshot.cs, MsrImGuiWidgets.cs, MsrImGuiCharts.cs
-│           └── Console/                # Shell, Context, reusable Components/ (Popups, Schematics, Tables) & 7 modular Tabs/
+│           └── Console/                # Shell, Context, reusable Components/ (Popups, AudioDebugOverlay, Schematics, Tables) & 7 modular Tabs/
 ├── tools/
-│   ├── MeshPreview/                    # Offline CLI: .glb/.png renders, AssemblyFitValidator & WAV audio export
+│   ├── MeshPreview/                    # Offline CLI: 45 .glb/.png renders, AssemblyFitValidator & WAV audio export
 │   └── SimBench/                       # Offline CLI: 5–150 rack Living VM / Diurnal / Metered Billing stress benchmark
 └── preview_out/                        # Generated .glb models, contact sheets & audio WAVs (gitignored)
 ```
 
 ### Completed Milestones & Future Direction
-- **Phase 0 (Done):** `ProcMeshKit` + all 32 procedural models + offline `.glb` / SSAA PNG renderer + `AssemblyFitValidator`.
-- **Phase 1 (Done):** Single-DLL `Core/` + `Servers/` + `UI/` runtime, vanilla kitbashing, matte Spray Can paint, Workbench ↔ Rack portable Compute Server workflow, 8-bay SSD & 4-bay Network hot-swap, Labeller nameplates, `F1` Stationpedia + `english.xml`, `MsrConfig` menu toggles, Hot-Swap Firewall Module (`ItemMsrFirewallModule`), and Vanilla Laptop Direct-Tap / 35 m Wireless / PIN auth.
-- **Phase 2 (Done):** T1–T4 Hardware Spec Engine, sealed-room thermal/pressure physics, Server Groups with N+1 failover, 116 contracts across 8 Hosting Paths & 4 Contract Sizes (incl. Dedicated Group leases), strict single-host DRS bin-packing, 7 VM classes, 5 living virtual devices, per-component `Power = Heat`, day/night diurnal load curves, SAN Thin Provisioning, Hybrid Metered SLA billing, SLA breach fines / Account Debt / notice-period offboarding, and procedural 3D spatial rack audio.
-- **Phase 3 (Done):** 4-Phase Server R&D Tech Tree with live Electronics Printer gating (T3–T4 requiring Tier 2 Electronics Printer), full IC10 Rack SLA telemetry pins, modular 7-tab `UI/Console/` & `Simulation/Hypervisor/` refactors, detachable Telemetry & Perf Diagnostics windows, offline `tools/SimBench`, and multiplayer sync / `V3` save migration.
-- **Next (See [docs/ROADMAP.md](docs/ROADMAP.md)):** Additional telemetry charts, Physical Comms Dish & Antenna Uplink, Hardware Wear & HA Failover, 4U Blade Servers, and Post-T4 AI Accelerators & Self-Hosted Foundation Models.
+- **Phase 0 (Done):** `ProcMeshKit` + 45 validated procedural models + offline `.glb` / SSAA PNG renderer + `AssemblyFitValidator`.
+- **Phase 1 (Done):** Single-DLL `Core/` + `Servers/` + `UI/` runtime, vanilla kitbashing, matte Spray Can paint, Workbench ↔ Rack portable `1U` & `2U` Compute Server workflow, `4U` Twin-Node Blade Ecosystem (`4U Blade Enclosure`, 19-slot `Blade Assembly Workbench`, stealth grayscale `S1`/`G1`/`H2` blades with hologram bay snapping & Screwdriver eject), 8-bay SSD & 4-bay Network hot-swap, Labeller nameplates, `F1` Stationpedia + `english.xml`, `MsrConfig` menu toggles, Hot-Swap Firewall Module (`ItemMsrFirewallModule`), and Vanilla Laptop Direct-Tap / 35 m Wireless / PIN auth.
+- **Phase 2 (Done):** T1–T4 Hardware Spec Engine, sealed-room thermal/pressure physics, Server Groups with N+1 failover, 116 contracts across 8 Hosting Paths & 4 Contract Sizes (incl. Dedicated Group leases), strict single-host DRS bin-packing, 7 VM classes, 5 living virtual devices, per-component `Power = Heat`, day/night diurnal load curves, SAN Thin Provisioning, Hybrid Metered SLA billing, SLA breach fines / Account Debt / notice-period offboarding, and 4-pillar procedural 3D spatial rack audio + live `MsrAudioDebugOverlay`.
+- **Phase 3 (Done):** 4-Phase Server R&D Tech Tree with live Electronics Printer gating (T3–T4 requiring Tier 2 Electronics Printer; gates blades/enclosures/benches alongside components), full IC10 Rack SLA telemetry pins, modular 7-tab `UI/Console/` & `Simulation/Hypervisor/` refactors, detachable Telemetry & Perf Diagnostics windows, offline `tools/SimBench`, and multiplayer sync / `V3` save migration.
+- **Next (See [docs/ROADMAP.md](docs/ROADMAP.md)):** Additional telemetry charts, Physical Comms Dish & Antenna Uplink, Hardware Wear & HA Failover, and Post-T4 AI Accelerators & Self-Hosted Foundation Models.

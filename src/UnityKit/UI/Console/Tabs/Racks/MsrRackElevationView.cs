@@ -33,7 +33,16 @@ namespace ModularServerRack.UI
                     int topU = unit.BottomU + unit.SpanU - 1;
                     if (u != topU) continue;
 
-                    float blockH = unit.SpanU >= 2 ? (unitH * 2f + slotGap) : unitH;
+                    float blockH = unit.SpanU >= 2
+                        ? (unitH * unit.SpanU + slotGap * (unit.SpanU - 1))
+                        : unitH;
+
+                    if (unit.Kind == MsrUnitKind.BladeChassis4U)
+                    {
+                        DrawElevationBladeEnclosureBlock(ctx, selRack, unit, ref selUnit, railW, blockH, lineH);
+                        continue;
+                    }
+
                     bool isSel = selUnit != null && selUnit.ReferenceId == unit.ReferenceId;
                     if (DrawElevationUnitBlock(ctx.Snapshot, selRack, unit, railW, blockH, lineH, isSel))
                     {
@@ -107,7 +116,7 @@ namespace ModularServerRack.UI
 
             bool is2U = unit.SpanU >= 2;
             bool isTall2U = is2U && blockH >= (lineH * 3.25f + 26f);
-            bool is2Row1U = !is2U && unit.Kind == MsrUnitKind.Network1U && blockH >= (lineH * 2.10f + 12f);
+            bool is2Row1U = !is2U && (unit.Kind == MsrUnitKind.Network1U || unit.Kind == MsrUnitKind.Compute1U) && blockH >= (lineH * 2.10f + 12f);
             float row1Y = isTall2U ? (boxMin.y + 5f)
                         : is2U ? (boxMin.y + Mathf.Floor((blockH - (lineH * 2f + 4f)) * 0.5f))
                         : is2Row1U ? (boxMin.y + 4f)
@@ -419,6 +428,150 @@ namespace ModularServerRack.UI
                     dl.AddText(new Vector2(textRightEdge - r2RightW, y2), MsrImGuiStyle.ToU32(r2RightCol), r2RightFit);
                 }
             }
+            else if (unit.Kind == MsrUnitKind.Compute1U)
+            {
+                MsrHostVmStats hostStats = rackOnline
+                    ? MsrConsoleFormatters.GetHostVmStats(unit.ReferenceId)
+                    : default;
+                float uLoad = hostStats.UnitLoad;
+                bool anyDegradedVm = hostStats.AnyDegradedVm;
+
+                // Bottom live load bar (matches 2U Compute Servers!)
+                float barLeft = boxMin.x + 8f;
+                float barRight = boxMax.x - 8f;
+                float barW = barRight - barLeft;
+                if (barW >= 24f)
+                {
+                    float barY1 = boxMax.y - 4.0f;
+                    float barY2 = boxMax.y - 1.5f;
+                    dl.AddRectFilled(new Vector2(barLeft, barY1), new Vector2(barRight, barY2),
+                        MsrImGuiStyle.WithAlpha(MsrImGuiStyle.ChildBg, 0.90f), 1.5f);
+                    float fillW = Mathf.Round(barW * Mathf.Clamp01(anyDegradedVm ? Mathf.Max(uLoad, 0.25f) : uLoad));
+                    if (fillW >= 2f)
+                    {
+                        Vector4 loadCol = anyDegradedVm ? MsrImGuiStyle.StatusErr
+                                        : uLoad > 0.85f ? MsrImGuiStyle.StatusWarn
+                                        : MsrImGuiStyle.UnitCompute;
+                        dl.AddRectFilled(new Vector2(barLeft, barY1), new Vector2(barLeft + fillW, barY2),
+                            MsrImGuiStyle.WithAlpha(loadCol, 0.90f), 1.5f);
+                    }
+                }
+
+                if (is2Row1U)
+                {
+                    dl.AddText(new Vector2(textLeft, row1Y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                        MsrImGuiWidgets.TruncateToWidth(unit.DisplayName, titleBudget));
+
+                    float row2Y = row1Y + lineH + 2f;
+                    float pipH = Mathf.Clamp(boxMax.y - 6f - row2Y, 7f, 11f);
+                    float pipY = Mathf.Floor(row2Y + (lineH - pipH) * 0.5f);
+                    float px = textLeft;
+
+                    // 1 CPU pip + separator + 4 RAM pips
+                    MsrSlotSnapshot cpuS = unit.Slots.Count > 0 ? unit.Slots[0] : null;
+                    Vector2 cMin = new Vector2(px, pipY);
+                    Vector2 cMax = new Vector2(px + 9f, pipY + pipH);
+                    MsrHardwareVisuals.DrawSlotPip(dl, cMin, cMax, cpuS, rackOnline);
+                    if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, cMin, cMax, 1.5f, 2f))
+                    {
+                        hoveredPreviewSlotIdx = 0;
+                        dl.AddRect(cMin, cMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
+                    }
+                    px += 12f;
+                    dl.AddLine(new Vector2(px, pipY + 1f), new Vector2(px, pipY + pipH - 1f),
+                        MsrImGuiStyle.WithAlpha(MsrImGuiStyle.Border, 0.75f), 1f);
+                    px += 3f;
+
+                    for (int r = 0; r < 4; r++)
+                    {
+                        int idx = MsrComputeServer1U.Slot1URamFirst + r;
+                        MsrSlotSnapshot rs = idx < unit.Slots.Count ? unit.Slots[idx] : null;
+                        Vector2 rMin = new Vector2(px, pipY);
+                        Vector2 rMax = new Vector2(px + 5f, pipY + pipH);
+                        MsrHardwareVisuals.DrawSlotPip(dl, rMin, rMax, rs, rackOnline);
+                        if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, rMin, rMax, 1f, 2f))
+                        {
+                            hoveredPreviewSlotIdx = idx;
+                            dl.AddRect(rMin, rMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
+                        }
+                        px += 7f;
+                    }
+
+                    hasPreviewRect = true;
+                    previewMin = new Vector2(textLeft, pipY);
+                    previewMax = new Vector2(px - 2f, pipY + pipH);
+
+                    string r2Right = rackOnline
+                        ? (hostStats.VmCount > 0
+                            ? (anyDegradedVm ? $"!{hostStats.VmCount} VM · {uLoad * 100f:F0}%" : $"{hostStats.VmCount} VM · {uLoad * 100f:F0}%")
+                            : "Idle")
+                        : (rackHalted ? "Halted" : "Offline");
+                    Vector4 r2RightCol = !rackOnline ? (rackHalted ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextMuted)
+                                       : hostStats.VmCount == 0 ? MsrImGuiStyle.TextMuted
+                                       : anyDegradedVm ? MsrImGuiStyle.StatusErr
+                                       : uLoad > 0.85f ? MsrImGuiStyle.StatusWarn
+                                       : MsrImGuiStyle.StatusOk;
+
+                    float r2RightW = ImGui.CalcTextSize(r2Right).x;
+                    float grpLeftX = px + 6f;
+                    float grpBudget = textRightEdge - r2RightW - 8f - grpLeftX;
+                    if (grpBudget >= 32f)
+                    {
+                        string grpTxt = !string.IsNullOrEmpty(unit.GroupName) ? $"[{unit.GroupName}]" : "Unassigned";
+                        Vector4 grpCol = !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted;
+                        dl.AddText(new Vector2(grpLeftX, row2Y), MsrImGuiStyle.ToU32(grpCol),
+                            MsrImGuiWidgets.TruncateToWidth(grpTxt, grpBudget));
+                    }
+                    dl.AddText(new Vector2(textRightEdge - r2RightW, row2Y), MsrImGuiStyle.ToU32(r2RightCol), r2Right);
+                }
+                else
+                {
+                    // Compact single-row 1U Compute: Name + inline 1C|4R slot pips + status LEDs
+                    float pipsRightX = boxMax.x - ledReserve - 4f;
+                    const float miniBlockW = 42f;
+                    float nameBudgetWithPips = pipsRightX - miniBlockW - 8f - textLeft;
+                    if (nameBudgetWithPips >= 64f)
+                    {
+                        dl.AddText(new Vector2(textLeft, row1Y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                            MsrImGuiWidgets.TruncateToWidth(unit.DisplayName, nameBudgetWithPips));
+
+                        float px = pipsRightX - miniBlockW;
+                        float py = boxMin.y + Mathf.Floor((blockH - 10f) * 0.5f);
+                        MsrSlotSnapshot cpuS = unit.Slots.Count > 0 ? unit.Slots[0] : null;
+                        Vector2 cMin = new Vector2(px, py);
+                        Vector2 cMax = new Vector2(px + 9f, py + 10f);
+                        MsrHardwareVisuals.DrawSlotPip(dl, cMin, cMax, cpuS, rackOnline);
+                        if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, cMin, cMax, 1.5f, 2f))
+                        {
+                            hoveredPreviewSlotIdx = 0;
+                            dl.AddRect(cMin, cMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
+                        }
+                        px += 13f;
+                        for (int r = 0; r < 4; r++)
+                        {
+                            int idx = MsrComputeServer1U.Slot1URamFirst + r;
+                            MsrSlotSnapshot rs = idx < unit.Slots.Count ? unit.Slots[idx] : null;
+                            Vector2 rMin = new Vector2(px, py);
+                            Vector2 rMax = new Vector2(px + 5f, py + 10f);
+                            MsrHardwareVisuals.DrawSlotPip(dl, rMin, rMax, rs, rackOnline);
+                            if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, rMin, rMax, 1f, 2f))
+                            {
+                                hoveredPreviewSlotIdx = idx;
+                                dl.AddRect(rMin, rMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
+                            }
+                            px += 7f;
+                        }
+                        hasPreviewRect = true;
+                        previewMin = new Vector2(pipsRightX - miniBlockW, py);
+                        previewMax = new Vector2(pipsRightX, py + 10f);
+                    }
+                    else
+                    {
+                        dl.AddText(new Vector2(textLeft, row1Y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                            MsrImGuiWidgets.TruncateToWidth($"{unit.DisplayName} ({summary})", titleBudget));
+                    }
+                }
+            }
             else if (unit.Kind == MsrUnitKind.Network1U)
             {
                 if (is2Row1U)
@@ -539,6 +692,255 @@ namespace ModularServerRack.UI
 
             ImGui.PopID();
             return clicked;
+        }
+
+        private static void DrawElevationBladeEnclosureBlock(
+            MsrConsoleContext ctx,
+            MsrRackSnapshot parentRack,
+            MsrUnitSnapshot enclosure,
+            ref MsrUnitSnapshot selUnit,
+            float railW,
+            float blockH,
+            float lineH)
+        {
+            ImGui.PushID((int)(enclosure.ReferenceId & 0x7FFFFFFF));
+            Vector2 pos = ImGui.GetCursorScreenPos();
+            float totalW = ImGui.GetContentRegionAvail().x;
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            bool encSelected = selUnit != null && selUnit.ReferenceId == enclosure.ReferenceId;
+            bool childBladeSelected = selUnit != null && selUnit.ParentEnclosure == enclosure;
+
+            MsrHardwareVisuals.ComputeUnitLedStates(
+                parentRack, enclosure,
+                out bool rackOnline, out bool rackHalted, out bool encLocated,
+                out bool blinkOn, out bool pwrLit, out bool busyLit, out bool warnLit);
+
+            // Left U-rail labels spanning top U to bottom U (e.g. U04 .. U01)
+            Vector4 railCol = (encSelected || childBladeSelected) ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted;
+            uint railU32 = MsrImGuiStyle.ToU32(railCol);
+            dl.AddText(pos + new Vector2(2f, 4f), railU32, MsrConsoleFormatters.FormatUNum(enclosure.BottomU + enclosure.SpanU - 1));
+            dl.AddText(pos + new Vector2(2f, blockH - lineH - 4f), railU32, MsrConsoleFormatters.FormatUNum(enclosure.BottomU));
+
+            Vector2 boxMin = pos + new Vector2(railW, 0f);
+            Vector2 boxMax = pos + new Vector2(totalW, blockH);
+            float boxW = Mathf.Max(80f, boxMax.x - boxMin.x);
+
+            // Outer 4U enclosure frame
+            Vector4 frameBg = encSelected ? MsrImGuiStyle.CardSelectedBg : MsrImGuiStyle.CardBg;
+            Vector4 frameBorder = (encLocated && blinkOn) ? MsrImGuiStyle.AccentCyan
+                                : encSelected ? MsrImGuiStyle.AccentOrange
+                                : childBladeSelected ? MsrImGuiStyle.UnitCompute
+                                : MsrImGuiStyle.Border;
+            float borderThick = (encLocated && blinkOn) ? 2.0f : (encSelected ? 1.8f : 1f);
+            dl.AddRectFilled(boxMin, boxMax, MsrImGuiStyle.ToU32(frameBg), 4f);
+            dl.AddRect(boxMin, boxMax, MsrImGuiStyle.ToU32(frameBorder), 4f, borderThick);
+            dl.AddRectFilled(boxMin + new Vector2(1f, 3f), new Vector2(boxMin.x + 5f, boxMax.y - 3f),
+                MsrImGuiStyle.ToU32(MsrImGuiStyle.UnitCompute), 2f);
+
+            // Compact clickable header strip selecting the 4U Enclosure itself
+            float hdrH = Mathf.Ceil(lineH + 6f);
+            ImGui.SetCursorScreenPos(boxMin);
+            bool hdrClicked = ImGui.InvisibleButton("##EncHdrBtn", new Vector2(boxW, hdrH));
+            bool hdrHovered = ImGui.IsItemHovered();
+            if (hdrClicked)
+            {
+                ctx.SelectedUnitId = enclosure.ReferenceId;
+                selUnit = enclosure;
+            }
+            if (hdrHovered)
+                dl.AddRectFilled(boxMin + new Vector2(5f, 1f), new Vector2(boxMax.x - 1f, boxMin.y + hdrH),
+                    MsrImGuiStyle.WithAlpha(MsrImGuiStyle.CardHoverBg, 0.65f), 2f);
+
+            const float capH = 12f;
+            float capX = boxMax.x - 42f;
+            float capY = boxMin.y + Mathf.Floor((hdrH - capH) * 0.5f);
+            MsrHardwareVisuals.DrawUnitStatusLedCapsule(dl, new Vector2(capX, capY), pwrLit, busyLit, warnLit, rackHalted);
+
+            // Pre-collect live VM counts across seated blades so both the enclosure header & tiles display live totals
+            int encVmTotal = 0;
+            bool encAnyDegraded = false;
+            if (rackOnline && enclosure.Blades != null)
+            {
+                for (int i = 0; i < enclosure.Blades.Length; i++)
+                {
+                    MsrUnitSnapshot bSnap = enclosure.Blades[i];
+                    if (bSnap == null) continue;
+                    MsrHostVmStats bStats = MsrConsoleFormatters.GetHostVmStats(bSnap.ReferenceId);
+                    encVmTotal += bStats.VmCount;
+                    if (bStats.AnyDegradedVm) encAnyDegraded = true;
+                }
+            }
+
+            string encVmTag = (rackOnline && encVmTotal > 0)
+                ? (encAnyDegraded ? $"!{encVmTotal} VM" : $"{encVmTotal} VM")
+                : string.Empty;
+            float encVmTagW = string.IsNullOrEmpty(encVmTag) ? 0f : (ImGui.CalcTextSize(encVmTag).x + 8f);
+            if (!string.IsNullOrEmpty(encVmTag))
+            {
+                Vector4 encVmCol = encAnyDegraded ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOk;
+                dl.AddText(new Vector2(capX - encVmTagW, boxMin.y + 3f), MsrImGuiStyle.ToU32(encVmCol), encVmTag);
+            }
+
+            string hdrText = $"{enclosure.DisplayName} ({enclosure.SeatedBladeCount}/8)";
+            float hdrBudget = Mathf.Max(40f, boxW - 58f - encVmTagW);
+            dl.AddText(new Vector2(boxMin.x + 10f, boxMin.y + 3f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                MsrImGuiWidgets.TruncateToWidth(hdrText, hdrBudget));
+
+            // 2 cols x 4 rows clickable horizontal blade bay tiles (B1..B8)
+            const float padL = 9f;
+            const float padR = 6f;
+            const float padB = 5f;
+            const float gapX = 4f;
+            const float gapY = 3f;
+            float gridTop = boxMin.y + hdrH + 2f;
+            float gridAvailW = Mathf.Max(60f, boxW - padL - padR);
+            float gridAvailH = Mathf.Max(40f, (boxMax.y - padB) - gridTop);
+            float tileW = Mathf.Max(26f, Mathf.Floor((gridAvailW - gapX) * 0.5f));
+            float tileH = Mathf.Max(12f, Mathf.Floor((gridAvailH - gapY * 3f) / 4f));
+            bool twoRowTile = tileH >= (lineH * 2f + 10f);
+
+            for (int b = 0; b < RackSpecs.BladeBayCount; b++)
+            {
+                int col = b & 1;
+                int row = b >> 1;
+                MsrUnitSnapshot blade = (enclosure.Blades != null && b < enclosure.Blades.Length) ? enclosure.Blades[b] : null;
+                Vector2 tMin = new Vector2(boxMin.x + padL + col * (tileW + gapX), gridTop + row * (tileH + gapY));
+                Vector2 tMax = tMin + new Vector2(tileW, tileH);
+
+                ImGui.SetCursorScreenPos(tMin);
+                ImGui.PushID(b);
+                bool tClicked = ImGui.InvisibleButton("##BayTile", new Vector2(tileW, tileH));
+                bool tHovered = ImGui.IsItemHovered();
+                ImGui.PopID();
+
+                if (blade != null)
+                {
+                    if (tClicked)
+                    {
+                        ctx.SelectedUnitId = blade.ReferenceId;
+                        selUnit = blade;
+                    }
+                    if (tHovered && Cursor.visible)
+                        MsrConsoleFormatters.DrawUnitHoverTooltip(blade);
+
+                    bool bSel = selUnit != null && selUnit.ReferenceId == blade.ReferenceId;
+                    bool bLoc = MsrLocateBeacon.IsTargetUnit(blade.ReferenceId) && MsrLocateBeacon.IsBlinkPhaseOn;
+                    Vector4 bCol = MsrImGuiStyle.GetBladeKindVec(blade.BladeKind);
+                    MsrHostVmStats hs = rackOnline ? MsrConsoleFormatters.GetHostVmStats(blade.ReferenceId) : default;
+
+                    Vector4 tBg = bSel ? MsrImGuiStyle.CardSelectedBg
+                                : tHovered ? MsrImGuiStyle.CardHoverBg
+                                : MsrImGuiStyle.ChildBg;
+                    Vector4 tBorder = bLoc ? MsrImGuiStyle.AccentCyan
+                                    : bSel ? MsrImGuiStyle.AccentOrange
+                                    : tHovered ? bCol
+                                    : MsrImGuiStyle.Border;
+                    dl.AddRectFilled(tMin, tMax, MsrImGuiStyle.ToU32(tBg), 2.5f);
+                    dl.AddRect(tMin, tMax, MsrImGuiStyle.ToU32(tBorder), 2.5f, (bSel || bLoc) ? 1.5f : 1f);
+                    dl.AddRectFilled(tMin + new Vector2(1f, 2f), new Vector2(tMin.x + 4f, tMax.y - 2f), MsrImGuiStyle.ToU32(bCol), 1f);
+
+                    // Live blade LED dot on right edge
+                    byte bFlags = rackOnline ? MsrHypervisorEngine.GetUnitLedFlags(blade.ReferenceId) : (byte)0;
+                    bool bBusy = (bFlags & MsrHypervisorEngine.LedFlagBusy) != 0;
+                    bool bWarn = (bFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || hs.AnyDegradedVm;
+                    Vector4 dotCol = !rackOnline || rackHalted ? MsrImGuiStyle.StatusOff
+                                   : bWarn ? MsrImGuiStyle.StatusWarn
+                                   : bBusy ? MsrImGuiStyle.AccentCyan
+                                   : MsrImGuiStyle.StatusOk;
+
+                    string tag = MsrConsoleFormatters.FormatBladeTypeCode(blade.BladeKind);
+                    string lbl = tileW >= 96f ? $"{tag} {blade.DisplayName}" : $"B{b + 1} {tag}";
+
+                    Vector4 vmCol = !rackOnline ? (rackHalted ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextMuted)
+                                  : hs.VmCount == 0 ? MsrImGuiStyle.TextMuted
+                                  : hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr
+                                  : hs.UnitLoad > 0.85f ? MsrImGuiStyle.StatusWarn
+                                  : MsrImGuiStyle.StatusOk;
+
+                    if (twoRowTile)
+                    {
+                        float r1Y = tMin.y + 3f;
+                        float r2Y = tMax.y - lineH - 4f;
+                        dl.AddCircleFilled(new Vector2(tMax.x - 6f, r1Y + lineH * 0.5f), 2.3f, MsrImGuiStyle.ToU32(dotCol), 8);
+                        dl.AddText(new Vector2(tMin.x + 7f, r1Y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                            MsrImGuiWidgets.TruncateToWidth(lbl, Mathf.Max(14f, tileW - 18f)));
+
+                        string vmTxt = !rackOnline ? (rackHalted ? "Halted" : "Offline")
+                                     : hs.VmCount > 0 ? (hs.AnyDegradedVm ? $"!{hs.VmCount} VM · {hs.UnitLoad * 100f:F0}%" : $"{hs.VmCount} VM · {hs.UnitLoad * 100f:F0}%")
+                                     : "0 VM";
+                        float vmW = ImGui.CalcTextSize(vmTxt).x;
+                        if (vmW > tileW - 16f && hs.VmCount > 0)
+                        {
+                            vmTxt = hs.AnyDegradedVm ? $"!{hs.VmCount} VM" : $"{hs.VmCount} VM";
+                            vmW = ImGui.CalcTextSize(vmTxt).x;
+                        }
+                        float r2RightEdge = tMax.x - 6f;
+                        dl.AddText(new Vector2(r2RightEdge - vmW, r2Y), MsrImGuiStyle.ToU32(vmCol), vmTxt);
+
+                        float grpBudget = (r2RightEdge - vmW - 6f) - (tMin.x + 7f);
+                        if (grpBudget >= 28f)
+                        {
+                            string grpTxt = !string.IsNullOrEmpty(blade.GroupName) ? $"[{blade.GroupName}]" : $"B{b + 1}";
+                            Vector4 grpCol = !string.IsNullOrEmpty(blade.GroupName) ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted;
+                            dl.AddText(new Vector2(tMin.x + 7f, r2Y), MsrImGuiStyle.ToU32(grpCol),
+                                MsrImGuiWidgets.TruncateToWidth(grpTxt, grpBudget));
+                        }
+                    }
+                    else
+                    {
+                        float ty = tMin.y + Mathf.Floor((tileH - lineH) * 0.5f);
+                        dl.AddCircleFilled(new Vector2(tMax.x - 6f, tMin.y + tileH * 0.5f), 2.3f, MsrImGuiStyle.ToU32(dotCol), 8);
+
+                        string vmTxt = !rackOnline ? (rackHalted ? "Halt" : "Off")
+                                     : hs.VmCount > 0 ? (hs.AnyDegradedVm ? $"!{hs.VmCount} VM" : $"{hs.VmCount} VM")
+                                     : "0 VM";
+                        float vmW = ImGui.CalcTextSize(vmTxt).x;
+                        float vmRightX = tMax.x - 13f;
+                        float leftBudget = (vmRightX - vmW - 6f) - (tMin.x + 7f);
+
+                        if (leftBudget >= 30f)
+                        {
+                            dl.AddText(new Vector2(tMin.x + 7f, ty), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                                MsrImGuiWidgets.TruncateToWidth(lbl, leftBudget));
+                            dl.AddText(new Vector2(vmRightX - vmW, ty), MsrImGuiStyle.ToU32(vmCol), vmTxt);
+                        }
+                        else
+                        {
+                            dl.AddText(new Vector2(tMin.x + 7f, ty), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                                MsrImGuiWidgets.TruncateToWidth(lbl, Mathf.Max(14f, tileW - 18f)));
+                        }
+                    }
+
+                    // Slim live load bar along bottom of blade tile
+                    if (rackOnline && (hs.UnitLoad > 0.01f || hs.AnyDegradedVm) && tileH >= 14f)
+                    {
+                        float barFrac = Mathf.Clamp01(hs.AnyDegradedVm ? Mathf.Max(hs.UnitLoad, 0.25f) : hs.UnitLoad);
+                        float barW = Mathf.Max(2f, Mathf.Round((tileW - 8f) * barFrac));
+                        Vector4 loadCol = hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr : (hs.UnitLoad > 0.85f ? MsrImGuiStyle.StatusWarn : bCol);
+                        dl.AddRectFilled(new Vector2(tMin.x + 5f, tMax.y - 2.5f), new Vector2(tMin.x + 5f + barW, tMax.y - 1f),
+                            MsrImGuiStyle.WithAlpha(loadCol, 0.90f), 1f);
+                    }
+                }
+                else
+                {
+                    if (tClicked)
+                    {
+                        ctx.SelectedUnitId = enclosure.ReferenceId;
+                        selUnit = enclosure;
+                    }
+                    dl.AddRectFilled(tMin, tMax, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.ChildBg, 0.72f), 2.5f);
+                    dl.AddRect(tMin, tMax, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.BorderSubtle, tHovered ? 0.9f : 0.55f), 2.5f, 1f);
+                    float ty = tMin.y + Mathf.Floor((tileH - lineH) * 0.5f);
+                    dl.AddText(new Vector2(tMin.x + 6f, ty), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                        MsrImGuiWidgets.TruncateToWidth($"B{b + 1} —", Mathf.Max(14f, tileW - 10f)));
+                }
+            }
+
+            // Advance ImGui cursor cleanly by exact blockH so next U-slot aligns flush
+            ImGui.SetCursorScreenPos(pos);
+            ImGui.Dummy(new Vector2(totalW, blockH));
+            ImGui.PopID();
         }
 
         private static void DrawElevationEmptySlot(int uIndex, float railW, float unitH, float lineH)

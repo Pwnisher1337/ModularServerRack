@@ -162,7 +162,7 @@ namespace ModularServerRack.Simulation
                     Id = MsrResearchNodeId.ComputeT2, Branch = MsrResearchBranch.Compute, TargetTier = 2,
                     Prerequisite = MsrResearchNodeId.None,
                     Title = "Tier 2 Compute Architecture",
-                    UnlocksSummary = "CPU T2 (16 pCPU @ 3.0 GHz) · RAM T2 (32 GB) · GPU T2 (40 TF / 24 GB)",
+                    UnlocksSummary = "CPU/RAM/GPU T2 · 4U Blade Enclosure · Blade Workbench · Blades S1 & G1",
                     AlloyHint = "Steel & Electrum",
                     DownloadDatasetGb = 6f,
                     RequiredRp = 14_000_000.0,
@@ -175,7 +175,7 @@ namespace ModularServerRack.Simulation
                     Id = MsrResearchNodeId.ComputeT3, Branch = MsrResearchBranch.Compute, TargetTier = 3,
                     Prerequisite = MsrResearchNodeId.ComputeT2,
                     Title = "Tier 3 Enterprise Compute",
-                    UnlocksSummary = "CPU T3 (32 pCPU @ 3.6 GHz) · RAM T3 (64 GB) · GPU T3 (100 TF / 48 GB)",
+                    UnlocksSummary = "CPU/RAM/GPU T3 · Heavy Dual-Socket Blade H2 (2C / 16R)",
                     AlloyHint = "Invar, Constantan & Solder",
                     DownloadDatasetGb = 28f,
                     RequiredRp = 140_000_000.0,
@@ -1174,6 +1174,29 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        public static bool IsPrefabUnlocked(DynamicThing thing)
+        {
+            if (thing == null) return true;
+            if (thing is MsrComponentItem comp)
+                return IsComponentUnlocked(comp.Kind, comp.Tier);
+
+            string pName = thing.PrefabName;
+            if (string.IsNullOrEmpty(pName)) return true;
+
+            if (pName == MsrPrefabNames.KitBladeChassis4U ||
+                pName == MsrPrefabNames.KitBladeWorkbench ||
+                pName == MsrPrefabNames.BladeStandard ||
+                pName == MsrPrefabNames.BladeGpu)
+            {
+                return IsUnlocked(MsrResearchNodeId.ComputeT2);
+            }
+
+            if (pName == MsrPrefabNames.BladeHeavy)
+                return IsUnlocked(MsrResearchNodeId.ComputeT3);
+
+            return true;
+        }
+
         public static string FormatRp(double rp)
         {
             if (rp >= 1_000_000_000.0) return $"{rp / 1_000_000_000.0:F2}B RP";
@@ -1199,7 +1222,7 @@ namespace ModularServerRack.Simulation
 
             for (int i = list.Count - 1; i >= 0; i--)
             {
-                if (list[i] is MsrComponentItem comp && !MsrResearchEngine.IsComponentUnlocked(comp.Kind, comp.Tier))
+                if (!MsrResearchEngine.IsPrefabUnlocked(list[i]))
                     list.RemoveAt(i);
             }
         }
@@ -1221,10 +1244,12 @@ namespace ModularServerRack.Simulation
 
             for (int i = list.Count - 1; i >= 0; i--)
             {
-                if (list[i] is MsrComponentItem comp && !MsrResearchEngine.IsComponentUnlocked(comp.Kind, comp.Tier))
+                DynamicThing item = list[i];
+                if (!MsrResearchEngine.IsPrefabUnlocked(item))
                 {
-                    if (InputPrefabs.PrefabReferences != null &&
-                        InputPrefabs.PrefabReferences.TryGetValue(comp.PrefabHash, out PrefabReference prefRef) &&
+                    if (item != null &&
+                        InputPrefabs.PrefabReferences != null &&
+                        InputPrefabs.PrefabReferences.TryGetValue(item.PrefabHash, out PrefabReference prefRef) &&
                         prefRef != null)
                     {
                         prefRef.SetVisible(false);

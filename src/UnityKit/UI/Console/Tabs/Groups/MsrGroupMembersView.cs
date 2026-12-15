@@ -39,7 +39,7 @@ namespace ModularServerRack.UI
             for (int i = 0; i < grp.Members.Count; i++)
             {
                 MsrGroupMemberSnapshot m = grp.Members[i];
-                if (m.Unit.Kind == MsrUnitKind.Compute2U) _computeMembers.Add(m);
+                if (m.Unit.IsCompute) _computeMembers.Add(m);
                 else if (m.Unit.Kind == MsrUnitKind.Storage2U) _storageMembers.Add(m);
             }
 
@@ -129,11 +129,15 @@ namespace ModularServerRack.UI
                         {
                             MsrGroupMemberSnapshot mem = snap.UnassignedGroup.Members[m];
                             string uPos = MsrConsoleFormatters.FormatUnitURange(mem.Unit, "-");
-                            string kindTag = mem.Unit.Kind == MsrUnitKind.Compute2U ? "Compute" : "Storage";
+                            string kindTag = mem.Unit.Kind == MsrUnitKind.BladeCompute
+                                           ? $"Blade {MsrConsoleFormatters.FormatBladeTypeCode(mem.Unit.BladeKind)}"
+                                           : mem.Unit.Kind == MsrUnitKind.Compute1U ? "1U Compute"
+                                           : mem.Unit.IsCompute ? "2U Compute"
+                                           : "Storage";
                             string lbl = $"[{kindTag}] {mem.Unit.DisplayName}  ({mem.Rack.DisplayName} {uPos})##add_un_{mem.Unit.ReferenceId}";
                             if (ImGui.Selectable(lbl, false))
                             {
-                                ctx.Motherboard.SendSetUnitGroup(mem.Unit.UnitRef, grp.GroupName);
+                                ctx.Motherboard.SendSetUnitGroup(mem.Unit.TargetThing, grp.GroupName);
                                 feedback.Show($"Added '{mem.Unit.DisplayName}' to '{grp.GroupName}'.", 4.0f, MsrImGuiStyle.StatusOk);
                                 ctx.RequestRefresh();
                             }
@@ -277,7 +281,7 @@ namespace ModularServerRack.UI
                     ImGui.SameLine();
                     if (ctx.ControlButton("Remove", MsrImGuiStyle.ToneDanger, minWidth: removeW))
                     {
-                        ctx.Motherboard.SendSetUnitGroup(u.UnitRef, string.Empty);
+                        ctx.Motherboard.SendSetUnitGroup(u.TargetThing, string.Empty);
                         ctx.RequestRefresh();
                     }
 
@@ -358,7 +362,7 @@ namespace ModularServerRack.UI
                     ImGui.SameLine();
                     if (ctx.ControlButton("Remove", MsrImGuiStyle.ToneDanger, minWidth: removeW))
                     {
-                        ctx.Motherboard.SendSetUnitGroup(u.UnitRef, string.Empty);
+                        ctx.Motherboard.SendSetUnitGroup(u.TargetThing, string.Empty);
                         ctx.RequestRefresh();
                     }
 

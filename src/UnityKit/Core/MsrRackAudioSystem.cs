@@ -1836,9 +1836,17 @@ namespace ModularServerRack
 
             var structs = rack.RailBoard?.Structures;
             int structCount = structs != null ? structs.Count : 0;
+            if (structs != null)
+            {
+                for (int i = 0; i < structs.Count; i++)
+                {
+                    if (structs[i] is MsrBladeChassis4U enc && !enc.IsBeingDestroyed)
+                        structCount += enc.SeatedHostCount * 16;
+                }
+            }
             if (_clock >= info.NextRefresh || info.CachedStructCount != structCount)
             {
-                // Stagger unit counts (~1 Hz) across racks, but update immediately whenever a server is mounted/removed.
+                // Stagger unit counts (~1 Hz) across racks, but update immediately whenever a server or blade is mounted/removed.
                 info.CachedStructCount = structCount;
                 info.NextRefresh = _clock + RackInfoRefreshSec * (0.85f + 0.3f * DeterministicHash01(rid, 7));
 
@@ -1849,6 +1857,12 @@ namespace ModularServerRack
                     {
                         if (!(structs[i] is MsrRackUnit u) || u.IsBeingDestroyed) continue;
                         if (u is MsrComputeServer) compute++;
+                        else if (u is MsrBladeChassis4U enc)
+                        {
+                            // Silent when 0 blades seated; scales smoothly up to 4 compute-unit acoustic weight at 8 blades
+                            int seated = enc.SeatedHostCount;
+                            if (seated > 0) compute += (seated + 1) / 2;
+                        }
                         else if (u is MsrStorageServer) storage++;
                         else if (u is MsrNetworkChassis) net++;
                     }

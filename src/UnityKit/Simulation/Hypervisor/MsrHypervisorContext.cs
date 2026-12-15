@@ -498,8 +498,27 @@ namespace ModularServerRack.Simulation
                 if (structs == null) continue;
                 for (int i = 0; i < structs.Count; i++)
                 {
-                    if (structs[i] is MsrRackUnit unit && !unit.IsBeingDestroyed &&
-                        MsrServerGroups.CanBelongToGroup(unit) &&
+                    if (!(structs[i] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
+                    if (unit is IMsrComputeHostContainer container)
+                    {
+                        var blades = new List<IMsrComputeHost>(8);
+                        container.CollectComputeHosts(blades);
+                        bool matched = false;
+                        for (int b = 0; b < blades.Count; b++)
+                        {
+                            if (string.Equals(MsrServerGroups.SanitizeGroupName(blades[b].HostGroupName), cleanGroupName, StringComparison.OrdinalIgnoreCase))
+                            {
+                                matched = true;
+                                break;
+                            }
+                        }
+                        if (matched)
+                        {
+                            if (seen.Add(scopeId)) result.Add(scopeId);
+                            break;
+                        }
+                    }
+                    else if (MsrServerGroups.CanBelongToGroup(unit) &&
                         string.Equals(MsrServerGroups.SanitizeGroupName(unit.GroupName), cleanGroupName, StringComparison.OrdinalIgnoreCase))
                     {
                         if (seen.Add(scopeId)) result.Add(scopeId);

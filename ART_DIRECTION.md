@@ -16,9 +16,10 @@ All procedural geometry is authored in **meters**, **right-handed/Unity-compatib
 | **2×2 SmallGrid offset** | `Grid2x2Offset = (0.25, 0, 0.25)` | Applied in `UnityMeshBridge` so models are authored symmetrically around `X = 0, Z = 0`, matching `StructureBatteryLarge`. |
 | **Floor grating thickness** | `SubfloorHeight = 0.145f` | Subfloor vaults (`Y = 0..0.145`) sit flush on Iron Frames and tuck cleanly inside Composite Floor Grating / Flat Flooring. |
 | **12U Server Rack stance** | `0.98 × 1.852 × 0.98 m` | Straight monolithic stance from floor collar (`BaseDeckTopY = 0.185`) to top cap (`TopCapHeight = 0.104`, zero inward taper!); clears standard `1.870 m` Stationeers ceiling walls (`2.000 - 0.130 m`) cleanly with an `18 mm` gap. |
-| **U-Rail pitch & heights** | `UnitPitch = 0.130f`, `RailBottomY = 0.188f` | `1U = 0.124 m`, `2U = 0.254 m` (6 mm vertical seam gap). `2U` LibConstruct offset: `Unit2UOffset = (0, 0.065, 0)`. |
-| **Unified full-depth servers** | `EarWidth = 0.772 m`, `BodyWidth = 0.696 m`, `Depth = 0.830 m` | Compute (`2U`), Storage (`2U`), and Network Chassis (`1U`) all span the full `0.83 m` rack depth (`ServerFrontFaceZ = -0.432`, `BackplaneFrontZ = +0.420`). |
-| **Server Assembly Workbench** | `1.46 × 0.44 × 0.98 m` (`3×2` SmallGrid) | Matches `RackDepth = 0.98 m` flush beside racks; low `0.44 m` worktop keeps an open 2U server (top at `0.70 m`) well below eye level for easy top-down assembly, with zero overhead gantry/lights. Lower shelf clears `0.145 m` floor grating. |
+| **U-Rail pitch & heights** | `UnitPitch = 0.130f`, `RailBottomY = 0.188f` | `1U = 0.124 m`, `2U = 0.254 m`, `4U = 0.514 m` (6 mm vertical seam gap). LibConstruct offsets: `Unit2UOffset = (0, 0.065, 0)`, `Unit4UOffset = (0, 0.195, 0)`. |
+| **Unified full-depth servers** | `EarWidth = 0.772 m`, `BodyWidth = 0.696 m`, `Depth = 0.830 m` | Compute (`1U`/`2U`), Blade Enclosure (`4U`), Storage (`2U`), and Network Chassis (`1U`) all span the full `0.83 m` rack depth (`ServerFrontFaceZ = -0.432`, `BackplaneFrontZ = +0.420`). |
+| **Twin-Node Compute Blades** | `326 × 106 × 770 mm` (`2 cols × 4 rows` in `4U`) | `BladeBayHalfSpanX = 0.1705 m`, `BladeBayPitchY = 0.111 m`, `BladeCageCenterY = 0.028 m`, `BladeFloorLocalY = -0.044 m` (clears 90 mm T4 CPU heatsinks & flat `+90°` PCIe GPU riser). |
+| **Assembly Workbenches** | `1.46 × 0.44 × 0.98 m` (`3×2` SmallGrid) | Both `ServerWorkbench` (14-slot tray for `1U`/`2U` servers) and `BladeWorkbench` (19-slot tray for `S1`/`G1`/`H2` blades) match `RackDepth = 0.98 m` flush beside racks; low `0.44 m` worktop clears eye level with zero overhead gantry/lights, and lower shelf clears `0.145 m` floor grating. |
 | **Rear floor cable lugs** | `Power = (0.0, 0, 0.750)`, `Data = (0.5, 0, 0.750)` | Cropped live from `StructureBatteryLarge`, seated flush against the subfloor vault (`OpenEnds` trigger spheres at `Z = 0.824`, radius `0.12`). |
 
 ---
@@ -58,7 +59,15 @@ Every rack-mounted unit (`ComputeServer2U`, `StorageServer2U`, `NetworkChassis1U
 - **Top-right dark status pill:** centered at `X = +0.236`, `width = 0.136 m` — holds a recessed `BrushedMetal` button at `X = +0.188` plus **3 smooth domed `AddPilotLamp`s** (`LedGreen`, `LedCyan`, `LedAmber`) at `X = +0.234, +0.256, +0.278` (`radius = 0.0048 m`). *(Omitted on passive `BlankingPlate1U`.)*
 - **Bottom `DarkMetal` grounding trim:** `width = 0.672 m`, centered at `Y = -0.054` (`1U`) or `Y = -0.116` (`2U`), with a small `AccentOrange` enterprise asset pull-tab aligned at `X = +0.236`.
 - **Rear exhaust panels:** contrasting `RecessedDark` / `DarkMetal` exhaust vents flanking the rear blind-mate backplane dock (`+Z`). Never waste polygons on full 3D fan hubs behind a server.
-- **Internal hardware culling:** Closed `ComputeServer2U` meshes contain **zero** interior motherboard/CPU/RAM/GPU geometry. Only the Workbench open-lid state (`OpenMesh`) renders the interior (`2 CPU + 8 RAM + 4 GPU`); mounting into a Rack swaps to `ClosedMesh` and disables slot child renderers.
+- **Internal hardware culling:** Closed `ComputeServer1U`, `ComputeServer2U`, and `ComputeBlade` meshes contain **zero** interior motherboard/CPU/RAM/GPU geometry. Only the Workbench open-lid state (`OpenMesh`) renders internal components; rack/bay-seated units run closed with zero interior triangle overhead.
+
+### 3.1B Stealth Grayscale Compute Blades (`ComputeBladeModel` & `BladeChassis4UModel`)
+To keep dense 24-blade racks authoritative and free of distracting color clutter, Compute Blades (`S1`, `G1`, `H2`) and the 4U Enclosure's lower fabric plate use a **pure stealth grayscale** palette (`DarkChassis`, `StationSlate`, `DarkMetal`, `BrushedMetal`, `StationHull` — the only color on the front is the 3 functional status LEDs, while the neutral `PaintableHull` header strip remains Spray-Can paintable):
+- **Heavy Armored Cam-Lock Frame (No Wire Handles on Blades):** Replace spindly wire handles with a **full-height machined left cam-lock ejector lever** (brushed grip spine, recessed screwdriver release notch, top/bottom hex pivot bolts) balanced by a **full-height bolted right locking bolster**.
+- **Readability by Architectural Silhouette:**
+  - **Blade S1 (`1C / 8R`):** Wide 3-vane beveled horizontal `StationHull` enterprise louver bank over recessed `DarkChassis` mullions.
+  - **Blade G1 (`1C / 4R / 1G`):** Asymmetric left slatted CPU duct + oversized right `BrushedMetal`-collared GPU turbo intake tunnel exposing a recessed circular turbine ring/hub behind twin horizontal blast-splitter fins.
+  - **Blade H2 (`2C / 16R`):** Dark-armored `DarkChassis` bezel split by a heavy bolted central ballistic spine separating twin deep ram-air louver banks with vertical `BrushedMetal` blast cross-braces.
 
 ### 3.2 Unified Hardware Tier Coding (T1–T4 — Zero "Gamer RGB")
 All 6 modular hardware families (`Cpu`, `Ram`, `Gpu`, `Drive`, `LanModule`, `WanModule`) share one strict non-emissive color progression paired with escalating physical hardware density:
@@ -83,8 +92,11 @@ Every Construction Kit uses matte `StationHull` walls, `StationSlate` corner arm
 | --- | --- | --- | --- |
 | `ItemMsrKitRack12U` — `Kit (12U Server Rack)` | `RackCrate` (`0.32 × 0.28 × 0.25 m`) | Tall freight crate, twin floor skids, side-lift bail handles | `AccentOrange` |
 | `ItemMsrKitWorkbench` — `Kit (Server Assembly Workbench)` | `WorkbenchChest` (`0.40 × 0.20 × 0.25 m`) | Wide workshop chest, continuous plinth, centered top handle | `AccentRed` |
+| `ItemMsrKitBladeWorkbench` — `Kit (Blade Assembly Workbench)` | `WorkbenchChest` (`0.40 × 0.20 × 0.25 m`) | Wide workshop chest for 19-slot blade assembly station | `AccentBlue` |
 | `ItemMsrKitServers` — `Kit (Rack Servers)` | `ServerFlightCase` (`0.38 × 0.135 × 0.29 m`) | Flat ribbed Pelican flight case, front briefcase handle | `AccentBlue` |
-| `ItemMsrPortableComputeServer` — `Kit (2U Compute Server)` | Closed `ComputeServer2U` mesh (`initialLit: false`) | Actual handheld 2U chassis with live Labeller nameplate; dedicated constructor/pack item for Compute Servers (`Workbench ↔ Rack`) | Server's own paint |
+| `ItemMsrKitBladeChassis4U` — `Kit (4U Blade Enclosure)` | `RackCrate` (`0.32 × 0.28 × 0.25 m`) | Freight crate for permanent 8-bay 4U blade enclosure | `AccentBlue` |
+| `ItemMsrPortableComputeServer1U` / `ItemMsrPortableComputeServer` | Closed `1U` / `2U` Compute mesh (`initialLit: false`) | Actual handheld chassis with live Labeller nameplate (`Workbench ↔ Rack`) | Server's own paint |
+| `ItemMsrBladeStandard` / `ItemMsrBladeGpu` / `ItemMsrBladeHeavy` | Closed stealth grayscale `S1` / `G1` / `H2` blade mesh (`initialLit: false`) | Handheld blade cartridge snapping onto Blade Workbench & 4U Enclosure bays | Blade's own paint |
 
 ### 3.4 Anti-Aliasing & Geometry Restraint Rules
 - **NO thin shimmering gratings:** Avoid thin multi-slat `AddVentGrille` vents on hero front faces — thin high-frequency bars alias/shimmer badly in Stationeers. Use chunky sculpted armor panels, recessed fan cartridges (`ComputeServer2U`), or solid dark panels with `≥ 10–14 mm` bold chamfered features.
@@ -115,7 +127,7 @@ Every Construction Kit uses matte `StationHull` walls, `StationSlate` corner arm
 ### 5.0 Unified Single-DLL Modular Architecture (`Core/` + `Servers/` + Future `Logic/`)
 The mod ships as **one unified `ModularServerRack.dll`** organized into cleanly decoupled internal submodules so players install a single mod while toggling optional modules in the BepInEx / StationeersLaunchPad Mod Menu (`src/UnityKit/Core/MsrConfig.cs`):
 - **`src/Models/Core/` & `src/UnityKit/Core/`:** 12U Server Rack (`MsrRack12U`), `RackRailBoard`, base `MsrRackUnit`, `MsrBlankingPlate`, Construction Kits, `MsrConfig`, `MsrPrefabFactory.Core.cs`, shared mesh/label/LED/kitbash/save helpers. Never couple `Core/` directly to `Servers/` classes (use extension interfaces like `IMsrCustomMountBoard` and `IMsrCustomDisplayNameThing`).
-- **`src/Models/Servers/` & `src/UnityKit/Servers/`:** `MsrWorkbench` + `WorkbenchMountBoard`, `MsrServerUnitBase`, `MsrComputeServer`, `MsrStorageServer`, `MsrNetworkChassis`, `MsrComponentItem`, `MsrPortableComputeServer`, `MsrPrefabFactory.Servers.cs`, `MsrSlotRules`, and upcoming Phase 2 Datacenter Simulation. Controlled by `MsrConfig.EnableDatacenterServers` (disabling hides Electronics Printer recipes and `F1` Stationpedia entries while keeping prefabs registered so existing saves never break).
+- **`src/Models/Servers/` & `src/UnityKit/Servers/`:** `MsrWorkbench`, `MsrBladeWorkbench`, `MsrServerUnitBase`, `MsrComputeServer1U`, `MsrComputeServer`, `MsrBladeChassis4U` + `BladeEnclosureBoard`, `MsrComputeBladeItem`, `MsrBladeAssemblyUnit`, `MsrStorageServer`, `MsrNetworkChassis`, `MsrComponentItem`, `MsrPortableComputeServer1U`, `MsrPortableComputeServer`, `MsrPrefabFactory.Servers.cs`, and `MsrSlotRules`. Controlled by `MsrConfig.EnableDatacenterServers` (disabling hides Electronics Printer recipes and `F1` Stationpedia entries while keeping prefabs registered so existing saves never break).
 - **Backlog / Archived PoC (`docs/poc_rack_logic/`):** 1U Rack Logic Chips visual proof-of-concept, renders, and technical notes are archived here for a future `Logic/` submodule without touching active runtime code.
 
 ### 5.1 Matte Paint Preservation & Runtime Mesh Swaps (`VanillaKitbash`)
@@ -142,7 +154,10 @@ Depth-tested `Standard` Cutout 3D text (zero wall bleed, zero bundled fonts):
 
 ### 5.4 Floor Placement, Wall-Safe Rotation & Forgiving Snapping
 - **Wall-safe `HasFloorSupportFrame`:** Vanilla `SmallGrid.HasFrameBelow()` probes `+0.99 m` along `forward` and falsely rejects walls behind Racks/Workbenches, breaking `C` SmartRotate. Always check `MsrRack12U.HasFloorSupportFrame(SmallGrid)` instead, and keep `RotationAxis = RotationAxis.Y`, `AllowedRotations = AllowedRotations.All` (the `Wall` bit prevents `InventoryManager` from pitching upright SmallGrids `-90°` onto their face!).
-- **Workbench & Rack Board Snapping (`Core/RackRailBoard.cs` & `Servers/MsrWorkbench.cs`):** `FindCursorBoardPostfix` expands placement snapping across the entire `MsrWorkbench` body (any angle/rotation, `2.8 m` reach) and extends `MsrRack12U` `RailSurfaceCollider` reach to `2.8 m`.
+- **Workbench, Rack & Blade Board Snapping (`Core/RackRailBoard.cs`, `Servers/MsrWorkbench.cs`, `Servers/MsrBladeWorkbench.cs`, `Servers/MsrBladeUnits.cs`):**
+  - `FindCursorBoardPostfix` expands snapping reach to `2.8 m` across workbenches, `12U` rack rails (`1U`/`2U`/`4U` clamping), and `4U` Blade Enclosure bays (`B1–B8`).
+  - **CRITICAL — `PlacementBoard.WorldToGrid` mutates its `world` argument in-place (`starg.s world`):** Any custom `PlacementBoard` mapping hit coordinates directly MUST use a `[HarmonyPrefix]` (returning `false` before `WorldToGrid` mutates `world`) paired with a `GridToWorld` `[HarmonyPrefix]`, never a Postfix reading `__0`.
+  - **Deferred Local `MoveToSlot` & Per-Blade Selection (`MsrBladeUnits.cs`):** When intercepting `PlacementBoard.CreateBoardStructure` to move a handheld `MultiConstructor` into a `Slot` instead of destroying it, defer `OnServer.MoveToSlot` by 1 frame (`yield return null`) for the local placer so `InventoryManager.<WaitUntilDone>` finishes `ActiveHand.Slot.Occupant.OnPrimaryUseEnd()` without NRE. Override `Thing.GetSelection()` on container units (`MsrBladeChassis4U`) to snap Stationeers' wireframe box cleanly around the individual targeted blade when aiming a Screwdriver or Labeller.
 
 ### 5.5 Strict Per-Slot Filtering, Stackable Hardware & Multi-Wrench Packing
 - **Dual Slot Filtering Patch (`Servers/MsrPrefabFactory.Servers.cs`):** Stationeers checks **`Slot.IsAllowedType(DynamicThing)`** during in-world clicking (`Thing.HandleSwitch`) and **`Slot.AllowMove(DynamicThing)`** during inventory UI drag/drop. Always enforce slot rules through BOTH (`SlotIsAllowedTypePatch` + `SlotAllowMovePatch` sharing `MsrSlotRules.IsAllowed`)!
@@ -159,19 +174,24 @@ Depth-tested `Standard` Cutout 3D text (zero wall bleed, zero bundled fonts):
 
 ---
 
-## 6. Current Validated Asset Catalog (31 Procedural Meshes)
+## 6. Current Validated Asset Catalog (45 Procedural Meshes)
 
 | Category | Asset / Showcase | Triangles | Source File |
 | --- | --- | ---: | --- |
 | **Structures** | `ServerRack12U` / `ServerRack12U_Skeleton` | `4,736` / `1,416` | `src/Models/Core/ServerRackModel.cs` |
-| | `ServerWorkbench` | `3,160` | `src/Models/Servers/WorkbenchModel.cs` |
-| **Rack Units** | `ComputeServer2U` (Closed / Open Empty / Open Full) | `3,276` / `6,396` / `11,252` | `src/Models/Servers/ComputeServerModel.cs` |
+| | `ServerWorkbench` | `4,280` | `src/Models/Servers/WorkbenchModel.cs` |
+| | `BladeWorkbench` (Empty / Populated 19-Slot + H2) | `5,184` / `19,450` | `src/Models/Servers/BladeWorkbenchModel.cs` |
+| **Rack Units** | `ComputeServer1U` (Closed / Open Empty / Open Full) | `3,388` / `5,868` / `7,304` | `src/Models/Servers/ComputeServer1UModel.cs` |
+| | `ComputeServer2U` (Closed / Open Empty / Open Full) | `3,276` / `6,396` / `11,252` | `src/Models/Servers/ComputeServerModel.cs` |
+| | `BladeChassis4U` (8× Blades / Empty Bays) | `11,612` / `2,404` | `src/Models/Servers/BladeChassis4UModel.cs` |
+| | `ComputeBlade` S1 / G1 / H2 (Closed) | `930` / `1,214` / `1,230` | `src/Models/Servers/ComputeBladeModel.cs` |
+| | `ComputeBlade` S1 / G1 / H2 (Open Populated) | `4,322` / `4,370` / `9,402` | `src/Models/Servers/ComputeBladeModel.cs` |
 | | `StorageServer2U` (8× SSD / Empty Bays) | `4,144` / `1,904` | `src/Models/Servers/StorageServerModel.cs` |
 | | `NetworkChassis1U` (4× Mod / Empty Bays) | `3,520` / `1,112` | `src/Models/Servers/NetworkChassisModel.cs` |
 | | `BlankingPlate1U` | `708` | `src/Models/Core/BlankingPlateModel.cs` |
 | **Construction Kits** | `ItemKitServerRack` / `ItemKitWorkbench` / `ItemKitServerUnits` | `916` / `884` / `860` | `src/Models/Core/KitModels.cs` |
-| **Hardware (T3 ref)** | CPU / RAM / GPU / SSD / LAN Mod / WAN Mod | `380` / `312` / `648` / `286` / `610` / `734` | `src/Models/Servers/ComponentItemsModel.cs` |
-| **Showcases** | Diorama / Populated Rack / Workbench / Kits / All T1–T4 Lineups | `1,144`–`45,644` | `src/Models/ShowcaseModel.cs` |
+| **Hardware (T3 ref)** | CPU / RAM / GPU / SSD / LAN / WAN / Firewall | `380` / `312` / `648` / `286` / `610` / `734` / `590` | `src/Models/Servers/ComponentItemsModel.cs` |
+| **Showcases** | Diorama / Populated Rack / Workbench / Kits / All T1–T4 Lineups / Workshop Hero | `1,144`–`107,236` | `src/Models/ShowcaseModel.cs` |
 
 ---
 

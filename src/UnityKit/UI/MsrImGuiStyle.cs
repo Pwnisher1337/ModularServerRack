@@ -131,10 +131,23 @@ namespace ModularServerRack.UI
         {
             switch (kind)
             {
-                case MsrUnitKind.Compute2U: return UnitCompute;
+                case MsrUnitKind.Compute2U:
+                case MsrUnitKind.Compute1U:
+                case MsrUnitKind.BladeChassis4U:
+                case MsrUnitKind.BladeCompute: return UnitCompute;
                 case MsrUnitKind.Storage2U: return UnitStorage;
                 case MsrUnitKind.Network1U: return UnitNetwork;
                 default: return UnitBlank;
+            }
+        }
+
+        public static Vector4 GetBladeKindVec(Models.BladeModelKind kind)
+        {
+            switch (kind)
+            {
+                case Models.BladeModelKind.Heavy: return AccentOrange;
+                case Models.BladeModelKind.Gpu:   return Tier3;
+                default:                          return UnitCompute;
             }
         }
 

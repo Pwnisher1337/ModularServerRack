@@ -1,4 +1,5 @@
 using System;
+using Assets.Scripts.Objects;
 using UnityEngine;
 
 namespace ModularServerRack.Simulation
@@ -209,11 +210,13 @@ namespace ModularServerRack.Simulation
     public static class MsrHardwareSpecs
     {
         // Chassis base electrical overhead (Watts, when host rack is online)
-        public const float RackBaseIdleWatts        = 15f;
-        public const float ComputeChassisIdleWatts  = 15f;
-        public const float StorageChassisIdleWatts  = 12f;
-        public const float NetworkChassisIdleWatts  = 10f;
-        public const float BlankingPlateIdleWatts   = 0f;
+        public const float RackBaseIdleWatts         = 15f;
+        public const float Compute1UChassisIdleWatts = 10f;
+        public const float ComputeChassisIdleWatts   = 15f;
+        public const float BladeChassis4UIdleWatts   = 40f;
+        public const float StorageChassisIdleWatts   = 12f;
+        public const float NetworkChassisIdleWatts   = 10f;
+        public const float BlankingPlateIdleWatts    = 0f;
 
         // Hot-Swap Firewall & Mgmt Module power draw
         public const float FirewallIdleWatts = 8f;
@@ -286,6 +289,50 @@ namespace ModularServerRack.Simulation
         public static MsrLanSpec   GetLan(int tier)   => LanTiers[ClampTierIndex(tier)];
         public static MsrWanSpec   GetWan(int tier)   => WanTiers[ClampTierIndex(tier)];
 
+        public static MsrUnitCapacity ComputeBladeCapacity(MsrComputeBladeItem blade)
+        {
+            var cap = new MsrUnitCapacity();
+            if (ReferenceEquals(blade, null) || blade.IsBeingDestroyed || blade.InstalledComponentHashes == null)
+                return cap;
+
+            int count = Math.Min(blade.InstalledComponentHashes.Length, blade.ComponentSlotCount);
+            for (int i = 0; i < count; i++)
+            {
+                int hash = blade.InstalledComponentHashes[i];
+                if (hash == 0) continue;
+                if (!(Prefab.Find(hash) is MsrComponentItem comp)) continue;
+
+                if (comp.Kind == MsrComponentKind.Cpu)
+                {
+                    var s = GetCpu(comp.Tier);
+                    cap.CpuCores += s.Cores;
+                    cap.CpuMhz += s.TotalMhz;
+                    if (s.ClockGhz > cap.MaxCpuClockGhz) cap.MaxCpuClockGhz = s.ClockGhz;
+                    cap.IdleWatts += s.IdleWatts;
+                    cap.PeakLoadWatts += s.LoadWatts;
+                    cap.CpuDeltaWatts += s.LoadWatts - s.IdleWatts;
+                }
+                else if (comp.Kind == MsrComponentKind.Ram)
+                {
+                    var s = GetRam(comp.Tier);
+                    cap.RamGb += s.CapacityGb;
+                    cap.IdleWatts += s.IdleWatts;
+                    cap.PeakLoadWatts += s.LoadWatts;
+                    cap.RamDeltaWatts += s.LoadWatts - s.IdleWatts;
+                }
+                else if (comp.Kind == MsrComponentKind.Gpu)
+                {
+                    var s = GetGpu(comp.Tier);
+                    cap.GpuTflops += s.Tflops;
+                    cap.GpuVramGb += s.VramGb;
+                    cap.IdleWatts += s.IdleWatts;
+                    cap.PeakLoadWatts += s.LoadWatts;
+                    cap.GpuDeltaWatts += s.LoadWatts - s.IdleWatts;
+                }
+            }
+            return cap;
+        }
+
         public static MsrUnitCapacity ComputeUnitCapacity(MsrRackUnit unit)
         {
             var cap = new MsrUnitCapacity();
@@ -293,12 +340,13 @@ namespace ModularServerRack.Simulation
 
             if (unit is MsrComputeServer compute)
             {
-                cap.IdleWatts = ComputeChassisIdleWatts;
-                cap.PeakLoadWatts = ComputeChassisIdleWatts;
+                float idleW = compute.ChassisIdleWatts;
+                cap.IdleWatts = idleW;
+                cap.PeakLoadWatts = idleW;
 
                 if (compute.Slots != null)
                 {
-                    int count = Math.Min(compute.Slots.Count, MsrComputeServer.TotalComponentSlots);
+                    int count = Math.Min(compute.Slots.Count, compute.ComponentSlotCount);
                     for (int i = 0; i < count; i++)
                     {
                         if (!(compute.Slots[i]?.Get() is MsrComponentItem comp)) continue;
@@ -329,6 +377,32 @@ namespace ModularServerRack.Simulation
                             cap.PeakLoadWatts += s.LoadWatts;
                             cap.GpuDeltaWatts += s.LoadWatts - s.IdleWatts;
                         }
+                    }
+                }
+            }
+            else if (unit is MsrBladeChassis4U enclosure)
+            {
+                int seated = enclosure.SeatedHostCount;
+                if (seated > 0)
+                {
+                    cap.IdleWatts = BladeChassis4UIdleWatts;
+                    cap.PeakLoadWatts = BladeChassis4UIdleWatts;
+                    for (int b = 0; b < MsrBladeChassis4U.BayCount; b++)
+                    {
+                        MsrComputeBladeItem blade = enclosure.GetBladeInBay(b);
+                        if (blade == null || blade.IsBeingDestroyed) continue;
+                        MsrUnitCapacity bc = ComputeBladeCapacity(blade);
+                        cap.CpuCores += bc.CpuCores;
+                        cap.CpuMhz += bc.CpuMhz;
+                        if (bc.MaxCpuClockGhz > cap.MaxCpuClockGhz) cap.MaxCpuClockGhz = bc.MaxCpuClockGhz;
+                        cap.RamGb += bc.RamGb;
+                        cap.GpuTflops += bc.GpuTflops;
+                        cap.GpuVramGb += bc.GpuVramGb;
+                        cap.IdleWatts += bc.IdleWatts;
+                        cap.PeakLoadWatts += bc.PeakLoadWatts;
+                        cap.CpuDeltaWatts += bc.CpuDeltaWatts;
+                        cap.RamDeltaWatts += bc.RamDeltaWatts;
+                        cap.GpuDeltaWatts += bc.GpuDeltaWatts;
                     }
                 }
             }
@@ -421,6 +495,7 @@ namespace ModularServerRack.Simulation
                     continue;
 
                 if (unit is MsrComputeServer) total.ComputeServerCount++;
+                else if (unit is IMsrComputeHostContainer container) total.ComputeServerCount += container.LanPortDemand;
                 else if (unit is MsrStorageServer) total.StorageServerCount++;
                 else if (unit is MsrNetworkChassis) total.NetworkChassisCount++;
 
