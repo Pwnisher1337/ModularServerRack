@@ -27,6 +27,7 @@ namespace ModularServerRack
         private static ConfigEntry<bool> _locateBeaconPing;
         private static ConfigEntry<bool> _enablePerfDiagnostics;
         private static ConfigEntry<float> _perfAutoLogSeconds;
+        private static ConfigEntry<bool> _enableAudioDebugOverlay;
 
         public static bool EnableDatacenterServers => _enableDatacenterServers == null || _enableDatacenterServers.Value;
         public static float ResearchSpeedMultiplier => _researchSpeedMultiplier == null
@@ -43,6 +44,7 @@ namespace ModularServerRack
         public static float PerfAutoLogSeconds => _perfAutoLogSeconds == null
             ? 0f
             : UnityEngine.Mathf.Clamp(_perfAutoLogSeconds.Value, 0f, 300f);
+        public static bool EnableAudioDebugOverlay => _enableAudioDebugOverlay != null && _enableAudioDebugOverlay.Value;
 
         internal static void Bind(ConfigFile config)
         {
@@ -94,6 +96,12 @@ namespace ModularServerRack
                 new ConfigDescription(
                     "When EnablePerfDiagnostics is enabled, periodically write a 1-line performance summary to BepInEx/LogOutput.log every N seconds (0 = disabled; manual dump still available in the Perf popup).",
                     new AcceptableValueRange<float>(0f, 300f)));
+
+            _enableAudioDebugOverlay = config.Bind(
+                "Diagnostics",
+                "AudioDebugOverlay",
+                false,
+                "Show a live walk-around 3D spatial audio overlay and top-down voice radar (cluster centroids, active/releasing/occluded/virtualized voices, and Room Bed anchor). Click-through; live toggleable without restart.");
         }
 
         public static bool IsPrefabModuleEnabled(string prefabName)

@@ -8,6 +8,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **Live Spatial Audio Debug Visualizer (`[Diagnostics] -> AudioDebugOverlay`, `MsrAudioDebugOverlay`):**
+  - Optional click-through walk-around HUD + 3D screen-space projected overlay (live toggleable in Mod Config, off by default) showing cluster voice centroids, member rack tethers, unselected nearby clusters, Room Bed anchor, player-oriented top-down radar, one-shot cue ripples (`RACK POST`, `PWM STEP`, `CHASSIS`, `BMC WARN`), three-tier occlusion state (`OPEN` / `RACK` / `PIL` / `WALL`), compressor gain, Unity real-voice budget / `isVirtual` warnings, and the live 8-slot voice pool table.
+- **Ambient Thermal & Cooling Detail One-Shots (`UpdateDetailOneShots` & `RackAudioSynth`):**
+  - Sparse 3D front-bezel micro-cues on populated racks within `12 m`: slow multi-stage aerodynamic BMC `PWM STEP` cooling swells (`3.8–4.4 s` pure pink-noise ramp/plateau/coast-down with `14–22 s` cooldowns), warm sheet-metal thermal expansion `CHASSIS` micro-ticks (`> 32°C`), and `BMC WARN` status chirps on overheating/throttling racks (`>= 58°C`).
+
+### Changed
+- **4-Pillar Spatial Server Room Soundstage (`MsrRackAudioSystem` & `RackAudioSynth`):**
+  - **Stereo Coprime Room Acoustic Bed:** Upgraded the room foundation to decorrelated stereo `GenerateRoomAmbienceBedStereo` (`6.7 s`, HVAC plenum rush + subtle `60 Hz` mains/transformer hum) and `GenerateRoomLoadWashStereo` (`8.3 s` coprime loop, ~`55 s` combined cycle) at `spatialBlend = 0.72f`, mud-carved around `285–300 Hz` so ambient airflow stays tucked cleanly under footsteps and interactive cues.
+  - **8 Uncorrelated 3D Rack Variants & Acoustic Shaping:** Assigned 8 coprime-length (`4.3–5.3 s`), frequency-detuned procedural loop pairs (`ClipsBaseHum` & `ClipsLoadAirflow`) permanently 1-to-1 across the 8-slot voice pool with close-up perforated-bezel air, `PeakingEq` mud/whistle carving, continuous distance high-frequency rolloff (`11.5 kHz -> 1.15 kHz`), custom distance reverb mix curve, and three-tier occlusion (`DifferentRoom`, `SameRoomPillar`, and `RackShadow` cabinet line-of-sight damping).
+  - **Responsive Gaze-Weighted Proximity Pool:** Tuned the `2 m` grid cluster voice pool (`5` active cluster voices + `3` fast-releasing slots) with camera-forward gaze weighting (`-0.90 m` forward bias), `0.45 m` swap hysteresis, `0.35 s` minimum hold, and fast release + `-36 dB` quiet-slot reclaim so racks ahead of the player load promptly without voice overlap clutter.
+  - **Pure Aerodynamic Rack Power-On Spin-Up & Mix Calibration:** Redesigned `GenerateRackPowerOn` (`2.75–2.95 s`, 2 variants) as a sine-free, click-free 5-band aerodynamic POST fan spin-up, calibration crest, and smooth coast-down into `RackBaseHum` with distance HF rolloff; calibrated baseline rack volume `-30%` (`MasterVolumeScale = 0.70f`) and high-load ceiling `-15%` (`LocalLoudnessCeiling = 0.255f`).
+  - **Silent Empty Rack Frames:** Excluded empty `0`-unit rack cabinets from active audio tracking (no 3D voice slot, Room Bed count/weight/centroid pull, power-on spin-up, or detail cues, with instant same-frame activation when the first unit is mounted) while keeping completed empty frames active as physical `RackShadow` line-of-sight occluders.
+
+### Fixed
+- **Unity 32-Voice Starvation, Wall-Bleed Illusion & Multi-Room Isolation:**
+  - Resolved rack audio cutting out under Unity's 32-real-voice budget by grouping racks into `FloorToInt` `2 m` room-aligned grid clusters, stopping silent loop layers with hysteresis, and assigning explicit source priorities (`80–150`).
+  - Fixed in-room "sound coming out of the wall" localization by projecting `GetRackAcousticCenter` toward the front server aisle and tightening distance stereo spread.
+  - Prevented distant second server rooms from bleeding across multiple walls or sliding the Room Bed anchor across outdoor gaps (`TryClassifyAdjacentRack` single-bulkhead raycast check + `8 m` `RawCentroid` room-switch fade-before-snap).
+  - Eliminated doorway mute/ramp-up notches by omitting volatile `Room.RoomId` from `ClusterKeyFor`, syncing listener/rack `RoomId` immediately on door state changes with a `0.40 s` pressurized async-rebuild hold, and promoting open-doorway line-of-sight racks seamlessly.
+
 ---
 
 ## [0.3.0] — 2026-12-15

@@ -188,13 +188,16 @@ namespace ModularServerRack.MeshPreview
         private static void ExportAudioPreviews(string audioDir)
         {
             int sr = RackAudioSynth.DefaultSampleRate;
-            (string name, float[] pcm)[] clips =
+            (string name, float[] pcm, bool isLoop)[] clips =
             {
-                ("Rack_IdleHum.wav",     RackAudioSynth.GenerateRackBaseHum(sr, 5.0f)),
-                ("Rack_LoadAirflow.wav", RackAudioSynth.GenerateRackLoadAirflow(sr, 5.0f)),
-                ("Rack_HeavyLoadMix.wav",RackAudioSynth.GenerateCombinedPreview(0.95f, sr, 5.0f)),
-                ("Rack_PowerOn.wav",     RackAudioSynth.GenerateRackPowerOn(sr)),
-                ("Rack_LocatePing.wav",  RackAudioSynth.GenerateLocatePing(sr))
+                ("Rack_IdleHum.wav",     RackAudioSynth.GenerateRackBaseHum(sr, 5.0f, variant: 0), true),
+                ("Rack_IdleHum_v1.wav",  RackAudioSynth.GenerateRackBaseHum(sr, 5.0f, variant: 1), true),
+                ("Rack_LoadAirflow.wav", RackAudioSynth.GenerateRackLoadAirflow(sr, 5.0f, variant: 0), true),
+                ("Rack_HeavyLoadMix.wav",RackAudioSynth.GenerateCombinedPreview(0.95f, sr, 5.0f), true),
+                ("Room_AmbienceBed.wav", RackAudioSynth.GenerateRoomAmbienceBed(sr, 6.0f), true),
+                ("Room_LoadBed.wav",     RackAudioSynth.GenerateRackLoadAirflow(sr, 6.0f, variant: 3), true),
+                ("Rack_PowerOn.wav",     RackAudioSynth.GenerateRackPowerOn(sr), false),
+                ("Rack_LocatePing.wav",  RackAudioSynth.GenerateLocatePing(sr), false)
             };
 
             Console.WriteLine($"Exporting procedural Rack audio previews ({sr} Hz 16-bit PCM) to: {audioDir}");
@@ -212,8 +215,13 @@ namespace ModularServerRack.MeshPreview
                     if (a > peak) peak = a;
                 }
                 double rmsDb = 20.0 * Math.Log10(Math.Max(1e-6, Math.Sqrt(sumSq / c.pcm.Length)));
-                double seamDiff = Math.Abs(c.pcm[0] - c.pcm[c.pcm.Length - 1]);
-                Console.WriteLine($"  [WAV] {c.name,-22} {c.pcm.Length / (float)sr:F2}s | peak={peak:F2} | rms={rmsDb:F1} dBFS | loopSeam={seamDiff:F4}");
+                int n = c.pcm.Length;
+                // Linear-prediction discontinuity across loop wrap (0 -> completely smooth slope, no click)
+                double slopeErr = c.isLoop && n >= 3
+                    ? Math.Abs(c.pcm[0] - (2.0 * c.pcm[n - 1] - c.pcm[n - 2]))
+                    : 0.0;
+                string loopInfo = c.isLoop ? $"loopClick={slopeErr:F5}" : "one-shot";
+                Console.WriteLine($"  [WAV] {c.name,-22} {n / (float)sr:F2}s | peak={peak:F2} | rms={rmsDb:F1} dBFS | {loopInfo}");
             }
         }
     }

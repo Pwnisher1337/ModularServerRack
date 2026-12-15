@@ -15,6 +15,7 @@ namespace ModularServerRack.UI
         [HarmonyPostfix]
         private static void Postfix()
         {
+            MsrAudioDebugOverlay.DrawIfEnabled();
             MsrDatacenterConsole.DrawIfOpen();
         }
     }
