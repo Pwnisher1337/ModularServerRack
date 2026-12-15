@@ -204,19 +204,39 @@ namespace ModularServerRack.UI
                     c => c.OpenWorkloads()));
             }
 
-            // 5. Group CPU Contention
+            // 5. Group CPU Contention & SAN Capacity Alerts
             for (int g = 0; g < snap.Groups.Count; g++)
             {
                 MsrGroupSnapshot grp = snap.Groups[g];
                 MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName);
+                string gName = grp.GroupName;
                 if (alloc.HasCpuContention)
                 {
-                    string gName = grp.GroupName;
                     Add(new NocIncident(
                         IncidentSeverity.Warning,
                         "CPU OVER",
                         MsrImGuiStyle.StatusWarn,
                         $"Group '{gName}' physical CPU MHz saturated ({MsrHardwareSpecs.FormatCpuFreqMhz(alloc.ContractDemandCpuMhz)} demand vs {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineCpuMhz)} online).",
+                        "Group",
+                        c => c.OpenGroup(gName)));
+                }
+                if (alloc.IsSanFull)
+                {
+                    Add(new NocIncident(
+                        IncidentSeverity.Critical,
+                        "SAN FULL",
+                        MsrImGuiStyle.StatusErr,
+                        $"Group '{gName}' physical SAN at 100% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}) — contracts draining SLA; add SSDs or evacuate!",
+                        "Group",
+                        c => c.OpenGroup(gName)));
+                }
+                else if (alloc.IsSanHigh)
+                {
+                    Add(new NocIncident(
+                        IncidentSeverity.Warning,
+                        "SAN HIGH",
+                        MsrImGuiStyle.StatusWarn,
+                        $"Group '{gName}' oversubscribed SAN >= 85% physical fill ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} · {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} reserved).",
                         "Group",
                         c => c.OpenGroup(gName)));
                 }
@@ -228,9 +248,9 @@ namespace ModularServerRack.UI
             {
                 Add(new NocIncident(
                     IncidentSeverity.Warning,
-                    "R&D SAN",
+                    "SAN FULL (R&D)",
                     MsrImGuiStyle.StatusWarn,
-                    $"Active R&D project '{activeRd.Title}' stalled — free R&D SAN scratch space is full.",
+                    $"Active R&D project '{activeRd.Title}' stalled — unreserved / 85% physical R&D SAN cap reached.",
                     "Research",
                     c => c.OpenResearch()));
             }

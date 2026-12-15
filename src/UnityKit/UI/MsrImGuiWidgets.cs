@@ -532,6 +532,74 @@ namespace ModularServerRack.UI
             ImGui.Dummy(new Vector2(w + 4f, h + 4f));
         }
 
+        /// <summary>
+        /// Dual-layer utilization bar drawing a subtle translucent reserved-quota band behind a crisp
+        /// solid live-usage fill (with a vertical boundary tick when reserved differs from live).
+        /// </summary>
+        public static void DualUsageBar(
+            float liveFraction,
+            float reservedFraction,
+            string overlayText,
+            Vector4 fillColor,
+            float height = 0f,
+            string tooltip = null)
+        {
+            float clampedLive = Mathf.Clamp01(liveFraction);
+            float clampedRes = Mathf.Clamp01(reservedFraction);
+            float w = Mathf.Max(60f, ImGui.GetContentRegionAvail().x - 4f);
+            float h = height > 0f ? height : Mathf.Ceil(LineHeight + 6f);
+
+            Vector2 pos = ImGui.GetCursorScreenPos() + new Vector2(2f, 2f);
+            Vector2 max = pos + new Vector2(w, h);
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 4f);
+            dl.AddRect(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), 4f, 1f);
+
+            float innerW = w - 2f;
+            float resW = Mathf.Round(innerW * clampedRes);
+            if (resW >= 3f)
+            {
+                dl.AddRectFilled(
+                    pos + new Vector2(1f, 1f),
+                    new Vector2(pos.x + 1f + resW, max.y - 1f),
+                    MsrImGuiStyle.WithAlpha(fillColor, 0.24f), 3f);
+            }
+
+            float liveW = Mathf.Round(innerW * clampedLive);
+            if (liveW >= 3f)
+            {
+                dl.AddRectFilled(
+                    pos + new Vector2(1f, 1f),
+                    new Vector2(pos.x + 1f + liveW, max.y - 1f),
+                    MsrImGuiStyle.WithAlpha(fillColor, 0.82f), 3f);
+            }
+
+            if (resW >= 4f && Mathf.Abs(resW - liveW) >= 2f)
+            {
+                float tickX = pos.x + 1f + resW;
+                dl.AddLine(
+                    new Vector2(tickX, pos.y + 1.5f),
+                    new Vector2(tickX, max.y - 1.5f),
+                    MsrImGuiStyle.WithAlpha(fillColor, 0.95f), 1.5f);
+            }
+
+            if (!string.IsNullOrEmpty(overlayText))
+            {
+                string fitted = TruncateToWidth(overlayText, Mathf.Max(20f, w - 12f));
+                Vector2 ts = ImGui.CalcTextSize(fitted);
+                Vector2 txtPos = new Vector2(
+                    pos.x + Mathf.Max(6f, Mathf.Floor((w - ts.x) * 0.5f)),
+                    pos.y + Mathf.Floor((h - ts.y) * 0.5f));
+                dl.AddText(txtPos + new Vector2(1f, 1f), MsrImGuiStyle.ToU32(new Vector4(0f, 0f, 0f, 0.85f)), fitted);
+                dl.AddText(txtPos, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), fitted);
+            }
+
+            ImGui.Dummy(new Vector2(w + 4f, h + 4f));
+            if (!string.IsNullOrEmpty(tooltip) && ImGui.IsItemHovered())
+                ShowTooltip(tooltip);
+        }
+
         // =====================================================================
         // 8. REUSABLE KEY-VALUE TABLE & HARDWARE SLOT GRID TABLE
         // =====================================================================

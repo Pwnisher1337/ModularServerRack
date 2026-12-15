@@ -120,6 +120,7 @@ namespace ModularServerRack.Simulation
         public int FreeRamGb;
         public float FreeGpuTflops;
         public float FreeStorageTb;
+        public float PhysicalStorageTb;
         public float FreeStorageIoGbps;
         public float ReservedRdStorageTb;
         public string StatusNote;
@@ -682,7 +683,6 @@ namespace ModularServerRack.Simulation
         internal static void BeginTickTelemetry()
         {
             GroupTelemetry.Clear();
-            RdStorageUsedByGroup.Clear();
             TotalWorldRpPerSec = 0f;
             TotalWorldRdFreeStorageTb = 0f;
             TotalWorldRdStorageIoGBps = 0f;
@@ -708,6 +708,7 @@ namespace ModularServerRack.Simulation
                 tel.FreeRamGb += prev.FreeRamGb;
                 tel.FreeGpuTflops += prev.FreeGpuTflops;
                 tel.FreeStorageTb += prev.FreeStorageTb;
+                tel.PhysicalStorageTb += prev.PhysicalStorageTb;
                 tel.FreeStorageIoGbps += prev.FreeStorageIoGbps;
             }
             else if (tel.RdEnabled && (tel.RpPerSec > 0.01f || tel.FreeStorageTb > 0.01f))
@@ -830,7 +831,7 @@ namespace ModularServerRack.Simulation
                 {
                     // SAN FULL! Stall cleanly until player adds more Storage Servers / SSDs to R&D Groups
                     active.IsStorageStalled = true;
-                    active.PhaseStatusNote = $"SAN STORAGE FULL ({MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(active.RequiredStorageTb)} needed) — add Storage to R&D Group!";
+                    active.PhaseStatusNote = $"SAN FULL (R&D): ({MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(active.RequiredStorageTb)} needed) — add Storage to R&D Group!";
                     return;
                 }
 
@@ -853,7 +854,7 @@ namespace ModularServerRack.Simulation
                     active.ProgressRp = Math.Max(active.ProgressRp, active.RequiredRp * maxFrac);
                     active.AccumulatedStorageTb = Math.Max(active.AccumulatedStorageTb, availTbForActive);
                     active.IsStorageStalled = true;
-                    active.PhaseStatusNote = $"SAN STORAGE FULL ({MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(active.RequiredStorageTb)}) — add Storage Servers to continue!";
+                    active.PhaseStatusNote = $"SAN FULL (R&D): ({MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(active.RequiredStorageTb)}) — add Storage Servers to continue!";
                     DistributeRdStorageToGroups();
                     return;
                 }
@@ -922,20 +923,53 @@ namespace ModularServerRack.Simulation
         {
             RdStorageUsedByGroup.Clear();
             float totalRdTb = GetTotalAccumulatedRdStorageTb();
-            if (totalRdTb <= 0.01f || TotalWorldRdFreeStorageTb <= 0.01f) return;
+            if (totalRdTb <= 0.01f) return;
 
             var keys = new List<string>(GroupTelemetry.Keys);
+            float assignedTotal = 0f;
+            float enabledPhysicalSum = 0f;
+            int enabledCount = 0;
+
             for (int i = 0; i < keys.Count; i++)
             {
                 string g = keys[i];
                 MsrGroupRdTelemetry tel = GroupTelemetry[g];
-                if (!tel.RdEnabled || tel.FreeStorageTb <= 0.01f) continue;
+                if (!tel.RdEnabled) continue;
+                enabledCount++;
+                enabledPhysicalSum += Math.Max(0f, tel.PhysicalStorageTb);
 
-                float share = totalRdTb * (tel.FreeStorageTb / TotalWorldRdFreeStorageTb);
-                float assigned = Math.Min(tel.FreeStorageTb, share);
-                RdStorageUsedByGroup[g] = assigned;
-                tel.ReservedRdStorageTb = assigned;
-                GroupTelemetry[g] = tel;
+                if (TotalWorldRdFreeStorageTb > 0.01f && tel.FreeStorageTb > 0.01f)
+                {
+                    float share = totalRdTb * (tel.FreeStorageTb / TotalWorldRdFreeStorageTb);
+                    float assigned = Math.Min(tel.FreeStorageTb, share);
+                    RdStorageUsedByGroup[g] = assigned;
+                    tel.ReservedRdStorageTb = assigned;
+                    GroupTelemetry[g] = tel;
+                    assignedTotal += assigned;
+                }
+            }
+
+            // If customer growth under Thin Provisioning shrunk MaxRdSanTb below already-accumulated R&D data,
+            // keep the existing R&D dataset accounted against physical SAN across participating R&D groups.
+            float remaining = totalRdTb - assignedTotal;
+            if (remaining > 0.01f && enabledCount > 0)
+            {
+                for (int i = 0; i < keys.Count; i++)
+                {
+                    string g = keys[i];
+                    MsrGroupRdTelemetry tel = GroupTelemetry[g];
+                    if (!tel.RdEnabled) continue;
+
+                    float frac = enabledPhysicalSum > 0.01f
+                        ? (Math.Max(0f, tel.PhysicalStorageTb) / enabledPhysicalSum)
+                        : (1f / enabledCount);
+                    float extra = remaining * frac;
+                    float cur = RdStorageUsedByGroup.TryGetValue(g, out float c) ? c : 0f;
+                    float next = cur + extra;
+                    RdStorageUsedByGroup[g] = next;
+                    tel.ReservedRdStorageTb = next;
+                    GroupTelemetry[g] = tel;
+                }
             }
         }
 

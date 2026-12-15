@@ -10,6 +10,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.3.0] — 2026-12-15
+
+### Added
+- **5 Living Virtual Devices per VM (`vCPU`, `vRAM`, `vGPU`, `vDisk`, `vNIC`):**
+  - Dynamic `LiveRamGb` with Min. Guest OS floor (`1.5–2.0 GB`) under strict `1:1` RAM reservation (no Host OS deduction), role-driven `vGPU` load profiles (`Light`, `Medium`, `Heavy`), persisted growing/compacting `vDisk` (`LiveStorageTb`) + shared contract `LiveExtraStorageTb` (`95%` soft cap, `90–150 s` normal / `60–90 s` emergency compaction, steady `LiveStorageIoGbps`), clamped `vNIC` `LiveWanGbps` & east-west `LiveLanGbps`, and expanded VM table columns (`Compute & RAM/GPU`, `vDisk & vNIC`) with 5-device hover tooltips.
+- **Time-of-Day Diurnal Workload Curves (`DAY`, `NIGHT`, `24/7`):**
+  - Planetary day-clock load curves via `OrbitalSimulation.TimeOfDay` (20-minute fallback on static worlds) with `0.55×–1.15×` (`0.85×` exact daily mean) `DAY` and `NIGHT` profiles, compact `DAY` / `NIGHT` / `24/7` badges on Offers, Active Contracts, and Groups, `1.15×` peak-aware DRS placement & group peak CPU estimates, and orbital-synced Dedicated Group dynamic orchestration.
+- **Per-Group SAN Thin Provisioning (`1:1 Thick` – `3:1 Thin`) & `SAN FULL` Greed Penalty:**
+  - Per-group virtual SAN oversubscription (`1:1`, `1.5:1`, `2:1`, `3:1`) with multiplayer RPC & `V3` save persistence, oversubscribed-only `SAN HIGH` (`>= 85%`) warnings, `100%` physical `SAN FULL` enforcement (pauses incoming WAN downloads & incoming migrations while keeping outgoing evacuations open, blocks disk growth, accelerates compaction, marks VMs `Degraded`, and triggers Severe SLA drain), and R&D `Min(Unreserved, 85% Physical Cap - Live Customer)` safety rule.
+- **Hybrid Metered SLA Cloud Billing (`20% Reserved + 80% Live Usage`):**
+  - Dimensionless per-resource `Actual / Expected` `UsageIndex` (`[0.25×, 1.30×]`) across all 8 Hosting Paths (internal `70% Stored TB + 30% Live I/O` SAN blend, burst-inclusive diurnal-normalized baselines, Dedicated midpoint fleet baselines, and 60 s persisted `CycleUsageIntegral` time-weighted settlement while Batch Jobs stay fixed reward).
+  - New 5-line **Live Metered Billing** breakdown table in Active Contracts, **`DualUsageBar`** (`Live Used` + `Reserved Max`) across Host, Group, and Network pools, and live RAM/GPU/SAN rolling telemetry charts (with live SLA `Cr/hr` sampled/badged).
+- **Performance Profiling & Offline Stress Benchmark (`MsrPerfProfiler` & `tools/SimBench`):**
+  - Added toggleable in-game **`MsrPerfProfiler`** (`Mod Config -> Diagnostics -> EnablePerfDiagnostics` & `PerfAutoLogSeconds`, default OFF for zero overhead) measuring all 0.5 s hypervisor sub-phases, 3D Rack Audio, worker-thread `OnAtmosphericTick`, Snapshot Capture, ImGui Console draw time, and managed GC allocations, paired with a detachable **`Perf`** Diagnostics popup window (`MsrPerfPopupWindow`) and 1-click `BepInEx/LogOutput.log` dumps.
+  - Added standalone **`tools/SimBench`** CLI benchmark compiling the exact production Living VM, Diurnal, and Metered Billing math to stress-test 5-rack through 150-rack (`1,500+` VM) scales offline with exact per-tick latency and byte-allocation reporting.
+
+### Changed
+- **Per-Component `Power = Heat` & Watt-Derived `LoadFactor`:** Live wattage and heat computed directly per installed component (`CPU`, `RAM`, `GPU`, `SSD I/O`, `LAN`, `WAN`, and `Firewall 8 -> 18 W`) with unit/rack `LoadFactor` derived from active watts.
+- **Three-Tier SLA Fault Severity & Bi-Directional `85%` Mild-Trouble Floor:** Standard SLA mild trouble (mild thermal throttle `65%–99%`, mild CPU contention `8%–25%`, or partial LAN oversubscription) converges `SlaHealth` bi-directionally toward an `85%` floor and pays partial metered `Cr/hr` when `SlaHealth >= 80%`; `SlaHealth < 80%` is strictly a payout gate, while Severe faults immediately pause pay and drain SLA toward `0%`.
+- **Safe `V3` Starter Group Defaults & Collapsible Advanced Policies:** New groups default to `2:1` Overcommit + `Balanced` DRS + `1:1 Thick` SAN (preserving `4:1` on migrated `V1/V2` groups without an explicit saved cap), with `4:1–6:1`, `Consolidated`, and `SAN Thin Provisioning` tucked under a collapsible **"Advanced Hypervisor Policies"** section.
+- **Modular Hypervisor Architecture (`Simulation/Hypervisor/`):** Extracted the 5,773-line `MsrHypervisorEngine.cs` into a thin facade, `MsrHypervisorContext`, `MsrHypervisorNetworkTopology`, `MsrHypervisorPatches`, `MsrHypervisorPersistence`, pure-math `MsrLivingVmSim` & `MsrMeteredBilling`, and focused `Scheduling/`, `Workloads/`, `Billing/`, and `Telemetry/` services mirroring `UI/Console/`.
+
+### Fixed
+- **Single-Application Thermal Throttling:** Removed duplicate `PerformanceScale` multiplication in `MsrRackThermalSim.RecalculatePower` and unified single-application thermal scaling across Contract VMs and R&D workers.
+- **Zero-LAN-Switch Exploit:** Networks with `TotalLanMaxServers == 0` now trigger a **Severe Fault** (`0 Cr/hr`, drains SLA to `0%`) and red fabric alerts instead of mild degradation.
+- **Bridged Network Policy Rebinding & Weakest-Link Firewall Air-Gap:** Bridging Data Cable Networks automatically rebinds group policies onto the merged `ScopeId` and enforces weakest-link Firewall air-gap checks across all online Firewalls (`HardenedBlackBox L2 -> L1` if any bridged Firewall has Wireless ON or lacks a PIN).
+- **Zero-Allocation VM Role Extraction & Fallback Topologies:** Cached `MsrContractGenerator.ExtractRoleFromVmName` and converted fallback role arrays in `GetTopologyRoles` to `static readonly` fields, eliminating ~1.29 MB/tick of per-VM string/array GC garbage at 1,500 VMs (`0 B/tick` in `tools/SimBench`) and cutting extreme-scale simulation math latency by ~30%.
+- **Batch Deadline Double-Drain & Scale-Up Expansion Cloning Pause:** Fixed placed Batch Jobs ticking `BatchDeadlineRemainingSec` twice per tick when degraded, and allowed already-running SLA clusters to continue metered billing while newly added Scale-Up expansion VMs clone.
+
+---
+
 ## [0.2.0] — 2026-12-14
 
 ### Added

@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using BepInEx;
+using BepInEx.Logging;
 using HarmonyLib;
 using LaunchPadBooster;
 
@@ -12,13 +13,15 @@ namespace ModularServerRack
     {
         public const string PluginGuid = "com.modularserverrack";
         public const string PluginName = "Modular Server Rack";
-        public const string PluginVersion = "0.2.0";
+        public const string PluginVersion = "0.3.0";
 
         public static Mod LaunchPadMod { get; private set; }
+        internal static ManualLogSource Log { get; private set; }
         private Harmony _harmony;
 
         private void Awake()
         {
+            Log = Logger;
             Logger.LogInfo($"[{PluginName}] v{PluginVersion} initializing...");
 
             try

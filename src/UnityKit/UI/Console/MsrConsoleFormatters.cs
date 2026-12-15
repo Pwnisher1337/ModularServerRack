@@ -16,7 +16,9 @@ namespace ModularServerRack.UI
         public int VmCount;
         public int AllocVcpu;
         public int AllocRamGb;
+        public float LiveRamGb;
         public float AllocGpuTflops;
+        public float LiveGpuTflops;
         public int AllocGpuVramGb;
         public float LiveCpuMhz;
         public float UnitLoad;
@@ -59,7 +61,9 @@ namespace ModularServerRack.UI
                     if (!vm.IsHoldingPoolResources) continue;
                     vmVcpu += vm.CpuCores;
                     stats.AllocRamGb += vm.RamGb;
+                    stats.LiveRamGb += vm.LiveRamGb;
                     stats.AllocGpuTflops += vm.GpuTflops;
+                    stats.LiveGpuTflops += vm.LiveGpuTflops;
                     stats.AllocGpuVramGb += vm.GpuVramGb;
                 }
             }
@@ -290,6 +294,30 @@ namespace ModularServerRack.UI
             }
         }
 
+        public static (string text, Vector4 color, string tooltip) GetDiurnalBadge(MsrDiurnalProfile profile)
+        {
+            switch (profile)
+            {
+                case MsrDiurnalProfile.DayPeak:
+                    return ("DAY", MsrImGuiStyle.StatusWarn,
+                        "Daytime load profile (0.55x–1.15x): peaks around midday, dips overnight. Pair with NIGHT workloads on shared groups.");
+                case MsrDiurnalProfile.OffPeak:
+                    return ("NIGHT", MsrImGuiStyle.AccentCyan,
+                        "Off-peak night profile (0.55x–1.15x): peaks overnight, quiet during the day. Pair with DAY workloads on shared groups.");
+                default:
+                    return ("24/7", MsrImGuiStyle.TextSecondary,
+                        "Steady 24/7 workload (1.00x): consistent round-the-clock demand across day and night.");
+            }
+        }
+
+        public static void DrawDiurnalBadge(MsrDiurnalProfile profile)
+        {
+            (string txt, Vector4 col, string tip) = GetDiurnalBadge(profile);
+            MsrImGuiWidgets.Badge(txt, col);
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.ShowTooltip(tip);
+        }
+
         public static (string text, Vector4 color) GetVmStatusBadge(MsrVmStatus st)
         {
             switch (st)
@@ -329,14 +357,103 @@ namespace ModularServerRack.UI
         public static string FormatVmFootprint(MsrVmInstance vm, bool includeLiveMhz = true)
         {
             string cpu = (includeLiveMhz && vm.LiveCpuMhz > 1f)
-                ? $"{vm.CpuCores} vCPU ({MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)})"
+                ? $"{vm.CpuCores}v ({MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)})"
                 : $"{vm.CpuCores} vCPU";
-            string ram = MsrHardwareSpecs.FormatCapacityGb(vm.RamGb);
-            string gpu = vm.GpuTflops > 0.01f ? $" · {vm.GpuTflops:F0} TF ({vm.GpuVramGb}G)" : string.Empty;
+            string ram = (includeLiveMhz && vm.LiveRamGb > 0.05f)
+                ? $"{vm.LiveRamGb:F0}/{MsrHardwareSpecs.FormatCapacityGb(vm.RamGb)}"
+                : MsrHardwareSpecs.FormatCapacityGb(vm.RamGb);
+            string gpu = vm.GpuTflops > 0.01f
+                ? ((includeLiveMhz && vm.LiveGpuTflops > 0.05f)
+                    ? $" · {vm.LiveGpuTflops:F0}/{vm.GpuTflops:F0} TF"
+                    : $" · {vm.GpuTflops:F0} TF ({vm.GpuVramGb}G)")
+                : string.Empty;
             string stor = vm.StorageTb > 0.01f
-                ? $" · {MsrHardwareSpecs.FormatStorageTb(vm.StorageTb)}"
+                ? ((includeLiveMhz && vm.LiveStorageTb > 0.01f)
+                    ? $" · {vm.LiveStorageTb:F1}/{MsrHardwareSpecs.FormatStorageTb(vm.StorageTb)}"
+                    : $" · {MsrHardwareSpecs.FormatStorageTb(vm.StorageTb)}")
                 : (vm.VmId < 0 ? " · Shared SAN" : string.Empty);
             return $"{cpu} · {ram}{gpu}{stor}";
+        }
+
+        public static string FormatVmComputeAndMemory(MsrVmInstance vm, bool includeLive = true)
+        {
+            if (vm == null) return string.Empty;
+            string cpu = (includeLive && vm.LiveCpuMhz > 1f)
+                ? $"{vm.CpuCores}v ({MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)})"
+                : $"{vm.CpuCores} vCPU";
+            string ram = (includeLive && vm.LiveRamGb > 0.05f)
+                ? $"{vm.LiveRamGb:F0}/{MsrHardwareSpecs.FormatCapacityGb(vm.RamGb)}"
+                : MsrHardwareSpecs.FormatCapacityGb(vm.RamGb);
+            string gpu = vm.GpuTflops > 0.01f
+                ? ((includeLive && vm.LiveGpuTflops > 0.05f)
+                    ? $" · {vm.LiveGpuTflops:F0}/{vm.GpuTflops:F0} TF"
+                    : $" · {vm.GpuTflops:F0} TF")
+                : string.Empty;
+            return $"{cpu} · {ram}{gpu}";
+        }
+
+        public static string FormatVmDiskAndNic(MsrVmInstance vm)
+        {
+            if (vm == null) return string.Empty;
+            if (vm.VmId < 0)
+            {
+                string rdDisk = vm.LiveStorageIoGbps > 0.01f
+                    ? $"R&D SAN ({vm.LiveStorageIoGbps:F1}G IO)"
+                    : "Shared R&D SAN";
+                string rdNic = vm.LiveWanGbps > 0.01f
+                    ? $"{vm.LiveWanGbps:F1}G WAN · {vm.LiveLanGbps:F1}G LAN"
+                    : $"{vm.LiveLanGbps:F1}G LAN";
+                return $"{rdDisk} · {rdNic}";
+            }
+
+            string disk = vm.StorageTb > 0.01f
+                ? $"{vm.LiveStorageTb:F1}/{MsrHardwareSpecs.FormatStorageTb(vm.StorageTb)} ({vm.LiveStorageIoGbps:F1}G IO)"
+                : "No vDisk";
+            string nic = vm.WanGbps > 0.01f
+                ? $"{vm.LiveWanGbps:F2}/{vm.WanGbps:F1}G WAN"
+                : $"{vm.LiveLanGbps:F1}G LAN";
+            return $"{disk} · {nic}";
+        }
+
+        public static void DrawVmDevicesTooltip(MsrVmInstance vm)
+        {
+            if (vm == null || !Cursor.visible) return;
+            ImGui.BeginTooltip();
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, $"{vm.Name} — Virtual Hardware Telemetry");
+            ImGui.Separator();
+
+            string cpuTxt = $"vCPU: {vm.CpuCores} cores · Live {MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)} ({vm.LiveCpuDuty * 100f:F0}% busy"
+                + (vm.ContentionPct > 0.5f ? $", {vm.ContentionPct:F0}% contended" : string.Empty) + ")";
+            MsrImGuiWidgets.TextColored(vm.ContentionPct > 8f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute, cpuTxt);
+
+            float minOs = MsrLivingVmSim.ComputeMinGuestOsRamGb(vm.RamGb);
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
+                $"vRAM: {vm.LiveRamGb:F1} / {MsrHardwareSpecs.FormatCapacityGb(vm.RamGb)} (Min Guest OS {minOs:F1} GB)");
+
+            if (vm.GpuTflops > 0.01f)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange,
+                    $"vGPU: {vm.LiveGpuTflops:F1} / {vm.GpuTflops:F0} TF ({vm.LiveGpuDuty * 100f:F0}% {vm.GpuLoadProfile}) · {vm.GpuVramGb} GB VRAM");
+            }
+
+            if (vm.VmId < 0)
+            {
+                string rdIo = vm.LiveStorageIoGbps > 0.005f ? $" · Live I/O {vm.LiveStorageIoGbps:F2} GB/s" : string.Empty;
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitStorage, $"vDisk: Ephemeral R&D Workspace (Shared Group SAN){rdIo}");
+                string rdNic = vm.LiveWanGbps > 0.005f
+                    ? $"vNIC: WAN {vm.LiveWanGbps:F2} Gbps · East-West LAN {vm.LiveLanGbps:F2} Gbps"
+                    : $"vNIC: East-West LAN {vm.LiveLanGbps:F2} Gbps";
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitNetwork, rdNic);
+            }
+            else
+            {
+                string compStr = vm.CompactionBurstRemainingSec > 0f ? " · COMPACTING" : string.Empty;
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitStorage,
+                    $"vDisk: {vm.LiveStorageTb:F2} / {MsrHardwareSpecs.FormatStorageTb(vm.StorageTb)} · I/O {vm.LiveStorageIoGbps:F2} / {vm.StorageIoGbps:F1} GB/s{compStr}");
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitNetwork,
+                    $"vNIC: WAN {vm.LiveWanGbps:F2} / {vm.WanGbps:F2} Gbps · LAN {vm.LiveLanGbps:F2} Gbps");
+            }
+            ImGui.EndTooltip();
         }
 
         public static string FormatTimeShort(float seconds)

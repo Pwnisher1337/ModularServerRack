@@ -71,6 +71,7 @@ namespace ModularServerRack.UI
         private const int CmdSetGroupPlacementPolicy = 1024;
         private const int CmdRebalanceGroup         = 1025;
         private const int CmdPayDebtFromCards       = 1026;
+        private const int CmdSetGroupSanThin        = 1027;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -462,6 +463,16 @@ namespace ModularServerRack.UI
             UseComputer(CmdRebalanceGroup, ReferenceId, anchorId, 0, sendToAll: true, text: clean);
         }
 
+        internal void SendSetGroupSanThin(MsrRack12U anchorRack, string groupName, float thinRatio)
+        {
+            if (!CanControl(out _)) return;
+            string clean = MsrServerGroups.SanitizeGroupName(groupName);
+            if (string.IsNullOrEmpty(clean)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            int ratioX10 = Mathf.RoundToInt(MsrHypervisorEngine.NormalizeSanThinRatio(thinRatio) * 10f);
+            UseComputer(CmdSetGroupSanThin, ReferenceId, anchorId, ratioX10, sendToAll: true, text: clean);
+        }
+
         internal void SendCreativeSetResearch(bool unlockAll)
         {
             if (!CanControl(out _) || !WorldManager.IsCreative()) return;
@@ -826,6 +837,18 @@ namespace ModularServerRack.UI
                     {
                         ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out HashSet<long> rackIds);
                         MsrHypervisorEngine.RebalanceGroup(scopeId, rackIds, text);
+                        MsrHypervisorEngine.RequestImmediateNetworkSync();
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdSetGroupSanThin:
+                {
+                    if (GameManager.RunSimulation)
+                    {
+                        ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
+                        MsrHypervisorEngine.SetGroupSanThinRatio(scopeId, text, referenceInt * 0.1f);
                         MsrHypervisorEngine.RequestImmediateNetworkSync();
                     }
                     RefreshMonitorNow(force: true);

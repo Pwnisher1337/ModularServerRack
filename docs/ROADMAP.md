@@ -8,9 +8,9 @@
 
 Pop-out monitoring windows inside the Datacenter Console with real-time charts so operators can watch their infrastructure breathe at a glance:
 
-- [x] **Power & Thermal Graphs:** Live kW draw and peak rack chassis temperature (with 60°C throttle threshold line) plotted inline on Overview and in the detachable Telemetry Monitor *(ambient room temperature curve planned)*.
-- [x] **Resource Utilization Graphs:** Live multi-series CPU MHz %, ECC RAM %, GPU %, and SAN capacity % rolling plots *(per-cluster graphs and SAN I/O throughput curve planned)*.
-- [ ] **Network & Economy Graphs:** WAN/LAN transfer speeds, active SLA `Cr/hr` revenue chart, and future AI training loss / inference demand curves.
+- [x] **Power & Thermal Graphs:** Live per-component kW draw and peak rack chassis temperature (with 60°C throttle threshold line) plotted inline on Overview and in the detachable Telemetry Monitor *(ambient room temperature curve planned)*.
+- [x] **Resource Utilization Graphs:** Live multi-series CPU MHz %, live ECC RAM %, live GPU TFLOPS %, and live SAN usage % rolling plots *(per-cluster graphs and SAN I/O throughput curve planned)*.
+- [ ] **Network & Economy Graphs:** WAN/LAN transfer speed plot, plotted SLA `Cr/hr` revenue chart *(live `Cr/hr` telemetry is sampled/badged; dedicated plot planned)*, and future AI training loss / inference demand curves.
 - [x] **Multi-Window Workflow:** Detachable pop-out window architecture with a live resizable **Telemetry Monitor** alongside the main Console (stays open across tab switches and in Resume/Pinned mode), ready for additional focused graph windows.
 
 ---

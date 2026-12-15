@@ -243,6 +243,8 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary,
                         MsrConsoleFormatters.FormatVmFootprint(vm, includeLiveMhz: false),
                         Mathf.Max(60f, ImGui.GetContentRegionAvail().x));
+                    if (ImGui.IsItemHovered())
+                        MsrConsoleFormatters.DrawVmDevicesTooltip(vm);
                     ImGui.TableSetColumnIndex(4);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted, vm.StatusNote ?? string.Empty,
                         Mathf.Max(60f, ImGui.GetContentRegionAvail().x));
@@ -282,6 +284,8 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary,
                         MsrConsoleFormatters.FormatVmFootprint(vm, includeLiveMhz: false),
                         Mathf.Max(60f, ImGui.GetContentRegionAvail().x));
+                    if (ImGui.IsItemHovered())
+                        MsrConsoleFormatters.DrawVmDevicesTooltip(vm);
                     ImGui.TableSetColumnIndex(3);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted, vm.StatusNote ?? string.Empty,
                         Mathf.Max(60f, ImGui.GetContentRegionAvail().x));
@@ -307,7 +311,8 @@ namespace ModularServerRack.UI
         }
 
         /// <summary>
-        /// 5-column VM table rendered outside InfoBox when a Contract card is expanded.
+        /// 6-column VM table rendered outside InfoBox when a Contract card is expanded.
+        /// Exposes all 5 virtual devices (Compute/RAM/GPU + vDisk/vNIC live readouts).
         /// </summary>
         public static void DrawContractVmTable(MsrConsoleContext ctx, string tableId, List<MsrVmInstance> vms)
         {
@@ -317,13 +322,14 @@ namespace ModularServerRack.UI
             float stColW = Mathf.Max(112f, MsrImGuiWidgets.MeasureBadgeWidth("DOWNLOADING") + st.CellPadding.x * 2f + 6f);
             ImGuiTableFlags tblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
                                        ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable(tableId, 5, tblFlags))
+            if (ImGui.BeginTable(tableId, 6, tblFlags))
             {
                 ImGui.TableSetupColumn("VM Status", ImGuiTableColumnFlags.WidthFixed, stColW);
-                ImGui.TableSetupColumn("VM Name", ImGuiTableColumnFlags.WidthStretch, 0.9f);
-                ImGui.TableSetupColumn("Physical Host Server", ImGuiTableColumnFlags.WidthStretch, 1.2f);
-                ImGui.TableSetupColumn("Resources", ImGuiTableColumnFlags.WidthStretch, 1.3f);
-                ImGui.TableSetupColumn("Note / Progress", ImGuiTableColumnFlags.WidthStretch, 1.1f);
+                ImGui.TableSetupColumn("VM Name", ImGuiTableColumnFlags.WidthStretch, 0.85f);
+                ImGui.TableSetupColumn("Physical Host Server", ImGuiTableColumnFlags.WidthStretch, 1.05f);
+                ImGui.TableSetupColumn("Compute & RAM/GPU", ImGuiTableColumnFlags.WidthStretch, 1.15f);
+                ImGui.TableSetupColumn("vDisk & vNIC", ImGuiTableColumnFlags.WidthStretch, 1.10f);
+                ImGui.TableSetupColumn("Live Activity", ImGuiTableColumnFlags.WidthStretch, 1.0f);
                 ImGui.TableHeadersRow();
 
                 float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 10f);
@@ -340,8 +346,14 @@ namespace ModularServerRack.UI
                     ImGui.TableSetColumnIndex(2);
                     DrawHostServerCell(ctx, vm, "— pending placement —");
                     ImGui.TableSetColumnIndex(3);
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, MsrConsoleFormatters.FormatVmFootprint(vm));
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, MsrConsoleFormatters.FormatVmComputeAndMemory(vm));
+                    if (ImGui.IsItemHovered())
+                        MsrConsoleFormatters.DrawVmDevicesTooltip(vm);
                     ImGui.TableSetColumnIndex(4);
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, MsrConsoleFormatters.FormatVmDiskAndNic(vm));
+                    if (ImGui.IsItemHovered())
+                        MsrConsoleFormatters.DrawVmDevicesTooltip(vm);
+                    ImGui.TableSetColumnIndex(5);
                     if (vm.IsDownloadingExpansion)
                         MsrImGuiWidgets.UsageBar(vm.DownloadFraction, $"DL {vm.DownloadFraction * 100f:F0}%", MsrImGuiStyle.AccentCyan);
                     else
@@ -600,6 +612,8 @@ namespace ModularServerRack.UI
 
                         ImGui.TableSetColumnIndex(4);
                         MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, MsrConsoleFormatters.FormatVmFootprint(vm));
+                        if (ImGui.IsItemHovered())
+                            MsrConsoleFormatters.DrawVmDevicesTooltip(vm);
 
                         ImGui.TableSetColumnIndex(5);
                         MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, vm.StatusNote ?? string.Empty);
@@ -636,6 +650,8 @@ namespace ModularServerRack.UI
 
                     ImGui.TableSetColumnIndex(4);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, MsrConsoleFormatters.FormatVmFootprint(vm));
+                    if (ImGui.IsItemHovered())
+                        MsrConsoleFormatters.DrawVmDevicesTooltip(vm);
 
                     ImGui.TableSetColumnIndex(5);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, vm.StatusNote ?? string.Empty);

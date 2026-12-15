@@ -93,6 +93,22 @@ namespace ModularServerRack.UI
                 ImGui.Spacing();
             }
 
+            if (snap.IsBridgedAirGapBroken)
+            {
+                MsrImGuiWidgets.InfoBox(
+                    "BridgedAirGapWarn",
+                    "Air-gap broken (bridged wireless/unsecured firewall)",
+                    $"Hardened Black-Box (L2) requires every online Firewall on this Data Cable network to have PIN ON + Wireless OFF. Currently {summary.UnhardenedOnlineFirewallCount} of {summary.OnlineFirewallCount} online Firewall module(s) have Wireless ON or lack an Access PIN, dropping network security to Firewall Active (L1).",
+                    summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                    badgeText: "AIR-GAP BROKEN",
+                    drawFooter: (!ctx.IsLaptop && !ctx.ViewOnly) ? (Action)(() =>
+                    {
+                        if (ctx.ControlButton("Harden All Online Firewalls (PIN + WiFi OFF)##SecHardenBridged", MsrImGuiStyle.ToneOrange))
+                            HardenAllOnlineFirewalls(ctx, snap, fw);
+                    }) : null);
+                ImGui.Spacing();
+            }
+
             if (ctx.IsLaptop)
             {
                 DrawLaptopReadOnlyView(ctx, fw);
@@ -267,7 +283,10 @@ namespace ModularServerRack.UI
                     if (!_editWireless)
                     {
                         ImGui.SameLine();
-                        MsrImGuiWidgets.Badge("AIR-GAPPED", MsrImGuiStyle.StatusOk);
+                        if (snap.IsBridgedAirGapBroken)
+                            MsrImGuiWidgets.Badge("BRIDGED LEAK", MsrImGuiStyle.StatusWarn);
+                        else
+                            MsrImGuiWidgets.Badge("AIR-GAPPED", MsrImGuiStyle.StatusOk);
                     }
                     ImGui.Checkbox("Hide Network ID (Stealth Mode — requires typing exact ID on Laptop)", ref _editHideId);
                     if (!_editWireless && _editHideId)
@@ -436,6 +455,49 @@ namespace ModularServerRack.UI
                         }
                     }
                 });
+        }
+
+        private void HardenAllOnlineFirewalls(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrFirewallModuleItem primaryFw)
+        {
+            if (ctx?.Motherboard == null || snap == null) return;
+            string sharedPin = (primaryFw != null && primaryFw.HasPin) ? primaryFw.AccessPin : null;
+            if (string.IsNullOrEmpty(sharedPin))
+            {
+                for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+                {
+                    MsrFirewallModuleItem cand = snap.InstalledFirewalls[i];
+                    if (cand != null && !cand.IsBeingDestroyed && cand.IsSeatedInOnlineRack(out _) && cand.HasPin)
+                    {
+                        sharedPin = cand.AccessPin;
+                        break;
+                    }
+                }
+            }
+            if (string.IsNullOrEmpty(sharedPin)) return;
+
+            int hardenedCount = 0;
+            for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+            {
+                MsrFirewallModuleItem cand = snap.InstalledFirewalls[i];
+                if (cand == null || cand.IsBeingDestroyed || !cand.IsSeatedInOnlineRack(out _)) continue;
+                if (cand.HasPin && !cand.WirelessEnabled) continue;
+
+                string pinToUse = cand.HasPin ? cand.AccessPin : sharedPin;
+                ctx.Motherboard.SendApplyFirewallConfig(cand, cand.MgmtNetworkId, pinToUse, wirelessEnabled: false, cand.HideNetworkId, bumpEpoch: false);
+                if (primaryFw != null && cand.ReferenceId == primaryFw.ReferenceId)
+                {
+                    _editPin = pinToUse;
+                    _editWireless = false;
+                }
+                hardenedCount++;
+            }
+
+            if (hardenedCount > 0)
+            {
+                _confirm.Clear();
+                _feedback.Show($"Hardened {hardenedCount} online Firewall module(s) (PIN ON + Wireless OFF).", 4.5f, MsrImGuiStyle.StatusOk);
+                ctx.RequestRefresh();
+            }
         }
 
         private void CommitPolicy(MsrConsoleContext ctx, MsrFirewallModuleItem fw)

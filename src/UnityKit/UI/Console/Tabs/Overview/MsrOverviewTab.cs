@@ -147,16 +147,25 @@ namespace ModularServerRack.UI
                             : MsrImGuiStyle.UnitCompute;
 
             // Card 4: SAN Storage & WAN Fabric
+            bool zeroLan = snap.ManagedServers > 0 && snap.TotalLanMaxServers == 0;
             string sanVal = snap.TotalStorageTb > 0.01f
-                ? $"{MsrHardwareSpecs.FormatStorageTb(live.UsedSanTb)} / {MsrHardwareSpecs.FormatStorageTb(snap.TotalStorageTb)}"
+                ? $"{MsrHardwareSpecs.FormatStorageTb(live.LiveSanTb)} / {MsrHardwareSpecs.FormatStorageTb(snap.TotalStorageTb)}"
                 : "0 TB SAN";
-            string sanSub = snap.LanCapacityShortfall
-                ? $"LAN {snap.ManagedServers}/{snap.TotalLanMaxServers} OVER!"
-                : snap.TotalWanBandwidthGbps > 0.01f
-                    ? $"WAN {live.UsedWanGbps:F0}/{snap.TotalWanBandwidthGbps:F0} Gbps · T{snap.BestWanTier}"
-                    : "No WAN Uplink";
-            Vector4 sanAcc = snap.LanCapacityShortfall ? MsrImGuiStyle.StatusErr
-                           : live.SanUtilPct > 90f ? MsrImGuiStyle.StatusWarn
+            string sanSub = zeroLan
+                ? $"LAN 0 Switches ({snap.ManagedServers} Srv)!"
+                : snap.LanCapacityShortfall
+                    ? $"LAN {snap.ManagedServers}/{snap.TotalLanMaxServers} OVER!"
+                    : live.AnySanFull
+                        ? $"SAN FULL · Res {MsrHardwareSpecs.FormatStorageTb(live.UsedSanTb)}"
+                        : live.AnySanHigh
+                            ? $"SAN HIGH · Virt {MsrHardwareSpecs.FormatStorageTb(live.UsedSanTb)}"
+                            : snap.TotalWanBandwidthGbps > 0.01f
+                                ? (live.UsedSanTb > snap.TotalStorageTb + 0.5f
+                                    ? $"Virt {MsrHardwareSpecs.FormatStorageTb(live.UsedSanTb)} · WAN {live.LiveWanGbps:F1}/{snap.TotalWanBandwidthGbps:F0}G"
+                                    : $"WAN {live.LiveWanGbps:F1}/{snap.TotalWanBandwidthGbps:F0} Gbps · T{snap.BestWanTier}")
+                                : "No WAN Uplink";
+            Vector4 sanAcc = (zeroLan || snap.LanCapacityShortfall || live.AnySanFull) ? MsrImGuiStyle.StatusErr
+                           : live.AnySanHigh ? MsrImGuiStyle.StatusWarn
                            : MsrImGuiStyle.UnitStorage;
 
             // Card 5: Active Power & Thermal

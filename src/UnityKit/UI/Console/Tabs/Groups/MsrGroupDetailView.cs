@@ -80,6 +80,7 @@ namespace ModularServerRack.UI
             long scopeId = MsrHypervisorEngine.GetNetworkScopeId(snap);
             int curOvc = MsrHypervisorEngine.GetGroupOvercommitRatio(scopeId, grp.GroupName);
             MsrPlacementPolicy curPol = MsrHypervisorEngine.GetGroupPlacementPolicy(scopeId, grp.GroupName);
+            float curSanThin = MsrHypervisorEngine.GetGroupSanThinRatio(scopeId, grp.GroupName);
             bool rdOn = MsrResearchEngine.IsGroupRdEnabled(scopeId, grp.GroupName);
             bool rdLocked = MsrHypervisorEngine.IsGroupBlackBoxDedicatedLocked(snap, grp.GroupName);
             MsrActiveContract dedLease = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, grp.GroupName);
@@ -88,7 +89,7 @@ namespace ModularServerRack.UI
             // =================================================================
             // 1. PINNED FRAMED HEADER CARD
             // =================================================================
-            if (!DrawHeaderCard(ctx, grp, curOvc, curPol, rdOn && !rdLocked, dedLease, ref feedback))
+            if (!DrawHeaderCard(ctx, grp, curOvc, curPol, curSanThin, grpAlloc, rdOn && !rdLocked, dedLease, ref feedback))
                 return; // Group was deleted this frame
 
             ImGui.Spacing();
@@ -141,6 +142,45 @@ namespace ModularServerRack.UI
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.StatusWarn,
                             $"Shared Data Cable network has {snap.ManagedServers}/{snap.TotalLanMaxServers} servers — install additional LAN Switch Modules!",
+                            Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
+                    });
+                ImGui.Spacing();
+            }
+
+            if (grpAlloc.IsSanFull)
+            {
+                MsrImGuiWidgets.FramedCard(
+                    $"GrpSanFullWarn_{grp.GroupName}",
+                    MsrImGuiStyle.CardBg,
+                    MsrImGuiStyle.StatusErr,
+                    MsrImGuiStyle.StatusErr,
+                    4f,
+                    padR =>
+                    {
+                        MsrImGuiWidgets.Badge("SAN FULL", MsrImGuiStyle.StatusErr);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.StatusErr,
+                            $"Physical SSDs reached 100% ({MsrHardwareSpecs.FormatStorageTb(grpAlloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)})! Contracts are taking Severe SLA drain, writes/downloads paused, compaction accelerated — add SSDs, evacuate, or cancel a workload.",
+                            Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
+                    });
+                ImGui.Spacing();
+            }
+            else if (grpAlloc.IsSanHigh)
+            {
+                MsrImGuiWidgets.FramedCard(
+                    $"GrpSanHighWarn_{grp.GroupName}",
+                    MsrImGuiStyle.CardBg,
+                    MsrImGuiStyle.StatusWarn,
+                    MsrImGuiStyle.StatusWarn,
+                    4f,
+                    padR =>
+                    {
+                        MsrImGuiWidgets.Badge("SAN HIGH", MsrImGuiStyle.StatusWarn);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.StatusWarn,
+                            $"Oversubscribed SAN at >= 85% physical fill ({MsrHardwareSpecs.FormatStorageTb(grpAlloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} live · {MsrHardwareSpecs.FormatStorageTb(grpAlloc.CommittedStorageTb)} reserved). Add SSDs before hitting 100% SAN FULL!",
                             Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
                     });
                 ImGui.Spacing();
@@ -209,7 +249,8 @@ namespace ModularServerRack.UI
                 snap.TotalWanBandwidthGbps,
                 snap.BestWanTier,
                 snap.HasFirewall && snap.HasPin && snap.PrimaryFirewallRackOnline,
-                snap.SecurityLevel);
+                snap.SecurityLevel,
+                snap.IsBridgedAirGapBroken);
 
             int readyPaths = 0;
             for (int i = 0; i < groupPaths.Count; i++)
@@ -220,8 +261,10 @@ namespace ModularServerRack.UI
             string wkLbl = groupVmTotal > 0
                 ? $"Workloads ({grpAlloc.ActiveContractCount} · {groupVmTotal} VM)##gsub_wk"
                 : $"Workloads ({grpAlloc.ActiveContractCount})##gsub_wk";
-            bool policyAlert = (dedLease != null && dedLease.IsDedicatedFloorBreached);
-            string polLbl = policyAlert ? "Policy & Ops (!FLOOR)##gsub_pol" : "Policy & Ops##gsub_pol";
+            bool policyAlert = (dedLease != null && dedLease.IsDedicatedFloorBreached) || grpAlloc.IsSanFull;
+            string polLbl = (dedLease != null && dedLease.IsDedicatedFloorBreached) ? "Policy & Ops (!FLOOR)##gsub_pol"
+                          : grpAlloc.IsSanFull ? "Policy & Ops (!SAN)##gsub_pol"
+                          : "Policy & Ops##gsub_pol";
             string rdLbl = $"Path Readiness ({readyPaths}/8)##gsub_rdy";
 
             if (MsrImGuiWidgets.Button(memLbl, ctx.GroupSubTab == MsrGroupSubTab.Members ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
@@ -268,6 +311,8 @@ namespace ModularServerRack.UI
             MsrGroupSnapshot grp,
             int curOvc,
             MsrPlacementPolicy curPol,
+            float curSanThin,
+            MsrGroupAllocation grpAlloc,
             bool rdActive,
             MsrActiveContract dedLease,
             ref MsrTimedBanner feedback)
@@ -374,6 +419,15 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.Badge(ovcBadgeTxt, ovcBadgeCol);
                     ImGui.SameLine();
                     MsrImGuiWidgets.Badge(polTag, MsrImGuiStyle.AccentCyan);
+
+                    if (curSanThin > 1.01f)
+                    {
+                        ImGui.SameLine();
+                        Vector4 thinCol = grpAlloc.IsSanFull ? MsrImGuiStyle.StatusErr
+                                        : grpAlloc.IsSanHigh ? MsrImGuiStyle.StatusWarn
+                                        : MsrImGuiStyle.AccentOrange;
+                        MsrImGuiWidgets.Badge($"SAN {MsrHypervisorEngine.FormatSanThinRatioShort(curSanThin).ToUpperInvariant()}", thinCol);
+                    }
 
                     if (grp.HasComputeRedundancy) { ImGui.SameLine(); MsrImGuiWidgets.Badge("N+1 COMPUTE", MsrImGuiStyle.UnitCompute); }
                     if (grp.HasStorageRedundancy) { ImGui.SameLine(); MsrImGuiWidgets.Badge("N+1 STORAGE", MsrImGuiStyle.UnitStorage); }

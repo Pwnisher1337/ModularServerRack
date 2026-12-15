@@ -39,6 +39,7 @@ namespace ModularServerRack.UI
             int usedContractVcpu = 0, usedRam = 0, usedGpuVram = 0, totalVms = 0, runningVms = 0, runningRdVms = 0;
             float liveContractMhz = 0f, demandContractMhz = 0f, liveRdMhz = 0f;
             float usedGpuTf = 0f, usedStorTb = 0f, usedStorIo = 0f, usedWanGbps = 0f;
+            float liveRamGb = 0f, liveGpuTf = 0f, liveStorTb = 0f, liveStorIo = 0f, liveWanGbps = 0f, liveLanGbps = 0f;
 
             for (int i = 0; i < netContracts.Count; i++)
             {
@@ -52,6 +53,26 @@ namespace ModularServerRack.UI
                 usedStorTb += c.TotalStorageTb;
                 usedStorIo += c.TotalStorageIoGbps;
                 usedWanGbps += c.TotalWanGbps;
+                liveRamGb += c.TotalLiveRamGb;
+                liveGpuTf += c.TotalLiveGpuTflops;
+                liveStorTb += c.TotalLiveStorageTb;
+                liveStorIo += c.TotalLiveStorageIoGbps;
+                liveWanGbps += c.TotalLiveWanGbps;
+                liveLanGbps += c.TotalLiveLanGbps;
+                if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading ||
+                    (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice))
+                {
+                    float xfer = System.Math.Max(0f, c.LastTransferRateGBps);
+                    liveStorIo += xfer;
+                    liveWanGbps += xfer * 8f;
+                    liveLanGbps += xfer * 8f;
+                }
+                if (c.Phase == MsrContractPhase.Migrating)
+                {
+                    float mig = System.Math.Max(0f, c.LastMigrationRateGBps);
+                    liveStorIo += mig * 2f;
+                    liveLanGbps += mig * 8f;
+                }
                 totalVms += c.Vms.Count;
                 runningVms += c.RunningVmCount;
             }
@@ -64,14 +85,29 @@ namespace ModularServerRack.UI
                     usedRam += vm.RamGb;
                     usedGpuTf += vm.GpuTflops;
                     usedGpuVram += vm.GpuVramGb;
+                    liveRamGb += vm.LiveRamGb;
+                    liveGpuTf += vm.LiveGpuTflops;
+                    liveStorIo += vm.LiveStorageIoGbps;
+                    liveWanGbps += vm.LiveWanGbps;
+                    liveLanGbps += vm.LiveLanGbps;
                 }
                 if (vm.Status == MsrVmStatus.Running || vm.Status == MsrVmStatus.Downloading || vm.Status == MsrVmStatus.Degraded)
                     runningRdVms++;
             }
 
+            bool anySanFull = false, anySanHigh = false;
             long wkScopeId = MsrHypervisorEngine.GetNetworkScopeId(snap);
             for (int g = 0; g < snap.Groups.Count; g++)
-                usedStorTb += MsrResearchEngine.GetGroupRdStorageUsedTb(wkScopeId, snap.Groups[g].GroupName);
+            {
+                string gName = snap.Groups[g].GroupName;
+                float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(wkScopeId, gName);
+                usedStorTb += rdTb;
+                liveStorTb += rdTb;
+
+                MsrGroupAllocation gAlloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, gName);
+                if (gAlloc.IsSanFull) anySanFull = true;
+                if (gAlloc.IsSanHigh) anySanHigh = true;
+            }
 
             float totalLiveCpuMhz = liveContractMhz + liveRdMhz;
             bool netCpuContention = snap.TotalCpuMhz > 1f && demandContractMhz > snap.TotalCpuMhz * 1.01f;
@@ -100,7 +136,15 @@ namespace ModularServerRack.UI
                 usedGpuVram,
                 usedStorTb,
                 usedStorIo,
-                usedWanGbps);
+                usedWanGbps,
+                liveRamGb,
+                liveGpuTf,
+                liveStorTb,
+                liveStorIo,
+                liveWanGbps,
+                anySanFull,
+                anySanHigh,
+                liveLanGbps);
 
             ImGui.Spacing();
             string liveVmsHint = rdVms.Count > 0 && netContracts.Count > 0
@@ -157,7 +201,8 @@ namespace ModularServerRack.UI
                 snap.TotalWanBandwidthGbps,
                 snap.BestWanTier,
                 snap.HasFirewall && snap.HasPin && snap.PrimaryFirewallRackOnline,
-                snap.SecurityLevel);
+                snap.SecurityLevel,
+                snap.IsBridgedAirGapBroken);
 
             MsrHostingPathsTable.Draw("##HostingPathsTable", networkPaths);
         }

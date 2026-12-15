@@ -14,10 +14,14 @@ namespace ModularServerRack.UI
     internal sealed class MsrGroupPolicyView
     {
         private MsrInlineConfirmState _confirmUnassignAll;
+        private bool _advancedExpanded;
+        private bool _advancedUserToggled;
 
         public void Reset()
         {
             _confirmUnassignAll.Clear();
+            _advancedExpanded = false;
+            _advancedUserToggled = false;
         }
 
         public bool TryHandleEscape()
@@ -42,8 +46,11 @@ namespace ModularServerRack.UI
             long scopeId = MsrHypervisorEngine.GetNetworkScopeId(snap);
             int curOvc = MsrHypervisorEngine.GetGroupOvercommitRatio(scopeId, grp.GroupName);
             MsrPlacementPolicy curPol = MsrHypervisorEngine.GetGroupPlacementPolicy(scopeId, grp.GroupName);
+            float curSanThin = MsrHypervisorEngine.GetGroupSanThinRatio(scopeId, grp.GroupName);
             bool rdOn = MsrResearchEngine.IsGroupRdEnabled(scopeId, grp.GroupName);
             bool rdAirGapLocked = MsrHypervisorEngine.IsGroupBlackBoxDedicatedLocked(snap, grp.GroupName);
+            bool hasActiveAdvanced = curOvc > 2 || curPol == MsrPlacementPolicy.Consolidated || curSanThin > 1.01f;
+            bool showAdvanced = _advancedUserToggled ? _advancedExpanded : hasActiveAdvanced;
 
             // =================================================================
             // 1. DEDICATED GROUP LEASE FLOOR (WHEN LEASED — SHARED COMPONENT)
@@ -59,7 +66,9 @@ namespace ModularServerRack.UI
             // =================================================================
             MsrTimedBanner localFeedback = feedback;
             bool ovcOverFloor = dedLease != null && dedLease.MaxGroupOvercommitRatio > 0 && curOvc > dedLease.MaxGroupOvercommitRatio;
-            Vector4 schedAccent = ovcOverFloor ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitCompute;
+            Vector4 schedAccent = (ovcOverFloor || grpAlloc.IsSanFull) ? MsrImGuiStyle.StatusErr
+                                : grpAlloc.IsSanHigh ? MsrImGuiStyle.StatusWarn
+                                : MsrImGuiStyle.UnitCompute;
 
             MsrImGuiWidgets.FramedCard(
                 $"GrpSchedCard_{grp.GroupName}",
@@ -75,31 +84,29 @@ namespace ModularServerRack.UI
                     float liveRatio = grp.OnlineCpuCores > 0 ? (float)grpAlloc.CommittedCpuCores / grp.OnlineCpuCores : 0f;
                     MsrImGuiWidgets.TextEllipsis(
                         MsrImGuiStyle.TextSecondary,
-                        $"vCPU Pool: {grpAlloc.CommittedCpuCores} / {maxVcpu} vCPU ({liveRatio:F1}:1 live vs {curOvc}:1 cap)",
+                        $"vCPU Pool: {grpAlloc.CommittedCpuCores} / {maxVcpu} vCPU ({liveRatio:F1}:1 / {curOvc}:1)  ·  {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)}  ·  SAN {MsrHypervisorEngine.FormatSanThinRatioShort(curSanThin)}",
                         Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
 
                     ImGui.Spacing();
 
-                    // Overcommit Cap Combo
-                    string ovcPrev = $"vCPU Cap: {curOvc}:1";
+                    // Upfront Safe Starter Overcommit Combo (1:1 and 2:1; higher density lives in Advanced)
+                    string starterOvcPrev = curOvc > 2 ? $"vCPU Cap: {curOvc}:1 (Advanced)" : $"vCPU Cap: {curOvc}:1";
                     if (!ctx.ViewOnly)
                     {
-                        if (MsrImGuiWidgets.BeginAutoCombo("##GrpOvcCombo", ovcPrev, minWidth: 155f))
+                        if (MsrImGuiWidgets.BeginAutoCombo("##GrpStarterOvcCombo", starterOvcPrev, minWidth: 165f))
                         {
-                            int[] ratios = { 1, 2, 4, 6 };
-                            string[] labels =
+                            int[] starterRatios = { 1, 2 };
+                            string[] starterLabels =
                             {
                                 "1:1 Dedicated (Zero contention — HFT / CPU HPC Batch)",
-                                "2:1 Conservative (AI Training / Render / DB / Media)",
-                                "4:1 Enterprise (Cloud Web / API / GPU Inference)",
-                                "6:1 High Density (Control / Storage / Light Cloud)"
+                                "2:1 Conservative (Recommended — AI / DB / Media / General)"
                             };
-                            for (int ri = 0; ri < ratios.Length; ri++)
+                            for (int ri = 0; ri < starterRatios.Length; ri++)
                             {
-                                if (ImGui.Selectable($"{labels[ri]}##ovc_{ratios[ri]}", curOvc == ratios[ri]))
+                                if (ImGui.Selectable($"{starterLabels[ri]}##sovc_{starterRatios[ri]}", curOvc == starterRatios[ri]))
                                 {
-                                    ctx.Motherboard.SendSetGroupOvercommit(ctx.GetAnchorRackForGroupOps(), grp.GroupName, ratios[ri]);
-                                    localFeedback.Show($"Set '{grp.GroupName}' CPU overcommit cap to {ratios[ri]}:1 ({grp.OnlineCpuCores * ratios[ri]} max vCPU).", 4.5f, MsrImGuiStyle.AccentCyan);
+                                    ctx.Motherboard.SendSetGroupOvercommit(ctx.GetAnchorRackForGroupOps(), grp.GroupName, starterRatios[ri]);
+                                    localFeedback.Show($"Set '{grp.GroupName}' CPU overcommit cap to {starterRatios[ri]}:1 ({grp.OnlineCpuCores * starterRatios[ri]} max vCPU).", 4.5f, MsrImGuiStyle.AccentCyan);
                                 }
                             }
                             ImGui.EndCombo();
@@ -107,37 +114,23 @@ namespace ModularServerRack.UI
                     }
                     else
                     {
-                        MsrImGuiWidgets.Badge(ovcPrev, MsrImGuiStyle.UnitCompute);
+                        MsrImGuiWidgets.Badge(starterOvcPrev, MsrImGuiStyle.UnitCompute);
                     }
 
-                    // Placement Policy Combo
+                    // Active Placement & SAN Mode Badges (safe starter summary)
                     ImGui.SameLine();
-                    string polPrev = $"Placement: {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)}";
-                    if (!ctx.ViewOnly)
-                    {
-                        if (MsrImGuiWidgets.BeginAutoCombo("##GrpPolCombo", polPrev, minWidth: 195f))
-                        {
-                            MsrPlacementPolicy[] pols = { MsrPlacementPolicy.Balanced, MsrPlacementPolicy.Consolidated };
-                            string[] polLabels =
-                            {
-                                "Balanced (Spread VMs evenly across matching hosts)",
-                                "Consolidated (Pack active hosts up to ~80% MHz before spilling)"
-                            };
-                            for (int pi = 0; pi < pols.Length; pi++)
-                            {
-                                if (ImGui.Selectable($"{polLabels[pi]}##pol_{(int)pols[pi]}", curPol == pols[pi]))
-                                {
-                                    ctx.Motherboard.SendSetGroupPlacementPolicy(ctx.GetAnchorRackForGroupOps(), grp.GroupName, pols[pi]);
-                                    localFeedback.Show($"Set '{grp.GroupName}' placement policy to {MsrHypervisorEngine.FormatPlacementPolicyShort(pols[pi])} — click Rebalance to re-lay out existing VMs.", 4.5f);
-                                }
-                            }
-                            ImGui.EndCombo();
-                        }
-                    }
-                    else
-                    {
-                        MsrImGuiWidgets.Badge(polPrev, MsrImGuiStyle.AccentCyan);
-                    }
+                    MsrImGuiWidgets.Badge(
+                        $"Placement: {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)}",
+                        curPol == MsrPlacementPolicy.Consolidated ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan);
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.ShowTooltip("Balanced spreads VMs evenly across hosts (safe default). Consolidated placement is available under Advanced Hypervisor Policies below.");
+
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.Badge(
+                        $"SAN: {MsrHypervisorEngine.FormatSanThinRatioShort(curSanThin)}",
+                        curSanThin > 1.01f ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.UnitStorage);
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.ShowTooltip("1:1 Thick keeps 100% physical SSD backing per reserved TB. Thin Provisioning (1.5:1–3:1) is available under Advanced Hypervisor Policies below.");
 
                     ImGui.SameLine();
                     if (ctx.ControlButton("Rebalance Now##GrpRebal", MsrImGuiStyle.TonePrimary))
@@ -149,11 +142,156 @@ namespace ModularServerRack.UI
                     if (ImGui.IsItemHovered())
                         MsrImGuiWidgets.ShowTooltip($"Re-places all running VMs in '{grp.GroupName}' according to the active {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)} policy while strictly enforcing per-host RAM & GPU limits.");
 
+                    if (grp.OnlineCpuMhz > 1f && grpAlloc.CommittedCpuCores > 0)
+                    {
+                        float peakPct = (grpAlloc.EstimatedPeakCpuMhz / grp.OnlineCpuMhz) * 100f;
+                        Vector4 peakCol = peakPct > 100f ? MsrImGuiStyle.StatusErr
+                                        : peakPct > 85f ? MsrImGuiStyle.StatusWarn
+                                        : MsrImGuiStyle.TextSecondary;
+                        ImGui.Spacing();
+                        MsrImGuiWidgets.TextEllipsis(
+                            peakCol,
+                            $"Est. 1.15x Diurnal Peak: ~{peakPct:F0}% of {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineCpuMhz)} pool — pair DAY + NIGHT contracts to offset peak load",
+                            Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
+                    }
+
                     if (ovcOverFloor)
                     {
                         ImGui.Spacing();
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr,
                             $"FLOOR VIOLATION: Active Dedicated lease requires vCPU Cap <= {dedLease.MaxGroupOvercommitRatio}:1 (currently {curOvc}:1).");
+                    }
+
+                    // Collapsible Advanced Hypervisor Policies (4:1-6:1 Overcommit, Consolidated DRS, SAN Thin Provisioning)
+                    ImGui.Spacing();
+                    ImGui.Separator();
+                    ImGui.Spacing();
+
+                    string advBtnLbl = showAdvanced
+                        ? "[-] Hide Advanced Hypervisor Policies##GrpAdvBtn"
+                        : "[+] Advanced Hypervisor Policies##GrpAdvBtn";
+                    if (MsrImGuiWidgets.Button(advBtnLbl, hasActiveAdvanced ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                    {
+                        _advancedUserToggled = true;
+                        _advancedExpanded = !showAdvanced;
+                        showAdvanced = _advancedExpanded;
+                    }
+                    if (hasActiveAdvanced)
+                    {
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.Badge("ACTIVE", (curSanThin >= 2.9f || curOvc >= 6) ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentOrange);
+                    }
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.TextEllipsis(
+                        MsrImGuiStyle.TextMuted,
+                        "4:1–6:1 Overcommit · Consolidated DRS · SAN Thin Provisioning (1.5:1–3:1)",
+                        Mathf.Max(80f, ImGui.GetContentRegionAvail().x - padR));
+
+                    if (showAdvanced)
+                    {
+                        ImGui.Spacing();
+
+                        // Advanced Row A: Full Overcommit Ratio (1:1..6:1) + DRS Placement Policy (Balanced vs Consolidated)
+                        string ovcPrev = $"High-Density vCPU Cap: {curOvc}:1";
+                        if (!ctx.ViewOnly)
+                        {
+                            if (MsrImGuiWidgets.BeginAutoCombo("##GrpAdvOvcCombo", ovcPrev, minWidth: 195f))
+                            {
+                                int[] ratios = { 1, 2, 4, 6 };
+                                string[] labels =
+                                {
+                                    "1:1 Dedicated (Zero contention — HFT / CPU HPC Batch)",
+                                    "2:1 Conservative (Safe Starter — AI / DB / Media)",
+                                    "4:1 Enterprise (Dense Cloud Web / API / Mixed Diurnal)",
+                                    "6:1 High Density (Light Control / Archival — Watch Contention!)"
+                                };
+                                for (int ri = 0; ri < ratios.Length; ri++)
+                                {
+                                    if (ImGui.Selectable($"{labels[ri]}##aovc_{ratios[ri]}", curOvc == ratios[ri]))
+                                    {
+                                        ctx.Motherboard.SendSetGroupOvercommit(ctx.GetAnchorRackForGroupOps(), grp.GroupName, ratios[ri]);
+                                        localFeedback.Show($"Set '{grp.GroupName}' CPU overcommit cap to {ratios[ri]}:1 ({grp.OnlineCpuCores * ratios[ri]} max vCPU).", 4.5f, MsrImGuiStyle.AccentCyan);
+                                    }
+                                }
+                                ImGui.EndCombo();
+                            }
+                        }
+                        else
+                        {
+                            MsrImGuiWidgets.Badge(ovcPrev, MsrImGuiStyle.UnitCompute);
+                        }
+
+                        ImGui.SameLine();
+                        string polPrev = $"DRS Placement: {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)}";
+                        if (!ctx.ViewOnly)
+                        {
+                            if (MsrImGuiWidgets.BeginAutoCombo("##GrpPolCombo", polPrev, minWidth: 205f))
+                            {
+                                MsrPlacementPolicy[] pols = { MsrPlacementPolicy.Balanced, MsrPlacementPolicy.Consolidated };
+                                string[] polLabels =
+                                {
+                                    "Balanced (Spread VMs evenly across matching hosts)",
+                                    "Consolidated (Pack active hosts up to ~80% peak MHz before spilling)"
+                                };
+                                for (int pi = 0; pi < pols.Length; pi++)
+                                {
+                                    if (ImGui.Selectable($"{polLabels[pi]}##pol_{(int)pols[pi]}", curPol == pols[pi]))
+                                    {
+                                        ctx.Motherboard.SendSetGroupPlacementPolicy(ctx.GetAnchorRackForGroupOps(), grp.GroupName, pols[pi]);
+                                        localFeedback.Show($"Set '{grp.GroupName}' placement policy to {MsrHypervisorEngine.FormatPlacementPolicyShort(pols[pi])} — click Rebalance to re-lay out existing VMs.", 4.5f);
+                                    }
+                                }
+                                ImGui.EndCombo();
+                            }
+                        }
+                        else
+                        {
+                            MsrImGuiWidgets.Badge(polPrev, MsrImGuiStyle.AccentCyan);
+                        }
+
+                        ImGui.Spacing();
+
+                        // Advanced Row B: SAN Thin Provisioning Policy (1:1 Thick .. 3:1 Thin)
+                        string sanPrev = $"SAN Provisioning: {MsrHypervisorEngine.FormatSanThinRatioShort(curSanThin)}";
+                        if (!ctx.ViewOnly)
+                        {
+                            if (MsrImGuiWidgets.BeginAutoCombo("##GrpSanThinCombo", sanPrev, minWidth: 230f))
+                            {
+                                float[] thinRatios = { 1.0f, 1.5f, 2.0f, 3.0f };
+                                string[] thinLabels =
+                                {
+                                    "1:1 Thick (Safe Default — 100% physical SSD backing, zero SAN FULL risk)",
+                                    "1.5:1 Thin (Light overprovisioning — recoverable via auto-compaction)",
+                                    "2:1 Thin (Balanced enterprise thin pool — monitor SAN HIGH >= 85%)",
+                                    "3:1 Thin (Aggressive oversubscription — high 100% SAN FULL breach risk!)"
+                                };
+                                for (int ti = 0; ti < thinRatios.Length; ti++)
+                                {
+                                    bool sel = Mathf.Abs(curSanThin - thinRatios[ti]) < 0.1f;
+                                    if (ImGui.Selectable($"{thinLabels[ti]}##santhin_{ti}", sel))
+                                    {
+                                        ctx.Motherboard.SendSetGroupSanThin(ctx.GetAnchorRackForGroupOps(), grp.GroupName, thinRatios[ti]);
+                                        localFeedback.Show($"Set '{grp.GroupName}' SAN provisioning to {MsrHypervisorEngine.FormatSanThinRatioShort(thinRatios[ti])} ({MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb * thinRatios[ti])} virtual quota).", 4.5f, MsrImGuiStyle.AccentOrange);
+                                    }
+                                }
+                                ImGui.EndCombo();
+                            }
+                        }
+                        else
+                        {
+                            MsrImGuiWidgets.Badge(sanPrev, MsrImGuiStyle.UnitStorage);
+                        }
+
+                        float virtCapTb = grp.OnlineStorageTb * curSanThin;
+                        float physPct = grp.OnlineStorageTb > 0.01f ? (grpAlloc.LiveTotalStorageTb / grp.OnlineStorageTb) * 100f : 0f;
+                        Vector4 sanTxtCol = grpAlloc.IsSanFull ? MsrImGuiStyle.StatusErr
+                                          : grpAlloc.IsSanHigh ? MsrImGuiStyle.StatusWarn
+                                          : MsrImGuiStyle.TextSecondary;
+                        ImGui.Spacing();
+                        MsrImGuiWidgets.TextEllipsis(
+                            sanTxtCol,
+                            $"Virtual Quota: {MsrHardwareSpecs.FormatStorageTb(grpAlloc.CommittedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(virtCapTb)} reserved  ·  Physical Live: {MsrHardwareSpecs.FormatStorageTb(grpAlloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} ({physPct:F0}%)",
+                            Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
                     }
                 });
 

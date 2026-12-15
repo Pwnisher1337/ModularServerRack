@@ -229,6 +229,7 @@ namespace ModularServerRack
         {
             if (!IsCursor && IsStructureCompleted)
             {
+                long t0 = MsrPerfProfiler.Begin();
                 Thermal.RecalculatePower(this);
                 base.OnAtmosphericTick(); // Injects CurrentWatts * EnergyToHeatRatio Joules into WorldAtmosphere
                 Thermal.StepAtmosphereTick(this, 0.5f);
@@ -237,6 +238,7 @@ namespace ModularServerRack
                 if (nextMask != _lastLedMask)
                     _ledsDirty = true;
                 _thermalNetDirty = true;
+                MsrPerfProfiler.RecordAtmoWorkerEnd(t0);
             }
             else
             {

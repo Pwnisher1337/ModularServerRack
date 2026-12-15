@@ -352,9 +352,10 @@ namespace ModularServerRack.UI
             int dispPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrConfig.ContractPayoutMultiplier));
             string payPart = o.Mode == MsrWorkloadMode.SlaContinuous ? $"+{dispPay:N0}/hr" : $"{dispPay:N0} Cr";
             string sizeShort = MsrContractGenerator.GetContractSizeShort(o.Size);
+            (string diurTxt, _, _) = MsrConsoleFormatters.GetDiurnalBadge(o.DiurnalProfile);
             string pathShort = MsrContractGenerator.GetPathShortName(o.Path);
             string vmPart = o.MaxVms > o.MinVms ? $"{o.StartVms}–{o.MaxVms} VM" : $"{o.StartVms} VM";
-            string sub = $"T{o.Tier} {sizeShort}  ·  {pathShort}  ·  {payPart}  ·  {vmPart}";
+            string sub = $"T{o.Tier} {sizeShort} · {diurTxt}  ·  {pathShort}  ·  {payPart}  ·  {vmPart}";
 
             Vector4? readyBorder = row.FitsAnyGroup
                 ? (Vector4?)new Vector4(MsrImGuiStyle.StatusOk.x, MsrImGuiStyle.StatusOk.y, MsrImGuiStyle.StatusOk.z, 0.55f)
@@ -416,6 +417,8 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.Badge(sizeFull, o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentCyan);
             ImGui.SameLine();
             MsrImGuiWidgets.Badge(pathShort, MsrImGuiStyle.TextSecondary);
+            ImGui.SameLine();
+            MsrConsoleFormatters.DrawDiurnalBadge(o.DiurnalProfile);
             ImGui.SameLine();
             MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, $"—  {o.ClientName}");
 
@@ -622,12 +625,26 @@ namespace ModularServerRack.UI
                             $"{o.MinGroupGpuTflops:F0} TF · {o.MinGroupGpuVramGb} GB",
                             $"{grp.OnlineGpuTflops:F0} TF · {grp.OnlineGpuVramGb} GB online");
                     }
-                    if (o.MinGroupStorageTb > 0.01f || o.MinGroupStorageIoGbps > 0.01f)
+                    if (o.MinGroupStorageTb > 0.01f || o.MinGroupStorageIoGbps > 0.01f || o.StartTotalStorageTb > 0.01f)
                     {
-                        bool ok = grp.OnlineStorageTb >= o.MinGroupStorageTb - 0.05f && grp.OnlineStorageThroughputGbps >= o.MinGroupStorageIoGbps - 0.05f;
-                        AddCheck(ok, ok ? "OK" : "SHORT", "Floor: SAN & I/O",
-                            $"{MsrHardwareSpecs.FormatStorageTb(o.MinGroupStorageTb)} · {o.MinGroupStorageIoGbps:F1} GB/s",
-                            $"{MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} · {grp.OnlineStorageThroughputGbps:F1} GB/s");
+                        float sanThin = MsrHypervisorEngine.GetGroupSanThinRatio(scopeId, grp.GroupName);
+                        float virtualSanCapTb = grp.OnlineStorageTb * sanThin;
+                        bool floorTbOk = grp.OnlineStorageTb >= o.MinGroupStorageTb - 0.05f;
+                        bool floorIoOk = grp.OnlineStorageThroughputGbps >= o.MinGroupStorageIoGbps - 0.05f;
+                        bool quotaOk = used.CommittedStorageTb + o.StartTotalStorageTb <= virtualSanCapTb + 0.05f &&
+                                       used.CommittedStorageIoGbps + startAgg.StorageIoGbps <= grp.OnlineStorageThroughputGbps + 0.05f;
+                        bool ok = grp.OnlineStorageCount > 0 && !used.IsSanFull && floorTbOk && floorIoOk && quotaOk;
+                        string badge = ok ? "OK" : (used.IsSanFull ? "FULL" : "SHORT");
+                        string actualTxt = grp.OnlineStorageCount <= 0
+                            ? "No online Storage Server"
+                            : used.IsSanFull
+                                ? "100% SAN FULL — add SSDs or free space"
+                                : (!quotaOk && used.RdStorageTb > 0.01f)
+                                    ? $"{MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} ({MsrHardwareSpecs.FormatStorageTb(used.RdStorageTb)} R&D held)"
+                                    : $"{MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} · {grp.OnlineStorageThroughputGbps:F1} GB/s";
+                        AddCheck(ok, badge, "Floor: SAN & I/O",
+                            $"{MsrHardwareSpecs.FormatStorageTb(Math.Max(o.MinGroupStorageTb, o.StartTotalStorageTb))} · {Math.Max(o.MinGroupStorageIoGbps, startAgg.StorageIoGbps):F1} GB/s",
+                            actualTxt);
                     }
                     if (o.MaxGroupOvercommitRatio > 0)
                     {
@@ -661,16 +678,23 @@ namespace ModularServerRack.UI
                             $"{freeTf:F0} TF · {freeVram} GB free");
                     }
 
-                    float freeTb = Math.Max(0f, grp.OnlineStorageTb - used.CommittedStorageTb);
+                    float sanThin = MsrHypervisorEngine.GetGroupSanThinRatio(scopeId, grp.GroupName);
+                    float virtualSanCapTb = grp.OnlineStorageTb * sanThin;
+                    float freeTb = Math.Max(0f, virtualSanCapTb - used.CommittedStorageTb);
                     float freeIo = Math.Max(0f, grp.OnlineStorageThroughputGbps - used.CommittedStorageIoGbps);
                     bool sanOk = grp.OnlineStorageCount > 0 &&
-                                 used.CommittedStorageTb + o.StartTotalStorageTb <= grp.OnlineStorageTb + 0.05f &&
+                                 !used.IsSanFull &&
+                                 used.CommittedStorageTb + o.StartTotalStorageTb <= virtualSanCapTb + 0.05f &&
                                  used.CommittedStorageIoGbps + startAgg.StorageIoGbps <= grp.OnlineStorageThroughputGbps + 0.05f;
-                    AddCheck(sanOk, sanOk ? "OK" : "SHORT", "SAN Capacity & I/O",
+                    string thinTag = sanThin > 1.01f ? $" ({MsrHypervisorEngine.FormatSanThinRatioShort(sanThin)})" : string.Empty;
+                    string sanAvailTxt = grp.OnlineStorageCount <= 0
+                        ? "No online Storage Server"
+                        : used.IsSanFull
+                            ? "100% SAN FULL — add SSDs or free space"
+                            : $"{MsrHardwareSpecs.FormatStorageTb(freeTb)} · {freeIo:F1} GB/s free{thinTag}";
+                    AddCheck(sanOk, sanOk ? "OK" : (used.IsSanFull ? "FULL" : "SHORT"), "SAN Capacity & I/O",
                         $"{MsrHardwareSpecs.FormatStorageTb(o.StartTotalStorageTb)} · {startAgg.StorageIoGbps:F1} GB/s",
-                        grp.OnlineStorageCount > 0
-                            ? $"{MsrHardwareSpecs.FormatStorageTb(freeTb)} · {freeIo:F1} GB/s free"
-                            : "No online Storage Server");
+                        sanAvailTxt);
                 }
             }
 
@@ -701,10 +725,22 @@ namespace ModularServerRack.UI
                     ? snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox
                     : (snap.HasFirewall && snap.HasPin && snap.PrimaryFirewallRackOnline);
                 string secNeed = o.RequiresBlackBoxL2 ? "PIN ON + Wireless OFF" : "Firewall PIN ON";
-                string secHave = (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
-                    ? "No powered Firewall Module"
-                    : $"PIN {(snap.HasPin ? "ON" : "OFF")} · Wireless {(snap.WirelessEnabled ? "ON" : "OFF")}";
-                AddCheck(secOk, secOk ? "OK" : "POLICY", "Firewall Security", secNeed, secHave);
+                string secBadge = secOk ? "OK" : "POLICY";
+                string secHave;
+                if (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
+                {
+                    secHave = "No powered Firewall Module";
+                }
+                else if (o.RequiresBlackBoxL2 && snap.IsBridgedAirGapBroken)
+                {
+                    secBadge = "BRIDGED";
+                    secHave = "Air-gap broken (bridged wireless/unsecured firewall)";
+                }
+                else
+                {
+                    secHave = $"PIN {(snap.HasPin ? "ON" : "OFF")} · Wireless {(snap.WirelessEnabled ? "ON" : "OFF")}";
+                }
+                AddCheck(secOk, secBadge, "Firewall Security", secNeed, secHave);
             }
 
             // 5. Final Strict Per-Host Bin-Packing Verification (100% parity with CanAcceptOffer)

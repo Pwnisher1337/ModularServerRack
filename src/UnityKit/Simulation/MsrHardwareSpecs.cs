@@ -152,6 +152,13 @@ namespace ModularServerRack.Simulation
 
         public float IdleWatts;
         public float PeakLoadWatts;
+        public float CpuDeltaWatts;
+        public float RamDeltaWatts;
+        public float GpuDeltaWatts;
+        public float SsdDeltaWatts;
+        public float LanDeltaWatts;
+        public float WanDeltaWatts;
+        public float FirewallDeltaWatts;
     }
 
     /// <summary>
@@ -186,6 +193,13 @@ namespace ModularServerRack.Simulation
 
         public float IdleWatts;
         public float PeakLoadWatts;
+        public float CpuDeltaWatts;
+        public float RamDeltaWatts;
+        public float GpuDeltaWatts;
+        public float SsdDeltaWatts;
+        public float LanDeltaWatts;
+        public float WanDeltaWatts;
+        public float FirewallDeltaWatts;
     }
 
     /// <summary>
@@ -296,6 +310,7 @@ namespace ModularServerRack.Simulation
                             if (s.ClockGhz > cap.MaxCpuClockGhz) cap.MaxCpuClockGhz = s.ClockGhz;
                             cap.IdleWatts += s.IdleWatts;
                             cap.PeakLoadWatts += s.LoadWatts;
+                            cap.CpuDeltaWatts += s.LoadWatts - s.IdleWatts;
                         }
                         else if (comp.Kind == MsrComponentKind.Ram)
                         {
@@ -303,6 +318,7 @@ namespace ModularServerRack.Simulation
                             cap.RamGb += s.CapacityGb;
                             cap.IdleWatts += s.IdleWatts;
                             cap.PeakLoadWatts += s.LoadWatts;
+                            cap.RamDeltaWatts += s.LoadWatts - s.IdleWatts;
                         }
                         else if (comp.Kind == MsrComponentKind.Gpu)
                         {
@@ -311,6 +327,7 @@ namespace ModularServerRack.Simulation
                             cap.GpuVramGb += s.VramGb;
                             cap.IdleWatts += s.IdleWatts;
                             cap.PeakLoadWatts += s.LoadWatts;
+                            cap.GpuDeltaWatts += s.LoadWatts - s.IdleWatts;
                         }
                     }
                 }
@@ -333,6 +350,7 @@ namespace ModularServerRack.Simulation
                             cap.StorageThroughputGbps += s.ThroughputGbps;
                             cap.IdleWatts += s.IdleWatts;
                             cap.PeakLoadWatts += s.LoadWatts;
+                            cap.SsdDeltaWatts += s.LoadWatts - s.IdleWatts;
                         }
                     }
                 }
@@ -355,6 +373,7 @@ namespace ModularServerRack.Simulation
                             cap.LanFabricGbps += s.FabricGbps;
                             cap.IdleWatts += s.IdleWatts;
                             cap.PeakLoadWatts += s.LoadWatts;
+                            cap.LanDeltaWatts += s.LoadWatts - s.IdleWatts;
                         }
                         else if (comp.Kind == MsrComponentKind.WanModule)
                         {
@@ -368,12 +387,14 @@ namespace ModularServerRack.Simulation
                             }
                             cap.IdleWatts += s.IdleWatts;
                             cap.PeakLoadWatts += s.LoadWatts;
+                            cap.WanDeltaWatts += s.LoadWatts - s.IdleWatts;
                         }
                         else if (comp.Kind == MsrComponentKind.FirewallModule)
                         {
                             cap.FirewallCount++;
                             cap.IdleWatts += FirewallIdleWatts;
                             cap.PeakLoadWatts += FirewallLoadWatts;
+                            cap.FirewallDeltaWatts += FirewallLoadWatts - FirewallIdleWatts;
                         }
                     }
                 }
@@ -438,6 +459,25 @@ namespace ModularServerRack.Simulation
             if (primaryFw.HasPin && !primaryFw.WirelessEnabled)
                 return MsrSecurityLevel.HardenedBlackBox;
 
+            return MsrSecurityLevel.EncryptedPerimeter;
+        }
+
+        public static MsrSecurityLevel EvaluateNetworkSecurityLevel(
+            MsrFirewallModuleItem primaryFw,
+            bool primaryOnline,
+            int onlineFirewallCount,
+            int hardenedOnlineFirewallCount,
+            out bool isBridgedAirGapBroken)
+        {
+            isBridgedAirGapBroken = false;
+            if (primaryFw == null || primaryFw.IsBeingDestroyed || !primaryOnline || onlineFirewallCount <= 0)
+                return MsrSecurityLevel.AirGappedUnprotected;
+
+            int unhardenedOnlineCount = onlineFirewallCount - hardenedOnlineFirewallCount;
+            if (hardenedOnlineFirewallCount > 0 && unhardenedOnlineCount == 0)
+                return MsrSecurityLevel.HardenedBlackBox;
+
+            isBridgedAirGapBroken = hardenedOnlineFirewallCount > 0 && unhardenedOnlineCount > 0;
             return MsrSecurityLevel.EncryptedPerimeter;
         }
 

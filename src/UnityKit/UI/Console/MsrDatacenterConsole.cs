@@ -35,6 +35,7 @@ namespace ModularServerRack.UI
         private readonly Dictionary<MsrConsoleTabId, IMsrConsoleTab> _tabById = new Dictionary<MsrConsoleTabId, IMsrConsoleTab>();
         private readonly List<IMsrPopupWindow> _popupWindows = new List<IMsrPopupWindow>();
         private readonly MsrLaptopConnectionView _laptopView = new MsrLaptopConnectionView();
+        private readonly MsrPerfPopupWindow _perfPopup = new MsrPerfPopupWindow();
 
         private bool _isOpen;
         private bool _isResumed;
@@ -64,6 +65,8 @@ namespace ModularServerRack.UI
 
             for (int i = 0; i < _tabs.Length; i++)
                 _tabById[_tabs[i].Id] = _tabs[i];
+
+            _popupWindows.Add(_perfPopup);
         }
 
         public static void Open(MsrRackControlMotherboard motherboard)
@@ -103,7 +106,11 @@ namespace ModularServerRack.UI
         internal static void DrawIfOpen()
         {
             if (Instance._isOpen)
+            {
+                long t0 = MsrPerfProfiler.Begin();
                 Instance.DrawFrame();
+                MsrPerfProfiler.End(MsrPerfSection.ConsoleUi, t0);
+            }
         }
 
         private IMsrConsoleTab GetActiveTab()
@@ -195,9 +202,11 @@ namespace ModularServerRack.UI
             if (!force && Time.unscaledTime < _nextSnapshotTime) return;
             _nextSnapshotTime = Time.unscaledTime + SnapshotRefreshInterval;
 
+            long snapT0 = MsrPerfProfiler.Begin();
             _ctx.Snapshot = _activeMotherboard.CaptureSnapshot();
             _activeMotherboard.RefreshMonitorNow(force: force);
             _ctx.EnsureValidSelections();
+            MsrPerfProfiler.End(MsrPerfSection.SnapshotCapture, snapT0);
 
             for (int i = 0; i < _tabs.Length; i++)
                 _tabs[i].OnSnapshotRefreshed(_ctx);
@@ -381,17 +390,28 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.Badge(isLaptop ? "MOBILE NOC" : "DATACENTER NOC", MsrImGuiStyle.AccentCyan);
             }
 
+            bool showPerfBtn = MsrPerfProfiler.Enabled;
             string fsLabel = _isFullscreen ? "Windowed" : "Fullscreen";
             string resumeLabel = _isResumed ? "Interact" : "Resume";
             float sp = ImGui.GetStyle().ItemSpacing.x;
+            float wPerf = showPerfBtn ? (MsrImGuiWidgets.MeasureButtonWidth("Perf") + sp) : 0f;
             float wRefresh = MsrImGuiWidgets.MeasureButtonWidth("Refresh");
             float wFs = MsrImGuiWidgets.MeasureButtonWidth(fsLabel);
             float wResume = MsrImGuiWidgets.MeasureButtonWidth(resumeLabel);
             float wClose = MsrImGuiWidgets.MeasureButtonWidth("Close");
-            float totalRightW = wRefresh + sp + wFs + sp + wResume + sp + wClose + 4f;
+            float totalRightW = wPerf + wRefresh + sp + wFs + sp + wResume + sp + wClose + 4f;
 
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(totalRightW);
+
+            if (showPerfBtn)
+            {
+                if (MsrImGuiWidgets.Button("Perf##ToolbarPerfBtn", _perfPopup.IsOpen ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                    _perfPopup.Toggle();
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.ShowTooltip("Open floating Performance Diagnostics window (live ms/tick, charts & GC allocations).");
+                ImGui.SameLine();
+            }
 
             if (MsrImGuiWidgets.Button("Refresh", MsrImGuiStyle.ToneDark))
             {

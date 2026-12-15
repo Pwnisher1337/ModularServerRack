@@ -15,7 +15,9 @@ namespace ModularServerRack.UI
             float hostLiveMhz,
             int allocRamGb,
             float allocGpuTf,
-            bool anyDegradedVm)
+            bool anyDegradedVm,
+            float liveRamGb = 0f,
+            float liveGpuTf = 0f)
         {
             if (unit == null) return;
 
@@ -26,9 +28,9 @@ namespace ModularServerRack.UI
             if (ImGui.BeginTable(tableId, cols, flags))
             {
                 ImGui.TableSetupColumn("Host CPU Clock (Live)", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("Host RAM (1:1 Physical)", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("Host RAM (Live / Reserved)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 if (hasGpu)
-                    ImGui.TableSetupColumn("Host GPU (1:1 Physical)", ImGuiTableColumnFlags.WidthStretch, 1f);
+                    ImGui.TableSetupColumn("Host GPU (Live / Reserved)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableHeadersRow();
 
                 float cpuFrac = unit.Specs.CpuMhz > 1f ? hostLiveMhz / unit.Specs.CpuMhz : 0f;
@@ -36,8 +38,13 @@ namespace ModularServerRack.UI
                                : cpuFrac > 0.85f ? MsrImGuiStyle.StatusWarn
                                : MsrImGuiStyle.UnitCompute;
 
-                float ramFrac = unit.Specs.RamGb > 0 ? (float)allocRamGb / unit.Specs.RamGb : 0f;
-                Vector4 ramCol = ramFrac > 0.92f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan;
+                float ramResFrac = unit.Specs.RamGb > 0 ? (float)allocRamGb / unit.Specs.RamGb : 0f;
+                float ramLiveFrac = unit.Specs.RamGb > 0 ? liveRamGb / unit.Specs.RamGb : 0f;
+                Vector4 ramCol = ramLiveFrac > 0.92f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan;
+                string ramTxt = liveRamGb > 0.05f
+                    ? $"{liveRamGb:F0} / {allocRamGb} / {unit.Specs.RamGb} GB"
+                    : $"{MsrHardwareSpecs.FormatCapacityGb(allocRamGb)} / {MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb)}";
+                string ramTip = $"RAM Live Active: {liveRamGb:F1} GB\nRAM Reserved Quota (1:1): {allocRamGb} GB\nPhysical DIMM Capacity: {unit.Specs.RamGb} GB";
 
                 ImGui.TableNextRow(ImGuiTableRowFlags.None, Mathf.Ceil(MsrImGuiWidgets.LineHeight + 14f));
                 ImGui.TableSetColumnIndex(0);
@@ -46,17 +53,19 @@ namespace ModularServerRack.UI
                     cpuCol);
 
                 ImGui.TableSetColumnIndex(1);
-                MsrImGuiWidgets.UsageBar(ramFrac,
-                    $"{MsrHardwareSpecs.FormatCapacityGb(allocRamGb)} / {MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb)}",
-                    ramCol);
+                MsrImGuiWidgets.DualUsageBar(ramLiveFrac, ramResFrac, ramTxt, ramCol, tooltip: ramTip);
 
                 if (hasGpu)
                 {
-                    float gpuFrac = allocGpuTf / unit.Specs.GpuTflops;
+                    float gpuResFrac = allocGpuTf / unit.Specs.GpuTflops;
+                    float gpuLiveFrac = liveGpuTf / unit.Specs.GpuTflops;
+                    string gpuTxt = liveGpuTf > 0.05f
+                        ? $"{liveGpuTf:F0} / {allocGpuTf:F0} / {unit.Specs.GpuTflops:F0} TF"
+                        : $"{allocGpuTf:F0} / {unit.Specs.GpuTflops:F0} TF";
+                    string gpuTip = $"GPU Live Active: {liveGpuTf:F1} TF\nGPU Reserved Quota (1:1): {allocGpuTf:F0} TF\nPhysical Host GPU: {unit.Specs.GpuTflops:F0} TF";
                     ImGui.TableSetColumnIndex(2);
-                    MsrImGuiWidgets.UsageBar(gpuFrac,
-                        $"{allocGpuTf:F0} / {unit.Specs.GpuTflops:F0} TF",
-                        gpuFrac > 0.92f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentOrange);
+                    MsrImGuiWidgets.DualUsageBar(gpuLiveFrac, gpuResFrac, gpuTxt,
+                        gpuLiveFrac > 0.92f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentOrange, tooltip: gpuTip);
                 }
 
                 ImGui.EndTable();
@@ -71,37 +80,62 @@ namespace ModularServerRack.UI
                                          ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable(tableId, 4, allocFlags))
             {
-                ImGui.TableSetupColumn("CPU Clock Pool (Live)", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("RAM Pool (1:1)", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("GPU Pool", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("SAN Storage", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("CPU Clock Pool (Live / Peak)", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("RAM Pool (Live / Res)", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("GPU Pool (Live / Res)", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("SAN Storage (Live / Virt)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableHeadersRow();
 
-                float cpuMhzFrac = grp.OnlineCpuMhz > 1f ? grpAlloc.TotalDemandCpuMhz / grp.OnlineCpuMhz : 0f;
+                float cpuLiveFrac = grp.OnlineCpuMhz > 1f ? grpAlloc.TotalDemandCpuMhz / grp.OnlineCpuMhz : 0f;
+                float cpuPeakFrac = grp.OnlineCpuMhz > 1f ? grpAlloc.EstimatedPeakCpuMhz / grp.OnlineCpuMhz : 0f;
                 Vector4 cpuBarCol = grpAlloc.HasCpuContention ? MsrImGuiStyle.StatusErr
-                                  : cpuMhzFrac > 0.90f ? MsrImGuiStyle.StatusWarn
+                                  : cpuLiveFrac > 0.90f ? MsrImGuiStyle.StatusWarn
                                   : MsrImGuiStyle.UnitCompute;
                 string cpuBarTxt = grpAlloc.HasCpuContention
                     ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(grpAlloc.ContractDemandCpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineCpuMhz)} (OVER!)"
                     : $"{MsrHardwareSpecs.FormatCpuFreqMhz(grpAlloc.TotalLiveCpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineCpuMhz)}";
+                string cpuTip = $"Live CPU Clock: {MsrHardwareSpecs.FormatCpuFreqMhz(grpAlloc.TotalLiveCpuMhz)}\n1.15x Diurnal Peak Est.: {MsrHardwareSpecs.FormatCpuFreqMhz(grpAlloc.EstimatedPeakCpuMhz)}\nOnline Physical CPU Pool: {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineCpuMhz)}";
+
+                float ramLiveFrac = grp.OnlineRamGb > 0 ? grpAlloc.LiveRamGb / grp.OnlineRamGb : 0f;
+                float ramResFrac = grp.OnlineRamGb > 0 ? (float)grpAlloc.TotalUsedRamGb / grp.OnlineRamGb : 0f;
+                string ramTxt = grpAlloc.LiveRamGb > 0.05f
+                    ? $"{grpAlloc.LiveRamGb:F0} / {grpAlloc.TotalUsedRamGb} / {grp.OnlineRamGb} GB"
+                    : $"{MsrHardwareSpecs.FormatCapacityGb(grpAlloc.TotalUsedRamGb)} / {MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb)}";
+                string ramTip = $"RAM Live Guest Demand: {grpAlloc.LiveRamGb:F1} GB\nRAM Reserved (1:1): {MsrHardwareSpecs.FormatCapacityGb(grpAlloc.TotalUsedRamGb)}\nOnline Physical RAM: {MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb)}";
+
+                float gpuLiveFrac = grp.OnlineGpuTflops > 0.01f ? grpAlloc.LiveGpuTflops / grp.OnlineGpuTflops : 0f;
+                float gpuResFrac = grp.OnlineGpuTflops > 0.01f ? grpAlloc.TotalUsedGpuTflops / grp.OnlineGpuTflops : 0f;
+                string gpuTxt = grpAlloc.LiveGpuTflops > 0.05f
+                    ? $"{grpAlloc.LiveGpuTflops:F0} / {grpAlloc.TotalUsedGpuTflops:F0} / {grp.OnlineGpuTflops:F0} TF"
+                    : $"{grpAlloc.TotalUsedGpuTflops:F0} / {grp.OnlineGpuTflops:F0} TF";
+                string gpuTip = $"GPU Live Active: {grpAlloc.LiveGpuTflops:F1} TF\nGPU Reserved (1:1): {grpAlloc.TotalUsedGpuTflops:F0} TF\nOnline Physical GPU: {grp.OnlineGpuTflops:F0} TF";
+
+                float sanPhysFrac = grp.OnlineStorageTb > 0.01f ? grpAlloc.LiveTotalStorageTb / grp.OnlineStorageTb : 0f;
+                float sanResFrac = grp.OnlineStorageTb > 0.01f ? Mathf.Clamp01(grpAlloc.CommittedStorageTb / grp.OnlineStorageTb) : 0f;
+                Vector4 sanCol = grpAlloc.IsSanFull ? MsrImGuiStyle.StatusErr
+                               : grpAlloc.IsSanHigh ? MsrImGuiStyle.StatusWarn
+                               : MsrImGuiStyle.UnitStorage;
+                string sanTxt = grpAlloc.SanThinRatio > 1.01f
+                    ? $"{MsrHardwareSpecs.FormatStorageTb(grpAlloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} phys ({MsrHardwareSpecs.FormatStorageTb(grpAlloc.CommittedStorageTb)} virt)"
+                    : grpAlloc.CommittedStorageTb > grp.OnlineStorageTb + 0.05f
+                        ? $"{MsrHardwareSpecs.FormatStorageTb(grpAlloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} ({MsrHardwareSpecs.FormatStorageTb(grpAlloc.CommittedStorageTb)} res!)"
+                        : $"{MsrHardwareSpecs.FormatStorageTb(grpAlloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}";
+                string sanTip = $"Live Physical SAN Used: {MsrHardwareSpecs.FormatStorageTb(grpAlloc.LiveTotalStorageTb)}\nReserved Quota (incl. R&D): {MsrHardwareSpecs.FormatStorageTb(grpAlloc.CommittedStorageTb)}\nOnline Physical SSDs: {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}";
 
                 ImGui.TableNextRow(ImGuiTableRowFlags.None, Mathf.Ceil(MsrImGuiWidgets.LineHeight + 14f));
                 ImGui.TableSetColumnIndex(0);
-                MsrImGuiWidgets.UsageBar(cpuMhzFrac, cpuBarTxt, cpuBarCol);
+                MsrImGuiWidgets.DualUsageBar(cpuLiveFrac, cpuPeakFrac, cpuBarTxt, cpuBarCol, tooltip: cpuTip);
                 ImGui.TableSetColumnIndex(1);
-                MsrImGuiWidgets.UsageBar(grp.OnlineRamGb > 0 ? (float)grpAlloc.TotalUsedRamGb / grp.OnlineRamGb : 0f,
-                    $"{MsrHardwareSpecs.FormatCapacityGb(grpAlloc.TotalUsedRamGb)} / {MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb)}", MsrImGuiStyle.AccentCyan);
+                MsrImGuiWidgets.DualUsageBar(ramLiveFrac, ramResFrac, ramTxt, MsrImGuiStyle.AccentCyan, tooltip: ramTip);
                 ImGui.TableSetColumnIndex(2);
-                MsrImGuiWidgets.UsageBar(grp.OnlineGpuTflops > 0.01f ? grpAlloc.TotalUsedGpuTflops / grp.OnlineGpuTflops : 0f,
-                    $"{grpAlloc.TotalUsedGpuTflops:F0} / {grp.OnlineGpuTflops:F0} TF", MsrImGuiStyle.AccentOrange);
+                MsrImGuiWidgets.DualUsageBar(gpuLiveFrac, gpuResFrac, gpuTxt, MsrImGuiStyle.AccentOrange, tooltip: gpuTip);
                 ImGui.TableSetColumnIndex(3);
-                MsrImGuiWidgets.UsageBar(grp.OnlineStorageTb > 0.01f ? grpAlloc.CommittedStorageTb / grp.OnlineStorageTb : 0f,
-                    $"{MsrHardwareSpecs.FormatStorageTb(grpAlloc.CommittedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}", MsrImGuiStyle.UnitStorage);
+                MsrImGuiWidgets.DualUsageBar(sanPhysFrac, sanResFrac, sanTxt, sanCol, tooltip: sanTip);
                 ImGui.EndTable();
             }
         }
 
-        public static void DrawGroupSanTelemetryBars(string tableId, MsrGroupSnapshot grp, MsrGroupAllocation alloc, float activeTransferGBps)
+        public static void DrawGroupSanTelemetryBars(string tableId, MsrGroupSnapshot grp, MsrGroupAllocation alloc, float customerTransferGBps, float displayTransferGBps = -1f)
         {
             if (grp == null) return;
 
@@ -109,24 +143,35 @@ namespace ModularServerRack.UI
                                        ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable(tableId, 2, sanFlags))
             {
-                ImGui.TableSetupColumn("Pooled SAN Capacity", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("Pooled SAN I/O", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("Pooled SAN Capacity (Live / Res)", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("Pooled SAN I/O (Live / Res)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableHeadersRow();
 
-                float capFrac = grp.OnlineStorageTb > 0.01f ? alloc.CommittedStorageTb / grp.OnlineStorageTb : 0f;
-                float ioDemand = Mathf.Max(alloc.CommittedStorageIoGbps, activeTransferGBps);
-                float ioFrac = grp.OnlineStorageThroughputGbps > 0.01f ? ioDemand / grp.OnlineStorageThroughputGbps : 0f;
-                string ioTxt = activeTransferGBps > 0.01f
-                    ? $"{alloc.CommittedStorageIoGbps:F1} / {grp.OnlineStorageThroughputGbps:F1} GB/s · Xfer {activeTransferGBps:F2} GB/s"
-                    : $"{alloc.CommittedStorageIoGbps:F1} / {grp.OnlineStorageThroughputGbps:F1} GB/s";
+                float physFrac = grp.OnlineStorageTb > 0.01f ? alloc.LiveTotalStorageTb / grp.OnlineStorageTb : 0f;
+                float resFrac = grp.OnlineStorageTb > 0.01f ? Mathf.Clamp01(alloc.CommittedStorageTb / grp.OnlineStorageTb) : 0f;
+                float shownXfer = displayTransferGBps >= 0f ? displayTransferGBps : customerTransferGBps;
+                float ioLiveDemand = alloc.LiveStorageIoGbps + Mathf.Max(0f, customerTransferGBps);
+                float ioResDemand = Mathf.Max(alloc.CommittedStorageIoGbps, ioLiveDemand);
+                float ioLiveFrac = grp.OnlineStorageThroughputGbps > 0.01f ? ioLiveDemand / grp.OnlineStorageThroughputGbps : 0f;
+                float ioResFrac = grp.OnlineStorageThroughputGbps > 0.01f ? ioResDemand / grp.OnlineStorageThroughputGbps : 0f;
+                string capTxt = alloc.SanThinRatio > 1.01f
+                    ? $"{MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} phys · {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} virt"
+                    : $"{MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} phys · {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} res";
+                string ioTxt = shownXfer > 0.01f
+                    ? $"{ioLiveDemand:F1} / {alloc.CommittedStorageIoGbps:F1} / {grp.OnlineStorageThroughputGbps:F1} GB/s · Xfer {shownXfer:F2}"
+                    : $"{ioLiveDemand:F1} / {alloc.CommittedStorageIoGbps:F1} / {grp.OnlineStorageThroughputGbps:F1} GB/s";
+
+                Vector4 sanBarCol = alloc.IsSanFull ? MsrImGuiStyle.StatusErr
+                                  : alloc.IsSanHigh ? MsrImGuiStyle.StatusWarn
+                                  : MsrImGuiStyle.UnitStorage;
 
                 ImGui.TableNextRow(ImGuiTableRowFlags.None, Mathf.Ceil(MsrImGuiWidgets.LineHeight + 14f));
                 ImGui.TableSetColumnIndex(0);
-                MsrImGuiWidgets.UsageBar(capFrac,
-                    $"{MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}",
-                    capFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitStorage);
+                MsrImGuiWidgets.DualUsageBar(physFrac, resFrac, capTxt, sanBarCol,
+                    tooltip: $"Live Physical Used: {MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)}\nReserved Virtual Quota: {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)}\nOnline Physical SSDs: {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}");
                 ImGui.TableSetColumnIndex(1);
-                MsrImGuiWidgets.UsageBar(ioFrac, ioTxt, ioFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan);
+                MsrImGuiWidgets.DualUsageBar(ioLiveFrac, ioResFrac, ioTxt, ioLiveFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan,
+                    tooltip: $"Live Physical SAN I/O: {ioLiveDemand:F2} GB/s\nReserved Tenant I/O: {alloc.CommittedStorageIoGbps:F1} GB/s\nOnline SSD Throughput: {grp.OnlineStorageThroughputGbps:F1} GB/s");
                 ImGui.EndTable();
             }
         }
@@ -135,41 +180,67 @@ namespace ModularServerRack.UI
             string tableId,
             MsrNetworkSnapshot snapshot,
             float usedWanGbps,
-            float liveWanXferGBps,
-            float liveLanMigGBps)
+            float totalLiveWanGbps,
+            float totalLiveLanGbps,
+            float activeWanXferGBps = 0f,
+            float activeLanMigGBps = 0f)
         {
             if (snapshot == null) return;
 
             ImGuiTableFlags netTblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
                                           ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable(tableId, 2, netTblFlags))
+            if (ImGui.BeginTable(tableId, 3, netTblFlags))
             {
-                ImGui.TableSetupColumn("Network LAN Subscription", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("Network WAN Bandwidth", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("LAN Port Subscription", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("LAN Fabric Throughput (Live)", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("Network WAN (Live / Reserved)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableHeadersRow();
 
+                bool zeroLanFault = snapshot.ManagedServers > 0 && snapshot.TotalLanMaxServers == 0;
                 float lanFrac = snapshot.TotalLanMaxServers > 0
                     ? (float)snapshot.ManagedServers / snapshot.TotalLanMaxServers
-                    : (snapshot.ManagedServers > 0 ? 1f : 0f);
-                string lanTxt = liveLanMigGBps > 0.01f
-                    ? $"{snapshot.ManagedServers} / {snapshot.TotalLanMaxServers} Srv · Mig {liveLanMigGBps:F2} GB/s"
-                    : $"{snapshot.ManagedServers} / {snapshot.TotalLanMaxServers} Srv ({MsrHardwareSpecs.FormatBandwidthGbps(snapshot.TotalLanFabricGbps)})";
+                    : (zeroLanFault ? 1f : 0f);
+                string lanTxt = zeroLanFault
+                    ? $"0 / 0 Switches! ({snapshot.ManagedServers} Srv unlinked)"
+                    : $"{snapshot.ManagedServers} / {snapshot.TotalLanMaxServers} Srv ({snapshot.TotalLanModules} Mod)";
+                string lanPortTip = $"Managed Compute & Storage Servers: {snapshot.ManagedServers}\nSwitch Port Capacity: {snapshot.TotalLanMaxServers} Srv ({snapshot.TotalLanModules} LAN Module(s))";
 
-                float wanUseGbps = Mathf.Max(usedWanGbps, liveWanXferGBps * 8f);
-                float wanFrac = snapshot.TotalWanBandwidthGbps > 0.01f ? wanUseGbps / snapshot.TotalWanBandwidthGbps : 0f;
+                float lanBwFrac = snapshot.TotalLanFabricGbps > 0.01f
+                    ? Mathf.Clamp01(totalLiveLanGbps / snapshot.TotalLanFabricGbps)
+                    : (zeroLanFault && totalLiveLanGbps > 0.01f ? 1f : 0f);
+                string lanBwTxt = snapshot.TotalLanFabricGbps > 0.01f
+                    ? (activeLanMigGBps > 0.01f
+                        ? $"{totalLiveLanGbps:F1} / {snapshot.TotalLanFabricGbps:F0} Gbps · Mig {activeLanMigGBps:F2} GB/s"
+                        : $"{totalLiveLanGbps:F1} / {snapshot.TotalLanFabricGbps:F0} Gbps")
+                    : "0 Gbps (No LAN)";
+                string lanBwTip = $"Live East-West LAN Traffic: {totalLiveLanGbps:F2} Gbps ({totalLiveLanGbps / 8f:F2} GB/s)\n"
+                                + (activeLanMigGBps > 0.01f ? $"Active Live Migration: {activeLanMigGBps * 8f:F2} Gbps ({activeLanMigGBps:F2} GB/s)\n" : string.Empty)
+                                + $"Installed Switch Fabric Capacity: {MsrHardwareSpecs.FormatBandwidthGbps(snapshot.TotalLanFabricGbps)}";
+
+                float wanResGbps = Mathf.Max(usedWanGbps, totalLiveWanGbps);
+                float wanLiveFrac = snapshot.TotalWanBandwidthGbps > 0.01f ? totalLiveWanGbps / snapshot.TotalWanBandwidthGbps : 0f;
+                float wanResFrac = snapshot.TotalWanBandwidthGbps > 0.01f ? wanResGbps / snapshot.TotalWanBandwidthGbps : 0f;
                 string wanTxt = snapshot.TotalWanBandwidthGbps > 0.01f
-                    ? (liveWanXferGBps > 0.01f
-                        ? $"{usedWanGbps:F1} / {snapshot.TotalWanBandwidthGbps:F1} Gbps · Xfer {liveWanXferGBps:F2} GB/s"
-                        : $"{usedWanGbps:F1} / {snapshot.TotalWanBandwidthGbps:F1} Gbps")
+                    ? (activeWanXferGBps > 0.01f
+                        ? $"{totalLiveWanGbps:F1} / {usedWanGbps:F1} / {snapshot.TotalWanBandwidthGbps:F1} Gbps · Xfer {activeWanXferGBps:F2}"
+                        : $"{totalLiveWanGbps:F1} / {usedWanGbps:F1} / {snapshot.TotalWanBandwidthGbps:F1} Gbps")
                     : "0 Gbps (No WAN)";
+                string wanTip = $"Live WAN Traffic (VMs + Transfers): {totalLiveWanGbps:F2} Gbps\nReserved WAN Quota: {usedWanGbps:F1} Gbps\nOnline WAN Capacity: {snapshot.TotalWanBandwidthGbps:F1} Gbps";
 
                 ImGui.TableNextRow(ImGuiTableRowFlags.None, Mathf.Ceil(MsrImGuiWidgets.LineHeight + 14f));
                 ImGui.TableSetColumnIndex(0);
                 MsrImGuiWidgets.UsageBar(lanFrac, lanTxt,
-                    snapshot.LanCapacityShortfall ? MsrImGuiStyle.StatusErr : (lanFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitNetwork));
+                    (zeroLanFault || snapshot.LanCapacityShortfall) ? MsrImGuiStyle.StatusErr : (lanFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitNetwork));
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.ShowTooltip(lanPortTip);
                 ImGui.TableSetColumnIndex(1);
-                MsrImGuiWidgets.UsageBar(wanFrac, wanTxt,
-                    wanFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan);
+                MsrImGuiWidgets.UsageBar(lanBwFrac, lanBwTxt,
+                    zeroLanFault ? MsrImGuiStyle.StatusErr : (lanBwFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitNetwork));
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.ShowTooltip(lanBwTip);
+                ImGui.TableSetColumnIndex(2);
+                MsrImGuiWidgets.DualUsageBar(wanLiveFrac, wanResFrac, wanTxt,
+                    wanLiveFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan, tooltip: wanTip);
                 ImGui.EndTable();
             }
         }
@@ -187,7 +258,15 @@ namespace ModularServerRack.UI
             int usedGpuVram,
             float usedStorTb,
             float usedStorIo,
-            float usedWanGbps)
+            float usedWanGbps,
+            float liveRamGb = 0f,
+            float liveGpuTf = 0f,
+            float liveStorTb = 0f,
+            float liveStorIo = 0f,
+            float liveWanGbps = 0f,
+            bool anySanFull = false,
+            bool anySanHigh = false,
+            float liveLanGbps = 0f)
         {
             if (snapshot == null) return;
 
@@ -199,7 +278,7 @@ namespace ModularServerRack.UI
             if (ImGui.BeginTable(tableId, 3, flags))
             {
                 ImGui.TableSetupColumn("Resource Pool", ImGuiTableColumnFlags.WidthFixed, poolNameColW);
-                ImGui.TableSetupColumn("Allocated / Online Capacity", ImGuiTableColumnFlags.WidthStretch, 1.0f);
+                ImGui.TableSetupColumn("Live / Reserved / Capacity", ImGuiTableColumnFlags.WidthStretch, 1.0f);
                 ImGui.TableSetupColumn("Details & Bottleneck Status", ImGuiTableColumnFlags.WidthStretch, 1.85f);
                 ImGui.TableHeadersRow();
 
@@ -212,45 +291,74 @@ namespace ModularServerRack.UI
                     cpuBarText,
                     cpuDetails,
                     netCpuContention ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitCompute);
-                AddPoolBarRow("ECC Memory",
-                    snapshot.TotalRamGb > 0 ? (float)usedRam / snapshot.TotalRamGb : 0f,
-                    $"{MsrHardwareSpecs.FormatCapacityGb(usedRam)} / {MsrHardwareSpecs.FormatCapacityGb(snapshot.TotalRamGb)}",
-                    $"{snapshot.TotalRams} DIMM(s) installed across Compute hosts",
+
+                float ramLiveFrac = snapshot.TotalRamGb > 0 ? liveRamGb / snapshot.TotalRamGb : 0f;
+                float ramResFrac = snapshot.TotalRamGb > 0 ? (float)usedRam / snapshot.TotalRamGb : 0f;
+                string ramTxt = liveRamGb > 0.05f
+                    ? $"{liveRamGb:F0} / {usedRam} / {snapshot.TotalRamGb} GB"
+                    : $"{MsrHardwareSpecs.FormatCapacityGb(usedRam)} / {MsrHardwareSpecs.FormatCapacityGb(snapshot.TotalRamGb)}";
+                AddDualPoolBarRow("ECC Memory", ramLiveFrac, ramResFrac, ramTxt,
+                    $"{snapshot.TotalRams} DIMM(s) installed across Compute hosts · Live {liveRamGb:F1} GB / Reserved {MsrHardwareSpecs.FormatCapacityGb(usedRam)}",
                     MsrImGuiStyle.AccentCyan);
-                AddPoolBarRow("GPU Accelerators",
-                    snapshot.TotalGpuTflops > 0.01f ? usedGpuTf / snapshot.TotalGpuTflops : 0f,
-                    $"{usedGpuTf:F0} / {snapshot.TotalGpuTflops:F0} TF",
-                    $"VRAM {usedGpuVram}/{snapshot.TotalGpuVramGb} GB · {snapshot.TotalGpus} GPU card(s) — Rendering & AI",
+
+                float gpuLiveFrac = snapshot.TotalGpuTflops > 0.01f ? liveGpuTf / snapshot.TotalGpuTflops : 0f;
+                float gpuResFrac = snapshot.TotalGpuTflops > 0.01f ? usedGpuTf / snapshot.TotalGpuTflops : 0f;
+                string gpuTxt = liveGpuTf > 0.05f
+                    ? $"{liveGpuTf:F0} / {usedGpuTf:F0} / {snapshot.TotalGpuTflops:F0} TF"
+                    : $"{usedGpuTf:F0} / {snapshot.TotalGpuTflops:F0} TF";
+                AddDualPoolBarRow("GPU Accelerators", gpuLiveFrac, gpuResFrac, gpuTxt,
+                    $"Live {liveGpuTf:F1} TF · VRAM {usedGpuVram}/{snapshot.TotalGpuVramGb} GB · {snapshot.TotalGpus} GPU card(s)",
                     MsrImGuiStyle.AccentOrange);
-                AddPoolBarRow("All-Flash SAN Storage",
-                    snapshot.TotalStorageTb > 0.01f ? usedStorTb / snapshot.TotalStorageTb : 0f,
-                    $"{MsrHardwareSpecs.FormatStorageTb(usedStorTb)} / {MsrHardwareSpecs.FormatStorageTb(snapshot.TotalStorageTb)}",
-                    $"I/O {usedStorIo:F1}/{snapshot.TotalStorageThroughputGbps:F1} GB/s · {snapshot.TotalSsds} SSD(s) across {snapshot.StorageServers} Storage Server(s)",
-                    MsrImGuiStyle.UnitStorage);
+
+                float sanLiveFrac = snapshot.TotalStorageTb > 0.01f ? liveStorTb / snapshot.TotalStorageTb : 0f;
+                float sanResFrac = snapshot.TotalStorageTb > 0.01f ? Mathf.Clamp01(usedStorTb / snapshot.TotalStorageTb) : 0f;
+                string sanTxt = usedStorTb > snapshot.TotalStorageTb + 0.05f
+                    ? $"{MsrHardwareSpecs.FormatStorageTb(liveStorTb)} / {MsrHardwareSpecs.FormatStorageTb(snapshot.TotalStorageTb)} phys ({MsrHardwareSpecs.FormatStorageTb(usedStorTb)} virt)"
+                    : $"{MsrHardwareSpecs.FormatStorageTb(liveStorTb)} / {MsrHardwareSpecs.FormatStorageTb(snapshot.TotalStorageTb)} phys";
+                string sanStatusPrefix = anySanFull ? "SAN FULL! · "
+                                       : anySanHigh ? "SAN HIGH (>=85% oversubscribed) · "
+                                       : string.Empty;
+                Vector4 sanRowCol = anySanFull ? MsrImGuiStyle.StatusErr
+                                  : anySanHigh ? MsrImGuiStyle.StatusWarn
+                                  : MsrImGuiStyle.UnitStorage;
+                AddDualPoolBarRow("All-Flash SAN Storage", sanLiveFrac, sanResFrac, sanTxt,
+                    $"{sanStatusPrefix}Reserved {MsrHardwareSpecs.FormatStorageTb(usedStorTb)} · Live I/O {liveStorIo:F1}/{usedStorIo:F1}/{snapshot.TotalStorageThroughputGbps:F1} GB/s · {snapshot.TotalSsds} SSD(s)",
+                    sanRowCol,
+                    warnOnHighLive: false);
+
+                bool zeroLanFault = snapshot.ManagedServers > 0 && snapshot.TotalLanMaxServers == 0;
+                bool lanBad = zeroLanFault || snapshot.LanCapacityShortfall;
                 AddPoolBarRow("LAN Switch Fabric",
-                    snapshot.TotalLanMaxServers > 0 ? (float)snapshot.ManagedServers / snapshot.TotalLanMaxServers : 0f,
-                    $"{snapshot.ManagedServers} / {snapshot.TotalLanMaxServers} Servers",
-                    snapshot.LanCapacityShortfall
-                        ? "OVER-SUBSCRIBED: Add LAN Switch Modules! Controls Live Migration speed."
-                        : $"{MsrHardwareSpecs.FormatBandwidthGbps(snapshot.TotalLanFabricGbps)} ({snapshot.TotalLanFabricGbps / 8f:F2} GB/s) · {snapshot.TotalLanModules} LAN module(s)",
-                    snapshot.LanCapacityShortfall ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitNetwork);
-                AddPoolBarRow("WAN External Uplinks",
-                    snapshot.TotalWanBandwidthGbps > 0.01f ? usedWanGbps / snapshot.TotalWanBandwidthGbps : 0f,
-                    snapshot.TotalWanBandwidthGbps > 0.01f
-                        ? $"{usedWanGbps:F1} / {snapshot.TotalWanBandwidthGbps:F1} Gbps"
-                        : "0 Gbps (Offline)",
+                    snapshot.TotalLanMaxServers > 0 ? (float)snapshot.ManagedServers / snapshot.TotalLanMaxServers : (zeroLanFault ? 1f : 0f),
+                    zeroLanFault ? $"0 / 0 Switches!" : $"{snapshot.ManagedServers} / {snapshot.TotalLanMaxServers} Servers",
+                    zeroLanFault
+                        ? "SEVERE FAULT: No LAN Switch Module installed on this Data Cable Network!"
+                        : snapshot.LanCapacityShortfall
+                            ? "OVER-SUBSCRIBED: Add LAN Switch Modules! Mild SLA trouble & slow migrations."
+                            : $"Live {liveLanGbps:F1} / {MsrHardwareSpecs.FormatBandwidthGbps(snapshot.TotalLanFabricGbps)} ({liveLanGbps / 8f:F2} / {snapshot.TotalLanFabricGbps / 8f:F2} GB/s) · {snapshot.TotalLanModules} LAN module(s)",
+                    lanBad ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitNetwork);
+
+                float wanLiveFrac = snapshot.TotalWanBandwidthGbps > 0.01f ? liveWanGbps / snapshot.TotalWanBandwidthGbps : 0f;
+                float wanResFrac = snapshot.TotalWanBandwidthGbps > 0.01f ? usedWanGbps / snapshot.TotalWanBandwidthGbps : 0f;
+                string wanTxt = snapshot.TotalWanBandwidthGbps > 0.01f
+                    ? $"{liveWanGbps:F1} / {usedWanGbps:F1} / {snapshot.TotalWanBandwidthGbps:F1} Gbps"
+                    : "0 Gbps (Offline)";
+                AddDualPoolBarRow("WAN External Uplinks", wanLiveFrac, wanResFrac, wanTxt,
                     snapshot.BestWanTier > 0
-                        ? $"{snapshot.TotalWanBandwidthGbps / 8f:F2} GB/s · Latency {snapshot.BestWanLatencyMs} ms (T{snapshot.BestWanTier}) · Contract & R&D transfers"
+                        ? $"{snapshot.TotalWanBandwidthGbps / 8f:F2} GB/s · Latency {snapshot.BestWanLatencyMs} ms (T{snapshot.BestWanTier}) · Live {liveWanGbps:F2} / Res {usedWanGbps:F1} Gbps"
                         : "Install a Hot-Swap WAN Uplink Module to download and host Contracts",
                     MsrImGuiStyle.AccentCyan);
                 AddPoolRow("Firewall & Security",
                     MsrHardwareSpecs.FormatSecurityLevelShort(snapshot.SecurityLevel),
                     snapshot.SecurityLevel == MsrSecurityLevel.HardenedBlackBox
                         ? $"Air-gapped PIN-locked enclave ('{snapshot.SecurityNetworkId}') — qualifies for Black Box Defense!"
-                        : snapshot.HasFirewall
-                            ? $"ID '{snapshot.SecurityNetworkId}' · PIN {(snapshot.HasPin ? "ON" : "OFF")} · Wireless {(snapshot.WirelessEnabled ? "ON" : "OFF")} (configure in Security tab)"
-                            : "No Firewall Module installed",
+                        : snapshot.IsBridgedAirGapBroken
+                            ? $"Air-gap broken by bridged wireless/unsecured Firewall (Primary '{snapshot.SecurityNetworkId}' — check Security tab)"
+                            : snapshot.HasFirewall
+                                ? $"ID '{snapshot.SecurityNetworkId}' · PIN {(snapshot.HasPin ? "ON" : "OFF")} · Wireless {(snapshot.WirelessEnabled ? "ON" : "OFF")} (configure in Security tab)"
+                                : "No Firewall Module installed",
                     snapshot.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
+                        : snapshot.IsBridgedAirGapBroken ? MsrImGuiStyle.StatusWarn
                         : snapshot.HasFirewall ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusErr);
 
                 ImGui.EndTable();
@@ -268,6 +376,21 @@ namespace ModularServerRack.UI
                            : fraction > 0.90f ? MsrImGuiStyle.StatusWarn
                            : col;
             MsrImGuiWidgets.UsageBar(fraction, barText, barCol);
+            ImGui.TableSetColumnIndex(2);
+            MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, notes);
+        }
+
+        private static void AddDualPoolBarRow(string name, float liveFrac, float resFrac, string barText, string notes, Vector4 col, bool warnOnHighLive = true)
+        {
+            float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 14f);
+            ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
+            ImGui.TableSetColumnIndex(0);
+            MsrImGuiWidgets.TextColored(col, name);
+            ImGui.TableSetColumnIndex(1);
+            Vector4 barCol = col == MsrImGuiStyle.StatusErr ? MsrImGuiStyle.StatusErr
+                           : (col == MsrImGuiStyle.StatusWarn || (warnOnHighLive && liveFrac > 0.90f)) ? MsrImGuiStyle.StatusWarn
+                           : col;
+            MsrImGuiWidgets.DualUsageBar(liveFrac, resFrac, barText, barCol, tooltip: notes);
             ImGui.TableSetColumnIndex(2);
             MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, notes);
         }

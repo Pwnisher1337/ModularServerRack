@@ -188,6 +188,8 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.Badge(phTxt, phCol);
 
                     ImGui.TableSetColumnIndex(1);
+                    MsrConsoleFormatters.DrawDiurnalBadge(c.DiurnalProfile);
+                    ImGui.SameLine(0f, 5f);
                     if (c.IsDedicatedGroup)
                     {
                         MsrImGuiWidgets.Badge("DED", MsrImGuiStyle.GetTierVec(4));
@@ -201,9 +203,25 @@ namespace ModularServerRack.UI
                     ImGui.TableSetColumnIndex(2);
                     if (c.Mode == MsrWorkloadMode.SlaContinuous)
                     {
-                        MsrImGuiWidgets.TextColored(
-                            c.IsSlaPayoutSuspended ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange,
-                            c.IsSlaPayoutSuspended ? "0 Cr/hr" : $"+{dispPay:N0} Cr/hr");
+                        if (c.Phase == MsrContractPhase.Downloading)
+                        {
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"Nom +{dispPay:N0}/hr");
+                        }
+                        else if (c.IsSlaPayoutSuspended)
+                        {
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, "0 Cr/hr");
+                        }
+                        else
+                        {
+                            int livePay = MsrMeteredBilling.GetDisplayLiveSlaRateInt(
+                                c, MsrConfig.ContractPayoutMultiplier, MsrHypervisorEngine.MarketRateMultiplier);
+                            Vector4 rateCol = c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble
+                                ? MsrImGuiStyle.StatusWarn
+                                : MsrImGuiStyle.AccentOrange;
+                            MsrImGuiWidgets.TextColored(rateCol, $"+{livePay:N0} Cr/hr");
+                            if (ImGui.IsItemHovered())
+                                MsrImGuiWidgets.ShowTooltip($"Live Metered: +{livePay:N0} Cr/hr ({c.LiveUsageIndex:F2}x usage)\nNominal: +{dispPay:N0} Cr/hr · SLA {c.SlaHealth:F0}%");
+                        }
                     }
                     else
                     {

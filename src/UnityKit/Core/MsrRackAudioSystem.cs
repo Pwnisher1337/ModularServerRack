@@ -107,6 +107,13 @@ namespace ModularServerRack
 
         public static void UpdateFrame(float dt)
         {
+            long t0 = MsrPerfProfiler.Begin();
+            UpdateFrameCore(dt);
+            MsrPerfProfiler.End(MsrPerfSection.RackAudio, t0);
+        }
+
+        private static void UpdateFrameCore(float dt)
+        {
             if (Application.isBatchMode || GameManager.IsBatchMode) return;
             if (dt <= 0f || dt > 0.5f) dt = 0.016f;
 

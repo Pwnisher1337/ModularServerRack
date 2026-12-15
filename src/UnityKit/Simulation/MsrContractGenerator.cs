@@ -120,6 +120,15 @@ namespace ModularServerRack.Simulation
                 int tierB = PickSecondaryTierForRank(rank, tierA, path, rng);
                 MsrContractSize sizeB = PickSharedSizeForRank(rank, rng, preferCompact: sizeA != MsrContractSize.Low);
                 MsrContractOffer offerB = CreateOffer(path, tierB, nextOfferId++, rng, exclude, sizeB);
+                if (offerA.Mode == MsrWorkloadMode.SlaContinuous &&
+                    offerB.Mode == MsrWorkloadMode.SlaContinuous &&
+                    offerB.DiurnalProfile == offerA.DiurnalProfile &&
+                    rng.Next(100) < 55)
+                {
+                    offerB.DiurnalProfile = offerA.DiurnalProfile == MsrDiurnalProfile.DayPeak
+                        ? MsrDiurnalProfile.OffPeak
+                        : MsrDiurnalProfile.DayPeak;
+                }
                 list.Add(offerB);
                 exclude.Add(offerB.Title);
             }
@@ -674,6 +683,7 @@ namespace ModularServerRack.Simulation
                 Mode = mode,
                 Tier = tier,
                 Size = size,
+                DiurnalProfile = MsrLivingVmSim.PickDiurnalProfileFromRoll(path, mode, (float)rng.NextDouble()),
                 MinGroupComputeHosts = minGrpHosts,
                 MinGroupCpuCores = minGrpCpu,
                 MinGroupRamGb = minGrpRam,
@@ -891,6 +901,23 @@ namespace ModularServerRack.Simulation
             return hash;
         }
 
+        private static readonly string[] FallbackCloudCore = { "lb", "app", "db", "cache" };
+        private static readonly string[] FallbackCloudScale = { "app" };
+        private static readonly string[] FallbackSimCore = { "ctrl", "sim", "calc" };
+        private static readonly string[] FallbackSimScale = { "sim" };
+        private static readonly string[] FallbackColdCore = { "idx", "vault", "repl" };
+        private static readonly string[] FallbackColdScale = { "vault" };
+        private static readonly string[] FallbackAiCore = { "ps", "gpu", "eval" };
+        private static readonly string[] FallbackAiScale = { "gpu" };
+        private static readonly string[] FallbackFinCore = { "fix", "exec", "risk" };
+        private static readonly string[] FallbackFinScale = { "exec" };
+        private static readonly string[] FallbackMediaCore = { "ing", "edge", "cdn" };
+        private static readonly string[] FallbackMediaScale = { "edge" };
+        private static readonly string[] FallbackCadCore = { "disp", "rnd", "den" };
+        private static readonly string[] FallbackCadScale = { "rnd" };
+        private static readonly string[] FallbackBbCore = { "hsm", "enc", "c2" };
+        private static readonly string[] FallbackBbScale = { "enc" };
+
         public static void GetTopologyRoles(
             MsrHostingPathKind path, string title, out string[] coreRoles, out string[] scaleRoles)
         {
@@ -902,25 +929,25 @@ namespace ModularServerRack.Simulation
                 return;
             }
 
-            // Clean per-path fallback for any custom/future titles
+            // Clean per-path fallback for any custom/future titles (zero-allocation static arrays)
             switch (path)
             {
                 case MsrHostingPathKind.CloudVms:
-                    coreRoles = new[] { "lb", "app", "db", "cache" }; scaleRoles = new[] { "app" }; return;
+                    coreRoles = FallbackCloudCore; scaleRoles = FallbackCloudScale; return;
                 case MsrHostingPathKind.ScientificSims:
-                    coreRoles = new[] { "ctrl", "sim", "calc" }; scaleRoles = new[] { "sim" }; return;
+                    coreRoles = FallbackSimCore; scaleRoles = FallbackSimScale; return;
                 case MsrHostingPathKind.ColdStorage:
-                    coreRoles = new[] { "idx", "vault", "repl" }; scaleRoles = new[] { "vault" }; return;
+                    coreRoles = FallbackColdCore; scaleRoles = FallbackColdScale; return;
                 case MsrHostingPathKind.AiTrainingHosting:
-                    coreRoles = new[] { "ps", "gpu", "eval" }; scaleRoles = new[] { "gpu" }; return;
+                    coreRoles = FallbackAiCore; scaleRoles = FallbackAiScale; return;
                 case MsrHostingPathKind.FinancialTrading:
-                    coreRoles = new[] { "fix", "exec", "risk" }; scaleRoles = new[] { "exec" }; return;
+                    coreRoles = FallbackFinCore; scaleRoles = FallbackFinScale; return;
                 case MsrHostingPathKind.MediaEntertainment:
-                    coreRoles = new[] { "ing", "edge", "cdn" }; scaleRoles = new[] { "edge" }; return;
+                    coreRoles = FallbackMediaCore; scaleRoles = FallbackMediaScale; return;
                 case MsrHostingPathKind.CadRendering:
-                    coreRoles = new[] { "disp", "rnd", "den" }; scaleRoles = new[] { "rnd" }; return;
+                    coreRoles = FallbackCadCore; scaleRoles = FallbackCadScale; return;
                 default:
-                    coreRoles = new[] { "hsm", "enc", "c2" }; scaleRoles = new[] { "enc" }; return;
+                    coreRoles = FallbackBbCore; scaleRoles = FallbackBbScale; return;
             }
         }
 
@@ -1400,17 +1427,47 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        private static readonly object RoleCacheLock = new object();
+        private static readonly Dictionary<string, string> RoleNameCache = new Dictionary<string, string>(256, StringComparer.Ordinal);
+
         /// <summary>
-        /// Extracts the microservice role token from a VM name (e.g. "valk-c4a-web-01" -> "web").
+        /// Extracts the microservice role token from a VM name (e.g. "valk-c4a-web-01" -&gt; "web").
+        /// Cached in a bounded dictionary so 0.5 s hypervisor ticks perform zero string allocations per VM.
         /// </summary>
         public static string ExtractRoleFromVmName(string vmName)
         {
             if (string.IsNullOrWhiteSpace(vmName)) return string.Empty;
-            string[] parts = vmName.Split('-');
-            // Standard format: {client}-{hash3}-{role}-{seq} (4 parts)
-            if (parts.Length >= 4) return parts[parts.Length - 2].ToLowerInvariant();
-            if (parts.Length >= 2) return parts[0].ToLowerInvariant();
-            return vmName.ToLowerInvariant();
+
+            lock (RoleCacheLock)
+            {
+                if (RoleNameCache.TryGetValue(vmName, out string cached))
+                    return cached;
+            }
+
+            string resolved;
+            int lastDash = vmName.LastIndexOf('-');
+            if (lastDash <= 0)
+            {
+                resolved = vmName.ToLowerInvariant();
+            }
+            else
+            {
+                int prevDash = vmName.LastIndexOf('-', lastDash - 1);
+                int firstDash = vmName.IndexOf('-');
+                // Standard format: {client}-{hash3}-{role}-{seq} (3+ dashes -> token before last dash)
+                if (prevDash > firstDash && firstDash >= 0)
+                    resolved = vmName.Substring(prevDash + 1, lastDash - prevDash - 1).ToLowerInvariant();
+                else
+                    resolved = vmName.Substring(0, firstDash).ToLowerInvariant();
+            }
+
+            lock (RoleCacheLock)
+            {
+                if (RoleNameCache.Count >= 4096)
+                    RoleNameCache.Clear();
+                RoleNameCache[vmName] = resolved;
+            }
+            return resolved;
         }
 
         /// <summary>
@@ -1579,13 +1636,21 @@ namespace ModularServerRack.Simulation
         /// <summary>
         /// Estimates a VM's typical baseline CPU MHz consumption (used by Consolidated/Balanced DRS placement
         /// so Consolidated avoids packing a single server straight into CPU contention while idle servers sit open).
+        /// Budgets for the contract's diurnal peak multiplier (1.15x for DayPeak/OffPeak, 1.00x for AlwaysOn).
         /// </summary>
-        public static float EstimateVmBaselineMhz(int tier, MsrHostingPathKind path, string vmName, int cpuCores)
+        public static float EstimateVmBaselineMhz(
+            int tier,
+            MsrHostingPathKind path,
+            string vmName,
+            int cpuCores,
+            MsrDiurnalProfile diurnalProfile = MsrDiurnalProfile.AlwaysOn)
         {
             if (cpuCores <= 0) return 0f;
             float tierClockMhz = MsrHardwareSpecs.ReferenceCoreClockMhz * (1.0f + (Mathf.Clamp(tier, 1, 4) - 1) * 0.16f);
             MsrVmRoleProfile prof = GetRoleWorkloadProfile(vmName, path);
-            return cpuCores * tierClockMhz * prof.BaseDuty;
+            float peakMult = MsrLivingVmSim.GetDiurnalPeakMultiplier(diurnalProfile);
+            float estDuty = Mathf.Clamp(prof.BaseDuty * peakMult, 0.04f, 0.99f);
+            return cpuCores * tierClockMhz * estDuty;
         }
 
         /// <summary>
@@ -1593,7 +1658,7 @@ namespace ModularServerRack.Simulation
         /// VMs in the same Contract share correlated customer traffic cycles while keeping per-VM diversity.
         /// </summary>
         public static float EvaluateVmDemandMhz(
-            MsrActiveContract c, MsrVmInstance vm, double simTimeSec, out float duty)
+            MsrActiveContract c, MsrVmInstance vm, double simTimeSec, out float duty, float diurnalMult = 1.0f)
         {
             duty = 0f;
             if (c == null || vm == null || vm.CpuCores <= 0) return 0f;
@@ -1625,7 +1690,8 @@ namespace ModularServerRack.Simulation
             float burstWave = Mathf.Sin((float)((simTimeSec / prof.BurstPeriodSec) * 6.283185f + cPhase * 1.7f + vPhase * 0.45f));
             float burst = burstWave > 0.72f ? Mathf.Pow((burstWave - 0.72f) / 0.28f, 2f) * prof.BurstAmp : 0f;
 
-            duty = Mathf.Clamp(prof.BaseDuty + slowWave * prof.WaveAmp + fastRipple * prof.WaveAmp * 0.5f + burst, 0.04f, 0.99f);
+            float rawDuty = prof.BaseDuty + slowWave * prof.WaveAmp + fastRipple * prof.WaveAmp * 0.5f + burst;
+            duty = Mathf.Clamp(rawDuty * diurnalMult, 0.04f, 0.99f);
             return maxVmMhz * duty;
         }
     }

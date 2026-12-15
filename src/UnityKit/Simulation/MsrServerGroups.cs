@@ -56,7 +56,7 @@ namespace ModularServerRack.Simulation
 
         public static bool CanBelongToGroup(MsrRackUnit unit)
         {
-            return unit is MsrComputeServer || unit is MsrStorageServer;
+            return unit is IMsrComputeHost || unit is IMsrStorageHost;
         }
 
         public static string SanitizeGroupName(string raw)
@@ -85,7 +85,8 @@ namespace ModularServerRack.Simulation
             float wanBandwidthGbps,
             int bestWanTier,
             bool hasOnlinePinFirewall,
-            MsrSecurityLevel securityLevel)
+            MsrSecurityLevel securityLevel,
+            bool isBridgedAirGapBroken = false)
         {
             bool hasLan = lanMaxServers > 0 && !lanShortfall;
             bool hasWan = wanBandwidthGbps >= 1f;
@@ -100,9 +101,11 @@ namespace ModularServerRack.Simulation
             bool bbHwOk = hasBaseCompute && storageTb >= 8f && hasLan && hasWan && hasOnlineFirewall;
             string bbFwMissing = !hasOnlineFirewall
                 ? "Firewall Module (then set PIN ON + Wireless OFF in Security tab)"
-                : hasOnlinePinFirewall
-                    ? "Security tab: turn Wireless OFF on Firewall"
-                    : "Security tab: enable PIN + turn Wireless OFF on Firewall";
+                : isBridgedAirGapBroken
+                    ? "Security tab: harden bridged wireless/open Firewall"
+                    : hasOnlinePinFirewall
+                        ? "Security tab: turn Wireless OFF on Firewall"
+                        : "Security tab: enable PIN + turn Wireless OFF on Firewall";
 
             var list = new List<MsrHostingPathReadiness>(8)
             {

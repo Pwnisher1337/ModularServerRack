@@ -1,6 +1,6 @@
 # Modular Server Rack (v2) — Design & Architecture Blueprint
 
-> **Status:** Early Alpha (`v0.1.x`) — Live hardware, thermal physics, Server Groups, 7 VM classes, 116 contracts, 4-phase R&D, status LEDs, and procedural spatial rack audio.
+> **Status:** Early Alpha (`v0.3.0`) — Live hardware, sealed-room thermal physics, per-component `Power = Heat`, modular `Simulation/Hypervisor/` & `UI/Console/` architecture, 5 living VM devices, day/night diurnal load curves, SAN Thin Provisioning, Hybrid Metered SLA billing, Server Groups, 116 contracts across 4 contract sizes & Dedicated Group leases, 4-phase R&D, IC10 SLA pins, status LEDs, procedural spatial rack audio, and built-in performance diagnostics.
 > **Workflow:** 100% Pure-C# Procedural 3D Meshes (`ProcMeshKit`) + Runtime Vanilla Stationeers Kitbashing (Zero Blender, Zero Unity Editor AssetBundles)
 > **Art & Implementation Reference:** See [ART_DIRECTION.md](ART_DIRECTION.md) for locked palette swatches, primitives, and runtime integration rules.
 > **Hardware Specs & 8 Hosting Paths:** See [docs/HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md) for locked T1–T4 hardware specifications, 20–75 rack power/cooling scaling, thermal curve, and all 8 hosting specializations.
@@ -18,12 +18,12 @@ Every design pillar below was locked during our `/grill-me` design review and re
 | **Rack Mounting** | **`LibConstruct` Flexible U-Rails** on a **12U Full Server Rack** (`1.852 m` tall, `2×2` SmallGrid footprint, built-in Power & Data backplane). Mix 1U and 2U rack units freely anywhere on the rails. |
 | **Assembly Ergonomics** | **Server Assembly Workbench** (`3×2` SmallGrid, passive mechanical table) — assemble and upgrade internal Compute Server parts (`2 CPU / 8 RAM / 4 GPU`) comfortably looking down into an open top cover, then wrench-pack & carry the assembled `Kit (2U Compute Server)` (preserving all installed parts, color, and custom Labeller name) into any U-slot on a Rack. **Storage Server SSDs** and **Network Modules** hot-swap directly from the front of the Rack. |
 | **Internal Rack Connectivity** | **Rack Backplane / Bus** — wire external Heavy Power & Data cables to the Rack cabinet; mounted Servers automatically draw power and link data through the rear blind-mate backplane spine so multi-rack rooms stay clean and scalable. |
-| **Workloads & Contracts** | **8 Hosting Paths** (Cloud VMs, Scientific Sims, Cold Storage, AI Training/Hosting, Financial Nodes, Media/VR, CAD Rendering, and Air-Gapped Black Box Defense) combining Hosted SLA VMs + Deadline Batch Jobs across independent per-sector Reputation tracks. See [docs/HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md). |
-| **VM Allocation** | **Real Hypervisor Model (Proxmox/Cloud-style)** — each VM runs on a specific physical Compute Server using a slice of its CPU/RAM/GPU (1-click Auto-Place or manual pinning + live migration). Storage Servers & Modular Network Chassis provide pooled SAN storage & LAN/WAN fabric capacity across the Stationeers Data Cable network. |
-| **Economy & Progression** | Craft Racks, Workbench, and T1/T2 Servers/components at the Electronics Printer; fulfill Contracts to earn Credits / Reputation that unlock & purchase enterprise T3/T4 hardware. |
-| **Thermal & Cooling** | **Pure Vanilla Room Cooling Only** — 100% of electrical power draw (`IdleWatts + LoadWatts`) dumps real heat into the room's Stationeers atmosphere (pressurized air required; vacuum overheats rapidly). Overheating throttles/shuts down Servers; players engineer cooling with vanilla ACs, Wall Coolers, and vents. |
-| **Logic / IC10** | **Minimal Logic Only** — Rack exposes `On` (writable), `Power`, `PowerActual`, and `RequiredPower` on its Data Cable; detailed monitoring lives inside the Datacenter Console UI. |
-| **UI Entry Point & Security** | **Hybrid 3D Monitor + Floating Dear ImGui Console** (`MsrDatacenterConsole`) via `ItemMsrRackControlMotherboard` in both wired `StructureComputer`s and handheld `ItemLaptop`s (Direct Crash-Cart Tap + 35 m Wireless Roaming), protected by `ItemMsrFirewallModule` (Network ID, PIN lock, Stealth mode, Air-Gap mode, instant token revocation). |
+| **Workloads & Contracts** | **8 Hosting Paths** (Cloud VMs, Scientific Sims, Cold Storage, AI Training/Hosting, Financial Nodes, Media/VR, CAD Rendering, and Air-Gapped Black Box Defense) combining **Hybrid Metered SLA VMs** (`20%` Reserved + `80%` Live Usage), fixed-reward **Deadline Batch Jobs**, and exclusive **Dedicated Group Leases** across **4 Contract Sizes** (`Low`, `Medium`, `High`, `Dedicated`) and independent per-sector Reputation tracks. See [docs/HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md). |
+| **VM Allocation & Living Devices** | **Real Hypervisor Model (`Simulation/Hypervisor/`)** — strict single-host physical RAM & GPU bin-packing with configurable **Balanced / Consolidated** DRS placement, **CPU Overcommit (`1:1–6:1`)**, **SAN Thin Provisioning (`1:1–3:1`)**, and **5 living virtual devices per VM** (`vCPU`, `vRAM`, optional `vGPU` Light/Medium/Heavy, growing/compacting `vDisk` + shared SAN, `vNIC`) driven by Stationeers' **day/night clock** (`DAY` / `NIGHT` / `24/7`). |
+| **Economy & Progression** | Craft Racks, Workbench, and **Tier 1** hardware at the Electronics Printer; unlock **Tier 2–4** blueprints live in every Electronics Printer through the **4-Phase Server R&D Tech Tree** (with Tier 3–4 requiring the **Tier 2 Electronics Printer** upgrade). Fulfill Contracts to earn Credits (paid out to Credit Cards, with SLA breach fines, Account Debt, and notice-period offboarding) and Reputation (`Rank 1–4`). |
+| **Thermal & Cooling** | **Pure Vanilla Room Cooling Only (`Per-Component Power = Heat`)** — 100% of live component electrical draw (`CPU`, `RAM`, `GPU`, `SSD I/O`, `LAN`, `WAN`, `Firewall`) dumps real heat into the sealed room's Stationeers atmosphere (enforces sealed Room + `>= 20 kPa` pressure interlock; full cooling at `>= 80 kPa`). Overheating applies single-application `PerformanceScale` throttling and protective shutdown (`> 75 °C`). |
+| **Logic / IC10** | **Actionable Rack Telemetry Pins** — `MsrRack12U` exposes `On` (writable), `Power`, `PowerActual`, `RequiredPower`, `Temperature`, `Ratio` (watt-derived load), `Error` (thermal/env/power/SLA fault), `Setting` (worst hosted contract SLA % `0–100`), and `Mode` (`0` OK, `1` Off/Unpowered, `2` No Room/Low Air, `3` Throttling, `4` Overheat, `5` SLA Fault) for vanilla Klaxons, LED Displays, and Hardsuit alerts. |
+| **UI Entry Point & Security** | **Hybrid 3D Monitor + Modular Dear ImGui Console** (`UI/Console/`, 7 tabs, Fullscreen toggle, visual hardware bay schematics, rolling charts, and detachable **Telemetry Monitor** & **Perf Diagnostics** windows) via `ItemMsrRackControlMotherboard` in wired `StructureComputer`s and handheld `ItemLaptop`s (Direct Crash-Cart Tap + 35 m Wireless Roaming), protected by `ItemMsrFirewallModule` with weakest-link bridged air-gap enforcement. |
 | **Reliability & Failures** | **No Random RNG Failures** — all incidents are real Stationeers engineering failures (power blackouts, room overheating, under-provisioned CPU/RAM/GPU/Storage/Bandwidth). |
 | **Packaging & Modularity** | **Single unified mod (`ModularServerRack.dll`)** cleanly split internally into `Core/` and `Servers/` (plus a future `Logic/` module — visual PoC archived in `docs/poc_rack_logic/`), with BepInEx / StationeersLaunchPad Mod Menu toggles (`MsrConfig`). |
 
@@ -91,34 +91,46 @@ Vanilla Stationeers assets are borrowed live at startup from `WorldManager.Insta
 
 ```
 ModularServerRack/
+├── README.md                           # Public overview, configuration, build & benchmark commands
+├── CHANGELOG.md                        # Versioned Keep a Changelog release history
 ├── DESIGN.md                           # This design & architecture blueprint
 ├── ART_DIRECTION.md                    # Locked visual cookbook, palette & Unity integration rules
 ├── deploy.ps1                          # Build & deploy script to Stationeers mods folder
 ├── docs/
+│   ├── HARDWARE_AND_HOSTING_SPEC.md    # Locked T1–T4 hardware, thermal, hosting, billing & R&D specs
+│   ├── ROADMAP.md                      # Public planned feature roadmap & endgame vision
 │   └── poc_rack_logic/                 # Archived 1U Rack Logic Chips visual PoC (backlog)
 ├── mod/
 │   ├── About/                          # About.xml & workshop preview icons
 │   └── GameData/                       # electronics.xml recipes & Language/english.xml (F1 Stationpedia)
 ├── src/
-│   ├── ProcMeshKit/                    # Pure-C# bevel/chamfer/pilot-lamp mesh toolkit + .glb exporter
+│   ├── ProcMeshKit/                    # Pure-C# procedural mesh toolkit, DSP rack audio & .glb exporter
 │   ├── Models/
 │   │   ├── Core/                       # RackSpecs, ServerRackModel, BlankingPlateModel, KitModels
 │   │   ├── Servers/                    # Workbench, Compute, Storage, NetworkChassis, ComponentItems
 │   │   └── ShowcaseModel.cs            # Diorama & lineup showcases
 │   └── UnityKit/
 │       ├── ModularServerRackPlugin.cs  # BepInEx + LaunchPadBooster entry point
-│       ├── Core/                       # MsrRackHost, RackRailBoard, MsrConfig, PrefabFactory.Core, Kits
+│       ├── Core/                       # MsrRackHost, RailBoard, AudioSystem, Config, PerfProfiler, Kitbash
 │       ├── Servers/                    # MsrWorkbench, MsrServerUnits, PrefabFactory.Servers, SlotRules
-│       ├── Simulation/                 # MsrHardwareSpecs, MsrRackThermalSim (next: Hypervisor & 8-Path Contracts)
-│       └── UI/                         # MsrRackControlMotherboard, MsrDatacenterConsole, MsrImGuiWidgets, LaptopBridge
+│       ├── Simulation/
+│       │   ├── MsrHardwareSpecs.cs     # T1–T4 specs, per-component watts & security evaluation
+│       │   ├── MsrRackThermalSim.cs    # Sealed-room atmosphere pressure & thermal simulation
+│       │   ├── MsrResearchEngine.cs    # 4-phase 9-node R&D tech tree & Printer gating
+│       │   ├── MsrContracts*.cs        # 116-contract catalog, VM classes & offer generator
+│       │   └── Hypervisor/             # Facade, Context, Topology, Persistence, Scheduling/, Workloads/, Billing/, Telemetry/
+│       └── UI/
+│           ├── MsrRackControlMotherboard.cs, MsrNetworkSnapshot.cs, MsrImGuiWidgets.cs, MsrImGuiCharts.cs
+│           └── Console/                # Shell, Context, reusable Components/ (Popups, Schematics, Tables) & 7 modular Tabs/
 ├── tools/
-│   └── MeshPreview/                    # Offline CLI: 31 .glb/.png exports + AssemblyFitValidator
-└── preview_out/                        # Generated .glb models & SSAA contact sheets (gitignored)
+│   ├── MeshPreview/                    # Offline CLI: .glb/.png renders, AssemblyFitValidator & WAV audio export
+│   └── SimBench/                       # Offline CLI: 5–150 rack Living VM / Diurnal / Metered Billing stress benchmark
+└── preview_out/                        # Generated .glb models, contact sheets & audio WAVs (gitignored)
 ```
 
-### Phases
-- **Phase 0 (Done):** `ProcMeshKit` + all 32 procedural models + offline `.glb` & SSAA PNG contact sheet tool + `AssemblyFitValidator`.
-- **Phase 1 (Done):** Single-DLL `Core/` + `Servers/` + `UI/` runtime, vanilla kitbashing, matte Spray Can paint, Workbench ↔ Rack portable Compute Server workflow, 8-bay SSD & 4-bay Network hot-swap, Labeller nameplates, `F1` Stationpedia + `english.xml`, `MsrConfig` menu toggles, Floating Dear ImGui Datacenter Console + reusable `MsrImGuiWidgets` kit, Hot-Swap Firewall Module (`ItemMsrFirewallModule`), and Vanilla Laptop Direct-Tap / 35 m Wireless / PIN auth.
-- **Phase 2A (Next):** Hardware Spec Engine ([docs/HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md)), 20–75 rack calibrated live Power/Heat (`Watts` → Stationeers room `Atmosphere`), Rack thermal states driving physical Busy/Thermal/Error pilot lamps, and live capacity/thermal telemetry in the Console.
-- **Phase 2B:** Real Hypervisor simulation (8 Hosting Paths, Hosted SLA VMs + Deadline Batch Jobs, Auto-Place + manual server pinning, per-sector Reputation).
-- **Phase 3:** Credits/Trader/Unlock progression for T3/T4 enterprise hardware, balancing, save/load hardening, and polish (plus optional future `Logic/` submodule from `docs/poc_rack_logic/`).
+### Completed Milestones & Future Direction
+- **Phase 0 (Done):** `ProcMeshKit` + all 32 procedural models + offline `.glb` / SSAA PNG renderer + `AssemblyFitValidator`.
+- **Phase 1 (Done):** Single-DLL `Core/` + `Servers/` + `UI/` runtime, vanilla kitbashing, matte Spray Can paint, Workbench ↔ Rack portable Compute Server workflow, 8-bay SSD & 4-bay Network hot-swap, Labeller nameplates, `F1` Stationpedia + `english.xml`, `MsrConfig` menu toggles, Hot-Swap Firewall Module (`ItemMsrFirewallModule`), and Vanilla Laptop Direct-Tap / 35 m Wireless / PIN auth.
+- **Phase 2 (Done):** T1–T4 Hardware Spec Engine, sealed-room thermal/pressure physics, Server Groups with N+1 failover, 116 contracts across 8 Hosting Paths & 4 Contract Sizes (incl. Dedicated Group leases), strict single-host DRS bin-packing, 7 VM classes, 5 living virtual devices, per-component `Power = Heat`, day/night diurnal load curves, SAN Thin Provisioning, Hybrid Metered SLA billing, SLA breach fines / Account Debt / notice-period offboarding, and procedural 3D spatial rack audio.
+- **Phase 3 (Done):** 4-Phase Server R&D Tech Tree with live Electronics Printer gating (T3–T4 requiring Tier 2 Electronics Printer), full IC10 Rack SLA telemetry pins, modular 7-tab `UI/Console/` & `Simulation/Hypervisor/` refactors, detachable Telemetry & Perf Diagnostics windows, offline `tools/SimBench`, and multiplayer sync / `V3` save migration.
+- **Next (See [docs/ROADMAP.md](docs/ROADMAP.md)):** Additional telemetry charts, Physical Comms Dish & Antenna Uplink, Hardware Wear & HA Failover, 4U Blade Servers, and Post-T4 AI Accelerators & Self-Hosted Foundation Models.

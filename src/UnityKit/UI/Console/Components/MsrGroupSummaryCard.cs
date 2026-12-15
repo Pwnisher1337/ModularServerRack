@@ -23,8 +23,8 @@ namespace ModularServerRack.UI
             MsrActiveContract dedLease = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, grp.GroupName);
             bool floorBreached = dedLease != null && dedLease.IsDedicatedFloorBreached;
 
-            Vector4 dotCol = (grp.HasOverheatMember || alloc.HasCpuContention || floorBreached) ? MsrImGuiStyle.StatusErr
-                           : (grp.MemberCount == 0 || grp.HasOfflineMember) ? MsrImGuiStyle.StatusWarn
+            Vector4 dotCol = (grp.HasOverheatMember || alloc.HasCpuContention || floorBreached || alloc.IsSanFull) ? MsrImGuiStyle.StatusErr
+                           : (grp.MemberCount == 0 || grp.HasOfflineMember || alloc.IsSanHigh) ? MsrImGuiStyle.StatusWarn
                            : MsrImGuiStyle.StatusOk;
 
             string rightTag;
@@ -39,10 +39,20 @@ namespace ModularServerRack.UI
                 rightTag = "FLOOR!";
                 rightCol = MsrImGuiStyle.StatusErr;
             }
+            else if (alloc.IsSanFull)
+            {
+                rightTag = "SAN FULL";
+                rightCol = MsrImGuiStyle.StatusErr;
+            }
             else if (alloc.HasCpuContention)
             {
                 rightTag = "CPU!";
                 rightCol = MsrImGuiStyle.StatusErr;
+            }
+            else if (alloc.IsSanHigh)
+            {
+                rightTag = "SAN HIGH";
+                rightCol = MsrImGuiStyle.StatusWarn;
             }
             else if (dedLease != null)
             {
@@ -66,21 +76,23 @@ namespace ModularServerRack.UI
             }
 
             float cpuFrac = grp.OnlineCpuMhz > 1f ? alloc.TotalDemandCpuMhz / grp.OnlineCpuMhz : 0f;
-            float ramFrac = grp.OnlineRamGb > 0 ? (float)alloc.TotalUsedRamGb / grp.OnlineRamGb : 0f;
-            float gpuFrac = grp.OnlineGpuTflops > 0.01f ? alloc.TotalUsedGpuTflops / grp.OnlineGpuTflops : 0f;
-            float sanFrac = grp.OnlineStorageTb > 0.01f ? alloc.CommittedStorageTb / grp.OnlineStorageTb : 0f;
+            float ramFrac = grp.OnlineRamGb > 0 ? alloc.LiveRamGb / grp.OnlineRamGb : 0f;
+            float gpuFrac = grp.OnlineGpuTflops > 0.01f ? alloc.LiveGpuTflops / grp.OnlineGpuTflops : 0f;
+            float sanFrac = grp.OnlineStorageTb > 0.01f ? alloc.LiveTotalStorageTb / grp.OnlineStorageTb : 0f;
             float peakUtil = Mathf.Clamp01(Mathf.Max(Mathf.Max(cpuFrac, ramFrac), Mathf.Max(gpuFrac, sanFrac)));
 
-            Vector4 barCol = (alloc.HasCpuContention || floorBreached || grp.HasOverheatMember) ? MsrImGuiStyle.StatusErr
-                           : peakUtil > 0.85f ? MsrImGuiStyle.StatusWarn
+            Vector4 barCol = (alloc.HasCpuContention || floorBreached || grp.HasOverheatMember || alloc.IsSanFull) ? MsrImGuiStyle.StatusErr
+                           : (Mathf.Max(cpuFrac, Mathf.Max(ramFrac, gpuFrac)) > 0.85f || alloc.IsSanHigh) ? MsrImGuiStyle.StatusWarn
                            : dedLease != null ? MsrImGuiStyle.GetTierVec(4)
                            : MsrImGuiStyle.AccentCyan;
 
             Vector4? borderTint = null;
             if (!selected)
             {
-                if (grp.HasOverheatMember || alloc.HasCpuContention || floorBreached)
+                if (grp.HasOverheatMember || alloc.HasCpuContention || floorBreached || alloc.IsSanFull)
                     borderTint = MsrImGuiStyle.StatusErr;
+                else if (alloc.IsSanHigh)
+                    borderTint = MsrImGuiStyle.StatusWarn;
                 else if (dedLease != null)
                     borderTint = new Vector4(MsrImGuiStyle.Tier4.x, MsrImGuiStyle.Tier4.y, MsrImGuiStyle.Tier4.z, 0.52f);
             }

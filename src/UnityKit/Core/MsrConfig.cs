@@ -25,6 +25,8 @@ namespace ModularServerRack
         private static ConfigEntry<float> _contractPayoutMultiplier;
         private static ConfigEntry<float> _rackAudioVolume;
         private static ConfigEntry<bool> _locateBeaconPing;
+        private static ConfigEntry<bool> _enablePerfDiagnostics;
+        private static ConfigEntry<float> _perfAutoLogSeconds;
 
         public static bool EnableDatacenterServers => _enableDatacenterServers == null || _enableDatacenterServers.Value;
         public static float ResearchSpeedMultiplier => _researchSpeedMultiplier == null
@@ -37,6 +39,10 @@ namespace ModularServerRack
             ? 0.75f
             : UnityEngine.Mathf.Clamp(_rackAudioVolume.Value, 0.0f, 2.0f);
         public static bool LocateBeaconPing => _locateBeaconPing == null || _locateBeaconPing.Value;
+        public static bool EnablePerfDiagnostics => _enablePerfDiagnostics != null && _enablePerfDiagnostics.Value;
+        public static float PerfAutoLogSeconds => _perfAutoLogSeconds == null
+            ? 0f
+            : UnityEngine.Mathf.Clamp(_perfAutoLogSeconds.Value, 0f, 300f);
 
         internal static void Bind(ConfigFile config)
         {
@@ -74,6 +80,20 @@ namespace ModularServerRack
                 "LocateBeaconPing",
                 true,
                 "Play a soft directional ping when the Enterprise UID Locate beacon is active on a Rack or Server.");
+
+            _enablePerfDiagnostics = config.Bind(
+                "Diagnostics",
+                "EnablePerfDiagnostics",
+                false,
+                "Enable lightweight runtime performance profiling (sim tick ms, audio, atmo thermal, console UI, and GC allocations) and show the Perf button in the Datacenter Console. Live adjustable without restart.");
+
+            _perfAutoLogSeconds = config.Bind(
+                "Diagnostics",
+                "PerfAutoLogSeconds",
+                0f,
+                new ConfigDescription(
+                    "When EnablePerfDiagnostics is enabled, periodically write a 1-line performance summary to BepInEx/LogOutput.log every N seconds (0 = disabled; manual dump still available in the Perf popup).",
+                    new AcceptableValueRange<float>(0f, 300f)));
         }
 
         public static bool IsPrefabModuleEnabled(string prefabName)

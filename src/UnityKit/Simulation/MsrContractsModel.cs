@@ -60,6 +60,28 @@ namespace ModularServerRack.Simulation
         Accelerator = 6  // GPU: vis, hvac, trn, rl, diff, llm, inf, rsn, rnd, rt, bake, fea, cad, sim, den, xcod, fold, mhd, plasma, mag, qnt, gpu
     }
 
+    public enum MsrGpuLoadProfile
+    {
+        None   = 0,
+        Light  = 1, // 15%-35%, bursts to 55%
+        Medium = 2, // 45%-70%, waves to 85%
+        Heavy  = 3  // 85%-100% sustained
+    }
+
+    public enum MsrDiurnalProfile
+    {
+        DayPeak  = 0, // DAY:   0.55x..1.15x (peaks midday, dips overnight; 0.85x mean)
+        OffPeak  = 1, // NIGHT: 0.55x..1.15x (peaks overnight, quiet midday; 0.85x mean)
+        AlwaysOn = 2  // 24/7:  1.00x steady round-the-clock demand
+    }
+
+    public enum MsrSlaFaultSeverity
+    {
+        Nominal     = 0, // Recovers SLA toward 100%; full metered pay when SlaHealth >= 80%
+        MildTrouble = 1, // Standard SLA only: bi-directionally converges SLA toward 85%; partial metered pay when SlaHealth >= 80%
+        SevereFault = 2  // Drains SLA toward 0% (0.25%/s, or 0.45%/s Strict/Black-Box); 0 Cr/hr immediately
+    }
+
     public readonly struct MsrVmSpec
     {
         public readonly string Role;
@@ -153,6 +175,23 @@ namespace ModularServerRack.Simulation
         public float LiveCpuDuty;  // Current busyness duty cycle (0..1)
         public float ContentionPct;// CPU Ready starvation percentage (0..100%) when overcommitted cluster > 100% MHz
 
+        // Persisted live vDisk usage (TB) & runtime compaction state
+        public float LiveStorageTb;
+        public float CompactionTimerSec;
+        public float CompactionBurstRemainingSec;
+        public float CompactionDrainTbPerSec;
+        public int CompactionCycleCount;
+
+        // Live virtual device telemetry (vRAM, vGPU, vDisk I/O, vNIC — computed each 0.5 s tick)
+        public float LiveRamGb;
+        public MsrGpuLoadProfile GpuLoadProfile;
+        public float DemandGpuTflops;
+        public float LiveGpuTflops;
+        public float LiveGpuDuty;
+        public float LiveStorageIoGbps;
+        public float LiveWanGbps;
+        public float LiveLanGbps;
+
         public bool IsDownloadingExpansion => Status == MsrVmStatus.Downloading && DownloadTotalGb > 0.01f && DownloadDoneGb < DownloadTotalGb;
         public float DownloadFraction => DownloadTotalGb > 0.01f ? Math.Min(1f, Math.Max(0f, DownloadDoneGb / DownloadTotalGb)) : 1f;
 
@@ -203,6 +242,7 @@ namespace ModularServerRack.Simulation
         public MsrWorkloadMode Mode;
         public int Tier = 1; // 1..4
         public MsrContractSize Size = MsrContractSize.Low;
+        public MsrDiurnalProfile DiurnalProfile = MsrDiurnalProfile.AlwaysOn;
         public bool IsDedicatedGroup => Size == MsrContractSize.DedicatedGroup;
 
         // Dedicated Group minimum hardware floor (non-zero only when Size == DedicatedGroup)
@@ -279,6 +319,7 @@ namespace ModularServerRack.Simulation
         public MsrWorkloadMode Mode;
         public int Tier = 1;
         public MsrContractSize Size = MsrContractSize.Low;
+        public MsrDiurnalProfile DiurnalProfile = MsrDiurnalProfile.AlwaysOn;
         public bool IsDedicatedGroup => Size == MsrContractSize.DedicatedGroup;
 
         // Dedicated Group minimum hardware floor & autonomous orchestrator state
@@ -304,6 +345,12 @@ namespace ModularServerRack.Simulation
         public float MinExtraStorageTb;
         public float MaxExtraStorageTb;
         public float CurrentExtraStorageTb;
+        public float LiveExtraStorageTb;
+        public float LiveExtraStorageIoGbps;
+        public float ExtraCompactionTimerSec;
+        public float ExtraCompactionBurstRemainingSec;
+        public float ExtraCompactionDrainTbPerSec;
+        public int ExtraCompactionCycleCount;
 
         // Per-VM template (used when approving +VM scale-up Change Orders)
         public int VmCpuCores = 4;
@@ -356,10 +403,16 @@ namespace ModularServerRack.Simulation
         public long TotalEarnedCredits;
         public int CyclesPaid;
         public float FractionalCreditRemainder;
+        public float CycleUsageIntegral;  // Persisted V3 accrued (UsageIndex * slaFactor * dt) in current 60 s SLA cycle
+        public float CyclePayableSeconds; // Persisted V3 accrued (slaFactor * dt) in current 60 s SLA cycle
+        public float ContractTermSeconds; // Persisted V3 term seam (0 = unlimited today; future 30d-1yr leases)
 
-        // Live Status Summary
+        // Live Status Summary & Metered Billing Telemetry
         public string HealthNote = string.Empty;
         public bool IsDedicatedFloorBreached;
+        public MsrSlaFaultSeverity SlaFaultSeverity;
+        public float LiveUsageIndex = 1f;
+        public float LiveRateCrHr;
 
         // Spawned VMs & Pending Customer Change Order
         public int NextVmSequence = 1;
@@ -469,6 +522,77 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        public float TotalLiveRamGb
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveRamGb;
+                return sum;
+            }
+        }
+
+        public float TotalLiveGpuTflops
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveGpuTflops;
+                return sum;
+            }
+        }
+
+        public float RawLiveStorageTb
+        {
+            get
+            {
+                float sum = LiveExtraStorageTb;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveStorageTb;
+                return sum;
+            }
+        }
+
+        public float TotalLiveStorageTb
+        {
+            get
+            {
+                float raw = RawLiveStorageTb;
+                if (Phase == MsrContractPhase.Terminating)
+                    return raw * Math.Max(0f, 1f - TransferFraction);
+                return raw;
+            }
+        }
+
+        public float TotalLiveStorageIoGbps
+        {
+            get
+            {
+                float sum = LiveExtraStorageIoGbps;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveStorageIoGbps;
+                return sum;
+            }
+        }
+
+        public float TotalLiveWanGbps
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveWanGbps;
+                return sum;
+            }
+        }
+
+        public float TotalLiveLanGbps
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveLanGbps;
+                return sum;
+            }
+        }
+
         public int RunningVmCount
         {
             get
@@ -533,8 +657,29 @@ namespace ModularServerRack.Simulation
             : 1f;
 
         /// <summary>
+        /// True during initial post-download cluster spin-up on non-Dedicated SLA contracts
+        /// while every VM is still Provisioning or Downloading (scales down only when all VMs are booting).
+        /// </summary>
+        public bool IsDeployingInitialCluster
+        {
+            get
+            {
+                if (Mode != MsrWorkloadMode.SlaContinuous || Phase != MsrContractPhase.Running || IsDedicatedGroup || Vms.Count == 0)
+                    return false;
+                for (int i = 0; i < Vms.Count; i++)
+                {
+                    MsrVmStatus st = Vms[i].Status;
+                    if (st != MsrVmStatus.Provisioning && st != MsrVmStatus.Downloading)
+                        return false;
+                }
+                return true;
+            }
+        }
+
+        /// <summary>
         /// True when an active SLA contract has its hourly credit payouts suspended due to
-        /// low SLA health (&lt; 80%) or currently Degraded / Offline VMs.
+        /// low SLA health (&lt; 80%), Severe faults, Offline VMs, or initial cluster deployment.
+        /// Note: Standard SLA Mild Trouble with SlaHealth &gt;= 80% DOES pay partial metered Cr/hr.
         /// Derived purely from synced fields so multiplayer clients and saves stay consistent.
         /// </summary>
         public bool IsSlaPayoutSuspended
@@ -543,11 +688,12 @@ namespace ModularServerRack.Simulation
             {
                 if (Mode != MsrWorkloadMode.SlaContinuous) return false;
                 if (Phase != MsrContractPhase.Running && Phase != MsrContractPhase.Migrating && !IsInOffboardNotice) return false;
+                if (IsDeployingInitialCluster) return true;
                 if (IsDedicatedFloorBreached || SlaHealth < MsrHypervisorEngine.SlaPayoutMinHealth) return true;
+                if (SlaFaultSeverity == MsrSlaFaultSeverity.SevereFault) return true;
                 for (int i = 0; i < Vms.Count; i++)
                 {
-                    MsrVmStatus st = Vms[i].Status;
-                    if (st == MsrVmStatus.Offline || st == MsrVmStatus.Degraded)
+                    if (Vms[i].Status == MsrVmStatus.Offline)
                         return true;
                 }
                 return false;
@@ -644,14 +790,25 @@ namespace ModularServerRack.Simulation
         public int CommittedGpuVramGb;
         public float CommittedStorageTb;
         public float RdStorageTb;
+        public float SanThinRatio;               // Configured SAN Thin Provisioning ratio (1.0, 1.5, 2.0, or 3.0)
+        public float CommittedCustomerStorageTb; // Reserved customer SAN quota (excludes R&D scratch)
+        public float LiveCustomerStorageTb;      // Live physical customer SAN usage (vDisks + shared SAN)
+        public bool IsSanHigh;                   // >= 85% physical live SAN AND oversubscribed (CommittedStorageTb > OnlinePhysicalSanTb)
+        public bool IsSanFull;                   // >= 100% physical live SAN (or 0 online SAN with customer storage)
         public float CommittedStorageIoGbps;
         public float CommittedWanGbps;
+        public float LiveRamGb;
+        public float LiveGpuTflops;
+        public float LiveStorageIoGbps;
+        public float LiveWanGbps;
+        public float LiveLanGbps;
 
         // Live real physical CPU MHz utilization & Overcommit policy telemetry
         public int OvercommitCapRatio;      // Configured max vCPU:pCPU ratio (1, 2, 4, or 6)
         public float ContractDemandCpuMhz;  // Live customer demanded MHz across Group
         public float ContractLiveCpuMhz;    // Live customer delivered MHz across Group
         public float RdLiveCpuMhz;          // Live R&D Worker MHz absorbing remaining free GHz
+        public float EstimatedPeakCpuMhz;   // Peak 1.15x diurnal window customer CPU MHz (accounts for DAY + NIGHT offset)
         public bool HasCpuContention;       // True when customer demand > 100% of Group physical MHz
 
         // Preemptible R&D Worker VMs currently absorbing free headroom (never blocks Contracts!)
@@ -667,5 +824,6 @@ namespace ModularServerRack.Simulation
         public int TotalUsedRamGb => CommittedRamGb + RdRamGb;
         public float TotalUsedGpuTflops => CommittedGpuTflops + RdGpuTflops;
         public int TotalUsedGpuVramGb => CommittedGpuVramGb + RdGpuVramGb;
+        public float LiveTotalStorageTb => LiveCustomerStorageTb + RdStorageTb;
     }
 }

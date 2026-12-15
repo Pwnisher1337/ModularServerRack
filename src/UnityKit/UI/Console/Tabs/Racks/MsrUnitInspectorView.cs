@@ -408,14 +408,14 @@ namespace ModularServerRack.UI
                 ? $"{MsrHardwareSpecs.FormatCapacityGb(hs.AllocRamGb)} / {MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb)}"
                 : MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb);
             string ramSub = unit.Specs.RamGb > 0 && hs.AllocRamGb > 0
-                ? $"{(float)hs.AllocRamGb / unit.Specs.RamGb * 100f:F0}% allocated · {unit.RamCount}/8 DIMMs"
+                ? $"Live {hs.LiveRamGb:F0} GB ({(float)hs.AllocRamGb / unit.Specs.RamGb * 100f:F0}% res · {unit.RamCount}/8 DIMMs)"
                 : $"{unit.RamCount} / 8 DIMMs";
 
             string gpuVal = hs.AllocGpuTflops > 0.01f
                 ? $"{hs.AllocGpuTflops:F0} / {unit.Specs.GpuTflops:F0} TF"
                 : $"{unit.Specs.GpuTflops:F0} TF";
             string gpuSub = unit.Specs.GpuVramGb > 0 && hs.AllocGpuVramGb > 0
-                ? $"{hs.AllocGpuVramGb} / {unit.Specs.GpuVramGb} GB VRAM ({unit.GpuCount}/4)"
+                ? $"Live {hs.LiveGpuTflops:F0} TF · {hs.AllocGpuVramGb}/{unit.Specs.GpuVramGb}G VRAM"
                 : $"{unit.GpuCount}/4 GPUs · {unit.Specs.GpuVramGb} GB VRAM";
 
             MsrImGuiWidgets.KpiStrip(
@@ -437,7 +437,9 @@ namespace ModularServerRack.UI
                     "LIVE HOST ALLOCATION",
                     hs.AnyDegradedVm ? $"Load {hs.UnitLoad * 100f:F0}% · CONTENTION!" : $"Load {hs.UnitLoad * 100f:F0}% · Strict 1:1 RAM & GPU",
                     hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitCompute);
-                MsrResourcePoolBars.DrawComputeHostAllocationBars("##UnitHostAllocBars", unit, hs.LiveCpuMhz, hs.AllocRamGb, hs.AllocGpuTflops, hs.AnyDegradedVm);
+                MsrResourcePoolBars.DrawComputeHostAllocationBars(
+                    "##UnitHostAllocBars", unit, hs.LiveCpuMhz, hs.AllocRamGb, hs.AllocGpuTflops, hs.AnyDegradedVm,
+                    hs.LiveRamGb, hs.LiveGpuTflops);
                 ImGui.Spacing();
             }
 
@@ -461,15 +463,15 @@ namespace ModularServerRack.UI
         {
             bool unitActive = parentRack != null && parentRack.IsOnline && !parentRack.IsHalted;
             float uLoad = unitActive ? MsrHypervisorEngine.GetUnitLoad(unit.ReferenceId) : 0f;
-            float perfScale = (parentRack != null && parentRack.IsOnline) ? Mathf.Clamp01(parentRack.PerformanceScale) : 0f;
             float liveWatts = unitActive
-                ? Mathf.Lerp(unit.Specs.IdleWatts, unit.Specs.PeakLoadWatts, Mathf.Clamp01(uLoad) * perfScale)
+                ? Mathf.Lerp(unit.Specs.IdleWatts, unit.Specs.PeakLoadWatts, Mathf.Clamp01(uLoad))
                 : (parentRack != null && parentRack.IsOnline ? unit.Specs.IdleWatts : 0f);
 
             MsrGroupSnapshot grp = !string.IsNullOrEmpty(unit.GroupName) ? ctx.FindGroup(unit.GroupName) : null;
             MsrGroupAllocation alloc = grp != null ? MsrHypervisorEngine.ComputeGroupAllocation(ctx.Snapshot, grp.GroupName) : default;
 
-            float activeTransferGBps = 0f;
+            float customerTransferGBps = 0f;
+            float rdTransferGBps = 0f;
             int grpContracts = 0;
             if (grp != null)
             {
@@ -481,42 +483,68 @@ namespace ModularServerRack.UI
                     bool migDest = c.Phase == MsrContractPhase.Migrating &&
                                    string.Equals(c.MigratingToGroup, grp.GroupName, StringComparison.OrdinalIgnoreCase);
                     if (sameGrp) grpContracts++;
-                    if (sameGrp && (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading || c.Phase == MsrContractPhase.Terminating))
-                        activeTransferGBps += Math.Max(0f, c.LastTransferRateGBps);
+                    if (sameGrp && (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading ||
+                        (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice)))
+                        customerTransferGBps += Math.Max(0f, c.LastTransferRateGBps);
                     if ((sameGrp || migDest) && c.Phase == MsrContractPhase.Migrating)
-                        activeTransferGBps += Math.Max(0f, c.LastMigrationRateGBps);
+                        customerTransferGBps += Math.Max(0f, c.LastMigrationRateGBps);
                 }
 
-                long scopeId = MsrHypervisorEngine.GetNetworkScopeId(ctx.Snapshot);
-                MsrResearchNode activeRd = MsrResearchEngine.GetActiveNode();
-                if (activeRd != null &&
-                    MsrResearchEngine.IsGroupRdEnabled(scopeId, grp.GroupName) &&
-                    (activeRd.Phase == MsrResearchPhase.Downloading || activeRd.Phase == MsrResearchPhase.Uploading))
+                List<MsrHypervisorEngine.MsrRdVmEntry> rdVms = MsrHypervisorEngine.GetRdVmsForSnapshot(ctx.Snapshot);
+                for (int i = 0; i < rdVms.Count; i++)
                 {
-                    activeTransferGBps += Math.Max(0f, activeRd.LastTransferRateGBps);
+                    MsrHypervisorEngine.MsrRdVmEntry ent = rdVms[i];
+                    if (ent.IsTransferWorker &&
+                        ent.Vm.IsHoldingPoolResources &&
+                        string.Equals(ent.GroupName, grp.GroupName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        rdTransferGBps += ent.Vm.LiveStorageIoGbps;
+                    }
                 }
             }
 
+            float totalTransferGBps = customerTransferGBps + rdTransferGBps;
+            float grpLiveIo = alloc.LiveStorageIoGbps + customerTransferGBps;
             string capSub = grp != null && grp.OnlineStorageTb > 0.01f
                 ? $"{unit.SsdCount}/8 SSDs · {(unit.Specs.StorageTb / grp.OnlineStorageTb * 100f):F0}% of '{grp.GroupName}'"
                 : $"{unit.SsdCount} / 8 Enterprise SSDs";
             string ioSub = grp != null
-                ? $"Group I/O {alloc.CommittedStorageIoGbps:F1} / {grp.OnlineStorageThroughputGbps:F1} GB/s"
+                ? (alloc.CommittedStorageIoGbps > 0.01f
+                    ? $"Grp {grpLiveIo:F1} live · {alloc.CommittedStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s"
+                    : $"Group Live I/O {grpLiveIo:F1} / {grp.OnlineStorageThroughputGbps:F1} GB/s")
                 : "Sustained NVMe SAN I/O";
 
             string poolVal, poolSub;
             Vector4 poolAccent;
             if (grp != null)
             {
-                poolVal = $"{MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}";
-                float freeTb = Mathf.Max(0f, grp.OnlineStorageTb - alloc.CommittedStorageTb);
+                poolVal = $"{MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}";
                 string redTag = grp.HasStorageRedundancy ? "N+1 OK" : "Single SPOF";
-                poolSub = alloc.RdStorageTb > 0.01f
-                    ? $"{MsrHardwareSpecs.FormatStorageTb(freeTb)} free (incl. {MsrHardwareSpecs.FormatStorageTb(alloc.RdStorageTb)} R&D) · {redTag}"
-                    : $"{MsrHardwareSpecs.FormatStorageTb(freeTb)} free · {redTag}";
-                poolAccent = (grp.OnlineStorageTb > 0.01f && alloc.CommittedStorageTb > grp.OnlineStorageTb)
+                bool thickOversubscribed = alloc.SanThinRatio <= 1.01f &&
+                                           grp.OnlineStorageTb > 0.01f &&
+                                           alloc.CommittedStorageTb > grp.OnlineStorageTb + 0.05f;
+                if (alloc.SanThinRatio > 1.01f)
+                {
+                    float virtCapTb = grp.OnlineStorageTb * alloc.SanThinRatio;
+                    string thinTag = MsrHypervisorEngine.FormatSanThinRatioShort(alloc.SanThinRatio);
+                    poolSub = $"Virt {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(virtCapTb)} ({thinTag}) · {redTag}";
+                }
+                else if (thickOversubscribed)
+                {
+                    poolSub = $"Res {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} OVER (1:1 Thick) · {redTag}";
+                }
+                else
+                {
+                    float freeResTb = Mathf.Max(0f, grp.OnlineStorageTb - alloc.CommittedStorageTb);
+                    poolSub = alloc.RdStorageTb > 0.01f
+                        ? $"Res {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} ({MsrHardwareSpecs.FormatStorageTb(freeResTb)} free, +R&D) · {redTag}"
+                        : $"Res {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} ({MsrHardwareSpecs.FormatStorageTb(freeResTb)} free) · {redTag}";
+                }
+                poolAccent = alloc.IsSanFull
                     ? MsrImGuiStyle.StatusErr
-                    : (!grp.HasStorageRedundancy ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk);
+                    : (alloc.IsSanHigh || thickOversubscribed || !grp.HasStorageRedundancy)
+                        ? MsrImGuiStyle.StatusWarn
+                        : MsrImGuiStyle.StatusOk;
             }
             else
             {
@@ -540,11 +568,13 @@ namespace ModularServerRack.UI
             if (grp != null)
             {
                 ImGui.Spacing();
-                string sanHint = activeTransferGBps > 0.01f
-                    ? $"{grp.GroupName} · Active Xfer {activeTransferGBps:F2} GB/s"
-                    : $"{grp.GroupName} · {grpContracts} contract(s)";
+                string sanHint = totalTransferGBps > 0.01f
+                    ? $"{grp.GroupName} · Active Xfer {totalTransferGBps:F2} GB/s"
+                    : (grpContracts == 0 && alloc.RdVmCount > 0)
+                        ? $"{grp.GroupName} · {alloc.RdVmCount} R&D worker(s)"
+                        : $"{grp.GroupName} · {grpContracts} contract(s)";
                 MsrImGuiWidgets.SectionHeader("LIVE GROUP SAN TELEMETRY", sanHint, MsrImGuiStyle.UnitStorage);
-                MsrResourcePoolBars.DrawGroupSanTelemetryBars("##UnitSanLiveTbl", grp, alloc, activeTransferGBps);
+                MsrResourcePoolBars.DrawGroupSanTelemetryBars("##UnitSanLiveTbl", grp, alloc, customerTransferGBps, totalTransferGBps);
             }
         }
 
@@ -553,52 +583,78 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap = ctx.Snapshot;
             bool unitActive = parentRack != null && parentRack.IsOnline && !parentRack.IsHalted;
             float uLoad = unitActive ? MsrHypervisorEngine.GetUnitLoad(unit.ReferenceId) : 0f;
-            float perfScale = (parentRack != null && parentRack.IsOnline) ? Mathf.Clamp01(parentRack.PerformanceScale) : 0f;
             float liveWatts = unitActive
-                ? Mathf.Lerp(unit.Specs.IdleWatts, unit.Specs.PeakLoadWatts, Mathf.Clamp01(uLoad) * perfScale)
+                ? Mathf.Lerp(unit.Specs.IdleWatts, unit.Specs.PeakLoadWatts, Mathf.Clamp01(uLoad))
                 : (parentRack != null && parentRack.IsOnline ? unit.Specs.IdleWatts : 0f);
 
             List<MsrActiveContract> netContracts = MsrHypervisorEngine.GetContractsForSnapshot(snap);
+            List<MsrHypervisorEngine.MsrRdVmEntry> netRdVms = MsrHypervisorEngine.GetRdVmsForSnapshot(snap);
             float usedWanGbps = 0f;
-            float liveWanXferGBps = 0f;
-            float liveLanMigGBps = 0f;
+            float totalLiveWanGbps = 0f;
+            float totalLiveLanGbps = 0f;
+            float activeWanXferGBps = 0f;
+            float activeLanMigGBps = 0f;
             for (int i = 0; i < netContracts.Count; i++)
             {
                 MsrActiveContract c = netContracts[i];
                 usedWanGbps += c.TotalWanGbps;
-                if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading || c.Phase == MsrContractPhase.Terminating)
-                    liveWanXferGBps += Math.Max(0f, c.LastTransferRateGBps);
+                totalLiveWanGbps += c.TotalLiveWanGbps;
+                totalLiveLanGbps += c.TotalLiveLanGbps;
+                if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading ||
+                    (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice))
+                {
+                    float xfer = Math.Max(0f, c.LastTransferRateGBps);
+                    activeWanXferGBps += xfer;
+                    totalLiveWanGbps += xfer * 8f;
+                    totalLiveLanGbps += xfer * 8f;
+                }
                 if (c.Phase == MsrContractPhase.Migrating)
-                    liveLanMigGBps += Math.Max(0f, c.LastMigrationRateGBps);
+                {
+                    float mig = Math.Max(0f, c.LastMigrationRateGBps);
+                    activeLanMigGBps += mig;
+                    totalLiveLanGbps += mig * 8f;
+                }
             }
-            MsrResearchNode activeRd = MsrResearchEngine.GetActiveNode();
-            if (activeRd != null && (activeRd.Phase == MsrResearchPhase.Downloading || activeRd.Phase == MsrResearchPhase.Uploading))
-                liveWanXferGBps += Math.Max(0f, activeRd.LastTransferRateGBps);
+            for (int i = 0; i < netRdVms.Count; i++)
+            {
+                MsrVmInstance rvm = netRdVms[i].Vm;
+                if (!rvm.IsHoldingPoolResources) continue;
+                totalLiveWanGbps += rvm.LiveWanGbps;
+                totalLiveLanGbps += rvm.LiveLanGbps;
+                if (netRdVms[i].IsTransferWorker)
+                    activeWanXferGBps += rvm.LiveWanGbps / 8f;
+            }
 
+            bool zeroLanFault = snap.ManagedServers > 0 && snap.TotalLanMaxServers == 0;
             string lanVal = unit.Specs.LanMaxServers > 0
                 ? $"+{unit.Specs.LanMaxServers} Srv · {MsrHardwareSpecs.FormatBandwidthGbps(unit.Specs.LanFabricGbps)}"
                 : "No LAN Module";
-            string lanSub = snap.LanCapacityShortfall
-                ? $"OVER-SUBSCRIBED ({snap.ManagedServers}/{snap.TotalLanMaxServers} Srv)!"
-                : $"Net LAN: {snap.ManagedServers} / {snap.TotalLanMaxServers} Srv";
+            string lanSub = zeroLanFault
+                ? $"SEVERE FAULT: 0 LAN Switches ({snap.ManagedServers} Srv)!"
+                : snap.LanCapacityShortfall
+                    ? $"OVER-SUBSCRIBED ({snap.ManagedServers}/{snap.TotalLanMaxServers} Srv)!"
+                    : $"Net {snap.ManagedServers}/{snap.TotalLanMaxServers} Srv · {totalLiveLanGbps:F1}/{snap.TotalLanFabricGbps:F0} Gbps";
 
             string wanCardVal = unit.Specs.WanBandwidthGbps > 0f
                 ? $"+{MsrHardwareSpecs.FormatBandwidthGbps(unit.Specs.WanBandwidthGbps)}"
                 : "No WAN Module";
             string wanCardSub = unit.Specs.WanMaxUplinks > 0
-                ? $"{unit.Specs.WanMaxUplinks} Up · {unit.Specs.BestWanLatencyMs}ms · Net {usedWanGbps:F1}/{snap.TotalWanBandwidthGbps:F0}G"
-                : $"Net WAN: {usedWanGbps:F1} / {snap.TotalWanBandwidthGbps:F1} Gbps";
+                ? $"{unit.Specs.WanMaxUplinks} Up · {unit.Specs.BestWanLatencyMs}ms · Net {totalLiveWanGbps:F1}/{usedWanGbps:F0}G"
+                : $"Net WAN: {totalLiveWanGbps:F1} / {usedWanGbps:F1} / {snap.TotalWanBandwidthGbps:F1} Gbps";
 
-            string secSub = snap.HasFirewall
-                ? $"ID '{snap.SecurityNetworkId}' · PIN {(snap.HasPin ? "ON" : "OFF")} · WiFi {(snap.WirelessEnabled ? "ON" : "OFF")}"
-                : "No Firewall Module on net";
+            string secSub = snap.IsBridgedAirGapBroken
+                ? $"Air-gap broken (bridged FW) · '{snap.SecurityNetworkId}'"
+                : snap.HasFirewall
+                    ? $"ID '{snap.SecurityNetworkId}' · PIN {(snap.HasPin ? "ON" : "OFF")} · WiFi {(snap.WirelessEnabled ? "ON" : "OFF")}"
+                    : "No Firewall Module on net";
             Vector4 secAccent = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
+                              : snap.IsBridgedAirGapBroken ? MsrImGuiStyle.StatusWarn
                               : snap.HasFirewall ? MsrImGuiStyle.AccentCyan
                               : MsrImGuiStyle.StatusErr;
 
             MsrImGuiWidgets.KpiStrip(
                 new MsrKpiItem("LAN SWITCH FABRIC", lanVal, lanSub,
-                    snap.LanCapacityShortfall ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitNetwork),
+                    (zeroLanFault || snap.LanCapacityShortfall) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitNetwork),
                 new MsrKpiItem("WAN EXTERNAL UPLINK", wanCardVal, wanCardSub, MsrImGuiStyle.AccentCyan),
                 new MsrKpiItem("FIREWALL & SECURITY", MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel), secSub, secAccent),
                 new MsrKpiItem("POWER DRAW",
@@ -613,7 +669,8 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.SectionHeader("LIVE NETWORK FABRIC TELEMETRY",
                 snap.HasFirewall ? $"FW: {snap.SecurityNetworkId}" : "Shared Data Cable Net",
                 MsrImGuiStyle.UnitNetwork);
-            MsrResourcePoolBars.DrawNetworkFabricTelemetryBars("##UnitNetLiveTbl", snap, usedWanGbps, liveWanXferGBps, liveLanMigGBps);
+            MsrResourcePoolBars.DrawNetworkFabricTelemetryBars(
+                "##UnitNetLiveTbl", snap, usedWanGbps, totalLiveWanGbps, totalLiveLanGbps, activeWanXferGBps, activeLanMigGBps);
         }
     }
 }

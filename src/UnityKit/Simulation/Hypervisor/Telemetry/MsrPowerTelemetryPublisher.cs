@@ -1,0 +1,176 @@
+using System;
+using UnityEngine;
+
+namespace ModularServerRack.Simulation
+{
+    /// <summary>
+    /// Step D of the 0.5 s tick: computes per-component live watts (CPU, RAM, GPU, SSD I/O, LAN, WAN, Firewall)
+    /// and derives unified watt-proportional UnitLoadFactor &amp; RackLoadFactor for heat, audio, LEDs, and IC10 Ratio.
+    /// </summary>
+    internal static class MsrPowerTelemetryPublisher
+    {
+        public static void ApplyRackLoads(MsrNetworkBucket net)
+        {
+            // 1. 2U Compute Servers: independent per-component CPU, RAM, and GPU watts
+            foreach (var kv in net.ComputeByGroup)
+            {
+                for (int i = 0; i < kv.Value.Count; i++)
+                {
+                    MsrComputeHostSlot h = kv.Value[i];
+                    long hostId = h.Host.HostRefId;
+
+                    float liveCpuRatio = h.Cap.CpuMhz > 1f ? Mathf.Clamp01(h.DeliveredCpuMhz / h.Cap.CpuMhz) : 0f;
+                    float liveRamRatio = h.Cap.RamGb > 0 ? Mathf.Clamp01(h.LiveRamGb / h.Cap.RamGb) : 0f;
+                    float liveGpuRatio = h.Cap.GpuTflops > 0.01f ? Mathf.Clamp01(h.DeliveredGpuTflops / h.Cap.GpuTflops) : 0f;
+
+                    float unitWatts = h.Cap.IdleWatts
+                                    + h.Cap.CpuDeltaWatts * liveCpuRatio
+                                    + h.Cap.RamDeltaWatts * liveRamRatio
+                                    + h.Cap.GpuDeltaWatts * liveGpuRatio;
+                    float unitDeltaPeak = h.Cap.PeakLoadWatts - h.Cap.IdleWatts;
+                    float unitLoad = unitDeltaPeak > 0.01f
+                        ? Mathf.Clamp01((unitWatts - h.Cap.IdleWatts) / unitDeltaPeak)
+                        : 0f;
+
+                    MsrHypervisorContext.UnitLoadByRefId[hostId] = unitLoad;
+                    MsrHypervisorContext.HostLiveCpuMhzByRefId[hostId] = h.DeliveredCpuMhz;
+                    MsrHypervisorContext.HostAllocatedVcpuByRefId[hostId] = Math.Max(0, h.MaxVcpu - h.FreeCpu);
+
+                    bool compBusy = unitLoad > 0.01f;
+                    bool compWarn = h.TotalCpuMhz > 1f && h.UsedCpuMhz > h.TotalCpuMhz * 1.01f;
+                    if (MsrHypervisorContext.VmsByHostRefId.TryGetValue(hostId, out var hostVms) && hostVms.Count > 0)
+                    {
+                        compBusy = true;
+                        for (int vi = 0; vi < hostVms.Count; vi++)
+                        {
+                            if (hostVms[vi].Status == MsrVmStatus.Degraded || hostVms[vi].Status == MsrVmStatus.Offline)
+                            {
+                                compWarn = true;
+                                break;
+                            }
+                        }
+                    }
+                    MsrHypervisorContext.UnitLedFlagsByRefId[hostId] =
+                        (byte)((compBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (compWarn ? MsrHypervisorEngine.LedFlagWarn : 0));
+                }
+            }
+
+            // 2. 2U Storage Servers: driven purely by live SAN I/O (static TB never heats idle SSDs)
+            MsrResearchNode activeRdNode = MsrResearchEngine.GetActiveNode();
+            bool rdSanStalled = activeRdNode != null && activeRdNode.IsStorageStalled;
+
+            foreach (var kv in net.StorageByGroup)
+            {
+                bool rdComputeBusy = net.RdActiveGroups.Contains(kv.Key);
+                bool rdTransferBusy = net.RdTransferGroups.Contains(kv.Key);
+                float capTb = net.StorageTbByGroup.TryGetValue(kv.Key, out float t) ? t : 0f;
+                float rdUsedTb = MsrResearchEngine.GetGroupRdStorageUsedTb(net.ScopeId, kv.Key);
+                float custLiveTb = net.StorageLiveTbByGroup.TryGetValue(kv.Key, out float lu)
+                    ? lu
+                    : (net.StorageUsedTbByGroup.TryGetValue(kv.Key, out float uFallback) ? uFallback : 0f);
+                float custCommittedTb = net.StorageUsedTbByGroup.TryGetValue(kv.Key, out float u) ? u : 0f;
+                float liveUsedTb = custLiveTb + rdUsedTb;
+                float committedTotalTb = custCommittedTb + rdUsedTb;
+                float capIo = net.StorageIoByGroup.TryGetValue(kv.Key, out float ci) ? ci : 0f;
+                float actIo = net.StorageActiveIoByGroup.TryGetValue(kv.Key, out float ai) ? ai : 0f;
+
+                float liveSanIoRatio = capIo > 0.01f ? Mathf.Clamp01(actIo / capIo) : 0f;
+                bool isSanFull = net.SanFullGroups.Contains(kv.Key) || (capTb > 0.01f && liveUsedTb >= capTb - 0.005f);
+                bool isSanHighAtRisk = capTb > 0.01f && liveUsedTb >= capTb * 0.85f && committedTotalTb > capTb + 0.05f;
+                bool storWarn = isSanFull || isSanHighAtRisk || (rdSanStalled && (rdComputeBusy || rdTransferBusy));
+
+                for (int i = 0; i < kv.Value.Count; i++)
+                {
+                    IMsrStorageHost sHost = kv.Value[i];
+                    MsrUnitCapacity sCap = sHost.ComputeHostCapacity();
+                    float unitWatts = sCap.IdleWatts + sCap.SsdDeltaWatts * liveSanIoRatio;
+                    float unitDeltaPeak = sCap.PeakLoadWatts - sCap.IdleWatts;
+                    float storLoad = unitDeltaPeak > 0.01f
+                        ? Mathf.Clamp01((unitWatts - sCap.IdleWatts) / unitDeltaPeak)
+                        : 0f;
+
+                    bool storBusy = storLoad > 0.005f || (unitDeltaPeak > 0.01f && actIo > 0.005f);
+                    byte storFlags = (byte)((storBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (storWarn ? MsrHypervisorEngine.LedFlagWarn : 0));
+
+                    MsrHypervisorContext.UnitLoadByRefId[sHost.HostRefId] = storLoad;
+                    MsrHypervisorContext.UnitLedFlagsByRefId[sHost.HostRefId] = storFlags;
+                }
+            }
+
+            // 3. 1U Network Chassis (LAN + WAN + Firewall 8->18 W) & Rack-Level Thermal LoadFactor
+            float liveWanRatio = net.TotalWanBandwidthGbps > 0.01f
+                ? Mathf.Clamp01((net.ActiveWanTrafficGBps * 8f) / net.TotalWanBandwidthGbps)
+                : 0f;
+            float liveLanRatio = net.TotalLanFabricGbps > 0.01f
+                ? Mathf.Clamp01((net.ActiveLanTrafficGBps * 8f) / net.TotalLanFabricGbps)
+                : 0f;
+            float fwRatio = Mathf.Max(liveLanRatio, liveWanRatio);
+
+            for (int r = 0; r < net.Racks.Count; r++)
+            {
+                MsrRack12U rack = net.Racks[r];
+                var structs = rack.RailBoard?.Structures;
+                bool prevRackBusy = rack.Thermal.LoadFactor > 0.01f;
+                bool rackActive = rack.IsStructureCompleted && rack.OnOff && rack.Powered && !rack.Thermal.IsHalted;
+
+                if (!rackActive || structs == null || structs.Count == 0)
+                {
+                    rack.Thermal.LoadFactor = 0f;
+                    if (prevRackBusy) rack.MarkLedsDirty();
+                    continue;
+                }
+
+                float rackIdleWatts = MsrHardwareSpecs.RackBaseIdleWatts;
+                float rackPeakWatts = MsrHardwareSpecs.RackBaseIdleWatts;
+                float rackCurrentWatts = MsrHardwareSpecs.RackBaseIdleWatts;
+                bool anyUnitLedChanged = false;
+
+                for (int i = 0; i < structs.Count; i++)
+                {
+                    if (!(structs[i] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
+                    MsrUnitCapacity uCap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+                    float unitWatts;
+
+                    if (unit is MsrNetworkChassis)
+                    {
+                        unitWatts = uCap.IdleWatts
+                                  + uCap.LanDeltaWatts * liveLanRatio
+                                  + uCap.WanDeltaWatts * liveWanRatio
+                                  + uCap.FirewallDeltaWatts * fwRatio;
+                        float netDeltaPeak = uCap.PeakLoadWatts - uCap.IdleWatts;
+                        float netUnitLoad = netDeltaPeak > 0.01f
+                            ? Mathf.Clamp01((unitWatts - uCap.IdleWatts) / netDeltaPeak)
+                            : 0f;
+                        bool netUnitBusy = netDeltaPeak > 0.01f &&
+                            (netUnitLoad > 0.005f || net.ActiveLanTrafficGBps > 0.005f || net.ActiveWanTrafficGBps > 0.005f);
+
+                        MsrHypervisorContext.UnitLoadByRefId[unit.ReferenceId] = netUnitLoad;
+                        MsrHypervisorContext.UnitLedFlagsByRefId[unit.ReferenceId] =
+                            (byte)((netUnitBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (net.LanShortfall ? MsrHypervisorEngine.LedFlagWarn : 0));
+                    }
+                    else
+                    {
+                        float uLoad = MsrHypervisorContext.GetUnitLoad(unit.ReferenceId);
+                        unitWatts = Mathf.Lerp(uCap.IdleWatts, uCap.PeakLoadWatts, Mathf.Clamp01(uLoad));
+                    }
+
+                    byte curF = MsrHypervisorContext.GetUnitLedFlags(unit.ReferenceId);
+                    byte prevF = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(unit.ReferenceId, out byte pf) ? pf : (byte)0;
+                    if (curF != prevF) anyUnitLedChanged = true;
+
+                    rackIdleWatts += uCap.IdleWatts;
+                    rackPeakWatts += uCap.PeakLoadWatts;
+                    rackCurrentWatts += unitWatts;
+                }
+
+                float rackDeltaPeak = rackPeakWatts - rackIdleWatts;
+                rack.Thermal.LoadFactor = rackDeltaPeak > 0.01f
+                    ? Mathf.Clamp01((rackCurrentWatts - rackIdleWatts) / rackDeltaPeak)
+                    : 0f;
+                bool curRackBusy = rack.Thermal.LoadFactor > 0.01f;
+                if (anyUnitLedChanged || curRackBusy != prevRackBusy)
+                    rack.MarkLedsDirty();
+            }
+        }
+    }
+}

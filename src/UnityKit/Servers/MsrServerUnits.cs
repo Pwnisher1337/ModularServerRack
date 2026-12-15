@@ -117,12 +117,17 @@ namespace ModularServerRack
     // =========================================================================
     // 2. 2U COMPUTE SERVER (Open-Lid on Workbench / Closed-Lid in Rack + 14 Slots!)
     // =========================================================================
-    public class MsrComputeServer : MsrServerUnitBase
+    public class MsrComputeServer : MsrServerUnitBase, Simulation.IMsrComputeHost
     {
         public const int SlotIndexCpuFirst = 0;  // 0..1  (2 CPUs)
         public const int SlotIndexRamFirst = 2;  // 2..9  (8 RAM DIMMs)
         public const int SlotIndexGpuFirst = 10; // 10..13 (4 PCIe GPUs)
         public const int TotalComponentSlots = 14;
+
+        public long HostRefId => ReferenceId;
+        public string HostDisplayName => DisplayName;
+        public string HostGroupName => GroupName;
+        public Simulation.MsrUnitCapacity ComputeHostCapacity() => Simulation.MsrHardwareSpecs.ComputeUnitCapacity(this);
 
         public Mesh ClosedMesh;
         public Material[] ClosedMaterials;
@@ -436,10 +441,15 @@ namespace ModularServerRack
     // =========================================================================
     // 3. 2U ALL-FLASH STORAGE SERVER (8 Vertical Front-Facing Hot-Swap SSD Bays!)
     // =========================================================================
-    public class MsrStorageServer : MsrServerUnitBase
+    public class MsrStorageServer : MsrServerUnitBase, Simulation.IMsrStorageHost
     {
         public const int DriveBayCount = Models.RackSpecs.StorageDriveBayCount; // 8
         private bool _isPowerLit;
+
+        public long HostRefId => ReferenceId;
+        public string HostDisplayName => DisplayName;
+        public string HostGroupName => GroupName;
+        public Simulation.MsrUnitCapacity ComputeHostCapacity() => Simulation.MsrHardwareSpecs.ComputeUnitCapacity(this);
 
         public override void SetStatusVisuals(bool powerLit, bool busyLit, bool warnLit)
         {

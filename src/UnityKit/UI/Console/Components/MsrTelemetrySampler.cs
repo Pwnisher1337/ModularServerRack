@@ -30,6 +30,14 @@ namespace ModularServerRack.UI
         public float UsedSanTb;
         public float UsedSanIo;
         public float UsedWanGbps;
+        public float LiveRamGb;
+        public float LiveGpuTf;
+        public float LiveSanTb;
+        public float LiveSanIo;
+        public float LiveWanGbps;
+        public float LiveLanGbps;
+        public bool AnySanFull;
+        public bool AnySanHigh;
 
         public float CpuUtilPct;
         public float RamUtilPct;
@@ -83,6 +91,8 @@ namespace ModularServerRack.UI
             if (snap == null) return s;
 
             float payMult = MsrConfig.ContractPayoutMultiplier;
+            float marketMult = MsrHypervisorEngine.MarketRateMultiplier;
+            float liveRamGb = 0f, liveGpuTf = 0f, liveSanTb = 0f, liveSanIo = 0f, liveWanGbps = 0f, liveLanGbps = 0f;
             if (contracts != null)
             {
                 s.ActiveContracts = contracts.Count;
@@ -99,6 +109,26 @@ namespace ModularServerRack.UI
                     s.UsedSanTb += c.TotalStorageTb;
                     s.UsedSanIo += c.TotalStorageIoGbps;
                     s.UsedWanGbps += c.TotalWanGbps;
+                    liveRamGb += c.TotalLiveRamGb;
+                    liveGpuTf += c.TotalLiveGpuTflops;
+                    liveSanTb += c.TotalLiveStorageTb;
+                    liveSanIo += c.TotalLiveStorageIoGbps;
+                    liveWanGbps += c.TotalLiveWanGbps;
+                    liveLanGbps += c.TotalLiveLanGbps;
+                    if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading ||
+                        (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice))
+                    {
+                        float xfer = Math.Max(0f, c.LastTransferRateGBps);
+                        liveSanIo += xfer;
+                        liveWanGbps += xfer * 8f;
+                        liveLanGbps += xfer * 8f;
+                    }
+                    if (c.Phase == MsrContractPhase.Migrating)
+                    {
+                        float mig = Math.Max(0f, c.LastMigrationRateGBps);
+                        liveSanIo += mig * 2f;
+                        liveLanGbps += mig * 8f;
+                    }
                     if (c.PendingOrder != null) s.PendingOrders++;
 
                     if (c.Mode == MsrWorkloadMode.SlaContinuous &&
@@ -110,7 +140,7 @@ namespace ModularServerRack.UI
                         if (c.IsSlaPayoutSuspended)
                             s.PausedSlaCount++;
                         else
-                            s.SlaIncomePerHr += Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * payMult));
+                            s.SlaIncomePerHr += MsrMeteredBilling.GetDisplayLiveSlaRateInt(c, payMult, marketMult);
                     }
                 }
             }
@@ -127,20 +157,41 @@ namespace ModularServerRack.UI
                         s.UsedRamGb += vm.RamGb;
                         s.UsedGpuTf += vm.GpuTflops;
                         s.UsedGpuVram += vm.GpuVramGb;
+                        liveRamGb += vm.LiveRamGb;
+                        liveGpuTf += vm.LiveGpuTflops;
+                        liveSanIo += vm.LiveStorageIoGbps;
+                        liveWanGbps += vm.LiveWanGbps;
+                        liveLanGbps += vm.LiveLanGbps;
                     }
                 }
             }
 
             long scopeId = MsrHypervisorEngine.GetNetworkScopeId(snap);
             for (int g = 0; g < snap.Groups.Count; g++)
-                s.UsedSanTb += MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, snap.Groups[g].GroupName);
+            {
+                string gName = snap.Groups[g].GroupName;
+                float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, gName);
+                s.UsedSanTb += rdTb;
+                liveSanTb += rdTb;
+
+                MsrGroupAllocation gAlloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, gName);
+                if (gAlloc.IsSanFull) s.AnySanFull = true;
+                if (gAlloc.IsSanHigh) s.AnySanHigh = true;
+            }
+
+            s.LiveRamGb = liveRamGb;
+            s.LiveGpuTf = liveGpuTf;
+            s.LiveSanTb = liveSanTb;
+            s.LiveSanIo = liveSanIo;
+            s.LiveWanGbps = liveWanGbps;
+            s.LiveLanGbps = liveLanGbps;
 
             s.CpuContention = snap.TotalCpuMhz > 1f && s.DemandCpuMhz > snap.TotalCpuMhz * 1.01f;
             s.CpuUtilPct = snap.TotalCpuMhz > 1f ? Mathf.Clamp(s.LiveCpuMhz / snap.TotalCpuMhz * 100f, 0f, 100f) : 0f;
-            s.RamUtilPct = snap.TotalRamGb > 0 ? Mathf.Clamp((float)s.UsedRamGb / snap.TotalRamGb * 100f, 0f, 100f) : 0f;
-            s.GpuUtilPct = snap.TotalGpuTflops > 0.01f ? Mathf.Clamp(s.UsedGpuTf / snap.TotalGpuTflops * 100f, 0f, 100f) : 0f;
-            s.SanUtilPct = snap.TotalStorageTb > 0.01f ? Mathf.Clamp(s.UsedSanTb / snap.TotalStorageTb * 100f, 0f, 100f) : 0f;
-            s.WanUtilPct = snap.TotalWanBandwidthGbps > 0.01f ? Mathf.Clamp(s.UsedWanGbps / snap.TotalWanBandwidthGbps * 100f, 0f, 100f) : 0f;
+            s.RamUtilPct = snap.TotalRamGb > 0 ? Mathf.Clamp(liveRamGb / snap.TotalRamGb * 100f, 0f, 100f) : 0f;
+            s.GpuUtilPct = snap.TotalGpuTflops > 0.01f ? Mathf.Clamp(liveGpuTf / snap.TotalGpuTflops * 100f, 0f, 100f) : 0f;
+            s.SanUtilPct = snap.TotalStorageTb > 0.01f ? Mathf.Clamp(liveSanTb / snap.TotalStorageTb * 100f, 0f, 100f) : 0f;
+            s.WanUtilPct = snap.TotalWanBandwidthGbps > 0.01f ? Mathf.Clamp(liveWanGbps / snap.TotalWanBandwidthGbps * 100f, 0f, 100f) : 0f;
             s.PowerKw = snap.TotalWatts / 1000f;
             s.MaxRackTempC = snap.MaxRackTempC;
             return s;

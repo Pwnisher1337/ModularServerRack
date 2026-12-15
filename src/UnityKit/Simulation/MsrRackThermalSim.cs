@@ -119,7 +119,7 @@ namespace ModularServerRack.Simulation
                 return;
             }
 
-            float load = Mathf.Clamp01(LoadFactor) * Mathf.Clamp01(PerformanceScale);
+            float load = Mathf.Clamp01(LoadFactor);
             CurrentWatts = Mathf.Lerp(IdleWatts, PeakLoadWatts, load);
         }
 

@@ -15,6 +15,9 @@ namespace ModularServerRack.UI
         public int ActiveFinancialContracts;
         public int ActiveBlackBoxContracts;
         public int NetworkChassisCount;
+        public int OnlineFirewallCount;
+        public int UnhardenedOnlineFirewallCount;
+        public int WirelessOnlineFirewallCount;
         public MsrRackSnapshot PrimaryFwRack;
         public MsrUnitSnapshot PrimaryFwUnit;
         public MsrRackSnapshot OpenChassisRack;
@@ -109,17 +112,22 @@ namespace ModularServerRack.UI
             MsrFirewallModuleItem fw = snap.PrimaryFirewall;
             bool fwOnline = snap.HasFirewall && snap.PrimaryFirewallRackOnline;
 
-            string levelVal = MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel);
+            string levelVal = snap.IsBridgedAirGapBroken
+                ? "Air-Gap Broken"
+                : MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel);
             string levelSub = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox
                 ? "Black Box & Financial eligible"
-                : (fwOnline && snap.HasPin)
-                    ? "Financial OK · Wireless active"
-                    : fwOnline
-                        ? "Open perimeter · Set PIN to harden"
-                        : snap.HasFirewall
-                            ? "Host rack standby — power ON"
-                            : "Install Firewall in 1U Chassis";
+                : snap.IsBridgedAirGapBroken
+                    ? $"L2->L1 · {summary.UnhardenedOnlineFirewallCount} bridged FW unhardened"
+                    : (fwOnline && snap.HasPin)
+                        ? (fw.WirelessEnabled ? "Financial OK · Wireless active" : "Financial OK")
+                        : fwOnline
+                            ? "Open perimeter · Set PIN to harden"
+                            : snap.HasFirewall
+                                ? "Host rack standby — power ON"
+                                : "Install Firewall in 1U Chassis";
             Vector4 levelCol = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
+                             : snap.IsBridgedAirGapBroken ? (summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn)
                              : (fwOnline && snap.HasPin) ? MsrImGuiStyle.AccentCyan
                              : MsrImGuiStyle.StatusWarn;
 
@@ -133,21 +141,40 @@ namespace ModularServerRack.UI
                            : fw.HasPin ? MsrImGuiStyle.AccentOrange
                            : MsrImGuiStyle.AccentCyan;
 
-            string wifiVal = !snap.HasFirewall ? "UNAVAILABLE"
-                           : !fw.WirelessEnabled ? "AIR-GAPPED (OFF)"
-                           : fw.HideNetworkId ? "STEALTH (35m)"
-                           : "BROADCAST (35m)";
-            string wifiSub = !snap.HasFirewall
-                ? "Requires Firewall Module"
-                : !fw.WirelessEnabled
+            string wifiVal, wifiSub;
+            Vector4 wifiCol;
+            if (!snap.HasFirewall)
+            {
+                wifiVal = "UNAVAILABLE";
+                wifiSub = "Requires Firewall Module";
+                wifiCol = MsrImGuiStyle.TextMuted;
+            }
+            else if (!fw.WirelessEnabled && summary.WirelessOnlineFirewallCount > 0)
+            {
+                wifiVal = "BRIDGED WIFI ON";
+                wifiSub = $"Primary OFF · {summary.WirelessOnlineFirewallCount} bridged FW on WiFi";
+                wifiCol = summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn;
+            }
+            else if (!fw.WirelessEnabled && snap.IsBridgedAirGapBroken)
+            {
+                wifiVal = "PRIMARY OFF";
+                wifiSub = "Bridged FW missing Access PIN";
+                wifiCol = summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn;
+            }
+            else
+            {
+                wifiVal = !fw.WirelessEnabled ? "AIR-GAPPED (OFF)"
+                        : fw.HideNetworkId ? "STEALTH (35m)"
+                        : "BROADCAST (35m)";
+                wifiSub = !fw.WirelessEnabled
                     ? "Direct Crash-Cart Tap only"
                     : fw.HideNetworkId
                         ? $"Hidden ID '{fw.MgmtNetworkId}'"
                         : $"Visible ID '{fw.MgmtNetworkId}'";
-            Vector4 wifiCol = !snap.HasFirewall ? MsrImGuiStyle.TextMuted
-                            : !fw.WirelessEnabled ? MsrImGuiStyle.StatusOk
-                            : fwOnline ? MsrImGuiStyle.AccentCyan
-                            : MsrImGuiStyle.StatusWarn;
+                wifiCol = !fw.WirelessEnabled ? MsrImGuiStyle.StatusOk
+                        : fwOnline ? MsrImGuiStyle.AccentCyan
+                        : MsrImGuiStyle.StatusWarn;
+            }
 
             string hwVal = !snap.HasFirewall ? "0 MODULES"
                          : fwOnline ? "FIREWALL ONLINE"
@@ -199,10 +226,21 @@ namespace ModularServerRack.UI
                         {
                             hasEmptyBay = true;
                         }
-                        else if (primaryId != 0L && slot.FirewallRef != null && slot.FirewallRef.ReferenceId == primaryId)
+                        else if (slot.InstalledKind == MsrComponentKind.FirewallModule && slot.FirewallRef != null)
                         {
-                            s.PrimaryFwRack = rack;
-                            s.PrimaryFwUnit = unit;
+                            if (rack.IsOnline && !rack.IsHalted)
+                            {
+                                s.OnlineFirewallCount++;
+                                if (!slot.FirewallRef.HasPin || slot.FirewallRef.WirelessEnabled)
+                                    s.UnhardenedOnlineFirewallCount++;
+                                if (slot.FirewallRef.WirelessEnabled)
+                                    s.WirelessOnlineFirewallCount++;
+                            }
+                            if (primaryId != 0L && slot.FirewallRef.ReferenceId == primaryId)
+                            {
+                                s.PrimaryFwRack = rack;
+                                s.PrimaryFwUnit = unit;
+                            }
                         }
                     }
 

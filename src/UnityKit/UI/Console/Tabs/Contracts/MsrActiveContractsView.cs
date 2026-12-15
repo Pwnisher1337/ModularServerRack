@@ -284,8 +284,20 @@ namespace ModularServerRack.UI
             }
             else if (c.Mode == MsrWorkloadMode.SlaContinuous)
             {
-                rightTag = c.IsSlaPayoutSuspended ? "0 Cr/hr" : $"+{dispPay:N0} Cr/hr";
-                rightCol = c.IsSlaPayoutSuspended ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange;
+                if (c.IsSlaPayoutSuspended)
+                {
+                    rightTag = "0 Cr/hr";
+                    rightCol = MsrImGuiStyle.StatusErr;
+                }
+                else
+                {
+                    int livePay = MsrMeteredBilling.GetDisplayLiveSlaRateInt(
+                        c, MsrConfig.ContractPayoutMultiplier, MsrHypervisorEngine.MarketRateMultiplier);
+                    rightTag = $"+{livePay:N0} Cr/hr";
+                    rightCol = c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble
+                        ? MsrImGuiStyle.StatusWarn
+                        : MsrImGuiStyle.AccentOrange;
+                }
             }
             else
             {
@@ -294,10 +306,11 @@ namespace ModularServerRack.UI
             }
 
             string sizeShort = MsrContractGenerator.GetContractSizeShort(c.Size);
+            (string diurTxt, _, _) = MsrConsoleFormatters.GetDiurnalBadge(c.DiurnalProfile);
             string stateSnippet = c.Mode == MsrWorkloadMode.SlaContinuous
                 ? $"SLA {c.SlaHealth:F0}%"
                 : $"Batch {c.BatchFraction * 100f:F0}%";
-            string sub = $"T{c.Tier} {sizeShort}  ·  {c.GroupName}  ·  {c.RunningVmCount}/{c.Vms.Count} VM  ·  {stateSnippet}";
+            string sub = $"T{c.Tier} {sizeShort} · {diurTxt}  ·  {c.GroupName}  ·  {c.RunningVmCount}/{c.Vms.Count} VM  ·  {stateSnippet}";
 
             float barFrac;
             Vector4 barCol;
@@ -368,15 +381,22 @@ namespace ModularServerRack.UI
             // =================================================================
             // 2. 4-CARD KPI STRIP
             // =================================================================
+            MsrMeteredBillBreakdown bill = c.Mode == MsrWorkloadMode.SlaContinuous
+                ? MsrHypervisorEngine.EvaluateContractBill(c)
+                : default;
+
             MsrKpiItem kpiHealth;
             if (c.Mode == MsrWorkloadMode.SlaContinuous)
             {
                 string healthSub = c.IsDedicatedFloorBreached ? "DEDICATED FLOOR BREACHED!"
-                                 : c.IsSlaPayoutSuspended ? "Payout paused (< 80% or fault)"
+                                 : c.IsDeployingInitialCluster ? "Deploying initial cluster (0 Cr/hr until live)"
+                                 : c.SlaFaultSeverity == MsrSlaFaultSeverity.SevereFault ? "SEVERE FAULT — 0 Cr/hr · draining SLA"
+                                 : c.SlaHealth < MsrHypervisorEngine.SlaPayoutMinHealth ? "Payout paused (< 80% SLA — recovering)"
+                                 : c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble ? "Mild trouble (85% floor · partial metered pay)"
                                  : c.IsInOffboardNotice ? $"Notice: {MsrConsoleFormatters.FormatTimeShort(c.OffboardNoticeRemainingSec)} left"
-                                 : "Full payout active";
-                Vector4 healthAcc = c.SlaHealth < 50f || c.IsDedicatedFloorBreached ? MsrImGuiStyle.StatusErr
-                                  : c.IsSlaPayoutSuspended || c.SlaHealth < 95f ? MsrImGuiStyle.StatusWarn
+                                 : "Full metered pay active";
+                Vector4 healthAcc = c.SlaHealth < 50f || c.IsDedicatedFloorBreached || c.SlaFaultSeverity == MsrSlaFaultSeverity.SevereFault ? MsrImGuiStyle.StatusErr
+                                  : c.IsSlaPayoutSuspended || c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble || c.SlaHealth < 95f ? MsrImGuiStyle.StatusWarn
                                   : MsrImGuiStyle.StatusOk;
                 kpiHealth = new MsrKpiItem("SLA HEALTH", $"{c.SlaHealth:F0}%", healthSub, healthAcc);
             }
@@ -390,13 +410,29 @@ namespace ModularServerRack.UI
                     c.BatchDeadlineRemainingSec < 60f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute);
             }
 
-            string payVal = c.Mode == MsrWorkloadMode.SlaContinuous
-                ? (c.IsSlaPayoutSuspended ? "0 Cr/hr (Paused)" : $"+{dispPayout:N0} Cr/hr")
-                : $"{dispPayout:N0} Cr Reward";
-            string paySub = c.Mode == MsrWorkloadMode.SlaContinuous
-                ? $"Earned {c.TotalEarnedCredits:N0} Cr · Breach -{breachFine:N0} Cr"
-                : $"Miss Fine -{breachFine:N0} Cr / -{breachRep} Rep";
-            Vector4 payAcc = c.IsSlaPayoutSuspended ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange;
+            string payVal, paySub;
+            Vector4 payAcc;
+            if (c.Mode == MsrWorkloadMode.SlaContinuous)
+            {
+                int livePayInt = MsrMeteredBilling.GetDisplayLiveSlaRateInt(
+                    c, MsrConfig.ContractPayoutMultiplier, MsrHypervisorEngine.MarketRateMultiplier);
+                payVal = c.Phase == MsrContractPhase.Downloading ? $"+{dispPayout:N0} Cr/hr nom"
+                       : c.IsDeployingInitialCluster ? "Booting (0 Cr/hr)"
+                       : c.IsSlaPayoutSuspended ? "0 Cr/hr (Paused)"
+                       : $"+{livePayInt:N0} Cr/hr live";
+                paySub = c.Phase == MsrContractPhase.Downloading
+                    ? $"Breach fine -{breachFine:N0} Cr"
+                    : $"Nom +{dispPayout:N0}/hr ({bill.UsageIndex:F2}x) · Earned {c.TotalEarnedCredits:N0} Cr";
+                payAcc = c.IsSlaPayoutSuspended ? MsrImGuiStyle.StatusErr
+                       : c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble ? MsrImGuiStyle.StatusWarn
+                       : MsrImGuiStyle.AccentOrange;
+            }
+            else
+            {
+                payVal = $"{dispPayout:N0} Cr Reward";
+                paySub = $"Miss Fine -{breachFine:N0} Cr / -{breachRep} Rep";
+                payAcc = MsrImGuiStyle.AccentOrange;
+            }
 
             string vmSub = c.IsDedicatedGroup
                 ? $"Autonomous {c.MinVms}–{c.MaxVms} VMs"
@@ -464,6 +500,16 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             // =================================================================
+            // 6B. LIVE METERED BILLING BREAKDOWN (SLA & DEDICATED ONLY)
+            // =================================================================
+            if (c.Mode == MsrWorkloadMode.SlaContinuous &&
+                (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Migrating || c.IsInOffboardNotice))
+            {
+                DrawLiveMeteredBillingSection(c, bill);
+                ImGui.Spacing();
+            }
+
+            // =================================================================
             // 7. DEDICATED GROUP FLOOR LIVE MONITOR (DEDICATED LEASES ONLY)
             // =================================================================
             if (c.IsDedicatedGroup)
@@ -480,9 +526,10 @@ namespace ModularServerRack.UI
             string sanSummary = maxTotalTb > minTotalTb + 0.5f
                 ? $"SAN {MsrHardwareSpecs.FormatStorageTb(c.TotalStorageTb)} ({MsrHardwareSpecs.FormatStorageTb(minTotalTb)}–{MsrHardwareSpecs.FormatStorageTb(maxTotalTb)})"
                 : $"SAN {MsrHardwareSpecs.FormatStorageTb(c.TotalStorageTb)}";
+            string compNote = c.LiveExtraStorageIoGbps > 0.01f ? " (Compacting)" : string.Empty;
             MsrImGuiWidgets.BadgedSectionHeader(
                 $"HOSTED VIRTUAL MACHINES ({c.Vms.Count})",
-                $"{sanSummary}  ·  {c.TotalStorageIoGbps:F1} GB/s I/O  ·  {c.TotalWanGbps:F1} Gbps WAN",
+                $"{sanSummary}{compNote}  ·  I/O {c.TotalLiveStorageIoGbps:F1}/{c.TotalStorageIoGbps:F1} GB/s  ·  WAN {c.TotalLiveWanGbps:F1}/{c.TotalWanGbps:F1}G  ·  LAN {c.TotalLiveLanGbps:F1}G",
                 c.VmPrefix,
                 MsrImGuiStyle.UnitCompute,
                 $"VM hostname prefix '{c.VmPrefix}'. Click any physical host server link below to inspect it in Racks & Servers.",
@@ -658,6 +705,8 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.Badge(sizeFull, c.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentCyan);
             ImGui.SameLine();
             MsrImGuiWidgets.Badge(pathShort, MsrImGuiStyle.TextSecondary);
+            ImGui.SameLine();
+            MsrConsoleFormatters.DrawDiurnalBadge(c.DiurnalProfile);
             ImGui.SameLine();
 
             string groupBadge = c.Phase == MsrContractPhase.Migrating
@@ -849,6 +898,166 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.AlignRight(btnW, minGap: 8f);
             if (MsrImGuiWidgets.Button(openGrpLbl, MsrImGuiStyle.ToneDark))
                 ctx.OpenGroup(c.GroupName);
+        }
+
+        private static void DrawLiveMeteredBillingSection(MsrActiveContract c, MsrMeteredBillBreakdown bill)
+        {
+            string rightBadge;
+            Vector4 badgeCol;
+            if (c.IsDeployingInitialCluster)
+            {
+                rightBadge = "BOOTING";
+                badgeCol = MsrImGuiStyle.AccentCyan;
+            }
+            else if (c.IsSlaPayoutSuspended)
+            {
+                rightBadge = "0 CR/HR PAUSED";
+                badgeCol = MsrImGuiStyle.StatusErr;
+            }
+            else
+            {
+                rightBadge = $"{bill.UsageIndex:F2}x USAGE";
+                badgeCol = bill.UsageIndex >= 1.02f ? MsrImGuiStyle.StatusOk
+                         : bill.UsageIndex < 0.70f ? MsrImGuiStyle.StatusWarn
+                         : MsrImGuiStyle.AccentCyan;
+            }
+
+            float cycleAvgUsage = c.CyclePayableSeconds > 0.05f
+                ? MsrMeteredBilling.ClampUsageIndex(c.CycleUsageIntegral / c.CyclePayableSeconds)
+                : bill.UsageIndex;
+            float cyclePayPct = c.CycleTimerSeconds > 0.25f
+                ? Mathf.Clamp(c.CyclePayableSeconds / c.CycleTimerSeconds * 100f, 0f, 100f)
+                : (bill.SlaFactor * 100f);
+            string billTip =
+                "Hybrid Metered SLA Formula: 20% Fixed Reserved + 80% UsageIndex (clamped 0.25x–1.30x).\n" +
+                $"Nominal Rate: +{bill.DisplayNominalCrHr:F0} Cr/hr · Market {bill.MarketRateMultiplier:F2}x · SLA Factor {bill.SlaFactor * 100f:F0}%\n" +
+                $"Live UsageIndex: {bill.UsageIndex:F2}x (raw {bill.RawUsageIndex:F2}x)\n" +
+                $"Current 60s Window Avg ({c.CycleTimerSeconds:F0}/60s): {cycleAvgUsage:F2}x usage · {cyclePayPct:F0}% effective SLA\n" +
+                (c.IsDedicatedGroup
+                    ? "Dedicated Lease: baselines use your contracted midpoint VM fleet & SAN so auto-scaling lifts pay during bursts."
+                    : "Shared SLA: baselines scale with active VMs and diurnal expectation (0.85x mean for DAY/NIGHT).");
+
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "LIVE METERED BILLING (20% RESERVED + 80% USAGE)",
+                $"Nom +{bill.DisplayNominalCrHr:F0} Cr/hr  ·  SLA {bill.SlaFactor * 100f:F0}%  ·  Cycle {c.CycleTimerSeconds:F0}/60s",
+                rightBadge,
+                badgeCol,
+                billTip,
+                MsrImGuiStyle.AccentOrange);
+            ImGui.Spacing();
+
+            bill.GetDisplayLinesTenths(
+                out float lineReserved,
+                out float lineCompute,
+                out float lineGpu,
+                out float lineSan,
+                out float lineNetwork,
+                out float totalTenths);
+
+            ImGuiStylePtr st = ImGui.GetStyle();
+            float shareColW = Mathf.Max(110f, ImGui.CalcTextSize("80% x 100%").x + st.CellPadding.x * 2f + 10f);
+            float rateColW = Mathf.Max(105f, ImGui.CalcTextSize("+99,999.9 Cr/hr").x + st.CellPadding.x * 2f + 10f);
+            ImGuiTableFlags tblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                                       ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+
+            if (ImGui.BeginTable($"##MeteredBillTbl_{c.ContractId}", 4, tblFlags))
+            {
+                ImGui.TableSetupColumn("Billing Line", ImGuiTableColumnFlags.WidthStretch, 0.95f);
+                ImGui.TableSetupColumn("Formula / Share", ImGuiTableColumnFlags.WidthFixed, shareColW);
+                ImGui.TableSetupColumn("Live vs Expected Baseline", ImGuiTableColumnFlags.WidthStretch, 1.75f);
+                ImGui.TableSetupColumn("Live Rate", ImGuiTableColumnFlags.WidthFixed, rateColW);
+                ImGui.TableHeadersRow();
+
+                float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 10f);
+
+                void AddBillRow(string label, Vector4 lblCol, string shareTxt, string detailTxt, string detailTip, float valCrHr, Vector4 rateCol)
+                {
+                    ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+                    ImGui.TableSetColumnIndex(0);
+                    MsrImGuiWidgets.TextColored(lblCol, label);
+                    ImGui.TableSetColumnIndex(1);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, shareTxt);
+                    ImGui.TableSetColumnIndex(2);
+                    string fullTip = string.IsNullOrEmpty(detailTip) ? null : $"{detailTxt}\n{detailTip}";
+                    string fitted = MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, detailTxt, tooltipWhenTruncated: fullTip);
+                    if (fitted == detailTxt && !string.IsNullOrEmpty(fullTip) && ImGui.IsItemHovered())
+                        MsrImGuiWidgets.ShowTooltip(fullTip);
+                    ImGui.TableSetColumnIndex(3);
+                    MsrImGuiWidgets.TextColored(rateCol, valCrHr > 0.001f ? $"+{valCrHr:F1} Cr/hr" : "0.0 Cr/hr");
+                }
+
+                Vector4 activeRateCol = bill.SlaFactor <= 0f ? MsrImGuiStyle.StatusErr
+                                      : bill.SlaFactor < 0.999f ? MsrImGuiStyle.StatusWarn
+                                      : MsrImGuiStyle.AccentOrange;
+
+                AddBillRow(
+                    "Reserved Capacity",
+                    MsrImGuiStyle.TextPrimary,
+                    "20% Fixed",
+                    c.IsDedicatedGroup ? "Exclusive Group Lease retainer" : "Active VM & SAN reservation retainer",
+                    null,
+                    lineReserved,
+                    activeRateCol);
+
+                float compSharePct = (bill.NormCpuWeight + bill.NormRamWeight) * 100f;
+                string compDetail = $"CPU {MsrHardwareSpecs.FormatCpuFreqMhz(bill.ActualCpuMhz)}/{MsrHardwareSpecs.FormatCpuFreqMhz(bill.ExpectedCpuMhz)} ({bill.CpuRatio:F2}x) · RAM {bill.ActualRamGb:F0}/{bill.ExpectedRamGb:F0} GB ({bill.RamRatio:F2}x)";
+                AddBillRow(
+                    "Compute (vCPU + vRAM)",
+                    MsrImGuiStyle.UnitCompute,
+                    $"80% x {compSharePct:F0}%",
+                    compDetail,
+                    $"vCPU weight {bill.NormCpuWeight * 100f:F0}% ({bill.CpuRatio:F2}x) + vRAM weight {bill.NormRamWeight * 100f:F0}% ({bill.RamRatio:F2}x)",
+                    lineCompute,
+                    activeRateCol);
+
+                if (bill.HasGpu)
+                {
+                    string gpuDetail = $"{bill.ActualGpuTflops:F1} / {bill.ExpectedGpuTflops:F1} TF ({bill.GpuRatio:F2}x)";
+                    AddBillRow(
+                        "GPU Accelerators",
+                        MsrImGuiStyle.AccentOrange,
+                        $"80% x {bill.NormGpuWeight * 100f:F0}%",
+                        gpuDetail,
+                        $"Live delivered GPU TFLOPS vs expected baseline ({bill.GpuRatio:F2}x)",
+                        lineGpu,
+                        activeRateCol);
+                }
+
+                string sanDetail = $"70% {bill.ActualSanTb:F1}/{bill.ExpectedSanTb:F1} TB + 30% {bill.ActualSanIoGbps:F1}/{bill.ExpectedSanIoGbps:F1} GB/s ({bill.SanRatio:F2}x)";
+                AddBillRow(
+                    "SAN Storage & I/O",
+                    MsrImGuiStyle.UnitStorage,
+                    $"80% x {bill.NormSanWeight * 100f:F0}%",
+                    sanDetail,
+                    $"Internal SAN blend: 70% Stored TB ({bill.ActualSanTb:F2}/{bill.ExpectedSanTb:F2} TB) + 30% Live I/O ({bill.ActualSanIoGbps:F2}/{bill.ExpectedSanIoGbps:F2} GB/s)",
+                    lineSan,
+                    activeRateCol);
+
+                string netDetail = $"WAN {bill.ActualWanGbps:F2} / {bill.ExpectedWanGbps:F2} Gbps ({bill.WanRatio:F2}x)";
+                AddBillRow(
+                    "Network (vNIC WAN)",
+                    MsrImGuiStyle.UnitNetwork,
+                    $"80% x {bill.NormWanWeight * 100f:F0}%",
+                    netDetail,
+                    $"Live WAN throughput vs expected baseline ({bill.WanRatio:F2}x)",
+                    lineNetwork,
+                    activeRateCol);
+
+                string clampNote = Math.Abs(bill.UsageIndex - bill.RawUsageIndex) > 0.005f
+                    ? $" (clamped from {bill.RawUsageIndex:F2}x)"
+                    : string.Empty;
+                string cycleSlaNote = cyclePayPct < 99.5f ? $" ({cyclePayPct:F0}% SLA)" : string.Empty;
+                AddBillRow(
+                    "Total Live Rate",
+                    MsrImGuiStyle.TextPrimary,
+                    $"SLA {bill.SlaFactor * 100f:F0}%",
+                    $"Usage {bill.UsageIndex:F2}x{clampNote} · Cycle avg {cycleAvgUsage:F2}x{cycleSlaNote} · Market {bill.MarketRateMultiplier:F2}x",
+                    null,
+                    totalTenths,
+                    bill.SlaFactor <= 0f ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOk);
+
+                ImGui.EndTable();
+            }
         }
 
         private static float EstimateMigrationSeconds(MsrConsoleContext ctx, string srcGroup, string dstGroup, float payloadGb)

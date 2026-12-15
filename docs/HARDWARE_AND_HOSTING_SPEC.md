@@ -1,6 +1,6 @@
 # Modular Server Rack (v2) — Hardware Specifications & Hosting Paths
 
-> **Status:** Locked Blueprint for Phase 2 (Simulation) & Phase 3 (Contracts & Progression)
+> **Status:** Live Specification (`v0.3.0`) — Matches `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrResearchEngine.cs`, and `Simulation/Hypervisor/`
 > **Power & Cooling Design Target:** Scaled explicitly for **20–50 Rack Stationeers datacenters** (and dedicated megabases up to **75 Racks**) so multi-row Heavy Cable (`100 kW`) power distribution and vanilla AC cooling loops are genuinely rewarding and achievable in survival Stationeers.
 
 ---
@@ -41,14 +41,14 @@ All tiered hardware follows one unified non-emissive industrial color code paire
 *(Reputation `Rank 1 → Rank 4` unlocks harder, higher-paying **Contracts** across the 8 Hosting Paths — hardware Tiers are unlocked strictly through **Server R&D**!)*
 
 ### 3.1 Server CPU (`ItemMsrCpuT1..T4` — 2 Sockets per 2U Compute Server)
-| Tier | Trim | Cores (vCPU) | Batch Speed Multiplier | Idle Power | Full Load Power | Max per 2U Server (2×) |
-|---|---|---|---|---|---|---|
-| **T1** | Black | **8 vCPU** | `1.00×` | `8 W` | `25 W` | `16 vCPU` · `16–50 W` |
-| **T2** | Gray | **16 vCPU** | `1.20×` | `12 W` | `40 W` | `32 vCPU` · `24–80 W` |
-| **T3** | Copper | **32 vCPU** | `1.45×` | `18 W` | `60 W` | `64 vCPU` · `36–120 W` |
-| **T4** | Gold | **64 vCPU** | `1.75×` | `25 W` | `85 W` | `128 vCPU` · `50–170 W` |
+| Tier | Trim | Physical Cores (`pCPU`) | Base Clock | Total Clock / CPU | Idle Power | Full Load Power | Max per 2U Server (2×) |
+|---|---|---|---|---|---|---|---|
+| **T1** | Black | **8 pCPU** | `2.4 GHz` | `19.2 GHz` | `8 W` | `25 W` | `16 pCPU · 38.4 GHz` · `16–50 W` |
+| **T2** | Gray | **16 pCPU** | `3.0 GHz` | `48.0 GHz` | `12 W` | `40 W` | `32 pCPU · 96.0 GHz` · `24–80 W` |
+| **T3** | Copper | **32 pCPU** | `3.6 GHz` | `115.2 GHz` | `18 W` | `60 W` | `64 pCPU · 230.4 GHz` · `36–120 W` |
+| **T4** | Gold | **64 pCPU** | `4.4 GHz` | `281.6 GHz` | `25 W` | `85 W` | `128 pCPU · 563.2 GHz` · `50–170 W` |
 
-*Batch Speed Multiplier accelerates deadline-based Scientific Sims, Rendering, and AI Training jobs on that host.*
+*Higher CPU tiers scale both physical core count and base clock speed (MHz), delivering more simultaneous VM MHz headroom under overcommit and faster Batch Job completion.*
 
 ### 3.2 ECC RAM Module (`ItemMsrRamT1..T4` — 8 DIMM Slots per 2U Compute Server)
 | Tier | Trim | Visual Chips | Capacity / Stick | Idle Power | Full Load Power | Max per 2U Server (8×) |
@@ -99,31 +99,40 @@ All tiered hardware follows one unified non-emissive industrial color code paire
 *External client bandwidth and uplink slot count sum across all powered WAN modules on the network; Network Latency Class equals the best (lowest-latency) active WAN tier installed.*
 
 ### 3.7 Hot-Swap Firewall & Mgmt Module (`ItemMsrFirewallModule` — Universal 1U Network Bay)
-- **Power Draw:** `8 W` idle / `18 W` load.
-- **Management & Multiplayer Security (Implemented):** Network ID, Access PIN (up to 8 chars), Stealth Mode (`Hide Network ID`), 35 m Wireless Laptop Roaming, instant `AuthEpoch` token revocation.
+- **Power Draw:** `8 W` idle / `18 W` load (scales live with active network fabric traffic).
+- **Management & Multiplayer Security (Implemented):** Network ID, Access PIN (up to 8 chars), Stealth Mode (`Hide Network ID`), 35 m Wireless Laptop Roaming, instant `AuthEpoch` token revocation, and live active-contract impact warnings in the Security tab.
 - **Hosting Security Tiers (Computed Live per Data Cable Network):**
-  - **Level 0 — Air-Gapped / Unprotected:** No Firewall Module installed. Qualifies for standard Cloud, Sim, Archival, Media, Render, and AI contracts.
-  - **Level 1 — Encrypted Perimeter:** At least `1×` online Firewall Module installed (`PIN` optional, or `PIN` required for Financial contracts).
-  - **Level 2 — Hardened "Black Box" Enclave:** Online Firewall Module with **Access PIN enabled** AND **Wireless Management = OFF (Air-Gapped)** *(no RF broadcast; physically wired Desktop + PIN-gated Direct Crash-Cart Tap only)* — OR redundant `2×` Firewall HA pair with PIN enabled & Wireless OFF. Required for **Encrypted / "Black Box" Defense Hosting**.
+  - **Level 0 — No Firewall (`AirGappedUnprotected`):** No online Firewall Module installed. Qualifies for standard Cloud, Sim, Archival, Media, Render, and AI contracts.
+  - **Level 1 — Firewall Active (`EncryptedPerimeter`):** At least `1×` online Firewall Module installed (`PIN ON` required for **Financial Trading** contracts).
+  - **Level 2 — Hardened Air-Gap (`HardenedBlackBox`):** Online Firewall Module with **Access PIN enabled** AND **Wireless Management = OFF (Air-Gapped)** *(no RF broadcast; physically wired Desktop + PIN-gated Direct Crash-Cart Tap only)*. Required for **Encrypted / "Black Box" Defense Hosting**.
+  - **Weakest-Link Bridged Network Enforcement:** If multiple Data Cable networks are bridged together with multiple online Firewalls, **every** online Firewall on the merged network must enforce `PIN ON + Wireless OFF` to hold `HardenedBlackBox` — any open or wireless-enabled Firewall on the bridged cable immediately downgrades the network to L1 and triggers a security alert.
 
 ---
 
-## 4. Thermal Simulation & Rack Pilot Lamps
+## 4. Per-Component Power, Thermal Simulation, Pilot Lamps & IC10 Pins
 
-100% of each Rack's live electrical power (`IdleWatts + LoadWatts`) is injected as real thermal energy (`Joules/sec`) into the Stationeers `Atmosphere` at the Rack's cell. Convective heat rejection scales with room gas pressure:
-- **Pressurized Room (`≥ 50 kPa`):** Full convective heat transfer — racks stay near room temperature (`+5 °C to +18 °C` rise under heavy load depending on cooling).
-- **Thin Atmosphere (`15–50 kPa`):** Reduced airflow efficiency — internal chassis temperature climbs much faster.
-- **Vacuum / Near-Vacuum (`< 15 kPa`):** Near-zero convective cooling — racks rapidly overheat under load.
+100% of each Rack's live electrical power is computed directly **per installed component** (`CPU`, `RAM`, `GPU`, `SSD I/O`, `LAN`, `WAN`, `Firewall`) from its live utilization (`IdleWatts -> LoadWatts`) and injected as real thermal energy (`Joules/sec`) into the Stationeers `Atmosphere` at the Rack's cell. Rack `LoadFactor` (driving fan audio, status LEDs, and the IC10 `Ratio` pin) derives directly from `(CurrentWatts - IdleWatts) / (PeakLoadWatts - IdleWatts)`.
+
+### Sealed-Room & Pressure Interlock Curve (`MsrRackThermalSim.cs`)
+- **Enclosed Sealed Room Required (`NoRoom`):** Racks must be inside an enclosed Stationeers Room (outdoors / breached rooms halt servers immediately to prevent vacuum/outdoor cooling exploits).
+- **Full Convection (`>= 80 kPa`):** `100%` forced-air cooling efficiency.
+- **Degraded Convection (`50–80 kPa`):** Drops linearly down to `40%` efficiency.
+- **Thin Air Warning (`20–50 kPa`):** Collapses quadratically down to `7%` efficiency — loaded racks heat rapidly.
+- **Low-Pressure Safety Interlock (`< 20 kPa`, recovers `>= 22 kPa`):** Hard interlock halts servers (`LowPressure`) until the room is repressurized.
 
 ### Rack Thermal States & Front Header Pilot Lamps
 | Chassis Temp | Status | Compute Effect | Rack Header Pilot Lamps |
 |---|---|---|---|
 | **`< 45 °C`** | **Nominal** | `100%` performance | **Cyan (Busy)** lit when workloads active · Amber OFF · Red OFF |
 | **`45–60 °C`** | **Warm Warning** | `100%` performance (early warning to add cooling) | **Amber (Thermal)** lit · Cyan reflects workload |
-| **`60–75 °C`** | **Thermal Throttling** | Performance scales linearly down (`100% → 40%`); strict SLA contracts risk degradation | **Amber (Thermal)** lit · Console thermal alert |
-| **`> 75 °C`** | **Thermal Shutdown** | Workloads paused/faulted to prevent meltdown until cooled below `60 °C` | **Red (Error)** lit + Amber lit |
+| **`60–75 °C`** | **Thermal Throttling** | Single-application `PerformanceScale` (`100% -> 40%`) scales delivered CPU/GPU clocks and component heat | **Amber (Thermal)** lit · Console thermal alert |
+| **`> 75 °C`** | **Thermal Shutdown** | Workloads halted to prevent meltdown until cooled below `60 °C` | **Red (Error)** lit + Amber lit |
 
-*No random RNG hardware failures: every alert traces back to real Stationeers power, atmosphere pressure, cooling, or hardware capacity engineering.*
+### Rack IC10 Logic Pins (`StructureMsrRack12U`)
+- **Writable:** `On` (rack cabinet power)
+- **Read-Only:** `Power`, `PowerActual`, `RequiredPower`, `Temperature` (chassis K), `Ratio` (watt-derived `0–1` load), `Error` (`1` on thermal/env/power/hosted-SLA fault), `Setting` (worst hosted contract SLA % `0–100`), and `Mode` (`0` OK, `1` Off/Unpowered, `2` No Room/Low Air, `3` Throttling, `4` Overheat, `5` SLA Fault).
+
+*No random RNG hardware failures yet: every alert traces back to real Stationeers power, atmosphere pressure, cooling, SAN space, security, or hardware capacity engineering.*
 
 ---
 
@@ -144,65 +153,54 @@ Players are **never locked** into a single specialization. Each of the **8 Hosti
 
 ---
 
-## 6. Server Groups (Pooled Clusters & N+1 Redundancy)
+## 6. Server Groups (Clusters, Strict Bin-Packing, DRS & SAN Thin Provisioning)
 
-To scale cleanly from a starter rack to **20–75 racks** without micromanaging individual VMs per server, players organize **2U Compute Servers** and **2U Storage Servers** into named **Server Groups (Clusters)** inside the Datacenter Console's **`Groups`** tab (or inline on any Rack / Server in **`Racks & Servers`**):
+To scale cleanly from a starter rack to **20–75 racks**, players organize **2U Compute Servers** and **2U Storage Servers** into named **Server Groups (Clusters)** inside the Datacenter Console's **`Groups`** tab (or inline on any Rack / Server in **`Racks & Servers`**):
 
-- **What belongs in a Group:** **2U Compute Servers** and **2U Storage Servers**.
-  - Group membership persists directly on each server (`MsrRackUnitSaveData.GroupName`) AND survives wrenching a Compute Server into a Portable Compute Server Kit (`MsrPortableServerSaveData.GroupName`) for upgrades on the Server Workbench!
-  - Players can assign individual servers OR assign an **entire 12U Rack** to a Group in 1 click.
-- **What stays Network-Wide (Shared Fabric):** **1U Modular Network Chassis (`LAN`, `WAN`, `Firewall`)** serve the entire Data Cable network automatically.
-  - Want a physically isolated air-gapped **Black Box Defense** vault? Put those racks on a separate Data Cable network with their own Computer and a PIN-locked, Wireless-OFF Firewall.
-- **Pooled Cluster Allocation & Real N+1 Redundancy:**
-  - **Multiple Contracts** allocate against a Server Group's **combined online CPU, RAM, GPU, and SAN Storage pool** (paired with the Data Cable network's shared LAN / WAN / Firewall security).
-  - Adding spare Compute or Storage servers above your committed Contract draw gives real **N+1 Failover**: if you wrench a Compute Server out to upgrade CPUs/RAM on the Workbench, or one rack hits thermal shutdown, the remaining online servers in the Group absorb the workload automatically without breaching SLA as long as the Group's remaining online pool covers its allocated Contracts!
+- **What belongs in a Group:** **2U Compute Servers** and **2U Storage Servers** (`GroupName` persists across Portable Compute Server packing/unpacking on the Workbench). **1U Modular Network Chassis (`LAN`, `WAN`, `Firewall`)** serve the entire Data Cable network automatically.
+- **Strict Single-Host Bin-Packing & DRS:** Every VM must fit within a single physical Compute Server's **1:1 ECC RAM** and **1:1 GPU TFLOPS/VRAM** limits (no artificial cluster-splitting). New groups default to safe starter policies (**`2:1` vCPU Overcommit**, **`Balanced`** DRS, **`1:1 Thick`** SAN), with **`4:1–6:1` Overcommit**, **`Consolidated` DRS**, **`Rebalance Now`**, and **`SAN Thin Provisioning (1.5:1 / 2:1 / 3:1)`** available under collapsible **Advanced Hypervisor Policies**.
+- **SAN Thin Provisioning & `SAN FULL` Greed Penalty:** Overselling virtual SAN quotas beyond physical SSD space lets operators pack more contracts onto fewer Storage Racks — firing **`SAN HIGH`** alerts at `>= 85%` physical usage when oversubscribed, and triggering Severe **`SAN FULL`** exhaustion at `100%` physical usage (blocking growth/downloads while keeping accelerated compaction and outgoing evacuations open).
+- **Real N+1 Redundancy:** Adding spare Compute or Storage servers above your committed pool lets the cluster absorb Workbench maintenance or single-rack faults automatically without dropping SLA.
 
 ---
 
-## 7. Contracts, Spawned VMs, Downloads, Live Migration & Hybrid Scaling
+## 7. Living VMs, Diurnal Curves, Contract Sizes, Metered Billing & SLA Rules
 
-1. **Contract-Spawned VMs & Physical Placement:**
-   - Every accepted Contract spawns real **VM Instances** (`cloud-vm-01`, `sim-node-01`, `ai-infer-01`, `enclave-vm-01`, etc.) into its assigned **Server Group**.
-   - The Group's hypervisor places each VM onto an online physical **2U Compute Server** inside the Group (with automatic **N+1 Failover** onto spare member servers if a host goes offline or is wrenched out for Workbench maintenance) and drives real live `LoadFactor` (`IdleWatts → PeakLoadWatts`) & room heat on every host Rack!
-2. **WAN Downloads & Batch Result Uploads (`10–90 s` Pacing):**
-   - Accepting a Contract (or approving a `+VM` / `+Storage` Change Order) enters **`DOWNLOADING`**, transferring payload at `min(Shared WAN Bandwidth in GB/s, Target Group SAN Throughput GB/s)` (`8 Gbps = 1 GB/s`).
-   - Batch Jobs (**Scientific Sims**, **CAD Rendering**, **AI Training**) complete the full pipeline: **`Download (WAN → SAN)` → `Compute on VMs` → `Upload Results (SAN → WAN)` → `Credit & Reputation Payout`**.
-3. **Contract-Level Live Migration (`Group A → Group B`):**
-   - All VMs of a Contract live in one Group and **Live Migrate together** to another Group on the same Data Cable network (or via 1-click **Evacuate Group**).
-   - Transfer rate = `min(Source SAN Read GB/s, Destination SAN Write GB/s, Shared LAN Fabric GB/s)`. Destination capacity is reserved immediately; cutover is **zero-downtime** while source stays powered.
-4. **Hybrid Min–Max Scaling & Change Orders:**
-   - Every SLA Contract declares upfront **`Min–Max VMs`** and **`Min–Max Storage (TB)`** bounds before acceptance.
-   - Live customer **Scale-Up / Scale-Down Change Orders** arrive within those bounds for review (`Approve` / `Decline`), plus an optional per-Contract **`Auto-Approve Scaling`** toggle that automates scaling whenever the Group has headroom.
+1. **5 Living Virtual Devices per VM & 7 VM Classes (`CTL`, `APP`, `MEM`, `STO`, `NET`, `HPC`, `GPU`):**
+   - Each VM simulates **`vCPU`** (organic role-driven MHz demand), **`vRAM`** (live working set above a `1.5–2 GB` Guest OS floor under strict `1:1` reservation), optional **`vGPU`** (`Light` / `Medium` / `Heavy` duty tiers), persisted growing/compacting **`vDisk`** (+ contract-level `LiveExtraStorageTb`, soft-capped at `95%` quota), and **`vNIC`** (clamped `LiveWanGbps` & east-west `LiveLanGbps`).
+   - **Time-of-Day Diurnal Curves (`DAY`, `NIGHT`, `24/7`):** Driven by Stationeers' `OrbitalSimulation.TimeOfDay` (`0.55×–1.15×`, exact `0.85×` mean with internal `±2 h` client staggering, `1.15×` peak-aware DRS budgeting, and orbital-synced Dedicated Group waves).
+2. **4 Contract Sizes & Dedicated Group Private-Cloud Leases:**
+   - **Low (`3–8 VMs`)**, **Medium (`8–16 VMs`)**, and **High (`16–28 VMs`)** run on shared Server Groups.
+   - **Dedicated Group** leases claim an entire Server Group exclusively, enforce live **Minimum Hardware Floors** (Compute hosts, pCPU, RAM, GPU/VRAM, SAN TB/I/O, max overcommit cap), and autonomously scale VMs and SAN datasets inside the floor.
+3. **Hybrid Metered SLA Cloud Billing (`20% Reserved + 80% Live Usage`):**
+   - Continuous SLA & Dedicated contracts settle every 60 s using a time-weighted dimensionless `UsageIndex` (`[0.25×, 1.30×]`) across per-Hosting-Path resource weights (burst-inclusive, diurnal-mean-normalized baselines; midpoint fleet baselines on Dedicated leases), displayed as an exact 5-line **Live Metered Bill** (`Reserved`, `Compute`, `GPU`, `SAN`, `Network`). Fixed-work **Batch Jobs** keep fixed completion rewards.
+4. **Three-Tier SLA Fault Severity, Debt & Notice-Period Offboarding:**
+   - **Nominal** (`<= 8%` Standard / `<= 1%` Strict CPU contention) recovers toward `100%`.
+   - **Mild Trouble** on Standard SLAs (mild thermal throttle `65%–99%`, mild CPU contention `8%–25%`, or partial LAN oversubscription) converges `SlaHealth` bi-directionally toward an **`85%` floor** and pays partial metered `Cr/hr` whenever `SlaHealth >= 80%`.
+   - **Severe Faults** (`Offline` VMs, Dedicated Floor breaches, `SAN FULL`, zero LAN switches, WAN shortfall, Security violation, severe throttling/contention, or any throttling/contention on Strict/Black-Box) pause pay (`0 Cr/hr`) and drain SLA to `0%`, incurring **breach fines** (which can push `Datacenter Credits` into **`SLA DEBT`**, payable directly from Credit Cards) and Reputation loss.
+   - Ending an active SLA contract requires serving a **Notice Period** (`T1: 5m`, `T2: 7m`, `T3: 9m`, `T4: 12m`) before WAN export & VM drain.
+5. **Downloads, Live Migration & Hybrid Scaling:**
+   - Initial/expansion downloads transfer at `min(WAN GB/s, SAN Write GB/s)`. Live Migration moves contracts between Groups over LAN + SAN with zero downtime. Scale-Up Change Orders stay open until approved/declined; Scale-Down Notices auto-apply after 10 min (or via `Release Now`).
 
 ---
 
 ## 8. Server R&D Tech Tree (4-Phase Pipeline & Exponential T1 → T4 Unlocks)
 
-Players start with **Tier 1 blueprints only** in the Electronics Printer (`T2–T4` recipes are dynamically hidden until researched, and unlock **live** in every Electronics Printer upon Lab Verification).
+Players start with **Tier 1 blueprints only** in the Electronics Printer (`T2–T4` recipes unlock **live** in every Electronics Printer upon Lab Verification; **Tier 3–4** parts also require the **Electronics Printer Tier Two Mod**).
 
 - **4-Phase Research Pipeline (every Tech Tree node):**
   1. **Phase 1 — `Downloading` (`WAN → R&D SAN`):** Downloads reference schematics & seed datasets (`6–9 GB` T2 · `28–42 GB` T3 · `120–180 GB` T4) at `min(Available R&D WAN GB/s, R&D SAN Write GB/s)`.
-  2. **Phase 2 — `Computing + Accumulating SAN`:** Crunches exponential `RP` at **100% Peak Watts & Heat** while continuously writing raw simulation telemetry onto your R&D Groups' free SAN Storage — requiring **at least ~2 full Storage Racks** of the current hardware tier (`280–360 TB` T2 · `900–1,100 TB` T3 · `2.40–3.00 PB` T4). If SAN fills up mid-research, Compute pauses safely (`SAN STORAGE FULL`) until you add Storage Servers / SSDs and resumes automatically.
-  3. **Phase 3 — `Uploading to Lab` (`R&D SAN → WAN`):** Transmits only the compact distilled verification proof & final schematics (`6–8 GB` T2 · `24–32 GB` T3 · `80–110 GB` T4 — ~30–65 s on matching WAN) off-world to the Orbital Verification Lab; on completion, purges the temporary raw SAN dataset automatically.
-  4. **Phase 4 — `Orbital Lab Verification`:** Off-world peer review & blueprint signing (`45s` T2 · `90s` T3 · `180s` T4) runs independently in the background — freeing your local R&D clusters immediately to begin the next branch — and unlocks the certified blueprints live in all Electronics Printers!
-- **3 Independent Branches × 3 Tiers (9 Nodes):**
-  - **Compute Architecture (`CPU`, `RAM`, `GPU`):** `T2 = 300k RP / 320 TB SAN` · `T3 = 3.6M RP / 960 TB SAN` · `T4 = 48M RP / 2.60 PB SAN`
-  - **All-Flash Storage (`SSD`):** `T2 = 150k RP / 360 TB SAN` · `T3 = 1.8M RP / 1.10 PB SAN` · `T4 = 24M RP / 3.00 PB SAN`
-  - **Spine Networking (`LAN`, `WAN`):** `T2 = 150k RP / 280 TB SAN` · `T3 = 1.8M RP / 900 TB SAN` · `T4 = 24M RP / 2.40 PB SAN`
-- **Free-Headroom Absorption (Multi-Datacenter):** Toggle **`R&D ON`** on any Server Group (even across multiple separate rooms/Data Cable networks). Commercial Contracts keep first priority; all uncommitted online `vCPU × BatchMult + GPU TFLOPS × 0.5` (with RAM ≥ `2 GB/vCPU` & online Group SAN efficiency, plus Storage/Network branch bonuses) crunches Research.
-- **Exponential Scaling Curve (`1× → 12× → 160×`):**
-  - `T2 (600k RP total)`: ~43 min on `5×` full T1 servers (~3.6 hrs on 1 T1 server).
-  - `T3 (7.2M RP total)`: ~8.7 hrs on T1 → ~68 min on `15×` full T2 servers.
-  - `T4 (96M RP total)`: ~116 hrs (~348 Stationeers days ≈ 1 full in-game year) on T1 → ~15 hrs on T2 → ~1.5–3 hrs on a dedicated `30–60` server T3 R&D Datacenter!
+  2. **Phase 2 — `Computing + Accumulating SAN`:** Crunches exponential `RP` across spare host headroom while continuously writing raw simulation telemetry onto R&D SAN (`280–360 TB` T2 · `900–1,100 TB` T3 · `2.40–3.00 PB` T4). R&D respects **`Min(Unreserved Customer SAN, 85% Physical SAN - Live Customer)`** so research pauses safely (`SAN FULL`) rather than starving Thick customer reservations.
+  3. **Phase 3 — `Uploading to Lab` (`R&D SAN → WAN`):** Transmits compressed telemetry (`6–8 GB` T2 · `24–32 GB` T3 · `80–110 GB` T4) to the Orbital Verification Lab and purges temporary SAN scratch space automatically at 100%.
+  4. **Phase 4 — `Orbital Lab Verification`:** Independent off-world peer review & blueprint signing (`3m` T2 · `6m` T3 · `10m` T4 at `1.0x` pacing) frees your local R&D clusters immediately to start the next branch and certifies blueprints live in all Electronics Printers.
+- **3 Independent Branches × 3 Tiers (9 Nodes — `MsrResearchEngine.cs`):**
+  - **Compute Architecture (`CPU`, `RAM`, `GPU`):** `T2 = 14M RP / 320 TB SAN` · `T3 = 140M RP / 960 TB SAN` · `T4 = 1.60B RP / 2.60 PB SAN`
+  - **All-Flash Storage (`SSD`):** `T2 = 7M RP / 360 TB SAN` · `T3 = 70M RP / 1.10 PB SAN` · `T4 = 800M RP / 3.00 PB SAN`
+  - **Spine Networking (`LAN`, `WAN`):** `T2 = 7M RP / 280 TB SAN` · `T3 = 70M RP / 900 TB SAN` · `T4 = 800M RP / 2.40 PB SAN`
+- **Multi-Room Free-Headroom Absorption & Air-Gap Lock:** Toggle **`R&D ON`** on any eligible Server Group across any number of separate rooms/Data Cable networks (Commercial Contracts keep first priority; **Black-Box Dedicated** groups strictly lock out R&D). Solo or casual players can tune `ResearchSpeedMultiplier` (`0.1x–100.0x`, default `1.0x`) live anytime in Mod Config.
 
 ---
 
-## 9. Implementation Roadmap (Phase 2 → Phase 3)
+## 9. Implementation Status
 
-1. **Phase 2A — Hardware Spec Engine, Live Power/Heat & Thermal Simulation (Complete)**
-2. **Phase 2A.5 — Server Groups / Pooled Clusters (Complete)**
-3. **Phase 2B — Contracts, Spawned VMs, WAN Downloads, LAN Live Migration, Hybrid Scaling & Credit Card Payouts (Complete)**
-4. **Phase 3A — Server R&D Tech Tree & Live Electronics Printer Blueprint Gating (Complete):**
-   - `MsrResearchEngine` (9-node 3-branch exponential tree, Free-Headroom multi-room absorption, progressive furnace alloy recipes in `electronics.xml`, live `SimpleFabricatorBase.GetValidDynamicThings` gate, Creative dev unlock toggle, `ResearchSpeedMultiplier` config).
-5. **Phase 3B — Release Polish (Next):**
-   - Stationpedia (`english.xml`) & `About.xml` full v2 updates, Rack IC10 `Error`/`Ratio` signals, 3D wall monitor alert badges, and MP live-tick broadcast sync.
+All core Phases 2 & 3 systems above are **complete and live** across the modular `Simulation/Hypervisor/` and `UI/Console/` architectures (plus `MsrPerfProfiler` and `tools/SimBench`). For upcoming features and endgame plans, see [docs/ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](../CHANGELOG.md).

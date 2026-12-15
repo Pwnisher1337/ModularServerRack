@@ -70,6 +70,7 @@ namespace ModularServerRack.UI
 
             int totalVms = 0, runningVms = 0, pendingOrders = 0, activeXfers = 0, slaIncomePerHour = 0, pausedSlaCount = 0;
             float payMult = MsrConfig.ContractPayoutMultiplier;
+            float marketMult = MsrHypervisorEngine.MarketRateMultiplier;
             for (int i = 0; i < netContracts.Count; i++)
             {
                 MsrActiveContract c = netContracts[i];
@@ -85,7 +86,7 @@ namespace ModularServerRack.UI
                     if (c.IsSlaPayoutSuspended)
                         pausedSlaCount++;
                     else
-                        slaIncomePerHour += Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * payMult));
+                        slaIncomePerHour += MsrMeteredBilling.GetDisplayLiveSlaRateInt(c, payMult, marketMult);
                 }
             }
 

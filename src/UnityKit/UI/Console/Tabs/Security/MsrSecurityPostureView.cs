@@ -33,11 +33,12 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.BadgedSectionHeader(
                 "HOSTING POLICY COMPLIANCE",
                 "Network-wide contract security eligibility",
-                MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel),
+                snap.IsBridgedAirGapBroken ? "Air-Gap Broken" : MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel),
                 snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
+                    : snap.IsBridgedAirGapBroken ? (summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn)
                     : snap.HasFirewall ? MsrImGuiStyle.AccentCyan
                     : MsrImGuiStyle.StatusWarn,
-                "Hosting paths check this Data Cable network's active Primary Firewall policy in real time.",
+                "Hosting paths check this Data Cable network's active Firewall policy (and bridged Firewall modules) in real time.",
                 MsrImGuiStyle.UnitNetwork);
             ImGui.Spacing();
 
@@ -77,16 +78,21 @@ namespace ModularServerRack.UI
             string bbBadge = bbOk ? "OK"
                            : !snap.HasFirewall ? "NO FW"
                            : !fwOnline ? "STANDBY"
+                           : snap.IsBridgedAirGapBroken ? "BRIDGED"
                            : !snap.HasPin ? "NO PIN"
                            : "WIFI ON";
             string bbActual = bbOk
                 ? (summary.ActiveBlackBoxContracts > 0 ? $"Hardened · {summary.ActiveBlackBoxContracts} active contract(s)" : "Eligible for Black-Box offers")
-                : (summary.ActiveBlackBoxContracts > 0
-                    ? $"BREACH RISK ({summary.ActiveBlackBoxContracts} active) — Set PIN ON + WiFi OFF!"
-                    : (!snap.HasFirewall ? "Install Firewall + PIN + WiFi OFF"
-                        : !fwOnline ? "Power ON Firewall rack"
-                        : !snap.HasPin ? "Enable PIN + turn Wireless OFF"
-                        : "Turn Wireless OFF (Air-Gap)"));
+                : snap.IsBridgedAirGapBroken
+                    ? (summary.ActiveBlackBoxContracts > 0
+                        ? $"BREACH RISK ({summary.ActiveBlackBoxContracts} active) — Bridged wireless/unsecured firewall!"
+                        : "Air-gap broken (bridged wireless/unsecured firewall)")
+                    : (summary.ActiveBlackBoxContracts > 0
+                        ? $"BREACH RISK ({summary.ActiveBlackBoxContracts} active) — Set PIN ON + WiFi OFF!"
+                        : (!snap.HasFirewall ? "Install Firewall + PIN + WiFi OFF"
+                            : !fwOnline ? "Power ON Firewall rack"
+                            : !snap.HasPin ? "Enable PIN + turn Wireless OFF"
+                            : "Turn Wireless OFF (Air-Gap)"));
             _complianceRows.Add(MsrChecklistRow.Create(
                 ok: bbOk,
                 badgeText: bbBadge,
@@ -116,11 +122,13 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap,
             MsrSecuritySummary summary)
         {
-            string hint = snap.TotalFirewallModules > 1
-                ? $"{snap.TotalFirewallModules} modules detected · Lowest online RefId is Primary"
-                : snap.TotalFirewallModules == 1
-                    ? "1 Firewall module seated on this Data Cable network"
-                    : $"{summary.NetworkChassisCount} 1U Network Chassis on network";
+            string hint = snap.IsBridgedAirGapBroken
+                ? $"Air-gap broken · {summary.UnhardenedOnlineFirewallCount}/{summary.OnlineFirewallCount} online FW unhardened"
+                : snap.TotalFirewallModules > 1
+                    ? $"{snap.TotalFirewallModules} modules detected · Lowest online RefId is Primary"
+                    : snap.TotalFirewallModules == 1
+                        ? "1 Firewall module seated on this Data Cable network"
+                        : $"{summary.NetworkChassisCount} 1U Network Chassis on network";
 
             MsrImGuiWidgets.SectionHeader($"FIREWALL HARDWARE ({snap.TotalFirewallModules})", hint, MsrImGuiStyle.UnitNetwork);
             ImGui.Spacing();
@@ -138,8 +146,8 @@ namespace ModularServerRack.UI
             }
 
             ImGuiStylePtr st = ImGui.GetStyle();
-            float roleW = Mathf.Max(82f, MsrImGuiWidgets.MeasureBadgeWidth("PRIMARY") + st.CellPadding.x * 2f + 6f);
-            float stateW = Mathf.Max(84f, MsrImGuiWidgets.MeasureBadgeWidth("STANDBY") + st.CellPadding.x * 2f + 6f);
+            float roleW = Mathf.Max(92f, MsrImGuiWidgets.MeasureBadgeWidth("SECONDARY") + st.CellPadding.x * 2f + 6f);
+            float stateW = Mathf.Max(94f, MsrImGuiWidgets.MeasureBadgeWidth("UNSECURED") + st.CellPadding.x * 2f + 6f);
             float actW = MsrImGuiWidgets.MeasureButtonWidth("Inspect") + MsrImGuiWidgets.MeasureButtonWidth("Locate") + st.ItemSpacing.x + st.CellPadding.x * 2f + 12f;
 
             ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
@@ -178,21 +186,42 @@ namespace ModularServerRack.UI
                             ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
 
                             ImGui.TableSetColumnIndex(0);
-                            MsrImGuiWidgets.Badge(
-                                isPrimary ? "PRIMARY" : "STANDBY",
-                                isPrimary ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted);
+                            if (isPrimary)
+                                MsrImGuiWidgets.Badge("PRIMARY", MsrImGuiStyle.StatusOk);
+                            else if (online)
+                                MsrImGuiWidgets.Badge("SECONDARY", MsrImGuiStyle.AccentCyan);
+                            else
+                                MsrImGuiWidgets.Badge("STANDBY", MsrImGuiStyle.TextMuted);
 
                             ImGui.TableSetColumnIndex(1);
-                            string locTxt = $"{rack.DisplayName}  ·  {unit.DisplayName} ({slot.SlotLabel})";
+                            MsrFirewallModuleItem fwRef = slot.FirewallRef;
+                            string polTxt = $"PIN {(fwRef.HasPin ? "ON" : "OFF")} · WiFi {(fwRef.WirelessEnabled ? "ON" : "OFF")}";
+                            string locTxt = $"{rack.DisplayName}  ·  {unit.DisplayName} ({slot.SlotLabel})  ·  {polTxt}";
                             MsrImGuiWidgets.TextEllipsis(
                                 isPrimary ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextSecondary,
                                 locTxt,
                                 Mathf.Max(80f, ImGui.GetContentRegionAvail().x),
-                                $"{locTxt}\nNetwork ID: '{slot.FirewallRef.MgmtNetworkId}'  ·  Epoch #{slot.FirewallRef.AuthEpoch}");
+                                $"{locTxt}\nNetwork ID: '{fwRef.MgmtNetworkId}'  ·  Epoch #{fwRef.AuthEpoch}");
 
                             ImGui.TableSetColumnIndex(2);
-                            (string rSt, Vector4 rCol) = MsrConsoleFormatters.GetRackStatus(rack);
-                            MsrImGuiWidgets.Badge(online ? "ONLINE" : rSt, online ? MsrImGuiStyle.StatusOk : rCol);
+                            bool fwHardened = fwRef.HasPin && !fwRef.WirelessEnabled;
+                            if (!online)
+                            {
+                                (string rSt, Vector4 rCol) = MsrConsoleFormatters.GetRackStatus(rack);
+                                MsrImGuiWidgets.Badge(rSt, rCol);
+                            }
+                            else if (snap.IsBridgedAirGapBroken && !fwHardened)
+                            {
+                                MsrImGuiWidgets.Badge("UNSECURED", summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn);
+                            }
+                            else if (fwHardened)
+                            {
+                                MsrImGuiWidgets.Badge("HARDENED", MsrImGuiStyle.StatusOk);
+                            }
+                            else
+                            {
+                                MsrImGuiWidgets.Badge("ONLINE", MsrImGuiStyle.StatusOk);
+                            }
 
                             ImGui.TableSetColumnIndex(3);
                             if (MsrImGuiWidgets.Button("Inspect##FwInsp", MsrImGuiStyle.ToneDark))

@@ -166,7 +166,7 @@ namespace ModularServerRack.UI
                 "LAN Switch",
                 $"{snap.ManagedServers} / {snap.TotalLanMaxServers} Srv",
                 snap.TotalLanMaxServers > 0
-                    ? MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalLanFabricGbps)
+                    ? $"{live.LiveLanGbps:F1} / {MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalLanFabricGbps)}"
                     : "Install LAN Module",
                 MsrImGuiStyle.StatusErr));
 
@@ -175,15 +175,17 @@ namespace ModularServerRack.UI
                 wanOk,
                 wanOk ? $"T{snap.BestWanTier}" : "NONE",
                 "WAN Uplink",
-                wanOk ? $"{live.UsedWanGbps:F1} / {snap.TotalWanBandwidthGbps:F1} Gbps" : "0 Gbps",
-                wanOk ? $"{snap.BestWanLatencyMs}ms · {snap.TotalWanBandwidthGbps / 8f:F2} GB/s" : "Install WAN Module"));
+                wanOk ? $"{live.LiveWanGbps:F1} / {snap.TotalWanBandwidthGbps:F1} Gbps" : "0 Gbps",
+                wanOk ? $"{snap.BestWanLatencyMs}ms · Res {live.UsedWanGbps:F1} Gbps" : "Install WAN Module"));
 
             bool fwOk = snap.HasFirewall && snap.PrimaryFirewallRackOnline;
             string fwBadge = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? "BLACKBOX"
+                           : snap.IsBridgedAirGapBroken ? "BRIDGED"
                            : (fwOk && snap.HasPin) ? "PIN ON"
                            : fwOk ? "OPEN"
                            : "NONE";
             Vector4 fwCol = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
+                          : snap.IsBridgedAirGapBroken ? MsrImGuiStyle.StatusWarn
                           : (fwOk && snap.HasPin) ? MsrImGuiStyle.AccentCyan
                           : MsrImGuiStyle.StatusWarn;
             _postureRows.Add(new MsrChecklistRow(
@@ -191,7 +193,9 @@ namespace ModularServerRack.UI
                 fwCol,
                 "Firewall",
                 fwOk ? snap.SecurityNetworkId : "Air-Gapped",
-                fwOk ? $"PIN {(snap.HasPin ? "ON" : "OFF")} · WiFi {(snap.WirelessEnabled ? "ON" : "OFF")}" : "No Firewall Module",
+                snap.IsBridgedAirGapBroken
+                    ? "Air-gap broken (bridged FW)"
+                    : fwOk ? $"PIN {(snap.HasPin ? "ON" : "OFF")} · WiFi {(snap.WirelessEnabled ? "ON" : "OFF")}" : "No Firewall Module",
                 fwCol));
 
             MsrImGuiWidgets.StatusChecklistTable(

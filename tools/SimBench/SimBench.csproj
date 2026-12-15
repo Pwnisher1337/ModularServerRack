@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>12.0</LangVersion>
+    <AssemblyName>SimBench</AssemblyName>
+    <RootNamespace>ModularServerRack.SimBench</RootNamespace>
+    <Nullable>disable</Nullable>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
+  <!-- Compile exact production simulation models, living VM math, and metered billing directly -->
+  <ItemGroup>
+    <Compile Include="..\..\src\UnityKit\Simulation\MsrContractsModel.cs" Link="Sim\MsrContractsModel.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\MsrContractCatalog.cs" Link="Sim\MsrContractCatalog.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\MsrContractGenerator.cs" Link="Sim\MsrContractGenerator.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Workloads\MsrLivingVmSim.cs" Link="Sim\MsrLivingVmSim.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Billing\MsrMeteredBilling.cs" Link="Sim\MsrMeteredBilling.cs" />
+  </ItemGroup>
+</Project>

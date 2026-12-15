@@ -202,6 +202,7 @@ namespace ModularServerRack.UI
         public int BestWanTier;
         public int BestWanLatencyMs;
         public MsrSecurityLevel SecurityLevel;
+        public bool IsBridgedAirGapBroken;
 
         public bool LanCapacityShortfall => ManagedServers > 0 && ManagedServers > TotalLanMaxServers;
 
@@ -377,6 +378,8 @@ namespace ModularServerRack.UI
             MsrRack12U bestOnlineRack = null;
             MsrFirewallModuleItem bestAny = null;
             MsrRack12U bestAnyRack = null;
+            int onlineFwCount = 0;
+            int hardenedOnlineFwCount = 0;
 
             for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
             {
@@ -385,6 +388,9 @@ namespace ModularServerRack.UI
                 bool online = fw.IsSeatedInOnlineRack(out MsrRack12U fwRack);
                 if (online)
                 {
+                    onlineFwCount++;
+                    if (fw.HasPin && !fw.WirelessEnabled)
+                        hardenedOnlineFwCount++;
                     if (bestOnline == null || fw.ReferenceId < bestOnline.ReferenceId)
                     {
                         bestOnline = fw;
@@ -414,7 +420,12 @@ namespace ModularServerRack.UI
             if (preferFirewallName && snap.PrimaryFirewall != null && !string.IsNullOrWhiteSpace(snap.PrimaryFirewall.MgmtNetworkId))
                 snap.NetworkName = snap.PrimaryFirewall.MgmtNetworkId;
 
-            snap.SecurityLevel = MsrHardwareSpecs.EvaluateSecurityLevel(snap.PrimaryFirewall, snap.PrimaryFirewallRackOnline);
+            snap.SecurityLevel = MsrHardwareSpecs.EvaluateNetworkSecurityLevel(
+                snap.PrimaryFirewall,
+                snap.PrimaryFirewallRackOnline,
+                onlineFwCount,
+                hardenedOnlineFwCount,
+                out snap.IsBridgedAirGapBroken);
             BuildServerGroupSnapshots(snap, extraDefinedGroups);
             snap.ComputeFingerprint();
         }
@@ -520,14 +531,20 @@ namespace ModularServerRack.UI
                 h = h * 31 + Groups.Count;
                 for (int g = 0; g < Groups.Count; g++)
                     h = h * 31 + (Groups[g].GroupName != null ? StringComparer.Ordinal.GetHashCode(Groups[g].GroupName) : 0);
-                if (PrimaryFirewall != null)
+                for (int i = 0; i < InstalledFirewalls.Count; i++)
                 {
-                    h = h * 31 + PrimaryFirewall.ReferenceId.GetHashCode();
-                    h = h * 31 + (PrimaryFirewall.MgmtNetworkId != null ? StringComparer.Ordinal.GetHashCode(PrimaryFirewall.MgmtNetworkId) : 0);
-                    h = h * 31 + (PrimaryFirewall.AccessPin != null ? StringComparer.Ordinal.GetHashCode(PrimaryFirewall.AccessPin) : 0);
-                    h = h * 31 + ((PrimaryFirewall.WirelessEnabled ? 4 : 0) | (PrimaryFirewall.HideNetworkId ? 2 : 0) | (PrimaryFirewallRackOnline ? 1 : 0));
-                    h = h * 31 + PrimaryFirewall.AuthEpoch;
+                    MsrFirewallModuleItem fw = InstalledFirewalls[i];
+                    if (fw == null || fw.IsBeingDestroyed) continue;
+                    h = h * 31 + fw.ReferenceId.GetHashCode();
+                    h = h * 31 + (fw.MgmtNetworkId != null ? StringComparer.Ordinal.GetHashCode(fw.MgmtNetworkId) : 0);
+                    h = h * 31 + (fw.AccessPin != null ? StringComparer.Ordinal.GetHashCode(fw.AccessPin) : 0);
+                    h = h * 31 + ((fw.WirelessEnabled ? 4 : 0) | (fw.HideNetworkId ? 2 : 0));
+                    h = h * 31 + fw.AuthEpoch;
                 }
+                h = h * 31 + (PrimaryFirewall != null ? PrimaryFirewall.ReferenceId.GetHashCode() : 0);
+                h = h * 31 + (PrimaryFirewallRackOnline ? 1 : 0);
+                h = h * 31 + (int)SecurityLevel * 16;
+                h = h * 31 + (IsBridgedAirGapBroken ? 8 : 0);
                 for (int i = 0; i < Racks.Count; i++)
                 {
                     MsrRackSnapshot r = Racks[i];
