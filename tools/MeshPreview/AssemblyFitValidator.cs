@@ -83,7 +83,8 @@ namespace ModularServerRack.MeshPreview
                 storageEmpty,
                 networkEmpty,
                 blankingPlate,
-                ComponentItemsModel.BuildFirewallModule(true)
+                ComponentItemsModel.BuildFirewallModule(true),
+                DiagnosticCartridgeModel.Build()
             };
             foreach (MeshData m in zScanTargets)
                 failures += CheckCoplanarDifferentMaterialOverlaps(m);

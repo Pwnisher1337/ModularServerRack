@@ -21,7 +21,7 @@ namespace ModularServerRack.Simulation
 
                     float liveCpuRatio = h.Cap.CpuMhz > 1f ? Mathf.Clamp01(h.DeliveredCpuMhz / h.Cap.CpuMhz) : 0f;
                     float liveRamRatio = h.Cap.RamGb > 0 ? Mathf.Clamp01(h.LiveRamGb / h.Cap.RamGb) : 0f;
-                    float liveGpuRatio = h.Cap.GpuTflops > 0.01f ? Mathf.Clamp01(h.DeliveredGpuTflops / h.Cap.GpuTflops) : 0f;
+                    float liveGpuRatio = h.Cap.GpuMhz > 1f ? Mathf.Clamp01(h.DeliveredGpuMhz / h.Cap.GpuMhz) : 0f;
 
                     float unitWatts = h.Cap.IdleWatts
                                     + h.Cap.CpuDeltaWatts * liveCpuRatio
@@ -35,9 +35,17 @@ namespace ModularServerRack.Simulation
                     MsrHypervisorContext.UnitLoadByRefId[hostId] = unitLoad;
                     MsrHypervisorContext.HostLiveCpuMhzByRefId[hostId] = h.DeliveredCpuMhz;
                     MsrHypervisorContext.HostAllocatedVcpuByRefId[hostId] = Math.Max(0, h.MaxVcpu - h.FreeCpu);
+                    MsrHypervisorContext.HostLiveGpuMhzByRefId[hostId] = h.DeliveredGpuMhz;
+                    MsrHypervisorContext.HostAllocatedVgpuByRefId[hostId] = Math.Max(0, h.MaxVgpu - h.FreeGpuCores);
+                    MsrHypervisorContext.HostCpuDelayMsByRefId[hostId] = h.HostCpuDelayMs;
+                    MsrHypervisorContext.HostGpuDelayMsByRefId[hostId] = h.HostGpuDelayMs;
 
                     bool compBusy = unitLoad > 0.01f;
-                    bool compWarn = h.TotalCpuMhz > 1f && h.UsedCpuMhz > h.TotalCpuMhz * 1.01f;
+                    bool compWarn = (h.TotalCpuMhz > 1f && h.UsedCpuMhz > h.TotalCpuMhz * 1.01f)
+                                 || (h.TotalGpuMhz > 1f && h.UsedGpuMhz > h.TotalGpuMhz * 1.01f)
+                                 || h.HostCpuDelayMs > 25f
+                                 || h.HostGpuDelayMs > 25f;
+                    bool compMaint = h.IsDraining || MsrHypervisorContext.GetHostMaintenanceState(hostId) != MsrHostMaintenanceState.Active;
                     if (MsrHypervisorContext.VmsByHostRefId.TryGetValue(hostId, out var hostVms) && hostVms.Count > 0)
                     {
                         compBusy = true;
@@ -50,8 +58,10 @@ namespace ModularServerRack.Simulation
                             }
                         }
                     }
-                    MsrHypervisorContext.UnitLedFlagsByRefId[hostId] =
-                        (byte)((compBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (compWarn ? MsrHypervisorEngine.LedFlagWarn : 0));
+                    MsrHypervisorContext.UnitLedFlagsByRefId[hostId] = (byte)(
+                        (compBusy ? MsrHypervisorEngine.LedFlagBusy : 0) |
+                        (compWarn ? MsrHypervisorEngine.LedFlagWarn : 0) |
+                        (compMaint ? MsrHypervisorEngine.LedFlagMaint : 0));
                 }
             }
 
@@ -161,6 +171,7 @@ namespace ModularServerRack.Simulation
                             float encCurrWatts = MsrHardwareSpecs.BladeChassis4UIdleWatts;
                             bool anyBladeBusy = false;
                             bool anyBladeWarn = false;
+                            bool anyBladeMaint = false;
                             for (int b = 0; b < MsrBladeChassis4U.BayCount; b++)
                             {
                                 MsrComputeBladeItem blade = enclosure.GetBladeInBay(b);
@@ -170,10 +181,17 @@ namespace ModularServerRack.Simulation
                                 encCurrWatts += Mathf.Lerp(bCap.IdleWatts, bCap.PeakLoadWatts, Mathf.Clamp01(bLoad));
 
                                 byte bCurF = MsrHypervisorContext.GetUnitLedFlags(blade.ReferenceId);
+                                if (MsrHypervisorContext.GetHostMaintenanceState(blade.ReferenceId) != MsrHostMaintenanceState.Active &&
+                                    (bCurF & MsrHypervisorEngine.LedFlagMaint) == 0)
+                                {
+                                    bCurF |= MsrHypervisorEngine.LedFlagMaint;
+                                    MsrHypervisorContext.UnitLedFlagsByRefId[blade.ReferenceId] = bCurF;
+                                }
                                 byte bPrevF = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(blade.ReferenceId, out byte bpf) ? bpf : (byte)0;
                                 if (bCurF != bPrevF) anyUnitLedChanged = true;
                                 if ((bCurF & MsrHypervisorEngine.LedFlagBusy) != 0) anyBladeBusy = true;
                                 if ((bCurF & MsrHypervisorEngine.LedFlagWarn) != 0) anyBladeWarn = true;
+                                if ((bCurF & MsrHypervisorEngine.LedFlagMaint) != 0) anyBladeMaint = true;
                             }
 
                             unitWatts = encCurrWatts;
@@ -182,14 +200,21 @@ namespace ModularServerRack.Simulation
                                 ? Mathf.Clamp01((encCurrWatts - uCap.IdleWatts) / encDeltaPeak)
                                 : 0f;
                             MsrHypervisorContext.UnitLoadByRefId[enclosure.ReferenceId] = encLoad;
-                            MsrHypervisorContext.UnitLedFlagsByRefId[enclosure.ReferenceId] =
-                                (byte)((anyBladeBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (anyBladeWarn ? MsrHypervisorEngine.LedFlagWarn : 0));
+                            MsrHypervisorContext.UnitLedFlagsByRefId[enclosure.ReferenceId] = (byte)(
+                                (anyBladeBusy ? MsrHypervisorEngine.LedFlagBusy : 0) |
+                                (anyBladeWarn ? MsrHypervisorEngine.LedFlagWarn : 0) |
+                                (anyBladeMaint ? MsrHypervisorEngine.LedFlagMaint : 0));
                         }
                     }
                     else
                     {
                         float uLoad = MsrHypervisorContext.GetUnitLoad(unit.ReferenceId);
                         unitWatts = Mathf.Lerp(uCap.IdleWatts, uCap.PeakLoadWatts, Mathf.Clamp01(uLoad));
+                        if (MsrHypervisorContext.GetHostMaintenanceState(unit.ReferenceId) != MsrHostMaintenanceState.Active)
+                        {
+                            byte existingF = MsrHypervisorContext.GetUnitLedFlags(unit.ReferenceId);
+                            MsrHypervisorContext.UnitLedFlagsByRefId[unit.ReferenceId] = (byte)(existingF | MsrHypervisorEngine.LedFlagMaint);
+                        }
                     }
 
                     byte curF = MsrHypervisorContext.GetUnitLedFlags(unit.ReferenceId);

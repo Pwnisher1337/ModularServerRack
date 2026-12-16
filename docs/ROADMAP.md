@@ -1,55 +1,187 @@
-# Modular Server Rack — Feature Roadmap & Ideas
+# Modular Server Rack — Master Feature Roadmap & Vision
 
-> **Note:** This is a living collection of planned features and endgame ideas for **Modular Server Rack**. Items are listed without version numbers or timelines — order, scope, and balance may evolve based on development and community feedback.
-
----
-
-## 1. Live Telemetry & Detachable Graph Windows *(In Progress)*
-
-Pop-out monitoring windows inside the Datacenter Console with real-time charts so operators can watch their infrastructure breathe at a glance:
-
-- [x] **Power & Thermal Graphs:** Live per-component kW draw and peak rack chassis temperature (with 60°C throttle threshold line) plotted inline on Overview and in the detachable Telemetry Monitor *(ambient room temperature curve planned)*.
-- [x] **Resource Utilization Graphs:** Live multi-series CPU MHz %, live ECC RAM %, live GPU TFLOPS %, and live SAN usage % rolling plots *(per-cluster graphs and SAN I/O throughput curve planned)*.
-- [ ] **Network & Economy Graphs:** WAN/LAN transfer speed plot, plotted SLA `Cr/hr` revenue chart *(live `Cr/hr` telemetry is sampled/badged; dedicated plot planned)*, and future AI training loss / inference demand curves.
-- [x] **Multi-Window Workflow:** Detachable pop-out window architecture with a live resizable **Telemetry Monitor** alongside the main Console (stays open across tab switches and in Resume/Pinned mode), ready for additional focused graph windows.
+> **Note:** This is the consolidated, living roadmap for **Modular Server Rack** (`v0.5.0` Early Alpha). Items are grouped into logical milestones rather than fixed dates — order, balance, and details may evolve based on development and community feedback.
 
 ---
 
-## 2. Physical Comms Dish & Antenna Uplink
+## 1. Onboarding, Monitoring & Console Flow Refactor *(Completed)*
 
-Ground off-world WAN connectivity in physical Stationeers engineering instead of passive rack modules alone:
+Keep 100% of the mod's deep datacenter engineering while making minute-one setup clear and large multi-rack troubleshooting fast.
 
-- **Dish / Antenna Integration:** Connect WAN Uplink Modules to physical Satellite Dishes or a dedicated Comms Antenna connector on the same Data Cable network to unlock or scale external bandwidth.
-- **Environmental Engineering:** Encourage rooftop antenna arrays, dish redundancy, and weather/signal considerations, with clean configuration options so existing bases remain playable.
+### First-Boot Onboarding & Progressive Disclosure
+- [x] **Live 5-Step Commissioning Checklist (`Overview`):** Shown until the player finishes their first working datacenter (or clicks `Dismiss Guide`), auto-ticking live as physical hardware comes online:
+  1. Place & wire a 12U Server Rack inside a sealed, pressurized room (`>= 20 kPa`)
+  2. Assemble a 1U or 2U Compute Server on the Workbench (`CPU + RAM`) and rack it
+  3. Mount a 2U Storage Server (`SSD`) and 1U Network Chassis (`LAN + WAN`)
+  4. Create your first Hypervisor Cluster / Group & assign servers *(with a 1-click **"Auto-Create Starter Cluster"** shortcut)*
+  5. Accept your first Tier 1 Contract (or enable R&D)
+- [x] **Plain-Language "What's Missing?" Guidance:** When 0 offers are ready in **Offers**, display a single clear hardware callout (e.g. *"Install a LAN Switch & WAN Uplink in a 1U Network Chassis"*) instead of a wall of red `LOCKED` cards.
+- [x] **Progressive Disclosure & 4-Stage Ladder:** Hide endgame tabs (`Platforms`) and advanced policy knobs until earned so progression flows naturally: **Closet Setup** (`1` rack) → **Pressurized Server Room** (cooling loop, Firewall + PIN, T2 R&D) → **Enterprise Datacenter** (multi-rack HA, VLANs, Global Market, T3–T4) → **Frontier Megaproject** (`4U` Blade halls & self-hosted Endgame Platforms).
+
+### Streamlined Console Tab Flow (`6` Core Tabs + `1` Endgame Unlock)
+Consolidate the top tab bar incrementally across milestones (`C → D → E → G`, so no tab ever ships half-empty or stubbed) from `7` overlapping tabs into `6` crisp left-to-right operational stages (`Physical → Virtual → Health → Business → Tech`) plus `1` hidden endgame tab:
+
+| # | Tab | Replaces / Absorbs | Role |
+|---|---|---|---|
+| **1** | **`Overview`** | *(Kept + Onboarding)* | First-Boot Commissioning Checklist, global KPIs, active alerts banner, Credit Card cashout, and live sparklines. |
+| **2** | **`Hardware`** | `Racks & Servers` | **Physical Steel:** 12U Rack Elevation (`1U`/`2U`/`4U` Blades), schematics, rack temp/pressure/power, **Locate** beacons, Maintenance Mode & hardware wear. |
+| **3** | **`MSR-VE`** | `Groups` + `Security` | **Virtual Infrastructure & SDN:** Left Explorer Tree (`Datacenter → Site → Cluster → Nodes / VMs / Storage / VLANs`) + right Inspector for HA Quorum, Placement/DRS, SAN Pools, VLANs, and Firewall Security & Multi-Site Tunnels in one place. |
+| **4** | **`Monitoring`** | `Workloads` + Telemetry | **Live Health & Triage:** `Health & Triage` *(Active Bottlenecks Feed + Host Heatmap Grid)* · `All VMs` *(virtualized table with Delay/Clock-Cap filters)* · `Telemetry` *(graphs & popouts)*. |
+| **5** | **`Contracts`** | `Contracts` + Global Market | **External Business:** `Active` *(Fixed-Term SLAs, Renewals, High-Stakes Batch, Change Orders)* · `Offers` *(Deployment Matrix)* · `Market & Rep` *(Global Market curves, Reputation yield, History)*. |
+| **6** | **`Research`** | *(Kept)* | `Tech Tree` *(unlocking Tier 2 Auto-DRS, Blades, T2–T4, and Endgame hardware)* · `R&D Clusters`. |
+| **7** | **`Platforms`** *(T4+ Unlock)* | *(Endgame Unlock)* | **Self-Hosted Endgame Ventures:** Operate your own late-game platforms across 4 specialized paths. |
+
+### Live Telemetry & Health Triage *(Completed — Endgame AI Curves in Milestone G)*
+- [x] **Power & Thermal Graphs:** Live per-component kW draw and peak rack chassis temperature (with 60°C throttle threshold) in Overview and the detachable Telemetry Monitor *(ambient room temp curve planned)*.
+- [x] **Resource Utilization Graphs:** Live multi-series CPU MHz %, ECC RAM %, GPU %, and SAN usage % rolling plots *(plus live SAN I/O throughput curve; per-cluster filter planned)*.
+- [x] **Multi-Window Workflow:** Detachable resizable **Telemetry Monitor** and **Perf Diagnostics** popouts alongside the Console.
+- [x] **Network & Economy Graphs:** WAN/LAN transfer speed plot, plotted SLA `Cr/hr` revenue & Min SLA Health chart, and Global Market Index vs. Locked Portfolio curves *(endgame AI training loss / demand curves planned in Milestone G)*.
+- [x] **Health Triage & Virtualized All-VMs View:** Severity-sorted **Active Bottlenecks Feed** (1-click jump to Host/VM + 3D Locate), color-coded **Host Heatmap Grid** (`Temp · Load · Delay ms`), and an `ImGuiListClipper` virtualized **All VMs** table staying silky smooth at `1,500+` VMs.
 
 ---
 
-## 3. Hardware Failure, Maintenance & High-Availability Failover
+## 2. Unified Compute Physics, Workload Latency & High-Stakes Batch Jobs *(Completed)*
 
-Bring real enterprise reliability engineering — and a deeper reason to keep spare hardware, status LEDs, the Laptop, and the Assembly Workbench busy:
+Make `GHz`, `Cores`, `RAM`, `GPU`, `SAN I/O`, and overcommit mean something concrete operationally — not just green admission checkmarks.
 
-- **Stress-Driven Component Wear & Failure:** Running hot, pushing sustained heavy loads, thin-air cooling stress, or power disturbances gradually wear CPUs, RAM, GPUs, SSDs, and power stages. Failed parts trigger red status LEDs and Locate beacons so you can walk the aisle, diagnose the faulty module with your Laptop, and swap it out (front hot-swap for SSDs/network modules, Workbench swap for internal Compute parts).
-- **Backup Infrastructure & Snapshots:** Automated SAN dataset snapshots to a designated Backup Storage Group so a storage outage doesn't force a full WAN re-download.
-- **Active-Passive / HA Failover Groups:** Assign standby Failover clusters that automatically take over VMs when a primary rack loses power, overheats, or suffers a hardware failure — keeping strict SLAs intact.
-- **Optional Difficulty Toggle:** Configurable in Mod Config so players who prefer chill building without wear can disable failures anytime.
+### Unified CPU & GPU Model (GPU Reworked to Cores + VRAM)
+- [x] **Strict `1:1` Memory:** Both **ECC RAM** and **GPU VRAM** remain strict `1:1` physical ceilings (exceeding them prevents boot / causes OOM).
+- [x] **Shareable Compute (`CPU Cores` & `GPU Cores`) with Real Contention:**
+  - Rework GPUs from abstract `TFLOPS` into **GPU Cores × Clock + VRAM** matching the existing T1–T4 balance curve (clean automatic migration for existing saves):
+    - **CPU T1–T4:** `8 @ 2.4 GHz` → `16 @ 3.0 GHz` → `32 @ 3.7 GHz` → `64 @ 4.4 GHz`
+    - **GPU T1–T4:** `8 @ 1.5 GHz` (`12 GB VRAM`) → `16 @ 2.2 GHz` (`24 GB`) → `32 @ 3.0 GHz` (`48 GB`) → `64 @ 3.8 GHz` (`96 GB`)
+  - Both CPU and GPU support time-slicing/overcommit and produce closed-form **Host Scheduling Delay (`HostCpuDelayMs` & `HostGpuDelayMs`)** once per host per `0.5 s` tick (plus **`GroupSanIoDelayMs`** for SAN contention), backed by persistent `O(1)` host bindings and per-VM **Host Pinning** so players can isolate noisy neighbors immediately.
+- [x] **Per-VM Single-Core Clock Scaling & Ceiling (No Cheap T1 Spam on T4 Contracts):**
+  - Anchor contract reference clocks to real tier silicon (`CPU: 2.4 / 3.0 / 3.7 / 4.4 GHz`; `GPU: 1.5 / 2.2 / 3.0 / 3.8 GHz`) and compute `coreSpeedRatio = (hostClock * PerformanceScale) / tierRefClock`:
+    1. **Single-Thread Cycle Stretch (`1 / coreSpeedRatio`):** Running a T4 Financial Trading VM (`4.4 GHz` target) on a T1 host (`2.4 GHz`) stretches every task cycle by **`1.83×`**, adding immediate `ClockOverrunDelayMs` to response time even at `36%` duty.
+    2. **Stretched Core Occupancy & Physical Ceiling Clip:** Effective core busyness stretches by `1 / coreSpeedRatio` and hard-caps at the VM's allocated cores (`VmMaxPhysicalCpuMhz = vm.CpuCores * host.AvgCpuClockGhz * 1000 * PerformanceScale`, and GPU equivalent), clipping heavier workloads (`60%+` duty) into immediate `Clock bottleneck` SLA degradation or missed Batch deadlines — making T1 → T4 silicon upgrades genuinely essential.
+
+### Workload-Specific Sensitivity to Host Scheduling Delay (`ms`)
+Replace one-size-fits-all contention with 4 distinct operational personalities so **which workloads share a host genuinely matters**:
+1. **Latency-Critical *(Financial Trading, Defense C2, Telemetry/SCADA, Live Real-Time Inference)*:** Strict response-time budget (`< 12–15 ms` host delay + low WAN RTT). Sharing a host with a noisy neighbor or `100%`-soak Batch job spikes `p95` response time and erodes SLA immediately — rewarding dedicated/pinned hosts and high-GHz T3/T4 CPUs.
+2. **Interactive / Burst *(Web, ERP, Colony Portals, Media)*:** Tolerates smart sharing (`2:1–3:1`, especially pairing `DAY` + `NIGHT` clients on one server) while peak response times stay healthy; high delay slows customer traffic and cuts metered revenue before SLA breaks.
+3. **Throughput / Batch *(CAD Renders, Scientific Sims, AI Training)*:** Ignores `ms` scheduling jitter completely — cares only about sustained raw compute throughput before the deadline and thermal stability. Great capacity filler, dangerous noisy neighbor next to latency-critical apps.
+4. **Storage / Archival *(Cold Storage, Media Vaults, Mirrors)*:** Tolerant of CPU delay, but sensitive to **SAN I/O Wait (`ms`)**, thin-provisioning `SAN FULL`, and dirty pulls.
+
+### High-Stakes Batch / Compute Job Rework
+Turn Batch Jobs from forgiving short timers into intense, genuinely failable engineering runs:
+- [x] **Tight WAN-Calibrated Deadlines (`1.25×–1.40×` margin) + Transparent ETA:** Replace the huge `2.6× + 130 s` padding with `Deadline = (MinWanIngestSec + IdealComputeSec + MinWanUploadSec) * Margin`, displaying the full breakdown (`Ingest · Compute · Upload vs. Deadline`) on the Offer card before accepting, plus an **Express Delivery Bonus** (`+15–25%` Cr) for finishing with `>= 20%` time to spare.
+- [x] **Sustained `95–100%` Thermal Heat Soak:** Batch workers hammer CPUs/GPUs continuously until complete — acting as true power & cooling stress tests where overheating slows runs past their deadlines.
+- [x] **SAN Checkpoints & Crash Rollbacks:** Save progress checkpoints to SAN every `20–25%` (brief SAN I/O bursts). Power loss, thermal halt (`>= 85°C`), live pull, or SAN/LAN loss *(guarded by a `~2 s` save-load / power-blip debounce so world loads never false-trigger)* rolls progress back to the last checkpoint (burning deadline time). Strict/high-value runs can forbid interruptions completely (instant **Corrupted Run → Job Failed** on unguarded host drop).
+- [x] **Chunkier Campaign Scale:** Expand Batch runs from quick 2–4 minute jobs into meaningful **10–20 min** (T1) through **40–120 min** (T3–T4) compute campaigns with larger WAN datasets and payouts.
 
 ---
 
-## 4. Endgame: Dedicated AI Accelerator Cards & Self-Hosted Foundation Models
+## 3. `MSR-VE` — Hypervisor Clusters, VLANs, 3-Node HA & Maintenance Mode *(Completed)*
 
-An ambitious post-Tier 4 endgame that transitions the player from renting racks to clients into operating their own off-world Frontier AI Lab & Cloud Platform — giving every hardware class (WAN, LAN, SAN, CPU/RAM, and AI Accelerators) a vital late-game role:
+Evolve abstract "Server Groups" into **`MSR-VE`** *(Modular Server Rack Virtual Environment — default hostnames `msr-01`, `msr-02`, `msr-03`)* so configuring infrastructure and hosting clients feels authentically like running an enterprise hypervisor (while migrating existing saves cleanly onto a default `VLAN 1`).
 
-- **Post-Tier 4 AI Accelerator Cards:** Specialized ultra-dense compute/HBM accelerator hardware beyond Tier 4 GPUs, pushing serious multi-rack power delivery and high-capacity Stationeers cooling loops.
-- **Multi-Stage LLM Training Pipeline:**
-  1. **Data Collection — Web Scrapers & Crawlers *(WAN + SAN + CPU)*:** Deploy scraper/crawler workers against off-world data sources (public colony nets, engineering blueprints, scientific archives, code repos). Fast feeds accumulate massive raw TB/PB datasets quickly with high noise; curated scientific/technical feeds download slower but yield higher knowledge density.
-  2. **Data Curation, Sorting & Tokenization *(CPU + RAM + SAN I/O)*:** Spend compute clusters and fast SAN I/O running heavy deduplication, sorting, quality filtering, domain mixing, and tokenization passes — shrinking bloated raw scrapes into clean training shards and determining the dataset's quality ceiling.
-  3. **Pre-Training Run *(AI Accelerators + LAN Fabric + Power/Cooling + SAN Checkpoints)*:** Select a model scale and curated dataset to launch an intense sustained training run. Multi-rack gradient sync stresses internal LAN Switch bandwidth, sustained near-100% power tests base power & cooling loops, periodic SAN checkpoints protect against thermal/hardware rollbacks, and live Training Loss graphs track convergence.
-  4. **Post-Training — Fine-Tuning & RL Verification *(AI Accelerators + CPU Sandboxes)*:** Optional SFT and reinforcement/verification loops refine raw base weights into high-intelligence models (and mature published models can even help generate synthetic training data for future generations).
-  5. **Evaluation & Publishing:** Benchmark finished models into a Model Card (intelligence, specialty strengths, cost-to-serve), name your release, and publish it to the solar system.
-  6. **Hosting Your Trained LLMs *(Full-Stack Production Infrastructure)*:** Once published, you host your own LLMs directly on your datacenter — deploying and scaling the complete live stack needed to serve off-world users:
-     - **Web / API Servers** *(CPU, RAM, WAN bandwidth, and Firewall security)*
-     - **Model Weights & User Data Storage** *(high-I/O All-Flash SAN)*
-     - **Compute & AI Accelerator Inference Clusters** *(serving live requests and meeting peak token demand)*
-- **Living Demand & Next-Generation LLM Cycle:**
-  - Newly hosted models attract surging off-world demand — meeting demand with low latency and high uptime drives major revenue, while throttling or outages cause user churn.
-  - Over time, usage naturally declines as newer competing models raise the solar-system baseline — pushing you to keep your live hosted LLMs online while expanding power, cooling, scrapers, sorting clusters, and AI Accelerator farms to train and host progressively larger, more demanding next-generation LLMs.
+### Explicit Hypervisor & VLAN Setup
+- [x] **Configure `MSR-VE` Clusters:** Explicitly bind **Compute Hosts** (`1U`/`2U`/`4U` Blades), **Storage Pools (SAN)**, **Network Interfaces** (LAN, WAN, Firewall), and **VLANs / SDN Networks**.
+- [x] **Meaningful VLANs (Zero Busywork):** Every cluster auto-creates a starter **`VLAN 1 — Default`** (zero minute-one friction), while custom VLANs expose **3 tactical levers**:
+  1. **Security / Routing Mode:** `Public WAN`, `Firewall PIN`, `Air-Gap Enclave`, or `Internal / SAN-Only`.
+  2. **Tenancy Policy:** `Shared Multi-Tenant` vs. **`Single-Client Isolated`** (required by strict Enterprise/Defense clients).
+  3. **WAN QoS Cap (`%`):** Cap bulk/batch VLANs (e.g., max `40%` WAN) so huge dataset transfers never starve a Latency-Critical Trading VLAN sharing the same WAN module.
+- [x] **Bridged / Crossed Data Cable Diagnostics:** Surface explicit SDN routing & Firewall conflict diagnostics whenever separate Data Cable networks are bridged together (extending weakest-link air-gap enforcement).
+- [x] **Firewall-to-Firewall Multi-Site Tunnels & Cross-Network Migration:**
+  - Pair independent Stationeers Data Cable networks (e.g., separate Contracts, Black-Box, AI, Crypto, Archival, and Blade wings) into **one `MSR-VE` Console** via authorized Firewall `Network ID + PIN` tokens (reusing the existing token/epoch auth system — zero cable-bridge port trees or loops, while keeping each wing's IC10 logic bus, LAN, SAN, and Firewalls strictly isolated).
+  - **Cross-Network Contract Migration:** Live-migrate contracts between linked networks over the encrypted WAN tunnel, throttled by `min(SourceFreeWAN, DestFreeWAN)` (pausing cleanly if either Firewall/WAN drops and updating the contract's target site cleanly on completion).
+  - **Weakest-Link Black-Box Security (`L2 ↔ L2`):** Standard/PIN wings (`L1 ↔ L1`) tunnel and migrate freely; two **Hardened Black-Box L2** networks (`PIN ON + Wireless OFF` on both sides) can form a **Hardened L2 Tunnel** so players can effortlessly live-migrate Black-Box contracts to a bigger new vault, while pairing a Wireless-ON network with a Black-Box L2 vault stays blocked until Wireless is disabled.
+
+### 3-Node Quorum HA & Live-Pull / Maintenance Mode Penalties
+- [x] **3-Node Quorum & Built-In HA Failover:**
+  - **`1` Host (Standalone `MSR-VE` Node):** Runs starter workloads with zero early-game friction; no automatic failover.
+  - **`2` Hosts:** Unlocks zero-downtime manual **Live Migration** and evacuation.
+  - **`3+` Hosts (HA Quorum Cluster):** Unlocks true **automatic HA Failover** — if a host overheats, loses power, gets pulled unexpectedly, or suffers hardware wear, the surviving quorum automatically restarts/migrates affected VMs onto healthy peers (and losing a host naturally pushes `1:1` clusters into `1.5:1` contention on the survivors!). Putting 3 Blades in one 12U rack survives a single-blade loss (`2/3` quorum holds) while losing the rack breaker drops all `3/3` — naturally rewarding multi-rack power/cooling separation.
+- [x] **Graceful Maintenance Mode vs. Reckless Live-Pull Penalty:**
+  - **Graceful Maintenance Mode:** On a `1`-host starter setup, cleanly shuts down VMs (**zero crash fine, zero data corruption**, just normal offline downtime while swapping CPU/RAM). On `2+` hosts, live-migrates all VMs off with **zero downtime**.
+  - **Reckless Live-Pull / Unplanned Loss:** Ripping a live Compute Server or Blade out of a rack (or killing its breaker) without draining via Maintenance Mode triggers an **immediate heavy dirty-crash fine + Reputation hit + dirty-disk recovery** (or an unplanned failover blip on a `3+` node HA cluster with real N+1 headroom).
+  - **Fair In-World Warnings & Zero False Positives:** Aiming a Wrench or Screwdriver at a host with active VMs shows a clear warning (`⚠ X LIVE VMs — Drain in Maintenance Mode first!`). Powered by authoritative hardware-removal hooks + the `~2 s` power/thermal debounce so save loads never false-trigger.
+
+### Deliberate Provisioning, Manual → R&D Auto-DRS & Explorer UI
+- [x] **Single Deployment Matrix + Early Manual Placement:** On contract accept, pick Target Cluster, Storage Pool, VLAN, HA Policy, and Host assignments in one clean matrix (auto-suggested defaults accepted in 1 click or overridden per-VM). Early T1–T2 play uses **Manual Host Placement** so players learn noisy-neighbor latency and `DAY`+`NIGHT` pairing hands-on.
+- [x] **Early Tier 2 R&D `Auto-DRS` Unlock:** Research automated latency-aware `MSR-VE` DRS right around 3–4 hosts so 20+ rack datacenters stay fun to manage, while keeping optional per-VM **Host Pinning** permanently.
+- [x] **`MSR-VE` Hierarchical Explorer Tree UI:** Left sidebar (`Datacenter → Site (Network) → Cluster → Nodes → VMs / Storage / VLANs`) with crisp single-line rows, `[Issues Only]` filter, and focused right-hand inspectors.
+
+---
+
+## 4. Fixed-Term Contracts, Calendar Cycles & Global Market *(Completed)*
+
+Keep datacenter operations dynamic and engaging over long saves — no "set and forget" infinite money loops.
+
+- [x] **Multi-Scale Billing Cycles & Coupled Load:** Add an in-game **Day / Week / Month calendar** layering light weekly and monthly demand waves onto the existing diurnal `DAY` / `NIGHT` cycle, with corresponding Daily / Weekly / Monthly billing rhythms.
+- [x] **Fixed-Term Only Contracts (No Unlimited — Capped at `50` Days):**
+  - Remove open-ended Unlimited SLA contracts so players actively manage capacity, upgrades, and renewals.
+  - Anchored to Stationeers' standard **20-minute Contract Day** (`1,200 s`), terms scale across tiers up to a **50-day cap** (`~16 hr 40 min` playtime):
+    - **T1–T2 (Starter / Short):** `3–10 Days` (`1 – 3.3 hrs`)
+    - **T2–T3 (Mid-Term):** `10–25 Days` (`3.3 – 8.3 hrs`)
+    - **T3–T4 / Dedicated Leases (Flagship):** `25–50 Days` (`8.3 – 16.7 hrs`)
+  - **Maturity & Renewal Loop:** Completing a term awards a **Term Completion Bonus + Reputation**. In the final `1–2 Days`, clients send a **Renewal Offer** re-priced to current market rates — 1-click **Renew** or **Let Expire** cleanly with zero penalty. **Dedicated Leases** (`25–50 Days`, Tier 2–4) bring their own embedded VM orchestrator inside the leased `MSR-VE` Cluster + dedicated Isolated VLAN (no manual per-VM clicking needed before Auto-DRS) and release the entire cluster cleanly on expiry.
+  - **Early-Termination Penalty:** Breaking a fixed-term contract early incurs both a **financial penalty** and a **Reputation hit** scaled by remaining term.
+- [x] **Global Market System & Strategic Rate Lock-In:**
+  - **Reputation → Payout Yield:** Maintaining a stable, high-reputation provider standing boosts compute payout yield.
+  - **Dynamic Solar-System Demand:** Per-path compute rates move along slow, deterministic daily market waves & persisted events (feeding into the existing `MarketRateMultiplier` billing pipeline).
+  - **Term Rate Lock-In:** Fixed-term contracts lock in the Global Market rate at signing — sign long `30–50 Day` deals during a **Market Boom (`~1.25×`)** to lock in high yield, or take short `3–7 Day` bridges during a **Slump (`~0.80×`)** and renew once demand recovers.
+
+---
+
+## 5. Physical Stationeers Engineering, Diagnostics & Hardware Wear *(In Progress)*
+
+Ground every virtual feature in hands-on Stationeers tools, rooftop builds, and physical maintenance.
+
+- [x] **Server Diagnostic Tablet Cartridge:** Walk up to any 12U Rack, Server, or individual 4U Blade and inspect its assigned Cluster, active VMs/Contracts/R&D, live CPU/RAM/GPU/SAN/Net utilization, wattage, temperature, host delay `ms`, and active faults right on your handheld Tablet without returning to a Console.
+- [ ] **Physical Comms Dish & Celestial / Satellite Tracking:** Connect WAN Uplink Modules to exterior/rooftop **Comms Dishes** tracking celestial bodies and passing orbital relay satellites (orbital windows, IC10 dish aiming automation, multi-dish handoffs for continuous uptime, with an optional Mod Config toggle so existing saves remain playable).
+- [ ] **Hardware Wear, Failure & Backup Snapshots:**
+  - Stress-driven component wear from sustained heat, heavy loads, thin-air cooling stress, or power disturbances; failed parts trigger red status LEDs & Locate beacons for aisle diagnosis and swap (hot-swap for SSDs/Network/Blades, Workbench swap for internal Compute parts).
+  - Automated **SAN Snapshots** to a designated Backup Storage Pool so storage failures avoid full WAN re-downloads.
+  - **Optional Difficulty Toggle** in Mod Config so chill builders can disable component wear anytime.
+
+---
+
+## 6. Endgame `Platforms` — 4 Self-Hosted Ventures & 8 Signature Devices
+
+An ambitious post-Tier 4 endgame unlocked under Tab 7 **`Platforms`**, shifting from renting racks to clients into operating **your own solar-system services**. Each of the 4 paths demands a physically distinct datacenter wing and unlocks **2 signature Stationeers hardware devices**:
+
+### 1. Frontier LLM Provider *(Specialized AI Accelerators + Full-Stack)*
+- **Signature Devices:**
+  - **`4U AI Tensor Server` + `AI Tensor Accelerator Cards`:** Extreme-density `8`-card compute node (`~2.5–3.5 kW` each) testing heavy-cable power delivery and cooling loops.
+  - **`1U Optical Fabric Switch`:** Ultra-high-bandwidth east-west interconnect required for multi-rack LLM gradient synchronization.
+- **6-Stage Pipeline:**
+  1. **Data Collection *(WAN + SAN + CPU)*:** Run web scrapers & crawlers against off-world feeds (fast noisy feeds vs. slow high-quality scientific/technical archives).
+  2. **Curation & Tokenization *(CPU + RAM + SAN I/O)*:** Deduplicate, filter, mix, and tokenize raw scrapes into clean training shards.
+  3. **Pre-Training *(AI Accelerators + Optical LAN + Cooling + SAN Checkpoints)*:** Sustained near-100% power/heat runs with periodic SAN checkpoints and live Training Loss graphs.
+  4. **Post-Training *(AI Accelerators + CPU Sandboxes)*:** Optional SFT & RL verification loops (mature models can generate synthetic data for future runs).
+  5. **Evaluation & Publishing:** Benchmark into a Model Card, name your model, and publish it to the solar system.
+  6. **Self-Hosted Production Stack *(Web/API + SAN Weights + Inference Accelerators)*:** Meet surging off-world user demand while competing rivals gradually erode older models' usage — driving you to train progressively bigger next-generation LLMs.
+
+### 2. Crypto Coin Network *(Specialized Accelerator Power-to-Credits Furnace)*
+- **Signature Devices:**
+  - **`2U ASIC Hash-Miner` + Hot-Swap `ASIC Hash-Boards`:** Industrial bare-bones mining sleds (no CPU/RAM/SAN needed) with roaring blowers and near-100% continuous heat soak.
+  - **`1U Smart IC10 PDU` *(Power Distribution Unit)*:** Mounts inside a `12U` Rack and exposes a live IC10 rack power-throttle pin (`0–100%`) so players can automate power-shedding across mining racks (or any wing) during solar eclipses or battery dips.
+- **Core Loop:** Convert surplus base power and cooling efficiency directly into volatile market coin as network difficulty climbs — hold vs. sell on market spikes.
+
+### 3. Petabyte Archival Vault *(Storage Driven — Extreme Density + Zero Data Loss)*
+- **Signature Devices:**
+  - **`4U 24-Bay JBOD Storage Array`:** Front-loading cold-storage chassis holding `24` hot-swap bays (`3×` a `2U Storage Server`) at minimal wattage per TB.
+  - **`Optical Holo-Crystal Archival Cartridges`:** Huge capacity (`250–500 TB` each) and whisper-quiet ultra-low wattage, with slow random I/O (useless for live apps, unbeatable for petabyte archival vaults).
+- **Core Loop:** Operate massive, ultra-reliable long-term preservation vaults with periodic scrub cycles, backup-pool redundancy overhead, and strict power/live-pull safety guarantees *(remains fully engaging even if optional Hardware Wear is disabled in Mod Config)*.
+
+### 4. Hyperscale Blade Frontends *(CPU / RAM Driven — 4U Blade H2 Halls)*
+- **Signature Devices:**
+  - **`1U Hardware Load Balancer`:** Dedicated rack appliance distributing massive concurrent user traffic across `4U Blade` halls to keep `p95` response latency low under diurnal surges.
+  - **`Blade M1` *(Enclosure Shared Cache Blade)*:** Slides directly into existing `4U Blade Enclosures` (`0 CPU`, pure high-speed ECC/cache appliance) — operates enclosure-wide to cut response latency and boost frontend concurrency across all sibling `Blade H2` nodes without breaking strict single-host VM bin-packing.
+- **Core Loop:** Scale massive off-world web/commerce/colony platforms on dense `4U Blade H2` (`2C / 16R`) halls — grow active users through low `p95` latency and ride `DAY`/`NIGHT` surges without churn.
+
+---
+
+## 7. Phased Rollout & Performance Target
+
+Core platform updates are designed to layer cleanly onto the existing `Simulation/Hypervisor/` and `UI/Console/` architectures without breaking existing saves — targeting **`~0.50–0.55 ms` per `0.5 s` tick with `0 B/tick` GC** at **150 racks / 1,500+ VMs** (verified via `tools/SimBench`, using closed-form `O(H)` host delay, `O(1)` pinned placement, event-driven HA failover, and `ImGuiListClipper` UI virtualization):
+
+1. **Milestone A — Onboarding, Initial Plots & VM Table Virtualization *(Completed)*:** First-Boot Commissioning Checklist in `Overview`, plain-language *"What's Missing?"* Offer guidance, progressive disclosure foundations, WAN/LAN + SLA `Cr/hr` telemetry plots, and `ImGuiListClipper` virtualization on the existing VM table.
+2. **Milestone B — Unified Compute Physics, `O(1)` Host Pinning & High-Stakes Batch *(Completed)*:** GPU `TFLOPS` → Cores × Clock + VRAM migration (`V4` save/net-sync), persistent `O(1)` host bindings + per-VM **Host Pinning** (for noisy-neighbor isolation), Per-VM Single-Core Clock Scaling & Ceiling, closed-form `O(H)` Host Scheduling Delay (`ms`), 4 Workload Archetypes, `~2 s` save-load/power debounce, and tight-deadline/checkpointed Batch Jobs.
+3. **Milestone C — `Monitoring` Tab & Live Health Triage *(Completed)*:** Evolve `Workloads` → **`Monitoring`** built directly on live `Delay ms`, `Clock-Cap`, GPU Cores × Clock, and the 4 archetypes (Active Bottlenecks Feed with 1-click Locate, Host Heatmap Grid `Temp · Load · Delay ms`, and `Delay / Clock-Cap` filters on virtualized `All VMs`).
+4. **Milestone D — `MSR-VE` Clusters, VLANs, Multi-Site Tunnels, 3-Node HA & Final `6`-Tab Layout *(Completed)*:** `ServerGroup` → `MsrVeCluster` migration (`VLAN 1`), Security/Tenancy/QoS VLANs, Bridged-Network diagnostics, Firewall-to-Firewall Multi-Site Tunnels & Cross-Network Migration (including Hardened `L2 ↔ L2` Black-Box migration), Graceful Maintenance Mode vs. Wrench/Screwdriver Live-Pull hooks, 3-Node Quorum HA failover, merging `Groups` + `Security` → **`MSR-VE`** (plus `Racks & Servers` → **`Hardware`**), Explorer Tree UI, Single Deployment Matrix, and Manual Early → Tier 2 R&D `Auto-DRS` (appended cleanly to research node IDs).
+5. **Milestone E — Fixed-Term Contracts, Calendar Cycles & Global Market *(Completed)*:** Bind `3–50 Day` capped contracts and Dedicated Leases directly onto `MsrVeCluster` + `Single-Client Isolated` VLANs (activating the `ContractTermSeconds` seam, removing Unlimited terms), Renewals/Early-Break Penalties, Day/Week/Month calendar waves, Reputation yield, Global Market rate lock-in, **`Market & Rep`** sub-tab inside `Contracts`, and Global Market telemetry curves.
+6. **Milestone F — Physical Engineering & Diagnostics *(In Progress — Diagnostic Tablet Cartridge Done)*:** Server Diagnostic Tablet Cartridge (surfacing Cluster, VMs, and live `HostDelayMs` handheld), Comms Dish / Satellite Tracking, and toggleable Hardware Wear & SAN Backup Snapshots.
+7. **Milestone G — Endgame `Platforms` *(Planned)*:** Unlock Tab 7 **`Platforms`** + the 4 self-hosted endgame ventures, their 8 signature Stationeers hardware devices, and AI Training Loss / inference demand telemetry curves.

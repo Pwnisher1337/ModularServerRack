@@ -19,11 +19,28 @@ namespace ModularServerRack.Simulation
             public bool BlackBoxOk;
             public bool StorageOk;
             public float CloneSpeedMult;
+            public float WanScale;
             public int MaxContractClones;
             public int ActiveContractClones;
             public List<MsrComputeHostSlot> Hosts;
             public List<MsrVmInstance> EligibleVms;
             public List<MsrVmInstance> FinishedShutdowns;
+
+            public void Reset()
+            {
+                Contract = null;
+                Eval = null;
+                PinOk = false;
+                BlackBoxOk = false;
+                StorageOk = false;
+                CloneSpeedMult = 1f;
+                WanScale = 1f;
+                MaxContractClones = 2;
+                ActiveContractClones = 0;
+                Hosts = null;
+                if (EligibleVms != null) EligibleVms.Clear();
+                if (FinishedShutdowns != null) FinishedShutdowns.Clear();
+            }
         }
 
         private sealed class PlacedVmEval
@@ -32,6 +49,16 @@ namespace ModularServerRack.Simulation
             public MsrComputeHostSlot Host;
             public float HostPerf;
             public bool HostThrottling;
+            public float MaxClipFraction;
+
+            public void Reset()
+            {
+                Vm = null;
+                Host = null;
+                HostPerf = 1f;
+                HostThrottling = false;
+                MaxClipFraction = 0f;
+            }
         }
 
         private sealed class PlacedContractEval
@@ -42,8 +69,16 @@ namespace ModularServerRack.Simulation
             public bool LanOk => !NoLanSwitches && !PartialLanOversubscribed;
             public bool WanTierOk;
             public bool WanBwOk;
+            public bool VlanInternalBlocked;
+            public bool VlanQosThrottled;
+            public int VlanQosCapPct = 100;
+            public int MaintenanceParkedVms;
             public bool BridgedAirGapBroken;
             public bool SanFull;
+            public bool HasStorage = true;
+            public bool PinOk = true;
+            public bool BlackBoxOk = true;
+            public bool StorageOk = true;
             public float DiurnalMult = 1f;
             public int OfflineVms;
             public int ProvisioningVms;
@@ -51,7 +86,85 @@ namespace ModularServerRack.Simulation
             public float BestHostClockGhz;
             public float WorstThermalPerf;
             public bool AnyThrottling;
-            public readonly List<PlacedVmEval> OperationalVms = new List<PlacedVmEval>();
+            public float BatchExpectedWorkerMhz;
+            public float BatchDeliveredWorkerMhz;
+            public float OfflineWorkerDemandMhz;
+            public readonly List<PlacedVmEval> OperationalVms = new List<PlacedVmEval>(8);
+
+            public void Reset(Stack<PlacedVmEval> vmEvalPool)
+            {
+                Contract = null;
+                NoLanSwitches = false;
+                PartialLanOversubscribed = false;
+                WanTierOk = false;
+                WanBwOk = false;
+                VlanInternalBlocked = false;
+                VlanQosThrottled = false;
+                VlanQosCapPct = 100;
+                MaintenanceParkedVms = 0;
+                BridgedAirGapBroken = false;
+                SanFull = false;
+                HasStorage = true;
+                PinOk = true;
+                BlackBoxOk = true;
+                StorageOk = true;
+                DiurnalMult = 1f;
+                OfflineVms = 0;
+                ProvisioningVms = 0;
+                StoppingVms = 0;
+                BestHostClockGhz = 0f;
+                WorstThermalPerf = 1f;
+                AnyThrottling = false;
+                BatchExpectedWorkerMhz = 0f;
+                BatchDeliveredWorkerMhz = 0f;
+                OfflineWorkerDemandMhz = 0f;
+                for (int i = 0; i < OperationalVms.Count; i++)
+                {
+                    if (OperationalVms[i] != null)
+                    {
+                        OperationalVms[i].Reset();
+                        vmEvalPool.Push(OperationalVms[i]);
+                    }
+                }
+                OperationalVms.Clear();
+            }
+        }
+
+        // Reusable zero-GC scratch containers for the 0.5 s simulation tick
+        private static readonly Dictionary<string, float> _liveCustByGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, float> _groupTotalCpuMhz = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, float> _groupDemandCpuMhz = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, float> _groupSanIoDelayMs = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<long, MsrComputeHostSlot> _hostSlotByRefId = new Dictionary<long, MsrComputeHostSlot>(256);
+        private static readonly Dictionary<long, string> _hostGroupByRefId = new Dictionary<long, string>(256);
+        private static readonly List<ContractPrepState> _prepStatesScratch = new List<ContractPrepState>(64);
+        private static readonly List<PlacedContractEval> _placedContractsScratch = new List<PlacedContractEval>(64);
+        private static readonly Dictionary<string, List<MsrVmInstance>> _eligibleByGroup = new Dictionary<string, List<MsrVmInstance>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly List<MsrVmInstance> _groupPackSubsetScratch = new List<MsrVmInstance>(128);
+        private static readonly List<MsrVmInstance> _fastPathCommittedScratch = new List<MsrVmInstance>(128);
+        private static readonly HashSet<MsrVmInstance> _offlinePinnedVmsScratch = new HashSet<MsrVmInstance>();
+        private static readonly Dictionary<MsrVmInstance, float> _vmEstMhzByVm = new Dictionary<MsrVmInstance, float>(256);
+        private static readonly Dictionary<MsrVmInstance, MsrComputeHostSlot> _placedHostByVm = new Dictionary<MsrVmInstance, MsrComputeHostSlot>(256);
+        private static readonly HashSet<string> _scaleRoleSetScratch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly Stack<ContractPrepState> _prepPool = new Stack<ContractPrepState>(64);
+        private static readonly Stack<PlacedContractEval> _contractEvalPool = new Stack<PlacedContractEval>(64);
+        private static readonly Stack<PlacedVmEval> _vmEvalPool = new Stack<PlacedVmEval>(256);
+        private static readonly Stack<List<MsrVmInstance>> _vmScratchListPool = new Stack<List<MsrVmInstance>>(64);
+        private static readonly Dictionary<MsrVlanGroupKey, float> _vlanDemandWanScratch = new Dictionary<MsrVlanGroupKey, float>(32);
+        private static readonly List<long> _maintKeysScratch = new List<long>(32);
+        private static readonly List<MsrVmInstance> _maintVmsScratch = new List<MsrVmInstance>(32);
+        private static readonly Dictionary<long, (int freeCpu, int freeRam, int freeGpu, int freeVram)> _maintPeerCapScratch =
+            new Dictionary<long, (int, int, int, int)>(32);
+
+        private static List<MsrVmInstance> RentScratchVmList() =>
+            _vmScratchListPool.Count > 0 ? _vmScratchListPool.Pop() : new List<MsrVmInstance>(8);
+
+        private static void ReturnScratchVmList(List<MsrVmInstance> list)
+        {
+            if (list == null) return;
+            list.Clear();
+            _vmScratchListPool.Push(list);
         }
 
         public static void TickOrphanedContracts(
@@ -85,7 +198,8 @@ namespace ModularServerRack.Simulation
             if (net == null) return;
             net.SanFullGroups.Clear();
 
-            var liveCustByGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            var liveCustByGroup = _liveCustByGroup;
+            liveCustByGroup.Clear();
             foreach (string g in net.AllGroupNames)
                 liveCustByGroup[g] = 0f;
 
@@ -96,8 +210,26 @@ namespace ModularServerRack.Simulation
                     MsrActiveContract c = contracts[i];
                     if (!string.IsNullOrEmpty(c.GroupName) && (c.Phase != MsrContractPhase.Terminating || c.IsInOffboardNotice))
                         liveCustByGroup[c.GroupName] = (liveCustByGroup.TryGetValue(c.GroupName, out float cur) ? cur : 0f) + c.TotalLiveStorageTb;
-                    if (c.Phase == MsrContractPhase.Migrating && !string.IsNullOrEmpty(c.MigratingToGroup))
+                    if (c.Phase == MsrContractPhase.Migrating &&
+                        (c.MigratingToScopeId == 0L || c.MigratingToScopeId == net.ScopeId) &&
+                        !string.IsNullOrEmpty(c.MigratingToGroup))
+                    {
                         liveCustByGroup[c.MigratingToGroup] = (liveCustByGroup.TryGetValue(c.MigratingToGroup, out float migCur) ? migCur : 0f) + c.TotalLiveStorageTb * c.MigrationFraction;
+                    }
+                }
+            }
+
+            // Include incoming cross-site live migrations targeting this bucket's ScopeId so SAN checks account for reserved space
+            for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                if (c.Phase == MsrContractPhase.Migrating &&
+                    c.MigratingToScopeId != 0L &&
+                    c.MigratingToScopeId == net.ScopeId &&
+                    !net.RackIds.Contains(c.AnchorRackRefId) &&
+                    !string.IsNullOrEmpty(c.MigratingToGroup))
+                {
+                    liveCustByGroup[c.MigratingToGroup] = (liveCustByGroup.TryGetValue(c.MigratingToGroup, out float cmCur) ? cmCur : 0f) + c.TotalLiveStorageTb * c.MigrationFraction;
                 }
             }
 
@@ -121,14 +253,28 @@ namespace ModularServerRack.Simulation
         public static void TickNetworkVmPlacementAndSla(
             MsrNetworkBucket net, List<MsrActiveContract> contracts, float dt, List<MsrActiveContract> toRemove)
         {
-            var groupTotalCpuMhz = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
-            var groupDemandCpuMhz = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+            var groupTotalCpuMhz = _groupTotalCpuMhz;
+            var groupDemandCpuMhz = _groupDemandCpuMhz;
+            groupTotalCpuMhz.Clear();
+            groupDemandCpuMhz.Clear();
+            _groupSanIoDelayMs.Clear();
+            _hostSlotByRefId.Clear();
+            _hostGroupByRefId.Clear();
 
             foreach (var kv in net.ComputeByGroup)
             {
                 float totalMhz = 0f;
-                for (int i = 0; i < kv.Value.Count; i++)
-                    totalMhz += kv.Value[i].TotalCpuMhz;
+                List<MsrComputeHostSlot> hlist = kv.Value;
+                for (int i = 0; i < hlist.Count; i++)
+                {
+                    MsrComputeHostSlot slot = hlist[i];
+                    totalMhz += slot.TotalCpuMhz;
+                    if (slot.Host != null && slot.Host.HostRefId != 0L)
+                    {
+                        _hostSlotByRefId[slot.Host.HostRefId] = slot;
+                        _hostGroupByRefId[slot.Host.HostRefId] = kv.Key;
+                    }
+                }
                 groupTotalCpuMhz[kv.Key] = totalMhz;
                 groupDemandCpuMhz[kv.Key] = 0f;
             }
@@ -149,11 +295,19 @@ namespace ModularServerRack.Simulation
 
             float remainingWanGbps = net.TotalWanBandwidthGbps;
             float totalCommittedRunningWanGbps = 0f;
+            _vlanDemandWanScratch.Clear();
             for (int ci = 0; ci < contracts.Count; ci++)
             {
                 MsrActiveContract tc = contracts[ci];
                 if (tc.Phase != MsrContractPhase.Downloading && tc.Phase != MsrContractPhase.Uploading)
+                {
                     totalCommittedRunningWanGbps += tc.TotalWanGbps;
+                    if (tc.TotalWanGbps > 0.01f)
+                    {
+                        var vKey = new MsrVlanGroupKey(tc.GroupName, tc.VlanId);
+                        _vlanDemandWanScratch[vKey] = (_vlanDemandWanScratch.TryGetValue(vKey, out float vd) ? vd : 0f) + tc.TotalWanGbps;
+                    }
+                }
             }
             float wanAvailScale = net.TotalWanBandwidthGbps <= 0.001f
                 ? 0f
@@ -162,22 +316,33 @@ namespace ModularServerRack.Simulation
                     : 1f);
 
             // Pass 1A: Evaluate contract network/SAN gates, advance draining Shutdown VMs, and collect
-            //          eligible operational VMs grouped by Server Group for strict physical bin-packing.
+            //          eligible operational VMs grouped by Server Group.
             float timeOfDay01 = MsrHypervisorContext.GetNormalizedTimeOfDay01();
-            var prepStates = new List<ContractPrepState>(contracts.Count);
-            var eligibleByGroup = new Dictionary<string, List<MsrVmInstance>>(StringComparer.OrdinalIgnoreCase);
-            var vmEstMhzByVm = new Dictionary<MsrVmInstance, float>();
+            var prepStates = _prepStatesScratch;
+            var eligibleByGroup = _eligibleByGroup;
+            var vmEstMhzByVm = _vmEstMhzByVm;
+            prepStates.Clear();
+            eligibleByGroup.Clear();
+            vmEstMhzByVm.Clear();
+            _offlinePinnedVmsScratch.Clear();
 
             for (int ci = 0; ci < contracts.Count; ci++)
             {
                 MsrActiveContract c = contracts[ci];
                 c.AgeSeconds += dt;
                 float diurnalMult = MsrLivingVmSim.EvaluateDiurnalMultiplier(c.DiurnalProfile, c.ContractId, timeOfDay01);
+                float calWaveMult = c.Mode == MsrWorkloadMode.SlaContinuous
+                    ? MsrCalendarAndMarketMath.EvaluateCalendarLoadMultiplier(c.Path, MsrGlobalMarketEngine.WorldCalendarSeconds)
+                    : 1.0f;
+                float effectiveWaveMult = diurnalMult * calWaveMult;
                 bool groupSanFull = net.SanFullGroups.Contains(c.GroupName);
                 MsrLivingVmSim.StepContractAndVmStorage(
                     c, dt, MsrHypervisorContext.SimClockSeconds,
-                    diurnalMult: diurnalMult, blockDiskGrowth: groupSanFull, emergencyCompaction: groupSanFull,
+                    diurnalMult: effectiveWaveMult, blockDiskGrowth: groupSanFull, emergencyCompaction: groupSanFull,
                     out float extraCompactionIo);
+
+                if (c.BatchCheckpointBurstRemainingSec > 0f)
+                    c.BatchCheckpointBurstRemainingSec = Math.Max(0f, c.BatchCheckpointBurstRemainingSec - dt);
 
                 if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading)
                 {
@@ -186,6 +351,8 @@ namespace ModularServerRack.Simulation
                     c.LiveUsageIndex = 1f;
                     c.LiveRateCrHr = 0f;
                     c.LiveExtraStorageIoGbps = 0f;
+                    c.WorstVmDelayMs = 0f;
+                    c.GroupSanIoDelayMs = 0f;
                     for (int vi = 0; vi < c.Vms.Count; vi++)
                         MsrLivingVmSim.ZeroVmLiveTelemetry(c.Vms[vi]);
 
@@ -209,6 +376,36 @@ namespace ModularServerRack.Simulation
                 if (c.TotalWanGbps > 0.01f)
                     remainingWanGbps = Math.Max(0f, remainingWanGbps - c.TotalWanGbps);
 
+                MsrVeClusterConfig clusterCfg = MsrHypervisorContext.FindClusterConfig(net.ScopeId, c.GroupName);
+                MsrVlanConfig vlanCfg = clusterCfg != null ? clusterCfg.GetVlan(c.VlanId) : null;
+                bool vlanInternalBlocked = vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.InternalSanOnly && c.TotalWanGbps > 0.01f;
+                if (vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.FirewallPin &&
+                    !(net.PrimaryFirewall != null && net.PrimaryFirewall.HasPin && net.PrimaryFirewallOnline))
+                    pinOk = false;
+                if (vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.AirGapEnclave &&
+                    net.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
+                    blackBoxOk = false;
+
+                bool vlanQosThrottled = false;
+                int vlanQosCapPct = vlanCfg != null ? vlanCfg.WanQosCapPct : 100;
+                float contractWanScale = vlanInternalBlocked ? 0f : wanAvailScale;
+                if (vlanInternalBlocked)
+                {
+                    wanBwOk = false;
+                }
+                else if (vlanQosCapPct < 100 && c.TotalWanGbps > 0.01f)
+                {
+                    float vlanCeiling = net.TotalWanBandwidthGbps * (vlanQosCapPct * 0.01f);
+                    var vKey = new MsrVlanGroupKey(c.GroupName, c.VlanId);
+                    float vlanDemand = _vlanDemandWanScratch.TryGetValue(vKey, out float vd) ? vd : c.TotalWanGbps;
+                    if (vlanDemand > vlanCeiling * 1.02f)
+                    {
+                        vlanQosThrottled = true;
+                        float vlanScale = vlanCeiling > 0.001f ? Mathf.Clamp01(vlanCeiling / vlanDemand) : 0f;
+                        contractWanScale = Math.Min(contractWanScale, vlanScale);
+                    }
+                }
+
                 float grpPhysTb = net.StorageTbByGroup.TryGetValue(c.GroupName, out float gpt) ? gpt : 0f;
                 bool storageOk = c.TotalStorageTb <= 0.01f || grpPhysTb > 0.01f;
                 RecordContractSanUsage(c);
@@ -216,10 +413,14 @@ namespace ModularServerRack.Simulation
                 {
                     c.LiveExtraStorageIoGbps = 0f;
                 }
-                else if (extraCompactionIo > 0f)
+                else
                 {
-                    net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float usedIo) ? usedIo : 0f) + extraCompactionIo;
-                    net.ActiveLanTrafficGBps += extraCompactionIo * (2.5f / 8f);
+                    float totExtraIo = extraCompactionIo + (c.BatchCheckpointBurstRemainingSec > 0f ? Mathf.Clamp(c.TotalStorageTb * 0.025f, 0.8f, 3.5f) : 0f);
+                    if (totExtraIo > 0f)
+                    {
+                        net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float usedIo) ? usedIo : 0f) + totExtraIo;
+                        net.ActiveLanTrafficGBps += totExtraIo * (2.5f / 8f);
+                    }
                 }
 
                 net.ComputeByGroup.TryGetValue(c.GroupName, out var hosts);
@@ -236,33 +437,34 @@ namespace ModularServerRack.Simulation
                         activeContractClones++;
                 }
 
-                var eval = new PlacedContractEval
-                {
-                    Contract = c,
-                    NoLanSwitches = noLanSwitches,
-                    PartialLanOversubscribed = partialLanOversub,
-                    WanTierOk = wanTierOk,
-                    WanBwOk = wanBwOk,
-                    BridgedAirGapBroken = !blackBoxOk && net.IsBridgedAirGapBroken,
-                    SanFull = groupSanFull && c.TotalStorageTb > 0.01f,
-                    DiurnalMult = diurnalMult,
-                    BestHostClockGhz = 0f,
-                    WorstThermalPerf = 1f
-                };
+                PlacedContractEval eval = _contractEvalPool.Count > 0 ? _contractEvalPool.Pop() : new PlacedContractEval();
+                eval.Contract = c;
+                eval.NoLanSwitches = noLanSwitches;
+                eval.PartialLanOversubscribed = partialLanOversub;
+                eval.WanTierOk = wanTierOk;
+                eval.WanBwOk = wanBwOk;
+                eval.VlanInternalBlocked = vlanInternalBlocked;
+                eval.VlanQosThrottled = vlanQosThrottled;
+                eval.VlanQosCapPct = vlanQosCapPct;
+                eval.BridgedAirGapBroken = !blackBoxOk && net.IsBridgedAirGapBroken;
+                eval.SanFull = groupSanFull && c.TotalStorageTb > 0.01f;
+                eval.HasStorage = storageOk;
+                eval.DiurnalMult = effectiveWaveMult;
+                eval.BestHostClockGhz = 0f;
+                eval.WorstThermalPerf = 1f;
 
-                var prep = new ContractPrepState
-                {
-                    Contract = c,
-                    Eval = eval,
-                    PinOk = pinOk,
-                    BlackBoxOk = blackBoxOk,
-                    StorageOk = storageOk,
-                    CloneSpeedMult = cloneSpeedMult,
-                    MaxContractClones = maxContractClones,
-                    ActiveContractClones = activeContractClones,
-                    Hosts = hosts,
-                    EligibleVms = new List<MsrVmInstance>(c.Vms.Count)
-                };
+                ContractPrepState prep = _prepPool.Count > 0 ? _prepPool.Pop() : new ContractPrepState();
+                prep.Contract = c;
+                prep.Eval = eval;
+                prep.PinOk = pinOk;
+                prep.BlackBoxOk = blackBoxOk;
+                prep.StorageOk = storageOk;
+                prep.CloneSpeedMult = cloneSpeedMult;
+                prep.WanScale = contractWanScale;
+                prep.MaxContractClones = maxContractClones;
+                prep.ActiveContractClones = activeContractClones;
+                prep.Hosts = hosts;
+                if (prep.EligibleVms == null) prep.EligibleVms = RentScratchVmList();
 
                 for (int vi = 0; vi < c.Vms.Count; vi++)
                 {
@@ -273,6 +475,18 @@ namespace ModularServerRack.Simulation
                         continue;
                     }
 
+                    if (vm.IsMaintenanceParked)
+                    {
+                        vm.Status = MsrVmStatus.Offline;
+                        vm.HostComputeRefId = 0L;
+                        vm.HostComputeName = string.Empty;
+                        vm.HostRackName = string.Empty;
+                        MsrLivingVmSim.ZeroVmLiveTelemetry(vm);
+                        vm.StatusNote = "Parked (Host in Maintenance - zero crash penalty)";
+                        eval.MaintenanceParkedVms++;
+                        continue;
+                    }
+
                     // Graceful Scale-Down / Offboarding VM draining & shutdown (occupies host before new placements!)
                     if (vm.Status == MsrVmStatus.ShuttingDown)
                     {
@@ -280,7 +494,7 @@ namespace ModularServerRack.Simulation
                         vm.LifecycleProgress = Mathf.Clamp01(vm.LifecycleProgress + dt / dur);
                         if (vm.LifecycleProgress >= 0.999f)
                         {
-                            if (prep.FinishedShutdowns == null) prep.FinishedShutdowns = new List<MsrVmInstance>();
+                            if (prep.FinishedShutdowns == null) prep.FinishedShutdowns = RentScratchVmList();
                             prep.FinishedShutdowns.Add(vm);
                             continue;
                         }
@@ -294,78 +508,190 @@ namespace ModularServerRack.Simulation
                         vm.LiveCpuDuty = dDuty;
                         vm.ContentionPct = 0f;
 
-                        bool foundDrainHost = false;
-                        if (hosts != null && vm.HostComputeRefId != 0L)
+                        if (vm.HostComputeRefId != 0L &&
+                            _hostSlotByRefId.TryGetValue(vm.HostComputeRefId, out var drainHost) &&
+                            _hostGroupByRefId.TryGetValue(vm.HostComputeRefId, out string dhGrp) &&
+                            string.Equals(dhGrp, c.GroupName, StringComparison.OrdinalIgnoreCase))
                         {
-                            for (int hi = 0; hi < hosts.Count; hi++)
+                            MsrVmClass vmCls = MsrContractGenerator.GetEffectiveVmClass(vm);
+                            float hPerf = Mathf.Clamp01(drainHost.PerformanceScale);
+                            vm.LiveCpuMhz = vm.DemandCpuMhz * hPerf;
+                            vm.DemandGpuMhz = MsrLivingVmSim.EvaluateVmGpuDemand(
+                                c, vm, MsrHypervisorContext.SimClockSeconds, diurnalMult, out vm.LiveGpuDuty, out vm.GpuLoadProfile);
+                            vm.LiveGpuMhz = vm.DemandGpuMhz * hPerf;
+                            vm.HostRunnableCpuMhz = vm.LiveCpuMhz;
+                            vm.HostRunnableGpuMhz = vm.LiveGpuMhz;
+                            vm.EffectiveDelayMs = 0f;
+                            vm.CpuClockOverrunMs = 0f;
+                            vm.GpuClockOverrunMs = 0f;
+                            vm.IsCpuClockCapped = false;
+                            vm.IsGpuClockCapped = false;
+                            float drainAct = Mathf.Max(dDuty, vm.LiveGpuDuty);
+                            vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, vmCls, MsrHypervisorContext.SimClockSeconds, drainAct, diurnalMult);
+                            MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, vmCls, MsrHypervisorContext.SimClockSeconds, drainAct, wanAvailScale, diurnalMult);
+
+                            if (vm.IsHoldingPoolResources)
                             {
-                                if (hosts[hi].Host.HostRefId == vm.HostComputeRefId)
-                                {
-                                    foundDrainHost = true;
-                                    MsrVmClass vmCls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
-                                    float hPerf = Mathf.Clamp01(hosts[hi].PerformanceScale);
-                                    vm.LiveCpuMhz = vm.DemandCpuMhz * hPerf;
-                                    vm.DemandGpuTflops = MsrLivingVmSim.EvaluateVmGpuDemand(
-                                        c, vm, MsrHypervisorContext.SimClockSeconds, diurnalMult, out vm.LiveGpuDuty, out vm.GpuLoadProfile);
-                                    vm.LiveGpuTflops = vm.DemandGpuTflops * hPerf;
-                                    float drainAct = Mathf.Max(dDuty, vm.LiveGpuDuty);
-                                    vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, vmCls, MsrHypervisorContext.SimClockSeconds, drainAct, diurnalMult);
-                                    MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, vmCls, MsrHypervisorContext.SimClockSeconds, drainAct, wanAvailScale, diurnalMult);
-
-                                    if (vm.IsHoldingPoolResources)
-                                    {
-                                        hosts[hi].FreeCpu = Math.Max(0, hosts[hi].FreeCpu - vm.CpuCores);
-                                        hosts[hi].FreeRam = Math.Max(0, hosts[hi].FreeRam - vm.RamGb);
-                                        hosts[hi].FreeGpuTf = Math.Max(0f, hosts[hi].FreeGpuTf - vm.GpuTflops);
-                                        hosts[hi].FreeGpuVram = Math.Max(0, hosts[hi].FreeGpuVram - vm.GpuVramGb);
-                                        hosts[hi].AssignedVmCount++;
-                                        hosts[hi].UsedCpuMhz += vm.DemandCpuMhz;
-                                        hosts[hi].DeliveredCpuMhz += vm.LiveCpuMhz;
-                                        hosts[hi].LiveRamGb += vm.LiveRamGb;
-                                        hosts[hi].DeliveredGpuTflops += vm.LiveGpuTflops;
-                                        if (groupDemandCpuMhz.ContainsKey(c.GroupName))
-                                            groupDemandCpuMhz[c.GroupName] += vm.DemandCpuMhz;
-                                    }
-                                    net.StorageActiveIoByGroup[c.GroupName] =
-                                        (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float sIo) ? sIo : 0f) + vm.LiveStorageIoGbps;
-                                    net.ActiveWanTrafficGBps += vm.LiveWanGbps / 8f;
-                                    net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
-
-                                    if (!MsrHypervisorContext.VmsByHostRefId.TryGetValue(vm.HostComputeRefId, out var drainHostList))
-                                    {
-                                        drainHostList = new List<MsrVmInstance>();
-                                        MsrHypervisorContext.VmsByHostRefId[vm.HostComputeRefId] = drainHostList;
-                                    }
-                                    drainHostList.Add(vm);
-                                    break;
-                                }
+                                drainHost.FreeCpu = Math.Max(0, drainHost.FreeCpu - vm.CpuCores);
+                                drainHost.FreeRam = Math.Max(0, drainHost.FreeRam - vm.RamGb);
+                                drainHost.FreeGpuCores = Math.Max(0, drainHost.FreeGpuCores - vm.GpuCores);
+                                drainHost.FreeGpuVram = Math.Max(0, drainHost.FreeGpuVram - vm.GpuVramGb);
+                                drainHost.AssignedVmCount++;
+                                drainHost.AllocatedCustomerVcpu += vm.CpuCores;
+                                drainHost.AllocatedCustomerVgpu += vm.GpuCores;
+                                drainHost.UsedCpuMhz += vm.LiveCpuMhz;
+                                drainHost.DeliveredCpuMhz += vm.LiveCpuMhz;
+                                drainHost.UsedGpuMhz += vm.LiveGpuMhz;
+                                drainHost.DeliveredGpuMhz += vm.LiveGpuMhz;
+                                drainHost.LiveRamGb += vm.LiveRamGb;
+                                if (groupDemandCpuMhz.ContainsKey(c.GroupName))
+                                    groupDemandCpuMhz[c.GroupName] += vm.DemandCpuMhz;
                             }
+                            net.StorageActiveIoByGroup[c.GroupName] =
+                                (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float sIo) ? sIo : 0f) + vm.LiveStorageIoGbps;
+                            net.ActiveWanTrafficGBps += vm.LiveWanGbps / 8f;
+                            net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
+
+                            if (!MsrHypervisorContext.VmsByHostRefId.TryGetValue(vm.HostComputeRefId, out var drainHostList))
+                            {
+                                drainHostList = MsrHypervisorContext.RentVmHostList();
+                                MsrHypervisorContext.VmsByHostRefId[vm.HostComputeRefId] = drainHostList;
+                            }
+                            drainHostList.Add(vm);
                         }
-                        if (!foundDrainHost)
+                        else
+                        {
                             MsrLivingVmSim.ZeroVmLiveTelemetry(vm);
+                        }
                         continue;
                     }
 
                     if (!pinOk || !blackBoxOk || !storageOk || hosts == null || hosts.Count == 0)
                     {
                         vm.Status = MsrVmStatus.Offline;
-                        vm.HostComputeRefId = 0L;
-                        vm.HostComputeName = string.Empty;
-                        vm.HostRackName = string.Empty;
+                        if (!vm.IsHostPinned)
+                        {
+                            vm.HostComputeRefId = 0L;
+                            vm.HostComputeName = string.Empty;
+                            vm.HostRackName = string.Empty;
+                        }
                         MsrLivingVmSim.ZeroVmLiveTelemetry(vm);
                         vm.StatusNote = !blackBoxOk ? (net.IsBridgedAirGapBroken ? "Air-gap broken (bridged wireless/unsecured firewall)" : "Firewall: set PIN ON + Wireless OFF")
                                       : !pinOk ? "Firewall: enable PIN"
                                       : !storageOk ? "No online Group SAN"
                                       : "No online Compute host";
                         eval.OfflineVms++;
+                        if (c.Mode == MsrWorkloadMode.BatchJob)
+                        {
+                            MsrVmClass offCls = MsrContractGenerator.GetEffectiveVmClass(vm);
+                            if (offCls == MsrVmClass.Compute || offCls == MsrVmClass.Accelerator)
+                            {
+                                eval.OfflineWorkerDemandMhz += vm.CpuCores * MsrComputePhysics.GetRefCpuClockMhz(c.Tier) * 0.965f
+                                    + (vm.GpuCores > 0 ? vm.GpuCores * MsrComputePhysics.GetRefGpuClockMhz(c.Tier) * 0.965f : 0f);
+                            }
+                        }
                         continue;
+                    }
+
+                    if (vm.HostComputeRefId != 0L)
+                    {
+                        bool onActiveGroupHost = _hostSlotByRefId.ContainsKey(vm.HostComputeRefId) &&
+                                                 _hostGroupByRefId.TryGetValue(vm.HostComputeRefId, out string curHostGrp) &&
+                                                 string.Equals(curHostGrp, c.GroupName, StringComparison.OrdinalIgnoreCase);
+                        if (!onActiveGroupHost)
+                        {
+                            if (MsrHypervisorContext.WorldLoadGraceRemainingSec > 0f)
+                            {
+                                vm.Status = MsrVmStatus.Offline;
+                                MsrLivingVmSim.ZeroVmLiveTelemetry(vm);
+                                vm.StatusNote = "Waiting for host boot...";
+                                eval.OfflineVms++;
+                                continue;
+                            }
+
+                            int totalHosts = net.TotalRegisteredComputeByGroup.TryGetValue(c.GroupName, out int tr) ? tr : 0;
+                            int onlineActive = net.OnlineActiveComputeByGroup.TryGetValue(c.GroupName, out int oa) ? oa : 0;
+                            int plannedMaint = net.PlannedMaintComputeByGroup.TryGetValue(c.GroupName, out int pm) ? pm : 0;
+                            int quorumNeeded = (totalHosts / 2) + 1;
+                            MsrClusterHaPolicy haPol = clusterCfg != null ? clusterCfg.HaPolicy : MsrClusterHaPolicy.AutoQuorum;
+                            bool haQuorumOk = totalHosts >= 3 && haPol == MsrClusterHaPolicy.AutoQuorum &&
+                                              (onlineActive + plannedMaint) >= quorumNeeded && onlineActive >= 2;
+
+                            if (totalHosts >= 2 && !haQuorumOk)
+                            {
+                                MsrHypervisorContext.HaDebounceByVmId.Remove(vm.VmId);
+                                vm.Status = MsrVmStatus.Offline;
+                                MsrLivingVmSim.ZeroVmLiveTelemetry(vm);
+                                vm.StatusNote = totalHosts == 2
+                                    ? "HA Quorum requires 3+ hosts - click Force Recover or restore host"
+                                    : (haPol == MsrClusterHaPolicy.AutoQuorum
+                                        ? "HA Quorum lost - restore hosts or click Force Recover"
+                                        : "HA Failover Disabled - click Force Recover or restore host");
+                                eval.OfflineVms++;
+                                if (c.Mode == MsrWorkloadMode.BatchJob)
+                                {
+                                    MsrVmClass offCls = MsrContractGenerator.GetEffectiveVmClass(vm);
+                                    if (offCls == MsrVmClass.Compute || offCls == MsrVmClass.Accelerator)
+                                    {
+                                        eval.OfflineWorkerDemandMhz += vm.CpuCores * MsrComputePhysics.GetRefCpuClockMhz(c.Tier) * 0.965f
+                                            + (vm.GpuCores > 0 ? vm.GpuCores * MsrComputePhysics.GetRefGpuClockMhz(c.Tier) * 0.965f : 0f);
+                                    }
+                                }
+                                continue;
+                            }
+
+                            if (haQuorumOk)
+                            {
+                                float deb = MsrHypervisorContext.HaDebounceByVmId.TryGetValue(vm.VmId, out float d) ? d : 0f;
+                                if (vm.DirtyRecoveryRemainingSec <= 0.1f && deb + dt < 2.0f)
+                                {
+                                    MsrHypervisorContext.HaDebounceByVmId[vm.VmId] = deb + dt;
+                                    vm.Status = MsrVmStatus.Offline;
+                                    MsrLivingVmSim.ZeroVmLiveTelemetry(vm);
+                                    vm.StatusNote = "Host lost - HA Quorum failover pending...";
+                                    eval.OfflineVms++;
+                                    continue;
+                                }
+                                MsrHypervisorContext.HaDebounceByVmId.Remove(vm.VmId);
+                                bool wasPinned = vm.IsHostPinned;
+                                vm.HostComputeRefId = 0L;
+                                vm.IsHostPinned = false;
+                                vm.Status = MsrVmStatus.Provisioning;
+                                vm.LifecycleProgress = 0f;
+                                vm.LifecycleDurationSec = vm.DirtyRecoveryRemainingSec > 0.1f ? vm.DirtyRecoveryRemainingSec : 5.0f;
+                                vm.StatusNote = vm.DirtyRecoveryRemainingSec > 0.1f
+                                    ? "fsck dirty-disk recovery..."
+                                    : (wasPinned ? "[PIN: HA Failover] rebooting..." : "HA Failover rebooting...");
+                                vm.DirtyRecoveryRemainingSec = 0f;
+                            }
+                        }
+                        else
+                        {
+                            MsrHypervisorContext.HaDebounceByVmId.Remove(vm.VmId);
+                            if (vm.DirtyRecoveryRemainingSec > 0.1f)
+                            {
+                                vm.Status = MsrVmStatus.Provisioning;
+                                vm.LifecycleProgress = 0f;
+                                vm.LifecycleDurationSec = vm.DirtyRecoveryRemainingSec;
+                                vm.StatusNote = "fsck dirty-disk recovery...";
+                                vm.DirtyRecoveryRemainingSec = 0f;
+                            }
+                        }
+                    }
+                    else if (vm.DirtyRecoveryRemainingSec > 0.1f)
+                    {
+                        vm.Status = MsrVmStatus.Provisioning;
+                        vm.LifecycleProgress = 0f;
+                        vm.LifecycleDurationSec = vm.DirtyRecoveryRemainingSec;
+                        vm.StatusNote = "fsck dirty-disk recovery...";
+                        vm.DirtyRecoveryRemainingSec = 0f;
                     }
 
                     prep.EligibleVms.Add(vm);
                     vmEstMhzByVm[vm] = MsrContractGenerator.EstimateVmBaselineMhz(c.Tier, c.Path, vm.Name, vm.CpuCores, c.DiurnalProfile);
                     if (!eligibleByGroup.TryGetValue(c.GroupName, out var grpVmList))
                     {
-                        grpVmList = new List<MsrVmInstance>();
+                        grpVmList = RentScratchVmList();
                         eligibleByGroup[c.GroupName] = grpVmList;
                     }
                     grpVmList.Add(vm);
@@ -374,24 +700,98 @@ namespace ModularServerRack.Simulation
                 prepStates.Add(prep);
             }
 
-            // Pass 1B: Strict Single-Host Per-Group Bin-Packing (Largest-First + MHz-Aware Policy + Auto-Defrag DRS)
-            //          Guarantees ZERO VMs ever split RAM/GPU/VRAM across physical hosts or exceed host limits!
-            var placedHostByVm = new Dictionary<MsrVmInstance, MsrComputeHostSlot>();
+            // Pass 1B: O(1) Persistent Host Bindings Fast Path -> Fallback Strict Single-Host Bin-Packing!
+            var placedHostByVm = _placedHostByVm;
+            placedHostByVm.Clear();
             foreach (var kv in eligibleByGroup)
             {
-                if (!net.ComputeByGroup.TryGetValue(kv.Key, out var hosts) || hosts == null || hosts.Count == 0)
+                string grpName = kv.Key;
+                List<MsrVmInstance> grpVms = kv.Value;
+                if (!net.ComputeByGroup.TryGetValue(grpName, out var hosts) || hosts == null || hosts.Count == 0)
                     continue;
-                MsrPlacementPolicy policy = MsrHypervisorContext.GetGroupPlacementPolicy(net.ScopeId, kv.Key);
-                MsrVmPlacementScheduler.PlaceGroupVmsStrict(hosts, kv.Value, vmEstMhzByVm, policy, placedHostByVm);
+
+                // Try O(1) fast path: verify all VMs already map to valid online in-group hosts with free headroom
+                _fastPathCommittedScratch.Clear();
+                bool fastPathOk = true;
+                for (int i = 0; i < grpVms.Count; i++)
+                {
+                    MsrVmInstance vm = grpVms[i];
+                    long hid = vm.HostComputeRefId;
+                    if (hid == 0L ||
+                        !_hostSlotByRefId.TryGetValue(hid, out var slot) ||
+                        !_hostGroupByRefId.TryGetValue(hid, out string hGrp) ||
+                        !string.Equals(hGrp, grpName, StringComparison.OrdinalIgnoreCase) ||
+                        slot.FreeCpu < vm.CpuCores || slot.FreeRam < vm.RamGb ||
+                        slot.FreeGpuCores < vm.GpuCores || slot.FreeGpuVram < vm.GpuVramGb)
+                    {
+                        fastPathOk = false;
+                        break;
+                    }
+                    slot.FreeCpu -= vm.CpuCores;
+                    slot.FreeRam -= vm.RamGb;
+                    slot.FreeGpuCores -= vm.GpuCores;
+                    slot.FreeGpuVram -= vm.GpuVramGb;
+                    _fastPathCommittedScratch.Add(vm);
+                }
+
+                if (fastPathOk)
+                {
+                    for (int i = 0; i < _fastPathCommittedScratch.Count; i++)
+                    {
+                        MsrVmInstance vm = _fastPathCommittedScratch[i];
+                        MsrComputeHostSlot slot = _hostSlotByRefId[vm.HostComputeRefId];
+                        slot.AssignedVmCount++;
+                        placedHostByVm[vm] = slot;
+                    }
+                    _fastPathCommittedScratch.Clear();
+                    continue;
+                }
+
+                // Roll back partial O(1) tentatives and invoke strict packer for non-offline-pinned VMs
+                for (int i = 0; i < _fastPathCommittedScratch.Count; i++)
+                {
+                    MsrVmInstance vm = _fastPathCommittedScratch[i];
+                    MsrComputeHostSlot slot = _hostSlotByRefId[vm.HostComputeRefId];
+                    slot.FreeCpu += vm.CpuCores;
+                    slot.FreeRam += vm.RamGb;
+                    slot.FreeGpuCores += vm.GpuCores;
+                    slot.FreeGpuVram += vm.GpuVramGb;
+                }
+                _fastPathCommittedScratch.Clear();
+
+                _groupPackSubsetScratch.Clear();
+                for (int i = 0; i < grpVms.Count; i++)
+                {
+                    MsrVmInstance vm = grpVms[i];
+                    if (vm.IsHostPinned && vm.HostComputeRefId != 0L &&
+                        (!_hostGroupByRefId.TryGetValue(vm.HostComputeRefId, out string pinGrp) ||
+                         !string.Equals(pinGrp, grpName, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        _offlinePinnedVmsScratch.Add(vm);
+                        continue;
+                    }
+                    _groupPackSubsetScratch.Add(vm);
+                }
+
+                if (_groupPackSubsetScratch.Count > 0)
+                {
+                    MsrPlacementPolicy policy = MsrHypervisorContext.GetGroupPlacementPolicy(net.ScopeId, grpName);
+                    MsrVmPlacementScheduler.PlaceGroupVmsStrict(hosts, _groupPackSubsetScratch, vmEstMhzByVm, policy, placedHostByVm);
+                }
             }
 
-            // Pass 1C: Finalize per-contract VM host mappings, staggered cloning, and organic CPU MHz demand
-            var placedContracts = new List<PlacedContractEval>(prepStates.Count);
+            // Pass 1C: Finalize per-contract VM host mappings, staggered cloning, tier-anchored clock scaling & ceiling clip!
+            var placedContracts = _placedContractsScratch;
+            placedContracts.Clear();
+            double simTimeSec = MsrHypervisorContext.SimClockSeconds;
             for (int pi = 0; pi < prepStates.Count; pi++)
             {
                 ContractPrepState prep = prepStates[pi];
                 MsrActiveContract c = prep.Contract;
                 PlacedContractEval eval = prep.Eval;
+                eval.PinOk = prep.PinOk;
+                eval.BlackBoxOk = prep.BlackBoxOk;
+                eval.StorageOk = prep.StorageOk;
                 var hosts = prep.Hosts;
 
                 for (int vi = 0; vi < prep.EligibleVms.Count; vi++)
@@ -402,12 +802,32 @@ namespace ModularServerRack.Simulation
                     if (!placedHostByVm.TryGetValue(vm, out MsrComputeHostSlot chosen) || chosen == null)
                     {
                         vm.Status = MsrVmStatus.Offline;
-                        vm.HostComputeRefId = 0L;
-                        vm.HostComputeName = string.Empty;
-                        vm.HostRackName = string.Empty;
                         MsrLivingVmSim.ZeroVmLiveTelemetry(vm);
-                        vm.StatusNote = MsrVmPlacementScheduler.DescribeHostPlacementShortfall(hosts, vm);
+                        if (_offlinePinnedVmsScratch.Contains(vm))
+                        {
+                            vm.StatusNote = "Pinned host offline — power host or unpin";
+                        }
+                        else if (vm.IsHostPinned && vm.HostComputeRefId != 0L)
+                        {
+                            vm.StatusNote = "Pinned host lacks room — upgrade host or unpin";
+                        }
+                        else
+                        {
+                            vm.HostComputeRefId = 0L;
+                            vm.HostComputeName = string.Empty;
+                            vm.HostRackName = string.Empty;
+                            vm.StatusNote = MsrVmPlacementScheduler.DescribeHostPlacementShortfall(hosts, vm);
+                        }
                         eval.OfflineVms++;
+                        if (c.Mode == MsrWorkloadMode.BatchJob)
+                        {
+                            MsrVmClass offCls = MsrContractGenerator.GetEffectiveVmClass(vm);
+                            if (offCls == MsrVmClass.Compute || offCls == MsrVmClass.Accelerator)
+                            {
+                                eval.OfflineWorkerDemandMhz += vm.CpuCores * MsrComputePhysics.GetRefCpuClockMhz(c.Tier) * 0.965f
+                                    + (vm.GpuCores > 0 ? vm.GpuCores * MsrComputePhysics.GetRefGpuClockMhz(c.Tier) * 0.965f : 0f);
+                            }
+                        }
                         continue;
                     }
 
@@ -417,15 +837,19 @@ namespace ModularServerRack.Simulation
                     vm.HostRackName = string.IsNullOrWhiteSpace(chosen.Rack.DisplayName) ? "12U Rack" : chosen.Rack.DisplayName;
                     if (!MsrHypervisorContext.VmsByHostRefId.TryGetValue(vm.HostComputeRefId, out var hostVmList))
                     {
-                        hostVmList = new List<MsrVmInstance>();
+                        hostVmList = MsrHypervisorContext.RentVmHostList();
                         MsrHypervisorContext.VmsByHostRefId[vm.HostComputeRefId] = hostVmList;
                     }
                     hostVmList.Add(vm);
+                    MsrHypervisorContext.HostedLiveCustVmsByRefId[vm.HostComputeRefId] =
+                        (MsrHypervisorContext.HostedLiveCustVmsByRefId.TryGetValue(vm.HostComputeRefId, out int cvCnt) ? cvCnt : 0) + 1;
 
                     // Staggered SAN template cloning & OS boot before entering active Running state!
                     if (wasProvisioning)
                     {
-                        bool canAdvance = vm.LifecycleProgress > 0.001f;
+                        bool isFsck = vm.StatusNote != null && vm.StatusNote.StartsWith("fsck", StringComparison.OrdinalIgnoreCase);
+                        bool isHaBoot = vm.StatusNote != null && vm.StatusNote.StartsWith("[PIN: HA", StringComparison.OrdinalIgnoreCase);
+                        bool canAdvance = isFsck || isHaBoot || vm.LifecycleProgress > 0.001f;
                         if (!canAdvance && prep.ActiveContractClones < prep.MaxContractClones)
                         {
                             canAdvance = true;
@@ -435,33 +859,50 @@ namespace ModularServerRack.Simulation
                         if (canAdvance)
                         {
                             float dur = vm.LifecycleDurationSec > 0.5f ? vm.LifecycleDurationSec : MsrHypervisorContext.ComputeContractCloneSeconds(c);
-                            vm.LifecycleProgress = Mathf.Clamp01(vm.LifecycleProgress + (dt * prep.CloneSpeedMult) / dur);
+                            float rateMult = (isFsck || isHaBoot) ? 1f : prep.CloneSpeedMult;
+                            vm.LifecycleProgress = Mathf.Clamp01(vm.LifecycleProgress + (dt * rateMult) / dur);
 
                             if (vm.LifecycleProgress < 0.999f)
                             {
                                 vm.Status = MsrVmStatus.Provisioning;
-                                vm.StatusNote = vm.LifecycleProgress < 0.75f
-                                    ? $"Cloning template {vm.LifecycleProgress / 0.75f * 100f:F0}%"
-                                    : $"Booting OS {(vm.LifecycleProgress - 0.75f) / 0.25f * 100f:F0}%";
-                                vm.DemandCpuMhz = MsrContractGenerator.EvaluateVmDemandMhz(c, vm, MsrHypervisorContext.SimClockSeconds, out float pDuty, eval.DiurnalMult);
+                                vm.StatusNote = isFsck
+                                    ? $"fsck dirty-disk recovery {vm.LifecycleProgress * 100f:F0}%"
+                                    : isHaBoot
+                                        ? $"[PIN: HA Failover] booting {vm.LifecycleProgress * 100f:F0}%"
+                                        : vm.LifecycleProgress < 0.75f
+                                            ? $"Cloning template {vm.LifecycleProgress / 0.75f * 100f:F0}%"
+                                            : $"Booting OS {(vm.LifecycleProgress - 0.75f) / 0.25f * 100f:F0}%";
+                                vm.DemandCpuMhz = MsrContractGenerator.EvaluateVmDemandMhz(c, vm, simTimeSec, out float pDuty, eval.DiurnalMult);
                                 vm.LiveCpuDuty = pDuty;
                                 float pPerf = Mathf.Clamp01(chosen.PerformanceScale);
-                                vm.LiveCpuMhz = vm.DemandCpuMhz * pPerf;
+                                vm.LiveCpuMhz = Math.Min(vm.DemandCpuMhz, vm.CpuCores * chosen.Cap.AvgCpuClockGhz * 1000f * pPerf);
+                                vm.HostRunnableCpuMhz = vm.LiveCpuMhz;
                                 vm.ContentionPct = 0f;
-                                vm.DemandGpuTflops = MsrLivingVmSim.EvaluateVmGpuDemand(
-                                    c, vm, MsrHypervisorContext.SimClockSeconds, eval.DiurnalMult, out vm.LiveGpuDuty, out vm.GpuLoadProfile);
-                                vm.LiveGpuTflops = vm.DemandGpuTflops * pPerf;
-                                MsrVmClass pCls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
-                                vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, pCls, MsrHypervisorContext.SimClockSeconds, pDuty, eval.DiurnalMult);
+                                vm.DemandGpuMhz = MsrLivingVmSim.EvaluateVmGpuDemand(
+                                    c, vm, simTimeSec, eval.DiurnalMult, out vm.LiveGpuDuty, out vm.GpuLoadProfile);
+                                vm.LiveGpuMhz = vm.GpuCores > 0
+                                    ? Math.Min(vm.DemandGpuMhz, vm.GpuCores * chosen.Cap.AvgGpuClockGhz * 1000f * pPerf)
+                                    : 0f;
+                                vm.HostRunnableGpuMhz = vm.LiveGpuMhz;
+                                vm.EffectiveDelayMs = 0f;
+                                vm.CpuClockOverrunMs = 0f;
+                                vm.GpuClockOverrunMs = 0f;
+                                vm.IsCpuClockCapped = false;
+                                vm.IsGpuClockCapped = false;
+                                MsrVmClass pCls = MsrContractGenerator.GetEffectiveVmClass(vm);
+                                vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, pCls, simTimeSec, pDuty, eval.DiurnalMult);
                                 vm.LiveStorageIoGbps = Mathf.Max(vm.LiveStorageIoGbps, 0.65f);
-                                MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, pCls, MsrHypervisorContext.SimClockSeconds, pDuty, wanAvailScale, eval.DiurnalMult);
+                                MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, pCls, simTimeSec, pDuty, prep.WanScale, eval.DiurnalMult);
                                 vm.LiveLanGbps = Mathf.Max(vm.LiveLanGbps, 0.65f * 8f);
                                 net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curCloneIo) ? curCloneIo : 0f) + vm.LiveStorageIoGbps;
                                 net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
-                                chosen.UsedCpuMhz += vm.DemandCpuMhz;
+                                chosen.AllocatedCustomerVcpu += vm.CpuCores;
+                                chosen.AllocatedCustomerVgpu += vm.GpuCores;
+                                chosen.UsedCpuMhz += vm.LiveCpuMhz;
                                 chosen.DeliveredCpuMhz += vm.LiveCpuMhz;
+                                chosen.UsedGpuMhz += vm.LiveGpuMhz;
+                                chosen.DeliveredGpuMhz += vm.LiveGpuMhz;
                                 chosen.LiveRamGb += vm.LiveRamGb;
-                                chosen.DeliveredGpuTflops += vm.LiveGpuTflops;
                                 if (groupDemandCpuMhz.ContainsKey(c.GroupName))
                                     groupDemandCpuMhz[c.GroupName] += vm.DemandCpuMhz;
                                 eval.ProvisioningVms++;
@@ -483,29 +924,75 @@ namespace ModularServerRack.Simulation
                     if (vm.Status != MsrVmStatus.Running && vm.Status != MsrVmStatus.Migrating && vm.Status != MsrVmStatus.Degraded)
                         vm.Status = MsrVmStatus.Running;
 
-                    float demandMhz = MsrContractGenerator.EvaluateVmDemandMhz(c, vm, MsrHypervisorContext.SimClockSeconds, out float opDuty, eval.DiurnalMult);
-                    vm.DemandCpuMhz = demandMhz;
+                    MsrContractGenerator.EvaluateVmDemandMhz(c, vm, simTimeSec, out float opDuty, eval.DiurnalMult);
+                    MsrLivingVmSim.EvaluateVmGpuDemand(c, vm, simTimeSec, eval.DiurnalMult, out float opGpuDuty, out vm.GpuLoadProfile);
                     vm.LiveCpuDuty = opDuty;
-                    vm.DemandGpuTflops = MsrLivingVmSim.EvaluateVmGpuDemand(
-                        c, vm, MsrHypervisorContext.SimClockSeconds, eval.DiurnalMult, out vm.LiveGpuDuty, out vm.GpuLoadProfile);
-                    chosen.UsedCpuMhz += demandMhz;
+                    vm.LiveGpuDuty = opGpuDuty;
+
+                    float hostCpuGhz = chosen.Cap.AvgCpuClockGhz;
+                    float hostGpuGhz = chosen.Cap.AvgGpuClockGhz;
+                    float hostPerf = Mathf.Clamp01(chosen.PerformanceScale);
+                    float maxClipFrac = 0f;
+
+                    if (c.Mode == MsrWorkloadMode.BatchJob)
+                    {
+                        MsrVmClass bCls = MsrContractGenerator.GetEffectiveVmClass(vm);
+                        bool isWorker = bCls == MsrVmClass.Compute || bCls == MsrVmClass.Accelerator;
+                        MsrBatchClockEval be = MsrComputePhysics.EvaluateBatchVmRunnable(
+                            c.Tier, vm.CpuCores, vm.GpuCores, isWorker, opDuty, opGpuDuty, hostCpuGhz, hostGpuGhz, hostPerf);
+                        vm.DemandCpuMhz = be.DemandCpuMhz;
+                        vm.DemandGpuMhz = be.DemandGpuMhz;
+                        vm.HostRunnableCpuMhz = be.HostRunnableCpuMhz;
+                        vm.HostRunnableGpuMhz = be.HostRunnableGpuMhz;
+                        vm.CpuClockOverrunMs = 0f;
+                        vm.GpuClockOverrunMs = 0f;
+                        vm.IsCpuClockCapped = be.IsCpuClockCapped;
+                        vm.IsGpuClockCapped = be.IsGpuClockCapped;
+                        if (isWorker)
+                            eval.BatchExpectedWorkerMhz += be.DemandCpuMhz + be.DemandGpuMhz;
+                    }
+                    else
+                    {
+                        MsrSlaClockEval ce = MsrComputePhysics.EvaluateSlaVmClockScaling(
+                            c.Tier, vm.CpuCores, vm.GpuCores, opDuty, opGpuDuty, hostCpuGhz, hostGpuGhz, hostPerf);
+                        vm.DemandCpuMhz = ce.DemandCpuMhz;
+                        vm.DemandGpuMhz = ce.DemandGpuMhz;
+                        vm.HostRunnableCpuMhz = ce.HostRunnableCpuMhz;
+                        vm.HostRunnableGpuMhz = ce.HostRunnableGpuMhz;
+                        vm.CpuClockOverrunMs = ce.CpuClockOverrunMs;
+                        vm.GpuClockOverrunMs = ce.GpuClockOverrunMs;
+                        vm.IsCpuClockCapped = ce.IsCpuClockCapped;
+                        vm.IsGpuClockCapped = ce.IsGpuClockCapped;
+                        maxClipFrac = Math.Max(ce.CpuClipFraction, ce.GpuClipFraction);
+                    }
+
+                    chosen.UsedCpuMhz += vm.HostRunnableCpuMhz;
+                    chosen.UsedGpuMhz += vm.HostRunnableGpuMhz;
+                    chosen.AllocatedCustomerVcpu += vm.CpuCores;
+                    chosen.AllocatedCustomerVgpu += vm.GpuCores;
+
                     if (groupDemandCpuMhz.ContainsKey(c.GroupName))
-                        groupDemandCpuMhz[c.GroupName] += demandMhz;
+                        groupDemandCpuMhz[c.GroupName] += vm.DemandCpuMhz;
 
-                    float hostClockGhz = chosen.Cap.AvgCpuClockGhz > 0.1f ? chosen.Cap.AvgCpuClockGhz : MsrHardwareSpecs.ReferenceCoreClockGhz;
-                    if (hostClockGhz > eval.BestHostClockGhz) eval.BestHostClockGhz = hostClockGhz;
-
-                    float hostPerf = chosen.PerformanceScale;
+                    if (hostCpuGhz > eval.BestHostClockGhz) eval.BestHostClockGhz = hostCpuGhz;
                     if (hostPerf < eval.WorstThermalPerf) eval.WorstThermalPerf = hostPerf;
                     if (chosen.Rack.Thermal.Status == MsrThermalStatus.Throttling) eval.AnyThrottling = true;
 
-                    eval.OperationalVms.Add(new PlacedVmEval
-                    {
-                        Vm = vm,
-                        Host = chosen,
-                        HostPerf = hostPerf,
-                        HostThrottling = chosen.Rack.Thermal.Status == MsrThermalStatus.Throttling
-                    });
+                    // Precompute active SAN I/O before Pass 1D Group SAN I/O Wait evaluation
+                    MsrVmClass ioCls = MsrContractGenerator.GetEffectiveVmClass(vm);
+                    float actIoDuty = Mathf.Max(vm.LiveCpuDuty, vm.LiveGpuDuty);
+                    vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, ioCls, simTimeSec, actIoDuty, eval.DiurnalMult);
+                    MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, ioCls, simTimeSec, actIoDuty, prep.WanScale, eval.DiurnalMult);
+                    net.StorageActiveIoByGroup[c.GroupName] =
+                        (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curOpIo) ? curOpIo : 0f) + vm.LiveStorageIoGbps;
+
+                    PlacedVmEval ve = _vmEvalPool.Count > 0 ? _vmEvalPool.Pop() : new PlacedVmEval();
+                    ve.Vm = vm;
+                    ve.Host = chosen;
+                    ve.HostPerf = hostPerf;
+                    ve.HostThrottling = chosen.Rack.Thermal.Status == MsrThermalStatus.Throttling;
+                    ve.MaxClipFraction = maxClipFrac;
+                    eval.OperationalVms.Add(ve);
                 }
 
                 if (prep.FinishedShutdowns != null)
@@ -517,112 +1004,197 @@ namespace ModularServerRack.Simulation
                 placedContracts.Add(eval);
             }
 
-            // Pass 2: Apply real Physical Host & Cluster MHz Fair-Share Contention + finalize VM statuses, SLA & Batch speed!
+            // Pass 1D: Closed-Form O(H) Host Scheduling Delay & O(G) Group SAN I/O Wait
+            foreach (var kv in net.ComputeByGroup)
+            {
+                List<MsrComputeHostSlot> hlist = kv.Value;
+                for (int i = 0; i < hlist.Count; i++)
+                {
+                    MsrComputeHostSlot h = hlist[i];
+                    float perf = Mathf.Clamp01(h.PerformanceScale);
+                    float effCpuCap = h.TotalCpuMhz * perf;
+                    h.HostCpuDelayMs = MsrComputePhysics.EvaluateHostSchedulingDelayMs(
+                        h.AllocatedCustomerVcpu, h.Cap.CpuCores, h.UsedCpuMhz, effCpuCap);
+                    h.CpuFairShare = (h.UsedCpuMhz > effCpuCap && h.UsedCpuMhz > 1f)
+                        ? Mathf.Clamp01(effCpuCap / h.UsedCpuMhz)
+                        : 1.0f;
+
+                    float effGpuCap = h.TotalGpuMhz * perf;
+                    h.HostGpuDelayMs = h.Cap.GpuCores > 0
+                        ? MsrComputePhysics.EvaluateHostSchedulingDelayMs(
+                            h.AllocatedCustomerVgpu, h.Cap.GpuCores, h.UsedGpuMhz, effGpuCap)
+                        : 0f;
+                    h.GpuFairShare = (h.UsedGpuMhz > effGpuCap && h.UsedGpuMhz > 1f)
+                        ? Mathf.Clamp01(effGpuCap / h.UsedGpuMhz)
+                        : 1.0f;
+                }
+            }
+
+            foreach (string g in net.AllGroupNames)
+            {
+                float capIo = net.StorageIoByGroup.TryGetValue(g, out float sIoCap) ? sIoCap : 0f;
+                float actIo = net.StorageActiveIoByGroup.TryGetValue(g, out float sActIo) ? sActIo : 0f;
+                bool gSanFull = net.SanFullGroups.Contains(g);
+                float sanDelayMs = MsrComputePhysics.EvaluateGroupSanIoDelayMs(actIo, capIo, gSanFull);
+                _groupSanIoDelayMs[g] = sanDelayMs;
+                string skey = MsrHypervisorContext.MakeScopedGroupKey(net.ScopeId, g);
+                if (!string.IsNullOrEmpty(skey))
+                    MsrHypervisorContext.GroupSanIoDelayMsByKey[skey] = sanDelayMs;
+            }
+
+            // Pass 2: Apply O(H) Host Fair-Share Delivery + 4 Workload Archetype Delay/Throttle Personality + Checkpointed Batch!
             for (int pi = 0; pi < placedContracts.Count; pi++)
             {
                 PlacedContractEval eval = placedContracts[pi];
                 MsrActiveContract c = eval.Contract;
+                MsrWorkloadArchetype archetype = c.Archetype;
+                float sanDelayMs = _groupSanIoDelayMs.TryGetValue(c.GroupName, out float sdm) ? sdm : 0f;
+                c.GroupSanIoDelayMs = sanDelayMs;
+                c.WorstVmDelayMs = 0f;
 
+                bool isHighStrict = c.StrictZeroThrottle || c.RequiresBlackBoxL2;
                 float availMhz = groupTotalCpuMhz.TryGetValue(c.GroupName, out float am) ? am : 0f;
                 float demandMhz = groupDemandCpuMhz.TryGetValue(c.GroupName, out float dm) ? dm : 0f;
-                float groupContentionScale = (demandMhz > availMhz && demandMhz > 1f) ? (availMhz / demandMhz) : 1f;
-                float cpuContentionScale = groupContentionScale;
                 float demandPct = availMhz > 1f ? (demandMhz / availMhz) * 100f : 0f;
-                float worstContentionPct = groupContentionScale < 1f ? (1f - groupContentionScale) * 100f : 0f;
-                bool isHighStrict = c.StrictZeroThrottle || c.RequiresBlackBoxL2;
-                bool anyHostContended = isHighStrict ? (worstContentionPct > 1.0f) : (worstContentionPct > 8.0f);
+
+                // Batch speed numerator evaluated from delivered MHz after Fair-Share & thermal scaling
+                float batchDeliveredWorkerMhz = 0f;
+                if (c.Mode == MsrWorkloadMode.BatchJob)
+                {
+                    for (int vi = 0; vi < eval.OperationalVms.Count; vi++)
+                    {
+                        PlacedVmEval ve = eval.OperationalVms[vi];
+                        MsrVmInstance vm = ve.Vm;
+                        MsrVmClass vmCls = MsrContractGenerator.GetEffectiveVmClass(vm);
+                        if (vmCls == MsrVmClass.Compute || vmCls == MsrVmClass.Accelerator)
+                        {
+                            float cShare = ve.Host != null ? ve.Host.CpuFairShare : 1f;
+                            float gShare = ve.Host != null ? ve.Host.GpuFairShare : 1f;
+                            batchDeliveredWorkerMhz += vm.HostRunnableCpuMhz * cShare + vm.HostRunnableGpuMhz * gShare;
+                        }
+                    }
+                }
+                float batchDenom = eval.BatchExpectedWorkerMhz + eval.OfflineWorkerDemandMhz;
+                float liveBatchSpeedRatio = c.Mode == MsrWorkloadMode.BatchJob
+                    ? ((eval.SanFull || eval.NoLanSwitches || !eval.HasStorage) ? 0f : (batchDenom > 1f ? batchDeliveredWorkerMhz / batchDenom : 1f))
+                    : 1f;
+                c.LiveBatchSpeedRatio = liveBatchSpeedRatio;
 
                 int runningVms = 0;
                 int degradedVms = 0;
+                int worstArchetypeSeverity = 0;
+                bool anyClockCappedVm = false;
+                bool anySevereClockCapVm = false;
+                float worstHostDemandPct = demandPct;
 
                 for (int vi = 0; vi < eval.OperationalVms.Count; vi++)
                 {
                     PlacedVmEval ve = eval.OperationalVms[vi];
                     MsrVmInstance vm = ve.Vm;
+                    MsrComputeHostSlot h = ve.Host;
 
-                    float hostScale = 1f;
-                    float hostDemandPct = 0f;
-                    if (ve.Host != null && ve.Host.TotalCpuMhz > 1f && ve.Host.UsedCpuMhz > ve.Host.TotalCpuMhz)
+                    // Single-Application Thermal Invariant: HostRunnable*Mhz & effCap both already include PerformanceScale
+                    float hostCpuShare = h != null ? h.CpuFairShare : 1f;
+                    float hostGpuShare = h != null ? h.GpuFairShare : 1f;
+                    vm.LiveCpuMhz = vm.HostRunnableCpuMhz * hostCpuShare;
+                    vm.LiveGpuMhz = vm.HostRunnableGpuMhz * hostGpuShare;
+                    vm.ContentionPct = (1f - Math.Min(hostCpuShare, vm.GpuCores > 0 ? hostGpuShare : 1f)) * 100f;
+
+                    float hCpuDelay = h != null ? h.HostCpuDelayMs : 0f;
+                    float hGpuDelay = h != null ? h.HostGpuDelayMs : 0f;
+                    vm.EffectiveDelayMs = MsrComputePhysics.EvaluateVmEffectiveDelayMs(
+                        archetype, hCpuDelay, hGpuDelay, vm.CpuClockOverrunMs, vm.GpuClockOverrunMs, vm.GpuCores, sanDelayMs);
+                    if (vm.EffectiveDelayMs > c.WorstVmDelayMs)
+                        c.WorstVmDelayMs = vm.EffectiveDelayMs;
+
+                    if (archetype == MsrWorkloadArchetype.InteractiveBurst)
                     {
-                        hostScale = ve.Host.TotalCpuMhz / ve.Host.UsedCpuMhz;
-                        hostDemandPct = (ve.Host.UsedCpuMhz / ve.Host.TotalCpuMhz) * 100f;
+                        float trafficFactor = MsrComputePhysics.EvaluateInteractiveTrafficFactor(vm.EffectiveDelayMs);
+                        if (trafficFactor < 0.999f)
+                        {
+                            vm.LiveCpuMhz *= trafficFactor;
+                            vm.LiveGpuMhz *= trafficFactor;
+                            vm.LiveWanGbps *= trafficFactor;
+                        }
                     }
-                    float vmScale = ve.Host != null ? hostScale : groupContentionScale;
-                    if (vmScale < cpuContentionScale) cpuContentionScale = vmScale;
 
-                    float vmContentionPct = (1f - vmScale) * 100f;
-                    if (vmContentionPct > worstContentionPct) worstContentionPct = vmContentionPct;
-
-                    float groupDemandPct = availMhz > 1f ? (demandMhz / availMhz) * 100f : 0f;
-                    float effDemandPct = ve.Host != null ? hostDemandPct : groupDemandPct;
-                    if (effDemandPct > demandPct) demandPct = effDemandPct;
-                    // Strict Zero-Throttle / Black-Box contracts require <=1% contention; standard SLAs tolerate <=8% burst peaks
-                    bool vmContended = isHighStrict ? (vmContentionPct > 1.0f) : (vmContentionPct > 8.0f);
-                    if (vmContended) anyHostContended = true;
-
-                    float hostPerfScale = Mathf.Clamp01(ve.Host != null ? ve.Host.PerformanceScale : ve.HostPerf);
-                    vm.LiveCpuMhz = (vm.DemandCpuMhz * vmScale) * hostPerfScale;
-                    vm.ContentionPct = vmContentionPct;
-                    vm.LiveGpuTflops = vm.DemandGpuTflops * hostPerfScale;
-
-                    MsrVmClass vmCls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
-                    float activityDuty = Mathf.Max(vm.LiveCpuDuty, vm.LiveGpuDuty);
-                    vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, vmCls, MsrHypervisorContext.SimClockSeconds, activityDuty, eval.DiurnalMult);
-                    MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, vmCls, MsrHypervisorContext.SimClockSeconds, activityDuty, wanAvailScale, eval.DiurnalMult);
-
-                    if (ve.Host != null)
+                    if (h != null)
                     {
-                        ve.Host.DeliveredCpuMhz += vm.LiveCpuMhz;
-                        ve.Host.LiveRamGb += vm.LiveRamGb;
-                        ve.Host.DeliveredGpuTflops += vm.LiveGpuTflops;
+                        h.DeliveredCpuMhz += vm.LiveCpuMhz;
+                        h.DeliveredGpuMhz += vm.LiveGpuMhz;
+                        h.LiveRamGb += vm.LiveRamGb;
+                        if (h.TotalCpuMhz > 1f)
+                        {
+                            float hPct = (h.UsedCpuMhz / h.TotalCpuMhz) * 100f;
+                            if (hPct > worstHostDemandPct) worstHostDemandPct = hPct;
+                        }
                     }
-                    net.StorageActiveIoByGroup[c.GroupName] =
-                        (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curOpIo) ? curOpIo : 0f) + vm.LiveStorageIoGbps;
                     net.ActiveWanTrafficGBps += vm.LiveWanGbps / 8f;
                     net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
 
-                    bool degraded = !eval.LanOk || !eval.WanTierOk || !eval.WanBwOk || eval.SanFull ||
-                                    (isHighStrict && ve.HostThrottling) ||
-                                    ve.HostPerf < 0.995f || vmContended;
+                    MsrVmClass vmCls = MsrContractGenerator.GetEffectiveVmClass(vm);
+                    bool isWorker = vmCls == MsrVmClass.Compute || vmCls == MsrVmClass.Accelerator;
+                    bool vmThermThrottled = ve.HostThrottling || ve.HostPerf < 0.995f;
+                    MsrArchetypeHealthResult ah = MsrComputePhysics.ClassifyVmArchetypeHealth(
+                        archetype, vm.EffectiveDelayMs, isHighStrict, vmThermThrottled,
+                        vm.IsCpuClockCapped, vm.IsGpuClockCapped, ve.MaxClipFraction, eval.SanFull,
+                        isWorker, liveBatchSpeedRatio);
 
-                    if (c.Phase == MsrContractPhase.Migrating && !degraded)
+                    if (vm.IsCpuClockCapped || vm.IsGpuClockCapped) anyClockCappedVm = true;
+
+                    int netSev = (!eval.LanOk || !eval.WanTierOk || !eval.WanBwOk || eval.VlanInternalBlocked || eval.SanFull || (isHighStrict && (vmThermThrottled || eval.PartialLanOversubscribed)))
+                        ? 2
+                        : ((eval.PartialLanOversubscribed || eval.VlanQosThrottled || (archetype != MsrWorkloadArchetype.LatencyCritical && ve.HostPerf < 0.995f)) ? 1 : 0);
+                    int vmSev = Math.Max(ah.Severity, netSev);
+                    if (vmSev == 2 && ah.IsClockBottleneck) anySevereClockCapVm = true;
+                    if (vmSev > worstArchetypeSeverity) worstArchetypeSeverity = vmSev;
+
+                    if (c.Phase == MsrContractPhase.Migrating && vmSev == 0)
                     {
                         vm.Status = MsrVmStatus.Migrating;
-                        vm.StatusNote = $"Migrating -> {c.MigratingToGroup}";
+                        vm.StatusNote = h != null && h.IsDraining
+                            ? "vMotion evacuating (Maintenance)..."
+                            : (c.MigratingToScopeId != 0L ? $"Tunnel migrating -> {c.MigratingToGroup}" : $"Migrating -> {c.MigratingToGroup}");
                         runningVms++;
                     }
-                    else if (degraded)
+                    else if (vmSev > 0)
                     {
                         vm.Status = MsrVmStatus.Degraded;
-                        bool severeVmCpu = vmContentionPct > 25.0f || (isHighStrict && vmContended);
-                        bool severeVmTherm = ve.HostPerf < 0.65f || (isHighStrict && (ve.HostThrottling || ve.HostPerf < 0.995f));
+                        string clkTag = (vm.IsCpuClockCapped || vm.IsGpuClockCapped) ? "CLOCK CAP" : string.Empty;
                         vm.StatusNote = eval.SanFull ? (vm.CompactionBurstRemainingSec > 0f ? "SAN FULL — compacting vDisk" : "SAN FULL — writes stalled")
+                                      : eval.VlanInternalBlocked ? $"VLAN {c.VlanId} Internal/SAN-Only"
                                       : eval.NoLanSwitches ? "No LAN Switch installed"
                                       : !eval.WanTierOk ? $"Needs T{c.MinWanTier}+ WAN"
                                       : !eval.WanBwOk ? "WAN saturated"
-                                      : severeVmTherm ? (isHighStrict ? "Strict SLA: host throttled!" : "Severe thermal throttle (<65%)")
+                                      : eval.VlanQosThrottled ? $"VLAN {c.VlanId} QoS cap ({eval.VlanQosCapPct}%)"
+                                      : (isHighStrict && vmThermThrottled) ? "Strict SLA: host throttled!"
+                                      : ve.HostPerf < 0.65f ? "Severe thermal throttle (<65%)"
                                       : (isHighStrict && eval.PartialLanOversubscribed) ? "Strict SLA: LAN over-subscribed!"
-                                      : severeVmCpu ? (isHighStrict ? $"Strict CPU contention ({effDemandPct:F0}% demand)" : $"Severe CPU contention ({effDemandPct:F0}% demand)")
-                                      : vmContended ? $"CPU contention ({effDemandPct:F0}% demand)"
-                                      : eval.PartialLanOversubscribed ? "LAN over-subscribed"
-                                      : "Host thermally throttled";
+                                      : !string.IsNullOrEmpty(clkTag) ? $"{clkTag} ({vm.EffectiveDelayMs:F0} ms delay)"
+                                      : (vm.EffectiveDelayMs > 0.5f ? $"Delay {vm.EffectiveDelayMs:F0} ms ({archetype})" : (archetype == MsrWorkloadArchetype.ThroughputBatch ? $"Batch slow ({liveBatchSpeedRatio:F2}x)" : "Degraded"));
                         degradedVms++;
                     }
                     else
                     {
                         vm.Status = MsrVmStatus.Running;
-                        vm.StatusNote = vm.GpuTflops > 0.01f
-                            ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)} ({vm.LiveCpuDuty * 100f:F0}% CPU · {vm.LiveGpuDuty * 100f:F0}% GPU)"
-                            : $"{MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)} ({vm.LiveCpuDuty * 100f:F0}% busy)";
+                        if (h != null && h.IsDraining)
+                        {
+                            bool peerFits = CanHostFitOnAnyActivePeer(net, c.GroupName, h.Host.HostRefId, vm);
+                            vm.StatusNote = peerFits ? "vMotion evacuating (Maintenance)..." : "Graceful Maintenance shutdown...";
+                        }
+                        else
+                        {
+                            vm.StatusNote = vm.GpuCores > 0
+                                ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz + vm.LiveGpuMhz)} ({vm.LiveCpuDuty * 100f:F0}% CPU · {vm.LiveGpuDuty * 100f:F0}% GPU)"
+                                : $"{MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)} ({vm.LiveCpuDuty * 100f:F0}% busy)";
+                        }
                         runningVms++;
                     }
                 }
-                bool cpuContended = anyHostContended;
 
                 if (toRemove.Contains(c)) continue;
 
                 // Stage 2 Offboarding: once Notice Period is over AND WAN export is 100%, finish draining VMs!
-                // (During Stage 1 Notice Period, VMs stay live and full SLA evaluation below still applies!)
                 if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice)
                 {
                     c.IsDedicatedFloorBreached = false;
@@ -642,7 +1214,22 @@ namespace ModularServerRack.Simulation
                         }
                         if (c.Vms.Count == 0)
                         {
-                            if (c.SlaHealth >= MsrHypervisorEngine.SlaPayoutMinHealth)
+                            if (c.EarlyBreakPenaltyApplied)
+                            {
+                                c.Phase = MsrContractPhase.Completed;
+                                if (c.SlaHealth >= MsrHypervisorEngine.SlaPayoutMinHealth)
+                                {
+                                    MsrContractBillingService.RecordHistory(
+                                        c, succeeded: false, repDelta: 0, "Early-break WAN offboarding completed (no extra fine)");
+                                }
+                                else
+                                {
+                                    float prorate = MsrContractBillingService.ComputeUnhealthyOffboardScale(c.SlaHealth) * 0.5f;
+                                    MsrContractBillingService.ApplyContractBreachPenalty(
+                                        c, prorate, $"Offboarded while breaching SLA ({c.SlaHealth:F0}%)", out _, out _, out _, out _);
+                                }
+                            }
+                            else if (c.SlaHealth >= MsrHypervisorEngine.SlaPayoutMinHealth)
                             {
                                 c.Phase = MsrContractPhase.Completed;
                                 MsrContractBillingService.RecordHistory(
@@ -665,12 +1252,7 @@ namespace ModularServerRack.Simulation
                 bool dedicatedFloorBreached = !string.IsNullOrEmpty(dedicatedFloorShortfall);
                 c.IsDedicatedFloorBreached = dedicatedFloorBreached;
 
-                // Classify Stage 4 SLA fault severity:
-                // - SevereFault: drains toward 0%, 0 Cr/hr immediately (Offline VMs, Floor breach, SAN FULL,
-                //                Zero LAN switches, WAN shortfall, <65% thermal perf, >25% CPU contention,
-                //                or ANY throttle / partial LAN oversubscription / >1% contention on Strict/BlackBox)
-                // - MildTrouble (Standard SLA only): converges SLA toward 85% from either side, partial metered pay >= 80%
-                // - Nominal: recovers toward 100%, full metered pay >= 80% (80% is ONLY a payout gate, never a drain!)
+                // Archetype-driven Stage 4 SLA fault severity:
                 bool anyThrottling = eval.AnyThrottling || eval.WorstThermalPerf < 0.995f;
                 bool wanBad = !eval.WanTierOk || !eval.WanBwOk;
                 bool isSevere = eval.OfflineVms > 0 ||
@@ -679,19 +1261,17 @@ namespace ModularServerRack.Simulation
                                 eval.NoLanSwitches ||
                                 wanBad ||
                                 eval.WorstThermalPerf < 0.65f ||
-                                worstContentionPct > 25.0f ||
-                                (isHighStrict && (anyThrottling || eval.PartialLanOversubscribed || worstContentionPct > 1.0f));
-                bool isMild = !isSevere && !isHighStrict &&
-                              (anyThrottling || cpuContended || eval.PartialLanOversubscribed);
+                                worstArchetypeSeverity >= 2 ||
+                                (isHighStrict && (anyThrottling || eval.PartialLanOversubscribed || anyClockCappedVm));
+                bool isMild = !isSevere && (eval.MaintenanceParkedVms > 0 || (!isHighStrict &&
+                              (worstArchetypeSeverity == 1 || anyThrottling || eval.PartialLanOversubscribed || anyClockCappedVm || eval.VlanQosThrottled)));
 
                 c.SlaFaultSeverity = isSevere ? MsrSlaFaultSeverity.SevereFault
                                    : isMild ? MsrSlaFaultSeverity.MildTrouble
                                    : MsrSlaFaultSeverity.Nominal;
 
-                // Evaluate Contract Health, Payouts, Batch Completion, and Scaling / Autonomous Orchestration
                 int activeCount = runningVms + degradedVms;
                 int totalOperational = Math.Max(1, activeCount + eval.OfflineVms + eval.ProvisioningVms);
-                float healthyRatio = (runningVms + degradedVms * 0.55f) / Math.Max(1, activeCount + eval.OfflineVms);
                 bool inNotice = c.IsInOffboardNotice;
                 string statusSuffix = c.Mode != MsrWorkloadMode.SlaContinuous ? string.Empty
                                     : isSevere ? " — payout suspended"
@@ -700,7 +1280,13 @@ namespace ModularServerRack.Simulation
                                         : " — partial SLA (85% floor)")
                                     : string.Empty;
 
-                if (eval.OfflineVms > 0)
+                if (eval.OfflineVms == 0 && eval.MaintenanceParkedVms > 0)
+                {
+                    c.HealthNote = c.Mode == MsrWorkloadMode.BatchJob
+                        ? "Paused in Maintenance (0% rollback - swap parts & Exit Maintenance)"
+                        : "Paused in Maintenance (swap parts & Exit Maintenance)";
+                }
+                else if (eval.OfflineVms > 0)
                 {
                     c.HealthNote = eval.BridgedAirGapBroken
                         ? $"Air-gap broken (bridged wireless/unsecured firewall){statusSuffix}"
@@ -721,27 +1307,35 @@ namespace ModularServerRack.Simulation
                 }
                 else if (degradedVms > 0)
                 {
-                    string reason = eval.NoLanSwitches
+                    string reason = eval.VlanInternalBlocked
+                        ? $"SEVERE FAULT: VLAN {c.VlanId} is Internal/SAN-Only (no WAN route)"
+                        : eval.NoLanSwitches
                         ? "SEVERE FAULT: No LAN Switch installed on network!"
                         : !eval.WanTierOk
                             ? $"SEVERE FAULT: Requires T{c.MinWanTier}+ WAN Uplink!"
                             : !eval.WanBwOk
                                 ? "SEVERE FAULT: Network WAN bandwidth saturated!"
-                                : eval.WorstThermalPerf < 0.65f
+                                : eval.VlanQosThrottled
+                                    ? $"VLAN QoS cap ({eval.VlanQosCapPct}%) throttling WAN"
+                                    : eval.WorstThermalPerf < 0.65f
                                     ? "SEVERE FAULT: Rack severely overheating (<65% clock)!"
                                     : (isHighStrict && anyThrottling)
                                         ? "STRICT SLA BREACH: Rack thermally throttling!"
                                         : (isHighStrict && eval.PartialLanOversubscribed)
                                             ? "STRICT SLA BREACH: LAN switch over-subscribed!"
-                                            : (worstContentionPct > 25.0f || (isHighStrict && cpuContended))
-                                                ? (isHighStrict
-                                                    ? $"STRICT SLA BREACH: CPU contention ({demandPct:F0}% MHz demand)!"
-                                                    : $"SEVERE CPU CONTENTION: Host at {demandPct:F0}% MHz demand (>25% starved)!")
-                                                : cpuContended
-                                                    ? $"Degraded: Mild CPU contention ({demandPct:F0}% MHz demand)"
-                                                    : eval.PartialLanOversubscribed
-                                                        ? "Degraded: LAN switch over-subscribed"
-                                                        : "Degraded: Rack thermally throttling";
+                                            : (anySevereClockCapVm || (isHighStrict && anyClockCappedVm))
+                                                ? $"CLOCK CAP BREACH: Upgrade T{c.Tier}+ silicon!"
+                                                : worstArchetypeSeverity >= 2
+                                                    ? $"SEVERE DELAY FAULT: {c.WorstVmDelayMs:F0} ms ({archetype}, {worstHostDemandPct:F0}% host load)"
+                                                    : anyClockCappedVm
+                                                        ? $"Degraded: CLOCK CAP ({c.WorstVmDelayMs:F0} ms delay — lower tier silicon)"
+                                                        : archetype == MsrWorkloadArchetype.ThroughputBatch
+                                                            ? $"Batch slowed to {liveBatchSpeedRatio:F2}x (CLOCK CAP / contention)"
+                                                            : eval.PartialLanOversubscribed
+                                                                ? "Degraded: LAN switch over-subscribed"
+                                                                : c.WorstVmDelayMs > 0.5f
+                                                                    ? $"Degraded: {c.WorstVmDelayMs:F0} ms {archetype} delay"
+                                                                    : "Degraded: Rack thermally throttling";
                     c.HealthNote = reason + statusSuffix;
                 }
                 else if (eval.ProvisioningVms > 0)
@@ -763,6 +1357,10 @@ namespace ModularServerRack.Simulation
                         c.HealthNote = $"Recovering SLA ({previewHealth:F0}% — payout resumes at {MsrHypervisorEngine.SlaPayoutMinHealth:F0}%)";
                     else if (eval.StoppingVms > 0)
                         c.HealthNote = $"Healthy ({previewHealth:F0}% SLA · {eval.StoppingVms} draining)";
+                    else if (c.Mode == MsrWorkloadMode.BatchJob)
+                        c.HealthNote = c.BatchCheckpointBurstRemainingSec > 0.1f
+                            ? $"Writing SAN checkpoint ({c.BatchFraction * 100f:F0}% · {liveBatchSpeedRatio:F2}x)"
+                            : $"Computing ({c.BatchFraction * 100f:F0}% · {liveBatchSpeedRatio:F2}x)";
                     else if (c.IsDedicatedGroup)
                         c.HealthNote = $"Dedicated Lease Healthy ({previewHealth:F0}% SLA · {c.ActiveVmCount}/{c.MaxVms} VMs · {MsrHardwareSpecs.FormatCpuFreqMhz(c.TotalLiveCpuMhz)} live)";
                     else
@@ -771,7 +1369,11 @@ namespace ModularServerRack.Simulation
 
                 if (c.Mode == MsrWorkloadMode.SlaContinuous)
                 {
-                    if (isSevere)
+                    if (eval.OfflineVms == 0 && eval.MaintenanceParkedVms > 0)
+                    {
+                        // Graceful Maintenance park on 1-node standalone host: freeze SLA health cleanly
+                    }
+                    else if (isSevere)
                     {
                         float dropRate = isHighStrict ? 0.45f : 0.25f;
                         c.SlaHealth = Math.Max(0f, c.SlaHealth - dt * dropRate);
@@ -830,12 +1432,36 @@ namespace ModularServerRack.Simulation
                     }
                     else
                     {
+                        float repYield = MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(c.Path);
                         MsrMeteredBillBreakdown bill = MsrMeteredBilling.EvaluateLiveBreakdown(
-                            c, MsrConfig.ContractPayoutMultiplier, MsrHypervisorContext.MarketRateMultiplier);
+                            c, MsrConfig.ContractPayoutMultiplier, c.LockedMarketRateMultiplier, repYield);
                         c.LiveUsageIndex = bill.UsageIndex;
                         c.LiveRateCrHr = bill.LiveRateCrHr;
                         MsrContractBillingService.ProcessSlaCycleTick(
                             c, dt, bill.UsageIndex, slaPayoutOk: !c.IsSlaPayoutSuspended, inNotice);
+                    }
+
+                    // Advance Fixed-Term timeline, trigger final 1-2 Day Renewal quote, or mature cleanly at 0.0 s
+                    if (!inNotice &&
+                        (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Migrating) &&
+                        c.ContractTermSeconds > 1f)
+                    {
+                        c.TermElapsedSeconds += dt;
+                        float renWindowSec = MsrCalendarAndMarketMath.GetRenewalWindowSeconds(c.TermDays);
+                        if (c.TermRemainingSeconds <= renWindowSec && c.RenewalState == MsrRenewalState.None)
+                        {
+                            c.RenewalState = MsrRenewalState.OfferPending;
+                            c.RenewalProposedTermDays = MsrCalendarAndMarketMath.ClampTermDays(c.TermDays);
+                            c.RenewalProposedMarketMult = MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
+                            MsrHypervisorContext.StateRevision++;
+                        }
+
+                        if (c.TermElapsedSeconds >= c.ContractTermSeconds)
+                        {
+                            MsrContractBillingService.CompleteMaturedTermOrRenew(c, toRemove);
+                            if (toRemove.Contains(c))
+                                continue;
+                        }
                     }
 
                     // Dedicated Group tenants self-orchestrate VMs & SAN autonomously; shared contracts use manual Scale-Up Requests
@@ -854,7 +1480,7 @@ namespace ModularServerRack.Simulation
                 }
                 else
                 {
-                    // Batch Job progress & deadline — speed driven directly by real physical CPU GHz & contention!
+                    // Checkpointed Batch Campaign + 3.0 s World-Load & 2.0 s Runtime Fault Debounce
                     c.BatchDeadlineRemainingSec -= dt;
                     if (c.BatchDeadlineRemainingSec <= 0f)
                     {
@@ -862,36 +1488,289 @@ namespace ModularServerRack.Simulation
                         continue;
                     }
 
-                    float clockScale = eval.BestHostClockGhz > 0.1f
-                        ? (eval.BestHostClockGhz / MsrHardwareSpecs.ReferenceCoreClockGhz)
-                        : 1f;
-                    float speed = healthyRatio * clockScale * cpuContentionScale * Mathf.Clamp(eval.WorstThermalPerf, 0.35f, 1f);
-                    c.BatchProgressUnits += dt * speed;
-                    if (c.BatchProgressUnits >= c.BatchTotalUnits)
+                    bool hasBatchDrop = eval.OfflineVms > 0 || !eval.StorageOk || eval.NoLanSwitches || !eval.PinOk || !eval.BlackBoxOk;
+                    if (MsrHypervisorContext.WorldLoadGraceRemainingSec <= 0f)
                     {
-                        c.BatchProgressUnits = c.BatchTotalUnits;
-                        if (c.UploadResultGb > 0.1f)
+                        if (hasBatchDrop)
                         {
-                            c.Phase = MsrContractPhase.Uploading;
-                            c.TransferTotalGb = c.UploadResultGb;
-                            c.TransferDoneGb = 0f;
-                            c.HealthNote = "Compute done — uploading results over WAN...";
+                            c.BatchFaultDebounceSec += dt;
+                            if (c.BatchFaultDebounceSec >= 2.0f)
+                            {
+                                if (c.BatchForbidInterruptions)
+                                {
+                                    MsrContractBillingService.FailContract(
+                                        c, "Corrupted Run — strict Batch interrupted by host/SAN drop", toRemove);
+                                    continue;
+                                }
+
+                                if (c.BatchProgressUnits > c.BatchLastCheckpointUnits + 0.01f && !c.BatchRolledBackThisOutage)
+                                {
+                                    c.BatchProgressUnits = c.BatchLastCheckpointUnits;
+                                    c.BatchRolledBackThisOutage = true;
+                                }
+                                float ckptPct = c.BatchTotalUnits > 0.01f ? (c.BatchLastCheckpointUnits / c.BatchTotalUnits) * 100f : 0f;
+                                c.HealthNote = $"Interrupted! Rolled back to {ckptPct:F0}% SAN checkpoint — restore host!";
+                            }
                         }
                         else
                         {
-                            MsrContractBillingService.CompleteBatchContract(c, toRemove);
+                            c.BatchFaultDebounceSec = 0f;
+                            c.BatchRolledBackThisOutage = false;
+                        }
+                    }
+                    else
+                    {
+                        c.BatchFaultDebounceSec = 0f;
+                    }
+
+                    if (!hasBatchDrop)
+                    {
+                        float nextProgress = c.BatchProgressUnits + dt * liveBatchSpeedRatio;
+                        if (c.BatchTotalUnits > 0.01f)
+                        {
+                            float curCkptFrac = c.BatchLastCheckpointUnits / c.BatchTotalUnits;
+                            float nextCkptFrac = (float)(Math.Floor(curCkptFrac * 5f + 0.001f) + 1.0) * 0.20f;
+                            if (nextCkptFrac <= 0.805f && (nextProgress / c.BatchTotalUnits) >= nextCkptFrac)
+                            {
+                                if (eval.SanFull)
+                                {
+                                    nextProgress = Math.Min(nextProgress, nextCkptFrac * c.BatchTotalUnits);
+                                    c.HealthNote = $"SAN FULL — {nextCkptFrac * 100f:F0}% checkpoint write stalled!";
+                                }
+                                else
+                                {
+                                    c.BatchLastCheckpointUnits = nextCkptFrac * c.BatchTotalUnits;
+                                    c.BatchCheckpointBurstRemainingSec = 6.0f;
+                                }
+                            }
+                        }
+
+                        c.BatchProgressUnits = nextProgress;
+                        if (c.BatchProgressUnits >= c.BatchTotalUnits)
+                        {
+                            c.BatchProgressUnits = c.BatchTotalUnits;
+                            if (c.UploadResultGb > 0.1f)
+                            {
+                                c.Phase = MsrContractPhase.Uploading;
+                                c.TransferTotalGb = c.UploadResultGb;
+                                c.TransferDoneGb = 0f;
+                                c.HealthNote = "Compute done — uploading results over WAN...";
+                            }
+                            else
+                            {
+                                MsrContractBillingService.CompleteBatchContract(c, toRemove);
+                            }
                         }
                     }
                 }
             }
+
+            MsrVmPlacementScheduler.TickClusterAutoDrs(net, contracts, dt);
+
+            // Return pooled scratch objects cleanly so steady-state ticks allocate 0 B
+            foreach (var kv in eligibleByGroup)
+                ReturnScratchVmList(kv.Value);
+            eligibleByGroup.Clear();
+
+            for (int pi = 0; pi < prepStates.Count; pi++)
+            {
+                ContractPrepState prep = prepStates[pi];
+                if (prep.EligibleVms != null)
+                {
+                    ReturnScratchVmList(prep.EligibleVms);
+                    prep.EligibleVms = null;
+                }
+                if (prep.FinishedShutdowns != null)
+                {
+                    ReturnScratchVmList(prep.FinishedShutdowns);
+                    prep.FinishedShutdowns = null;
+                }
+                if (prep.Eval != null)
+                {
+                    prep.Eval.Reset(_vmEvalPool);
+                    _contractEvalPool.Push(prep.Eval);
+                }
+                prep.Reset();
+                _prepPool.Push(prep);
+            }
+            prepStates.Clear();
+            placedContracts.Clear();
+            _placedHostByVm.Clear();
+            _vmEstMhzByVm.Clear();
+            _offlinePinnedVmsScratch.Clear();
+            _groupPackSubsetScratch.Clear();
+        }
+
+        private static bool CanHostFitOnAnyActivePeer(MsrNetworkBucket net, string clusterName, long excludeHostId, MsrVmInstance vm)
+        {
+            if (net == null || vm == null || !net.ComputeByGroup.TryGetValue(clusterName, out var hosts) || hosts == null)
+                return false;
+            for (int i = 0; i < hosts.Count; i++)
+            {
+                MsrComputeHostSlot s = hosts[i];
+                if (s.IsDraining || s.Host == null || s.Host.HostRefId == excludeHostId) continue;
+                if (s.FreeCpu >= vm.CpuCores && s.FreeRam >= vm.RamGb &&
+                    s.FreeGpuCores >= vm.GpuCores && s.FreeGpuVram >= vm.GpuVramGb)
+                    return true;
+            }
+            return false;
+        }
+
+        public static void TickHostMaintenanceDrains(List<MsrNetworkBucket> allBuckets, float dt)
+        {
+            if (MsrHypervisorContext.MaintenanceHosts.Count == 0) return;
+
+            _maintKeysScratch.Clear();
+            foreach (long hid in MsrHypervisorContext.MaintenanceHosts.Keys)
+                _maintKeysScratch.Add(hid);
+
+            bool anyCompleted = false;
+            for (int ki = 0; ki < _maintKeysScratch.Count; ki++)
+            {
+                long hostRefId = _maintKeysScratch[ki];
+                if (!MsrHypervisorContext.MaintenanceHosts.TryGetValue(hostRefId, out MsrHostMaintenanceRecord rec) ||
+                    rec == null || rec.State != MsrHostMaintenanceState.Draining)
+                    continue;
+
+                rec.DrainElapsedSec += dt;
+                if (rec.DrainElapsedSec < rec.DrainDurationSec)
+                    continue;
+
+                // Locate cluster peers for this host across active buckets
+                MsrNetworkBucket hostBucket = null;
+                string hostCluster = null;
+                List<MsrComputeHostSlot> clusterHosts = null;
+                if (allBuckets != null)
+                {
+                    for (int b = 0; b < allBuckets.Count && clusterHosts == null; b++)
+                    {
+                        foreach (var kv in allBuckets[b].ComputeByGroup)
+                        {
+                            for (int h = 0; h < kv.Value.Count; h++)
+                            {
+                                if (kv.Value[h].Host != null && kv.Value[h].Host.HostRefId == hostRefId)
+                                {
+                                    hostBucket = allBuckets[b];
+                                    hostCluster = kv.Key;
+                                    clusterHosts = kv.Value;
+                                    break;
+                                }
+                            }
+                            if (clusterHosts != null) break;
+                        }
+                    }
+                }
+
+                // Collect active non-draining peers and compute projected remaining room
+                _maintPeerCapScratch.Clear();
+                if (clusterHosts != null)
+                {
+                    for (int h = 0; h < clusterHosts.Count; h++)
+                    {
+                        MsrComputeHostSlot s = clusterHosts[h];
+                        if (s.IsDraining || s.Host == null || s.Host.HostRefId == hostRefId) continue;
+                        _maintPeerCapScratch[s.Host.HostRefId] = (s.MaxVcpu, s.Cap.RamGb, s.MaxVgpu, s.Cap.GpuVramGb);
+                    }
+                    // Subtract currently running VMs on peers
+                    for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+                    {
+                        MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                        if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice) continue;
+                        for (int vi = 0; vi < c.Vms.Count; vi++)
+                        {
+                            MsrVmInstance vm = c.Vms[vi];
+                            if (vm.Status == MsrVmStatus.ShuttingDown || vm.HostComputeRefId == 0L) continue;
+                            if (_maintPeerCapScratch.TryGetValue(vm.HostComputeRefId, out var cap))
+                            {
+                                _maintPeerCapScratch[vm.HostComputeRefId] = (
+                                    cap.freeCpu - vm.CpuCores,
+                                    cap.freeRam - vm.RamGb,
+                                    cap.freeGpu - vm.GpuCores,
+                                    cap.freeVram - vm.GpuVramGb);
+                            }
+                        }
+                    }
+                }
+
+                // Collect hosted VMs on the draining host and evacuate or park cleanly
+                _maintVmsScratch.Clear();
+                for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                    for (int vi = 0; vi < c.Vms.Count; vi++)
+                    {
+                        MsrVmInstance vm = c.Vms[vi];
+                        if (vm.HostComputeRefId == hostRefId && vm.Status != MsrVmStatus.ShuttingDown)
+                            _maintVmsScratch.Add(vm);
+                    }
+                }
+
+                for (int vi = 0; vi < _maintVmsScratch.Count; vi++)
+                {
+                    MsrVmInstance vm = _maintVmsScratch[vi];
+                    long bestPeerId = 0L;
+                    int bestScore = int.MinValue;
+                    if (clusterHosts != null)
+                    {
+                        for (int h = 0; h < clusterHosts.Count; h++)
+                        {
+                            MsrComputeHostSlot s = clusterHosts[h];
+                            if (s.IsDraining || s.Host == null || s.Host.HostRefId == hostRefId) continue;
+                            if (!_maintPeerCapScratch.TryGetValue(s.Host.HostRefId, out var cap)) continue;
+                            if (cap.freeCpu < vm.CpuCores || cap.freeRam < vm.RamGb ||
+                                cap.freeGpu < vm.GpuCores || cap.freeVram < vm.GpuVramGb)
+                                continue;
+                            int sc = cap.freeRam * 2 + cap.freeCpu + (vm.GpuCores == 0 && s.Cap.GpuCores > 0 ? -500 : 0);
+                            if (sc > bestScore) { bestScore = sc; bestPeerId = s.Host.HostRefId; }
+                        }
+                    }
+
+                    if (bestPeerId != 0L)
+                    {
+                        var cur = _maintPeerCapScratch[bestPeerId];
+                        _maintPeerCapScratch[bestPeerId] = (
+                            cur.freeCpu - vm.CpuCores,
+                            cur.freeRam - vm.RamGb,
+                            cur.freeGpu - vm.GpuCores,
+                            cur.freeVram - vm.GpuVramGb);
+                        vm.HostComputeRefId = bestPeerId;
+                        if (vm.IsHostPinned) vm.IsHostPinned = false;
+                        vm.IsMaintenanceParked = false;
+                        if (vm.Status == MsrVmStatus.Offline) vm.Status = MsrVmStatus.Running;
+                        vm.StatusNote = "Evacuated cleanly (Maintenance)";
+                    }
+                    else
+                    {
+                        vm.HostComputeRefId = 0L;
+                        vm.HostComputeName = string.Empty;
+                        vm.HostRackName = string.Empty;
+                        vm.Status = MsrVmStatus.Offline;
+                        vm.IsMaintenanceParked = true;
+                        MsrLivingVmSim.ZeroVmLiveTelemetry(vm);
+                        vm.StatusNote = "Parked (Host in Maintenance - zero crash penalty)";
+                    }
+                }
+
+                rec.DrainElapsedSec = rec.DrainDurationSec;
+                rec.State = MsrHostMaintenanceState.InMaintenance;
+                anyCompleted = true;
+            }
+
+            if (anyCompleted)
+            {
+                MsrHypervisorContext.StateRevision++;
+                MsrHypervisorContext.RequestImmediateNetworkSync();
+            }
+            _maintKeysScratch.Clear();
+            _maintVmsScratch.Clear();
+            _maintPeerCapScratch.Clear();
         }
 
         private static string CheckLiveDedicatedFloor(MsrNetworkBucket net, MsrActiveContract c)
         {
             if (net == null || c == null || !c.IsDedicatedGroup) return string.Empty;
 
-            int onlineHosts = 0, onlineCpu = 0, onlineRam = 0, onlineGpuVram = 0;
-            float onlineGpuTf = 0f;
+            int onlineHosts = 0, onlineCpu = 0, onlineRam = 0, onlineGpuCores = 0, onlineGpuVram = 0;
             if (net.ComputeByGroup.TryGetValue(c.GroupName, out var hosts) && hosts != null)
             {
                 onlineHosts = hosts.Count;
@@ -899,7 +1778,7 @@ namespace ModularServerRack.Simulation
                 {
                     onlineCpu += hosts[i].Cap.CpuCores;
                     onlineRam += hosts[i].Cap.RamGb;
-                    onlineGpuTf += hosts[i].Cap.GpuTflops;
+                    onlineGpuCores += hosts[i].Cap.GpuCores;
                     onlineGpuVram += hosts[i].Cap.GpuVramGb;
                 }
             }
@@ -913,8 +1792,8 @@ namespace ModularServerRack.Simulation
                 return $"{onlineCpu}/{c.MinGroupCpuCores} physical pCPU online";
             if (c.MinGroupRamGb > 0 && onlineRam < c.MinGroupRamGb)
                 return $"{MsrHardwareSpecs.FormatCapacityGb(onlineRam)}/{MsrHardwareSpecs.FormatCapacityGb(c.MinGroupRamGb)} RAM online";
-            if (c.MinGroupGpuTflops > 0.01f && onlineGpuTf < c.MinGroupGpuTflops - 0.05f)
-                return $"{onlineGpuTf:F0}/{c.MinGroupGpuTflops:F0} TF GPU online";
+            if (c.MinGroupGpuCores > 0 && onlineGpuCores < c.MinGroupGpuCores)
+                return $"{onlineGpuCores}/{c.MinGroupGpuCores} pGPU cores online";
             if (c.MinGroupGpuVramGb > 0 && onlineGpuVram < c.MinGroupGpuVramGb)
                 return $"{onlineGpuVram}/{c.MinGroupGpuVramGb} GB VRAM online";
             if (c.MinGroupStorageTb > 0.01f && onlineStorTb < c.MinGroupStorageTb - 0.05f)
@@ -970,7 +1849,7 @@ namespace ModularServerRack.Simulation
                     {
                         MsrComputeHostSlot cand = hosts[h];
                         if (cand.FreeCpu >= nextSpec.CpuCores && cand.FreeRam >= nextSpec.RamGb &&
-                            cand.FreeGpuTf >= nextSpec.GpuTflops - 0.05f && cand.FreeGpuVram >= nextSpec.GpuVramGb)
+                            cand.FreeGpuCores >= nextSpec.GpuCores && cand.FreeGpuVram >= nextSpec.GpuVramGb)
                         {
                             fitHost = cand;
                             break;
@@ -987,7 +1866,7 @@ namespace ModularServerRack.Simulation
                     // Reserve host capacity immediately for subsequent spawns in the same wave
                     fitHost.FreeCpu -= spawned.CpuCores;
                     fitHost.FreeRam -= spawned.RamGb;
-                    fitHost.FreeGpuTf -= spawned.GpuTflops;
+                    fitHost.FreeGpuCores -= spawned.GpuCores;
                     fitHost.FreeGpuVram -= spawned.GpuVramGb;
                     freeTb = Math.Max(0f, freeTb - spawned.StorageTb);
                 }
@@ -999,7 +1878,8 @@ namespace ModularServerRack.Simulation
                 int activeLeft = curActive;
                 int marked = 0;
                 MsrContractGenerator.GetTopologyRoles(c.Path, c.Title, out _, out string[] scaleRoles);
-                var scaleSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var scaleSet = _scaleRoleSetScratch;
+                scaleSet.Clear();
                 if (scaleRoles != null)
                     for (int r = 0; r < scaleRoles.Length; r++) scaleSet.Add(scaleRoles[r]);
 
@@ -1010,7 +1890,7 @@ namespace ModularServerRack.Simulation
                         MsrVmInstance vm = c.Vms[i];
                         if (vm.Status == MsrVmStatus.ShuttingDown || vm.Status == MsrVmStatus.Provisioning) continue;
                         string role = MsrContractGenerator.ExtractRoleFromVmName(vm.Name);
-                        MsrVmClass cls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
+                        MsrVmClass cls = MsrContractGenerator.GetEffectiveVmClass(vm);
                         if (pass == 0 && !scaleSet.Contains(role)) continue;
                         if (pass == 1 && cls == MsrVmClass.Control) continue;
 
@@ -1107,19 +1987,18 @@ namespace ModularServerRack.Simulation
             MsrVmAggregateSpec delta = MsrContractGenerator.ComputeScaleUpAggregate(c, addVms);
             int needCpu = delta.CpuCores;
             int needRam = delta.RamGb;
-            float needGpuTf = delta.GpuTflops;
+            int needGpuCores = delta.GpuCores;
             int needGpuVram = delta.GpuVramGb;
             float needTb = delta.StorageTb + Math.Max(0f, ord.DeltaExtraStorageTb);
 
-            int freeCpu = 0, freeRam = 0, freeVram = 0;
-            float freeTf = 0f;
+            int freeCpu = 0, freeRam = 0, freeGpuCores = 0, freeVram = 0;
             if (net.ComputeByGroup.TryGetValue(c.GroupName, out var hosts))
             {
                 for (int i = 0; i < hosts.Count; i++)
                 {
                     freeCpu += Math.Max(0, hosts[i].FreeCpu);
                     freeRam += Math.Max(0, hosts[i].FreeRam);
-                    freeTf += Math.Max(0f, hosts[i].FreeGpuTf);
+                    freeGpuCores += Math.Max(0, hosts[i].FreeGpuCores);
                     freeVram += Math.Max(0, hosts[i].FreeGpuVram);
                 }
             }
@@ -1132,7 +2011,7 @@ namespace ModularServerRack.Simulation
             float liveCustTb = net.StorageLiveTbByGroup.TryGetValue(c.GroupName, out float lu) ? lu : 0f;
             float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(net.ScopeId, c.GroupName);
             float sanThin = MsrHypervisorContext.GetGroupSanThinRatio(net.ScopeId, c.GroupName);
-            return freeCpu >= needCpu && freeRam >= needRam && freeTf >= needGpuTf - 0.05f &&
+            return freeCpu >= needCpu && freeRam >= needRam && freeGpuCores >= needGpuCores &&
                    freeVram >= needGpuVram && (totalTb * sanThin - (usedTb + rdTb)) >= needTb - 0.05f &&
                    (totalTb - (liveCustTb + rdTb)) > 0.05f;
         }

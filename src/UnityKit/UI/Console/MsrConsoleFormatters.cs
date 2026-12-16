@@ -17,10 +17,12 @@ namespace ModularServerRack.UI
         public int AllocVcpu;
         public int AllocRamGb;
         public float LiveRamGb;
-        public float AllocGpuTflops;
-        public float LiveGpuTflops;
+        public int AllocVgpu;
+        public float LiveGpuMhz;
         public int AllocGpuVramGb;
         public float LiveCpuMhz;
+        public float HostCpuDelayMs;
+        public float HostGpuDelayMs;
         public float UnitLoad;
         public bool AnyDegradedVm;
     }
@@ -45,11 +47,16 @@ namespace ModularServerRack.UI
             {
                 HostedVms = MsrHypervisorEngine.GetHostedVms(unitRefId),
                 LiveCpuMhz = MsrHypervisorEngine.GetHostLiveCpuMhz(unitRefId),
+                LiveGpuMhz = MsrHypervisorEngine.GetHostLiveGpuMhz(unitRefId),
                 UnitLoad = MsrHypervisorEngine.GetUnitLoad(unitRefId),
-                AllocVcpu = MsrHypervisorEngine.GetHostAllocatedVcpu(unitRefId)
+                AllocVcpu = MsrHypervisorEngine.GetHostAllocatedVcpu(unitRefId),
+                AllocVgpu = MsrHypervisorEngine.GetHostAllocatedVgpu(unitRefId),
+                HostCpuDelayMs = MsrHypervisorEngine.GetHostCpuDelayMs(unitRefId),
+                HostGpuDelayMs = MsrHypervisorEngine.GetHostGpuDelayMs(unitRefId)
             };
 
             int vmVcpu = 0;
+            int vmVgpu = 0;
             if (stats.HostedVms != null)
             {
                 stats.VmCount = stats.HostedVms.Count;
@@ -62,13 +69,14 @@ namespace ModularServerRack.UI
                     vmVcpu += vm.CpuCores;
                     stats.AllocRamGb += vm.RamGb;
                     stats.LiveRamGb += vm.LiveRamGb;
-                    stats.AllocGpuTflops += vm.GpuTflops;
-                    stats.LiveGpuTflops += vm.LiveGpuTflops;
+                    vmVgpu += vm.GpuCores;
                     stats.AllocGpuVramGb += vm.GpuVramGb;
                 }
             }
             if (stats.AllocVcpu == 0 && vmVcpu > 0)
                 stats.AllocVcpu = vmVcpu;
+            if (stats.AllocVgpu == 0 && vmVgpu > 0)
+                stats.AllocVgpu = vmVgpu;
             return stats;
         }
         public static (string text, Vector4 color) GetRackStatus(MsrRackSnapshot rack)
@@ -209,12 +217,12 @@ namespace ModularServerRack.UI
                 MsrHostVmStats st = GetHostVmStats(u.ReferenceId);
                 if (st.VmCount > 0)
                 {
-                    string gpuUse = u.Specs.GpuTflops > 0f
-                        ? $" · {st.AllocGpuTflops:F0}/{u.Specs.GpuTflops:F0} TF"
+                    string gpuUse = u.Specs.GpuCores > 0
+                        ? $" · {st.AllocVgpu}/{u.Specs.GpuCores} pGPU"
                         : string.Empty;
                     return $"{st.VmCount} VM · {MsrHardwareSpecs.FormatCapacityGb(st.AllocRamGb)}/{MsrHardwareSpecs.FormatCapacityGb(u.Specs.RamGb)}{gpuUse}";
                 }
-                string gpu = u.Specs.GpuTflops > 0f ? $" · {u.Specs.GpuTflops:F0} TF ({u.Specs.GpuVramGb} GB)" : string.Empty;
+                string gpu = u.Specs.GpuCores > 0 ? $" · {MsrHardwareSpecs.FormatGpuCoresAndClock(u.Specs.GpuCores, u.Specs.GpuMhz, u.Specs.GpuVramGb)}" : string.Empty;
                 return $"{u.Specs.CpuCores} pCPU ({MsrHardwareSpecs.FormatCpuFreqMhz(u.Specs.CpuMhz)}) · {MsrHardwareSpecs.FormatCapacityGb(u.Specs.RamGb)}{gpu}";
             }
             if (u.Kind == MsrUnitKind.Storage2U)
@@ -407,11 +415,40 @@ namespace ModularServerRack.UI
             }
         }
 
+        public static (string text, Vector4 color, string tooltip) GetArchetypeBadge(MsrWorkloadArchetype archetype)
+        {
+            switch (archetype)
+            {
+                case MsrWorkloadArchetype.LatencyCritical:
+                    return ("LATENCY-CRIT", MsrImGuiStyle.StatusErr, "Strict scheduling delay <= 12-15 ms, sensitive to co-stop, SAN wait, and clock mismatch.");
+                case MsrWorkloadArchetype.ThroughputBatch:
+                    return ("BATCH / HPC", MsrImGuiStyle.AccentCyan, "Throughput-driven soak campaign (95-99% duty). Ignores jitter; driven by physical GHz and SAN checkpoints.");
+                case MsrWorkloadArchetype.StorageArchival:
+                    return ("ARCHIVAL I/O", MsrImGuiStyle.UnitStorage, "SAN-bound cold archival & indexing; tolerates high CPU overcommit (<= 45 ms host delay).");
+                default:
+                    return ("INTERACTIVE", MsrImGuiStyle.AccentOrange, "Dynamic interactive tier (22-55 ms delay window); high delay throttles customer traffic & Cr/hr.");
+            }
+        }
+
+        public static Vector4 GetDelayColor(MsrWorkloadArchetype archetype, float delayMs)
+        {
+            if (delayMs <= 0.1f) return MsrImGuiStyle.StatusOk;
+            switch (archetype)
+            {
+                case MsrWorkloadArchetype.LatencyCritical:
+                    return delayMs <= 12f ? MsrImGuiStyle.StatusOk : (delayMs <= 22f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusErr);
+                case MsrWorkloadArchetype.StorageArchival:
+                    return delayMs <= 18f ? MsrImGuiStyle.StatusOk : (delayMs <= 45f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusErr);
+                default:
+                    return delayMs <= 22f ? MsrImGuiStyle.StatusOk : (delayMs <= 55f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusErr);
+            }
+        }
+
         public static (string text, Vector4 color, string fullLabel) GetVmClassBadge(MsrVmInstance vm)
         {
             if (vm == null) return ("APP", MsrImGuiStyle.UnitCompute, "App / Service");
             if (vm.VmId < 0) return ("R&D", MsrImGuiStyle.AccentOrange, "Preemptible R&D Worker");
-            MsrVmClass cls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
+            MsrVmClass cls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores);
             return (MsrContractGenerator.GetVmClassTag(cls), GetVmClassColor(cls), MsrContractGenerator.GetVmClassFullName(cls));
         }
 
@@ -423,10 +460,10 @@ namespace ModularServerRack.UI
             string ram = (includeLiveMhz && vm.LiveRamGb > 0.05f)
                 ? $"{vm.LiveRamGb:F0}/{MsrHardwareSpecs.FormatCapacityGb(vm.RamGb)}"
                 : MsrHardwareSpecs.FormatCapacityGb(vm.RamGb);
-            string gpu = vm.GpuTflops > 0.01f
-                ? ((includeLiveMhz && vm.LiveGpuTflops > 0.05f)
-                    ? $" · {vm.LiveGpuTflops:F0}/{vm.GpuTflops:F0} TF"
-                    : $" · {vm.GpuTflops:F0} TF ({vm.GpuVramGb}G)")
+            string gpu = vm.GpuCores > 0
+                ? ((includeLiveMhz && vm.LiveGpuMhz > 1f)
+                    ? $" · {vm.GpuCores}g ({MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveGpuMhz)})"
+                    : $" · {vm.GpuCores} vGPU ({vm.GpuVramGb}G)")
                 : string.Empty;
             string stor = vm.StorageTb > 0.01f
                 ? ((includeLiveMhz && vm.LiveStorageTb > 0.01f)
@@ -445,10 +482,10 @@ namespace ModularServerRack.UI
             string ram = (includeLive && vm.LiveRamGb > 0.05f)
                 ? $"{vm.LiveRamGb:F0}/{MsrHardwareSpecs.FormatCapacityGb(vm.RamGb)}"
                 : MsrHardwareSpecs.FormatCapacityGb(vm.RamGb);
-            string gpu = vm.GpuTflops > 0.01f
-                ? ((includeLive && vm.LiveGpuTflops > 0.05f)
-                    ? $" · {vm.LiveGpuTflops:F0}/{vm.GpuTflops:F0} TF"
-                    : $" · {vm.GpuTflops:F0} TF")
+            string gpu = vm.GpuCores > 0
+                ? ((includeLive && vm.LiveGpuMhz > 1f)
+                    ? $" · {vm.GpuCores}g ({MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveGpuMhz)})"
+                    : $" · {vm.GpuCores} vGPU")
                 : string.Empty;
             return $"{cpu} · {ram}{gpu}";
         }
@@ -491,10 +528,18 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
                 $"vRAM: {vm.LiveRamGb:F1} / {MsrHardwareSpecs.FormatCapacityGb(vm.RamGb)} (Min Guest OS {minOs:F1} GB)");
 
-            if (vm.GpuTflops > 0.01f)
+            if (vm.GpuCores > 0)
             {
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange,
-                    $"vGPU: {vm.LiveGpuTflops:F1} / {vm.GpuTflops:F0} TF ({vm.LiveGpuDuty * 100f:F0}% {vm.GpuLoadProfile}) · {vm.GpuVramGb} GB VRAM");
+                    $"vGPU: {vm.GpuCores} cores · Live {MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveGpuMhz)} ({vm.LiveGpuDuty * 100f:F0}% {vm.GpuLoadProfile}) · {vm.GpuVramGb} GB VRAM");
+            }
+            if (vm.EffectiveDelayMs > 0.1f || vm.IsCpuClockCapped || vm.IsGpuClockCapped)
+            {
+                string pinStr = vm.IsHostPinned ? " [PINNED]" : string.Empty;
+                string capStr = (vm.IsCpuClockCapped || vm.IsGpuClockCapped) ? " · CLOCK CAP" : string.Empty;
+                MsrImGuiWidgets.TextColored(
+                    vm.EffectiveDelayMs > 22f || !string.IsNullOrEmpty(capStr) ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextSecondary,
+                    $"Sched/SAN Delay: {vm.EffectiveDelayMs:F1} ms{capStr}{pinStr}");
             }
 
             if (vm.VmId < 0)

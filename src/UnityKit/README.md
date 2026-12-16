@@ -10,15 +10,16 @@ Runtime Stationeers BepInEx 5 / StationeersLaunchPad plugin (`net48`) that bridg
 - **`Servers/`** — Assembly workbenches, rack-mounted server units, 4U blade ecosystem, handheld hardware tiers, and slot rules:
   - `MsrWorkbench.cs`, `MsrBladeWorkbench.cs` (19-slot blade ESD station), `MsrServerUnits.cs` (`MsrComputeServer1U`, `MsrComputeServer`, `MsrStorageServer`, `MsrNetworkChassis`, `MsrBlankingPlate`, `MsrPortableComputeServer1U`, `MsrPortableComputeServer`, `MsrComponentItem`, `MsrFirewallModuleItem`), `MsrBladeUnits.cs` (`MsrBladeChassis4U`, `BladeEnclosureBoard`, `MsrComputeBladeItem`, `MsrBladeAssemblyUnit`), and `MsrPrefabFactory.Servers.cs` (prefab builders + `MsrSlotRules`).
 - **`Simulation/`** — Hardware specs, thermal physics, contracts, R&D, and the modular Hypervisor:
-  - `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrServerGroups.cs`, `MsrContractsModel.cs`, `MsrContractCatalog.cs`, `MsrContractGenerator.cs`, `MsrCreditCardPayout.cs`, `MsrResearchEngine.cs`.
-  - **`Hypervisor/`** — Thin `MsrHypervisorEngine` orchestrator + `MsrHypervisorContext`, `MsrHypervisorNetworkTopology`, `MsrHypervisorPatches`, `MsrHypervisorPersistence`, and focused domain services:
+  - `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrServerGroups.cs`, `MsrContractsModel.cs`, `MsrContractCatalog.cs`, `MsrContractGenerator.cs`, `MsrCreditCardPayout.cs`, `MsrResearchEngine.cs` (`10`-node Tech Tree including `AutoDrs`).
+  - **`Hypervisor/`** — Thin `MsrHypervisorEngine` orchestrator + `MsrHypervisorContext`, `MsrHypervisorNetworkTopology`, `MsrHypervisorPatches`, `MsrHypervisorPersistence` (`V6`), `MsrVeClusterModel` (`MSR-VE` clusters, VLANs, HA Quorum, Maintenance Mode), `MsrSiteTunnelService` (Firewall-to-Firewall tunnels & cross-site migration), and focused domain services:
     - `Scheduling/` (`MsrGroupAdmissionService`, `MsrVmPlacementScheduler`)
-    - `Workloads/` (`MsrContractCommandService`, `MsrLivingVmSim`, `MsrTransferPipeline`, `MsrWorkloadSlaEvaluator`)
-    - `Billing/` (`MsrContractBillingService`, `MsrMeteredBilling`)
+    - `Workloads/` (`MsrContractCommandService`, `MsrComputePhysics`, `MsrLivingVmSim`, `MsrTransferPipeline`, `MsrWorkloadSlaEvaluator`)
+    - `Billing/` (`MsrContractBillingService`, `MsrMeteredBilling`, `MsrCalendarAndMarketMath`, `MsrGlobalMarketEngine`)
     - `Telemetry/` (`MsrPowerTelemetryPublisher`, `MsrResearchWorkerScheduler`)
-- **`UI/`** — Motherboard bridge, snapshots, widgets, vector charts, and modular ImGui Console:
-  - `MsrRackControlMotherboard.cs`, `MsrNetworkSnapshot.cs`, `MsrPrefabFactory.UI.cs`, `MsrImGuiStyle.cs`, `MsrImGuiWidgets.cs`, `MsrImGuiCharts.cs`, `MsrUiBuilder.cs`, `MsrUiTheme.cs`, `MsrLaptopBridge.cs`.
-  - **`Console/`** — `MsrDatacenterConsole` shell, `MsrConsoleContext`, `IMsrConsoleTab`, `IMsrPopupWindow`, `MsrConsoleFormatters`, reusable `Components/` (Telemetry & Perf popups, `MsrAudioDebugOverlay`, server/blade bay schematics, VM tables, dual usage bars, group/rack cards), and 7 self-contained `Tabs/` (`Overview`, `Racks`, `Groups`, `Security`, `Workloads`, `Contracts`, `Research`).
+- **`UI/`** — Motherboard bridge, snapshots, widgets, vector charts, tablet screen, and modular ImGui Console:
+  - `MsrRackControlMotherboard.cs`, `MsrNetworkSnapshot.cs`, `MsrPrefabFactory.UI.cs`, `MsrImGuiStyle.cs`, `MsrImGuiWidgets.cs` (incl. `MsrListClipper`), `MsrImGuiCharts.cs`, `MsrUiBuilder.cs`, `MsrUiTheme.cs`, `MsrLaptopBridge.cs`.
+  - **`Tablet/`** — `MsrDiagnosticCartridge` (first-person raycast & 3-page handheld Cartridge) and `MsrTabletDiagScreenView` (pooled `4 Hz` zero-GC `360 × 280` uGUI screen).
+  - **`Console/`** — `MsrDatacenterConsole` shell, `MsrConsoleContext`, `IMsrConsoleTab`, `IMsrPopupWindow`, `MsrConsoleFormatters`, reusable `Components/` (Onboarding & Progression tracker, Telemetry & Perf popups, `MsrTelemetryChartsView`, `MsrAudioDebugOverlay`, server/blade bay schematics, VM tables, dual usage bars, group/rack cards), and 6 self-contained `Tabs/` (`Overview`, `Racks` [`Hardware`], `MsrVe` [`MSR-VE`], `Monitoring`, `Contracts`, `Research`).
 
 ## Build & Deploy
 

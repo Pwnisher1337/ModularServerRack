@@ -3,12 +3,41 @@ namespace ModularServerRack.UI
     internal enum MsrConsoleTabId
     {
         Overview = 0,
-        RacksAndServers = 1,
-        Groups = 2,
-        Security = 3,
-        Workloads = 4,
-        Contracts = 5,
-        Research = 6
+        Hardware = 1,   // Renamed from RacksAndServers (+ Maintenance Mode & Multi-Site)
+        MsrVe = 2,      // Virtual Infrastructure & SDN (Groups + Security + Tunnels + VLANs + HA)
+        Monitoring = 3, // Health & Triage, All VMs, Rolling Telemetry (+ Multi-Site Scope)
+        Contracts = 4,  // Active, Offers (Single Deployment Matrix), Reputation
+        Research = 5,   // Tech Tree (incl. Early T2 Auto-DRS) & R&D Clusters
+        Platforms = 6   // Milestone G Endgame Ventures (hidden in Milestone D..F)
+    }
+
+    internal enum MsrVeNodeKind
+    {
+        DatacenterRoot = 0,
+        SiteRoot = 1,
+        SiteFirewallAndTunnels = 2,
+        ClusterRoot = 3,
+        ClusterNodes = 4,
+        ClusterStorage = 5,
+        ClusterVlans = 6,
+        ClusterWorkloads = 7,
+        SiteUnassigned = 8
+    }
+
+    internal enum MsrMonitoringSubTab
+    {
+        HealthAndTriage = 0,
+        AllVms = 1,
+        TelemetryAndCapacity = 2
+    }
+
+    internal enum MsrVmTriageFilter
+    {
+        All = 0,
+        IssuesOnly = 1,
+        HighDelay = 2,
+        ClockCapped = 3,
+        Pinned = 4
     }
 
     internal enum MsrContractsSubTab
@@ -39,6 +68,7 @@ namespace ModularServerRack.UI
     internal interface IMsrConsoleTab
     {
         MsrConsoleTabId Id { get; }
+        bool IsVisible(MsrConsoleContext ctx);
         string GetTabLabel(MsrConsoleContext ctx);
         void OnComputerChanged(MsrConsoleContext ctx);
         void OnSnapshotRefreshed(MsrConsoleContext ctx);

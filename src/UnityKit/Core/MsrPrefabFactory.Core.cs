@@ -73,6 +73,9 @@ namespace ModularServerRack
                 Thing tplMotherboard = VanillaKitbash.FindPrefab(world.SourcePrefabs, "MotherboardComms")
                     ?? VanillaKitbash.FindPrefab(world.SourcePrefabs, "MotherboardLogic")
                     ?? VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemMotherboard");
+                Thing tplCartridge = VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemCartridgeConfiguration")
+                    ?? VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemCartridgeAtmos")
+                    ?? VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemCartridgeElectronicReader");
 
                 var allPrefabs = new List<Thing>(40);
 
@@ -115,6 +118,13 @@ namespace ModularServerRack
                     MsrPrefabNames.BlankingPlate1U, BlankingPlateModel.Build(), spanU: 1, blankingKit, wrench, tplCircuit);
                 blankingKit.Constructables.Add(blankingPlate);
                 allPrefabs.Add(blankingPlate);
+
+                // ------------------------------------------------------------------
+                // 3B. Server Diagnostic Tablet Cartridge (Handheld Tablet / AdvancedTablet)
+                // ------------------------------------------------------------------
+                Thing diagCartridge = BuildDiagnosticCartridge(tplCartridge);
+                if (diagCartridge != null)
+                    allPrefabs.Add(diagCartridge);
 
                 // ------------------------------------------------------------------
                 // 4. Render crisp 512x512 3D thumbnails, apply module Stationpedia toggle & register

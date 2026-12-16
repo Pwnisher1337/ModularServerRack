@@ -3,94 +3,90 @@
   <Name>Modular Server Rack</Name>
   <Author>Pwnisher1337</Author>
   <ModID>ModularServerRack</ModID>
-  <Version>0.4.0</Version>
+  <Version>0.5.0</Version>
   <WorkshopHandle>3855871126</WorkshopHandle>
   <ModSide>Both</ModSide>
   <Description>[h1]Modular Server Rack — Early Alpha[/h1]
-[i]Active Early Alpha — core gameplay, contracts, live telemetry, spatial acoustics, and progression are live. Feedback, bug reports, and screenshots of your datacenter builds are always welcome![/i]
+[i]Active Early Alpha — core gameplay, live telemetry, spatial acoustics, and R&amp;D progression are live. Feedback and screenshots are always welcome![/i]
 
-Your base already has power grids, pressurized habitats, and cooling loops — now give all that engineering a brand-new purpose. [b]Modular Server Rack[/b] lets you assemble, cool, wire, and operate a living off-world datacenter inside Stationeers — from a single starter rack to humming aisles serving off-world clients across 8 specialties.
+Give your power grids and cooling loops a new purpose. [b]Modular Server Rack[/b] lets you assemble, wire, cool, and operate living off-world datacenters in Stationeers — from one starter rack to full server aisles across 8 specialties.
 
-[h2]Workbenches, Racks &amp; Tools[/h2]
+[h2]Racks &amp; Workbenches[/h2]
 [img]https://raw.githubusercontent.com/Pwnisher1337/ModularServerRack/main/docs/images/banner_workbenches_racks.png[/img]
 [list]
-[*][b]12U Server Rack[/b] — Flexible 1U/2U/4U rails, built-in power/data backplane, live status LEDs, spatial fan acoustics, and IC10 thermal &amp; SLA alarm pins.
-[*][b]Server Assembly Workbench[/b] — 14-slot ESD organizer (4 GPU · 8 RAM · 2 CPU) for open-lid 1U &amp; 2U Compute Server builds.
-[*][b]Blade Assembly Workbench[/b] [i](Tier 2 R&amp;D)[/i] — 19-slot ESD organizer (2 CPU · 1 GPU · 16 RAM) for building hot-swap Compute Blades.
-[*][b]Tool Quick-Reference:[/b] [b]Wrench[/b] packs/removes 1U/2U Servers &amp; 4U Enclosures · [b]Screwdriver[/b] closes/packs Blades on the bench and ejects seated Blades (0.65 s hold) · [b]Angle Grinder[/b] disassembles empty Racks &amp; Workbenches · [b]Labeller &amp; Spray Can[/b] customize nameplates and matte paint.
+[*][b]12U Server Rack[/b] — Flexible 1U/2U/4U rails, rear power &amp; data backplane, status LEDs, 3D fan acoustics, and IC10 telemetry pins.
+[*][b]Server Assembly Workbench[/b] — 14-slot ESD station for assembling open-lid 1U &amp; 2U Compute Servers (pack with [b]Wrench[/b]).
+[*][b]Blade Assembly Workbench[/b] [i](Tier 2 R&amp;D)[/i] — 19-slot ESD station for building hot-swap Compute Blades (pack/eject with [b]Screwdriver[/b]).
 [/list]
 
-[h2]Rack Servers &amp; Compute Blades[/h2]
+[h2]Servers &amp; Compute Blades[/h2]
 [img]https://raw.githubusercontent.com/Pwnisher1337/ModularServerRack/main/docs/images/banner_servers_blades.png[/img]
 [list]
-[*][b]1U Compute Server[/b] — 1× CPU · 4× RAM (10 W idle). Compact starter host &amp; odd-U slot filler.
-[*][b]2U Compute Server[/b] — 2× CPU · 8× RAM · 4× GPU (15 W idle). Full-power compute &amp; quad-GPU AI/CAD workhorse.
-[*][b]2U Storage Server[/b] — 8× front hot-swap Enterprise SSDs (12 W idle). Builds your pooled All-Flash SAN.
-[*][b]1U Modular Network Chassis[/b] — 4× universal hot-swap bays (10 W idle) mixing LAN, WAN, and Firewall cards freely.
-[*][b]1U Blanking Plate[/b] — Passive airflow panel sealing unused U-slots (0 W).
-[*][b]4U Twin-Node Blade Enclosure[/b] [i](Tier 2 R&amp;D)[/i] — 8 universal horizontal blade bays (up to [b]24 compute nodes per 12U rack[/b]), 40 W shared midplane (0 W empty), and an integrated 4-port LAN switch.
-[*][b]Hot-Swap Stealth Compute Blades:[/b] [b]Blade S1[/b] [i](T2: 1C / 8R, horizontal louvers)[/i] · [b]Blade G1[/b] [i](T2: 1C / 4R / 1G flat 90° PCIe riser, turbo tunnel)[/i] · [b]Blade H2[/b] [i](T3: 2C / 16R tandem dual-socket, split-core spine)[/i].
+[*][b]1U Compute Server[/b] — Compact starter host &amp; odd-U slot filler.
+[*][b]2U Compute Server[/b] — Dual-CPU, quad-GPU compute workhorse.
+[*][b]2U Storage Server[/b] — 8-bay hot-swap Enterprise SSD array for pooled SAN storage.
+[*][b]1U Modular Network Chassis[/b] — 4-bay hot-swap chassis for LAN, WAN, and Firewall modules.
+[*][b]1U Blanking Plate[/b] — Passive airflow filler for empty rack slots.
+[*][b]4U Twin-Node Blade Enclosure[/b] [i](Tier 2 R&amp;D)[/i] — High-density 8-bay blade enclosure (up to 24 nodes per rack) with integrated LAN switch.
+[*][b]Hot-Swap Compute Blades:[/b] [b]Compute Blade S1 (1C / 8R)[/b] [i](T2)[/i] · [b]Compute Blade G1 (1C / 4R / 1G)[/b] [i](T2)[/i] · [b]Compute Blade H2 (2C / 16R)[/b] [i](T3)[/i].
 [/list]
 
-[h2]Tiered Hardware &amp; Components (T1 → T4)[/h2]
+[h2]Modular Parts &amp; Diagnostics (Tier 1 → Tier 4)[/h2]
 [img]https://raw.githubusercontent.com/Pwnisher1337/ModularServerRack/main/docs/images/banner_tiered_parts.png[/img]
-All modular parts follow one industrial color progression: [b]T1 Black[/b] (Starter) → [b]T2 Gray[/b] (R&amp;D) → [b]T3 Copper[/b] (R&amp;D) → [b]T4 Gold[/b] (R&amp;D).
+All tiered parts follow [b]T1 Black → T2 Gray → T3 Copper → T4 Gold[/b] unlocked live in the Electronics Printer via R&amp;D:
 [list]
-[*][b]Server CPUs (T1–T4):[/b] 8 → 16 → 32 → 64 pCPU (2.4–4.4 GHz)
-[*][b]ECC RAM Modules (T1–T4):[/b] 16 → 32 → 64 → 128 GB per stick
-[*][b]Compute GPU Accelerators (T1–T4):[/b] 15 → 40 → 100 → 240 TFLOPS (12–96 GB VRAM)
-[*][b]Hot-Swap Enterprise SSDs (T1–T4):[/b] 4 → 12 → 32 → 80 TB (1.0–14.0 GB/s SAN I/O)
-[*][b]Hot-Swap LAN Switch Modules (T1–T4):[/b] 6 → 14 → 30 → 64 Servers (20–800 Gbps fabric)
-[*][b]Hot-Swap WAN Uplink Modules (T1–T4):[/b] 1 → 5 → 20 → 80 Gbps (2–40 uplinks · 40 ms → 2 ms latency)
-[*][b]Hot-Swap Firewall &amp; Mgmt Module:[/b] Network ID, PIN lock, 35 m wireless Laptop access &amp; Air-Gapped Black-Box L2 security
-[*][b]Rack Control Motherboard:[/b] Opens the full ImGui Datacenter Console (visual schematics, pop-out Telemetry graphs &amp; UID Locate beacons) on Desktop Computers &amp; Laptops
+[*][b]Compute &amp; Storage Parts:[/b] [b]Server CPU (Tier 1–4)[/b] · [b]Server RAM Module (Tier 1–4)[/b] · [b]Compute GPU Accelerator (Tier 1–4)[/b] · [b]Hot-Swap Enterprise SSD (Tier 1–4)[/b]
+[*][b]Networking &amp; Security Parts:[/b] [b]Hot-Swap LAN Switch Module (Tier 1–4)[/b] · [b]Hot-Swap WAN Uplink Module (Tier 1–4)[/b] · [b]Hot-Swap Firewall &amp; Mgmt Module[/b]
+[*][b]Control &amp; Diagnostics:[/b] [b]Rack Control Motherboard[/b] (6-tab Datacenter Console for Computers &amp; Laptops) · [b]Server Diagnostic Cartridge[/b] (handheld aim-to-inspect Telemetry &amp; UID Locate rangefinder for Tablets)
 [/list]
 
-[h2]Living Simulation &amp; Play at Your Own Pace[/h2]
+[h2]Core Gameplay[/h2]
 [list]
-[*][b]Living Workloads &amp; Real Heat:[/b] VMs simulate live vCPU, vRAM, vGPU, growing/compacting vDisk, and vNIC traffic across planetary day/night cycles, driving per-component Power = Heat, metered SLA billing, overcommit &amp; SAN thin-provisioning risk, and 3D spatial server-room acoustics.
-[*][b]Solo, Casual, or Multiplayer:[/b] Default R&amp;D and payouts are tuned for ambitious multi-rack megabases, with full Multiplayer &amp; world-save sync. Adjust [b]ResearchSpeedMultiplier[/b], [b]ContractPayoutMultiplier[/b], and [b]RackAudioVolume[/b] live anytime in [b]StationeersLaunchPad Mod Config[/b] (no restart needed).
+[*][b]Real Engineering &amp; Physics:[/b] Pressurized sealed rooms, per-component Power = Heat, physical CPU/GPU clock scaling &amp; host scheduling delay, 4 workload archetypes, and 3D spatial acoustics.
+[*][b]MSR-VE, Monitoring &amp; Global Market:[/b] Manage VLANs, 3-node Quorum HA, Maintenance Mode, and encrypted multi-site WAN tunnels; triage faults with live heatmaps &amp; 6-chart telemetry; and host fixed-term SLAs &amp; Batch campaigns tied to Solar-System market waves.
+[*][b]Solo or Multiplayer:[/b] Tuned for ambitious multi-rack builds with full Multiplayer &amp; world-save sync. Adjust R&amp;D speed, payouts, and rack audio live in [b]StationeersLaunchPad Mod Config[/b].
 [/list]
 
-[h2]Quick Start Guide[/h2]
+[h2]Quick Start[/h2]
 [olist]
-[*][b]Build a Sealed Server Room:[/b] Place a [b]12U Server Rack[/b] ([i]Kit (12U Server Rack)[/i] + 2× Iron Sheets) on iron floor frames inside an enclosed room pressurized to [b]80+ kPa[/b] (racks halt outdoors or below 20 kPa). Wire rear Power &amp; Data cables and flip the front power switch ON.
-[*][b]Assemble Compute Servers:[/b] Place a [b]Server Assembly Workbench[/b], drop a [i]Kit (1U/2U Compute Server)[/i] onto the ESD mat to open its lid, click in CPUs, ECC RAM, and optional GPUs, then pack it with a [b]Wrench[/b] and snap it into your rack.
-[*][b]Add Storage &amp; Networking:[/b] Use [i]Kit (Rack Servers)[/i] to mount a [b]2U Storage Server[/b] (click in Hot-Swap SSDs) and a [b]1U Network Chassis[/b] (click in at least 1× LAN Switch + 1× WAN Uplink; add a Firewall for PIN security &amp; wireless Laptop access).
-[*][b]Open the Datacenter Console:[/b] Install a [b]Rack Control Motherboard[/b] into a wired Computer on the same Data Cable network (or into a handheld Laptop for direct rack tap / 35 m wireless roaming).
-[*][b]Group &amp; Host Contracts:[/b] Create a cluster in [b]Groups[/b] and assign your Compute + Storage servers to it. Open [b]Contracts → Available Offers[/b], accept any green [b]READY[/b] contract, and withdraw earnings onto a carried Credit Card.
-[*][b]Unlock Higher Tiers &amp; Blades:[/b] Toggle [b]R&amp;D: ON[/b] on any Group in the [b]Research[/b] tab to unlock Tier 2–4 components and the 4U Blade ecosystem live in your Electronics Printer (Tier 3–4 items also require the Tier 2 Printer upgrade).
+[*][b]Pressurize &amp; Wire a Rack:[/b] Place a [b]12U Server Rack[/b] in an enclosed room (80+ kPa ideal), wire Power &amp; Data, and flip power ON.
+[*][b]Assemble &amp; Rack Hardware:[/b] Build a Compute Server on the [b]Server Assembly Workbench[/b] and add a [b]2U Storage Server[/b] + [b]1U Modular Network Chassis[/b].
+[*][b]Connect the Console:[/b] Put a [b]Rack Control Motherboard[/b] into a wired Computer or Laptop and follow the Overview Commissioning Checklist (or aim a Tablet with a [b]Server Diagnostic Cartridge[/b]).
+[*][b]Cluster &amp; Host:[/b] Group your servers in [b]MSR-VE[/b], accept green [b]READY[/b] contracts, watch live health in [b]Monitoring[/b], and cash out to a Credit Card.
+[*][b]Research Upgrades:[/b] Enable [b]R&amp;D[/b] on a cluster to unlock Auto-DRS, Blades, and Tier 2–4 parts live in your Printer.
 [/olist]
 
 [h2]Required Mods[/h2]
 [list]
-[*][b]BepInEx 5 + StationeersLaunchPad[/b] — Required to load the mod and register Electronics Printer recipes.
-[*][b]LibConstructReloaded[/b] (Workshop ID [b]3751750326[/b]) — Required for modular rack and workbench mounting.
+[*][b]BepInEx 5 + StationeersLaunchPad[/b] — Mod loader &amp; Electronics Printer recipe registration.
+[*][b]LibConstructReloaded[/b] (Workshop ID [b]3751750326[/b]) — Modular rack &amp; workbench mounting.
 [/list]
+
+[h2]In-Game Wiki (Stationpedia)[/h2]
+For full part specs, power draw, recipes, and tier stats, press [b]F1[/b] in-game to browse the built-in [b]Stationpedia[/b] under the [i]Modular Server Rack[/i] category.
 
 [h2]Source Code &amp; Contributions[/h2]
 Open source on GitHub — bug reports, balance feedback, and PRs welcome: [url=https://github.com/Pwnisher1337/ModularServerRack]https://github.com/Pwnisher1337/ModularServerRack[/url]</Description>
   <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha</color></b>
 <i>Active Early Alpha — feedback and balance ideas are always welcome!</i>
 
-Turn part of your base — or an entire sealed wing — into a humming off-world datacenter. Start with one workbench and a starter rack, then scale into glowing aisles of 12U cabinets powering living workloads across the solar system.
+Turn a sealed wing of your base into a working off-world datacenter. Build 1U/2U servers, storage arrays, network chassis, and ultra-dense 4U blade enclosures inside 12U racks serving clients across 8 hosting specialties.
 
 <b><color=#66D9FF>Highlights</color></b>
-• Assemble custom 1U/2U Compute, Storage, and Network servers — plus ultra-dense 4U Twin-Node Blade Enclosures (up to 24 hot-swap S1/G1/H2 compute blades per rack!) on dedicated ESD workbenches — and mount them into 12U racks
-• Per-component power & sealed-room cooling physics, spatial 3D server room acoustics with wall & cabinet occlusion, and IC10 thermal & SLA alarm pins
-• Group racks into clusters, host metered SLA contracts, batch jobs, and exclusive Dedicated leases across 8 specialties, tune overcommit & SAN thin provisioning, live-migrate workloads, and cash out to your Credit Card
-• Put your own datacenter to work on multi-stage R&D unlocking Tier 2–4 hardware in the Electronics Printer
-• Manage everything from a Desktop console (with visual hardware schematics & pop-out live telemetry graphs) or walk the floor with a Laptop, status LEDs, and a blinking Locate beacon
-• Persistent world saves and full Multiplayer support
-
-<b><color=#66D9FF>Play at Your Own Pace</color></b>
-Default progression is tuned for ambitious late-game multi-rack datacenters. Solo or casual players can tune research speed, contract payouts, and rack audio anytime in <b>StationeersLaunchPad Mod Config</b> (no restart needed).
+• <b>Modular Hardware:</b> Assemble 1U/2U Compute, Storage, Network, and Tier 2–3 4U Compute Blades across T1–T4 tiers on ESD workbenches.
+• <b>Real Physics & Acoustics:</b> Pressurized room cooling (Power = Heat), CPU/GPU clock scaling, spatial 3D rack sound, and IC10 thermal & SLA pins.
+• <b>MSR-VE & Fixed-Term Economy:</b> Run clusters with VLANs, 3-node HA, Maintenance Mode, and multi-site tunnels across fixed-term SLAs, Batch campaigns, and Global Market cycles.
+• <b>Live Monitoring & Diagnostics:</b> Triage faults in the 6-tab Console, unlock T2–T4 hardware via 4-phase R&D, and inspect racks on the floor with a Laptop or Server Diagnostic Cartridge.
+• <b>Multiplayer Ready:</b> Persistent world saves and full Multiplayer sync, with live R&D, payout, and audio tuning in <b>StationeersLaunchPad Mod Config</b>.
 
 <b><color=#66D9FF>Required Mods</color></b>
 • <b>BepInEx 5 + StationeersLaunchPad</b>
 • <b>LibConstructReloaded</b> (Workshop ID: 3751750326)
 
-<b><color=#66D9FF>Source Code & Issues</color></b>
+<b><color=#66D9FF>In-Game Wiki (Stationpedia)</color></b>
+Press <b>F1</b> in-game to view full hardware specs, recipes, power draw, and tier stats in the built-in <b>Stationpedia</b>.
+
+<b><color=#66D9FF>Source Code &amp; Issues</color></b>
 https://github.com/Pwnisher1337/ModularServerRack]]></InGameDescription>
   <Tags>
     <Tag>StationeersLaunchPad</Tag>

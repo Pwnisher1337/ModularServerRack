@@ -282,56 +282,74 @@ namespace ModularServerRack.UI
 
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
             Vector2 outerStart = ImGui.GetCursorScreenPos();
+            bool splitOpen = false;
+            bool groupOpen = false;
+            bool wrapOpen = false;
 
-            dl.ChannelsSplit(2);
-            dl.ChannelsSetCurrent(1);
-
-            ImGui.SetCursorScreenPos(outerStart + new Vector2(padL, padY));
-            ImGui.BeginGroup();
-            // CRITICAL: PushTextWrapPos expects WINDOW-LOCAL X (NOT screen-space outerStart.x!)
-            float wrapLocalX = ImGui.GetCursorPosX() + Mathf.Max(80f, totalW - padL - padR);
-            ImGui.PushTextWrapPos(wrapLocalX);
-
-            if (!string.IsNullOrEmpty(badgeText))
+            try
             {
-                Badge(badgeText, accent);
+                dl.ChannelsSplit(2);
+                splitOpen = true;
+                dl.ChannelsSetCurrent(1);
+
+                ImGui.SetCursorScreenPos(outerStart + new Vector2(padL, padY));
+                ImGui.BeginGroup();
+                groupOpen = true;
+                // CRITICAL: PushTextWrapPos expects WINDOW-LOCAL X (NOT screen-space outerStart.x!)
+                float wrapLocalX = ImGui.GetCursorPosX() + Mathf.Max(80f, totalW - padL - padR);
+                ImGui.PushTextWrapPos(wrapLocalX);
+                wrapOpen = true;
+
+                if (!string.IsNullOrEmpty(badgeText))
+                {
+                    Badge(badgeText, accent);
+                    if (!string.IsNullOrEmpty(title))
+                        ImGui.SameLine();
+                }
+
                 if (!string.IsNullOrEmpty(title))
-                    ImGui.SameLine();
+                    TextColored(MsrImGuiStyle.TextPrimary, title);
+
+                if (!string.IsNullOrEmpty(body))
+                {
+                    ImGui.Spacing();
+                    TextColored(MsrImGuiStyle.TextSecondary, body);
+                }
+
+                if (drawFooter != null)
+                {
+                    ImGui.Spacing();
+                    drawFooter();
+                }
+
+                ImGui.PopTextWrapPos();
+                wrapOpen = false;
+                ImGui.EndGroup();
+                groupOpen = false;
+
+                Vector2 contentMax = ImGui.GetItemRectMax();
+                Vector2 outerMax = new Vector2(outerStart.x + totalW, Mathf.Max(outerStart.y + 44f, contentMax.y + padY));
+
+                dl.ChannelsSetCurrent(0);
+                dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.CardBg), 6f);
+                dl.AddRect(outerStart, outerMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.Border), 6f, 1f);
+                dl.AddRectFilled(
+                    outerStart + new Vector2(1f, 5f),
+                    new Vector2(outerStart.x + 5.5f, outerMax.y - 5f),
+                    MsrImGuiStyle.ToU32(accent), 2f);
+                dl.ChannelsMerge();
+                splitOpen = false;
+
+                ImGui.SetCursorScreenPos(new Vector2(outerStart.x, outerMax.y));
+                ImGui.Dummy(Vector2.zero);
             }
-
-            if (!string.IsNullOrEmpty(title))
-                TextColored(MsrImGuiStyle.TextPrimary, title);
-
-            if (!string.IsNullOrEmpty(body))
+            finally
             {
-                ImGui.Spacing();
-                TextColored(MsrImGuiStyle.TextSecondary, body);
+                if (wrapOpen) ImGui.PopTextWrapPos();
+                if (groupOpen) ImGui.EndGroup();
+                if (splitOpen) dl.ChannelsMerge();
+                ImGui.PopID();
             }
-
-            if (drawFooter != null)
-            {
-                ImGui.Spacing();
-                drawFooter();
-            }
-
-            ImGui.PopTextWrapPos();
-            ImGui.EndGroup();
-
-            Vector2 contentMax = ImGui.GetItemRectMax();
-            Vector2 outerMax = new Vector2(outerStart.x + totalW, Mathf.Max(outerStart.y + 44f, contentMax.y + padY));
-
-            dl.ChannelsSetCurrent(0);
-            dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.CardBg), 6f);
-            dl.AddRect(outerStart, outerMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.Border), 6f, 1f);
-            dl.AddRectFilled(
-                outerStart + new Vector2(1f, 5f),
-                new Vector2(outerStart.x + 5.5f, outerMax.y - 5f),
-                MsrImGuiStyle.ToU32(accent), 2f);
-            dl.ChannelsMerge();
-
-            ImGui.SetCursorScreenPos(new Vector2(outerStart.x, outerMax.y));
-            ImGui.Dummy(Vector2.zero);
-            ImGui.PopID();
         }
 
         // =====================================================================
@@ -370,6 +388,55 @@ namespace ModularServerRack.UI
 
                 ImGui.Dummy(new Vector2(cardW, cardH));
             }
+        }
+
+        public static int KpiStripInteractive(
+            string idPrefix,
+            in MsrKpiItem c0,
+            in MsrKpiItem c1,
+            in MsrKpiItem c2,
+            in MsrKpiItem c3,
+            in MsrKpiItem c4)
+        {
+            int clicked = -1;
+            float availW = ImGui.GetContentRegionAvail().x;
+            float gap = 10f;
+            float cardW = Mathf.Max(140f, Mathf.Floor((availW - gap * 4f) / 5f));
+            float lineH = LineHeight;
+            float cardH = Mathf.Ceil(lineH * 3f + 30f);
+            float y1 = 9f;
+            float y2 = y1 + lineH + 5f;
+            float y3 = y2 + lineH + 5f;
+            float textBudget = cardW - 28f;
+
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+            for (int i = 0; i < 5; i++)
+            {
+                if (i > 0) ImGui.SameLine(0f, gap);
+                MsrKpiItem item = i == 0 ? c0 : i == 1 ? c1 : i == 2 ? c2 : i == 3 ? c3 : c4;
+                Vector2 pos = ImGui.GetCursorScreenPos();
+                Vector2 max = pos + new Vector2(cardW, cardH);
+
+                ImGui.PushID(idPrefix);
+                ImGui.PushID(i);
+                bool pressed = ImGui.InvisibleButton("##kpiBtn", new Vector2(cardW, cardH));
+                bool hovered = ImGui.IsItemHovered();
+                ImGui.PopID();
+                ImGui.PopID();
+
+                if (pressed) clicked = i;
+
+                Vector4 bgCol = hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.CardBg;
+                Vector4 brdCol = hovered ? item.Accent : MsrImGuiStyle.Border;
+                dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(bgCol), 6f);
+                dl.AddRect(pos, max, MsrImGuiStyle.ToU32(brdCol), 6f, hovered ? 1.5f : 1f);
+                dl.AddRectFilled(pos + new Vector2(1f, 6f), pos + new Vector2(5.5f, cardH - 6f), MsrImGuiStyle.ToU32(item.Accent), 2f);
+
+                dl.AddText(pos + new Vector2(15f, y1), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), TruncateToWidth(item.Title, textBudget));
+                dl.AddText(pos + new Vector2(15f, y2), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), TruncateToWidth(item.Value, textBudget));
+                dl.AddText(pos + new Vector2(15f, y3), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), TruncateToWidth(item.Subtext, textBudget));
+            }
+            return clicked;
         }
 
         // =====================================================================
@@ -827,33 +894,47 @@ namespace ModularServerRack.UI
 
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
             Vector2 outerStart = ImGui.GetCursorScreenPos();
+            bool splitOpen = false;
+            bool groupOpen = false;
 
-            dl.ChannelsSplit(2);
-            dl.ChannelsSetCurrent(1);
-
-            ImGui.SetCursorScreenPos(outerStart + new Vector2(padL, padY));
-            ImGui.BeginGroup();
-            drawBody?.Invoke(padR);
-            ImGui.EndGroup();
-
-            Vector2 contentMax = ImGui.GetItemRectMax();
-            Vector2 outerMax = new Vector2(outerStart.x + totalW, Mathf.Max(outerStart.y + 38f, contentMax.y + padY));
-
-            dl.ChannelsSetCurrent(0);
-            dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.ToU32(bgCol), 6f);
-            dl.AddRect(outerStart, outerMax, MsrImGuiStyle.ToU32(borderCol), 6f, 1f);
-            if (stripeWidth > 0.5f)
+            try
             {
-                dl.AddRectFilled(
-                    outerStart + new Vector2(1f, 5f),
-                    new Vector2(outerStart.x + 1f + stripeWidth, outerMax.y - 5f),
-                    MsrImGuiStyle.ToU32(stripeCol), 2f);
-            }
-            dl.ChannelsMerge();
+                dl.ChannelsSplit(2);
+                splitOpen = true;
+                dl.ChannelsSetCurrent(1);
 
-            ImGui.SetCursorScreenPos(new Vector2(outerStart.x, outerMax.y));
-            ImGui.Dummy(Vector2.zero);
-            ImGui.PopID();
+                ImGui.SetCursorScreenPos(outerStart + new Vector2(padL, padY));
+                ImGui.BeginGroup();
+                groupOpen = true;
+                drawBody?.Invoke(padR);
+                ImGui.EndGroup();
+                groupOpen = false;
+
+                Vector2 contentMax = ImGui.GetItemRectMax();
+                Vector2 outerMax = new Vector2(outerStart.x + totalW, Mathf.Max(outerStart.y + 38f, contentMax.y + padY));
+
+                dl.ChannelsSetCurrent(0);
+                dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.ToU32(bgCol), 6f);
+                dl.AddRect(outerStart, outerMax, MsrImGuiStyle.ToU32(borderCol), 6f, 1f);
+                if (stripeWidth > 0.5f)
+                {
+                    dl.AddRectFilled(
+                        outerStart + new Vector2(1f, 5f),
+                        new Vector2(outerStart.x + 1f + stripeWidth, outerMax.y - 5f),
+                        MsrImGuiStyle.ToU32(stripeCol), 2f);
+                }
+                dl.ChannelsMerge();
+                splitOpen = false;
+
+                ImGui.SetCursorScreenPos(new Vector2(outerStart.x, outerMax.y));
+                ImGui.Dummy(Vector2.zero);
+            }
+            finally
+            {
+                if (groupOpen) ImGui.EndGroup();
+                if (splitOpen) dl.ChannelsMerge();
+                ImGui.PopID();
+            }
         }
 
         /// <summary>
@@ -1244,6 +1325,43 @@ namespace ModularServerRack.UI
         {
             if (_armed && Time.unscaledTime > _expireTime)
                 Clear();
+        }
+    }
+
+    /// <summary>
+    /// Safe <see cref="IDisposable"/> wrapper around RG.ImGui's native <see cref="ImGuiListClipperPtr"/>
+    /// isolating all <c>unsafe</c> pointer construction and cleanup (<c>End</c> + <c>ImGuiListClipper_destroy</c>).
+    /// </summary>
+    internal unsafe struct MsrListClipper : IDisposable
+    {
+        private ImGuiListClipperPtr _clipper;
+        private bool _allocated;
+
+        public int DisplayStart => _allocated ? _clipper.DisplayStart : 0;
+        public int DisplayEnd => _allocated ? _clipper.DisplayEnd : 0;
+
+        public static MsrListClipper Begin(int itemCount, float itemHeight = -1f)
+        {
+            if (itemCount <= 0)
+                return default;
+
+            var c = new MsrListClipper
+            {
+                _clipper = new ImGuiListClipperPtr(ImGuiNative.ImGuiListClipper_ImGuiListClipper()),
+                _allocated = true
+            };
+            c._clipper.Begin(itemCount, itemHeight);
+            return c;
+        }
+
+        public bool Step() => _allocated && _clipper.Step();
+
+        public void Dispose()
+        {
+            if (!_allocated) return;
+            _allocated = false;
+            _clipper.End();
+            _clipper.ImGuiListClipper_destroy();
         }
     }
 }

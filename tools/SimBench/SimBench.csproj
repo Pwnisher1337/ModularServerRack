@@ -15,6 +15,8 @@
     <Compile Include="..\..\src\UnityKit\Simulation\MsrContractCatalog.cs" Link="Sim\MsrContractCatalog.cs" />
     <Compile Include="..\..\src\UnityKit\Simulation\MsrContractGenerator.cs" Link="Sim\MsrContractGenerator.cs" />
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Workloads\MsrLivingVmSim.cs" Link="Sim\MsrLivingVmSim.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Workloads\MsrComputePhysics.cs" Link="Sim\MsrComputePhysics.cs" />
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Billing\MsrMeteredBilling.cs" Link="Sim\MsrMeteredBilling.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Billing\MsrCalendarAndMarketMath.cs" Link="Sim\MsrCalendarAndMarketMath.cs" />
   </ItemGroup>
 </Project>

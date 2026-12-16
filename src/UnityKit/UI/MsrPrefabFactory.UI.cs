@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
+using ModularServerRack.Models;
 using ModularServerRack.UI;
+using ProcMeshKit;
 using UnityEngine;
 
 namespace ModularServerRack
@@ -75,6 +77,48 @@ namespace ModularServerRack
             AssignThumbnail(mobo, vanillaMotherboard.Thumbnail);
             AttachItemPhysics(mobo, mass: 1.0f);
             return mobo;
+        }
+
+        internal static Thing BuildDiagnosticCartridge(Thing vanillaCartridge)
+        {
+            var go = CreatePrefabGo(MsrPrefabNames.DiagnosticCartridge, vanillaCartridge);
+            var cart = go.AddComponent<MsrDiagnosticCartridge>();
+
+            MeshData data = DiagnosticCartridgeModel.Build();
+            Bounds bounds = UnityMeshBridge.ToUnityBounds(data.ComputeBounds(), Vector3.zero);
+            InitCommonThing(cart, MsrPrefabNames.DiagnosticCartridge, bounds, vanillaCartridge);
+            cart.PaintableMaterial = null; // Locked industrial dark shell + MSR diagnostic label palette
+
+            UnityMeshBridge.AttachMesh(go, data, Vector3.zero, out Mesh mesh);
+            UnityMeshBridge.AddBoxCollider(go, "ColItem", bounds.center, bounds.size);
+            AttachItemPhysics(cart, mass: 0.25f);
+            cart.Blueprint = UnityMeshBridge.CreateBlueprint(MsrPrefabNames.DiagnosticCartridge, bounds, mesh, _prefabRoot.transform);
+
+            if (vanillaCartridge is Item srcItem)
+            {
+                cart.SortingClass = srcItem.SortingClass;
+                cart.InventoryScale = srcItem.InventoryScale > 0f ? srcItem.InventoryScale : 0.7f;
+                cart.LocalOffSetInHand = srcItem.LocalOffSetInHand;
+                cart.LocalRotationInHand = srcItem.LocalRotationInHand;
+            }
+            else
+            {
+                cart.SortingClass = SortingClass.Default;
+                cart.InventoryScale = 0.7f;
+            }
+            cart.SlotType = Slot.Class.Cartridge;
+
+            var screenGo = new GameObject("MsrDiagTabletScreen", typeof(RectTransform));
+            var screenRt = screenGo.GetComponent<RectTransform>();
+            screenRt.SetParent(go.transform, worldPositionStays: false);
+            screenRt.anchorMin = Vector2.zero;
+            screenRt.anchorMax = Vector2.one;
+            screenRt.offsetMin = Vector2.zero;
+            screenRt.offsetMax = Vector2.zero;
+            screenGo.SetActive(false);
+            cart.RectTransform = screenRt;
+
+            return cart;
         }
     }
 }

@@ -293,10 +293,16 @@ namespace ModularServerRack
                 MsrComputeBladeItem aimedBlade = aimedBay >= 0 ? GetBladeInBay(aimedBay) : null;
                 if (aimedBlade != null)
                 {
+                    bool rackOnline = IsHostedRackOnline();
+                    bool isMaint = MsrHypervisorEngine.GetHostMaintenanceState(aimedBlade.ReferenceId) == MsrHostMaintenanceState.InMaintenance;
+                    int liveVms = 0;
+                    bool liveHazard = rackOnline && MsrHypervisorEngine.TryGetLivePullHazard(aimedBlade.ReferenceId, out liveVms, out _);
                     return new PassiveTooltip(true)
                     {
                         Title = $"Blade B{aimedBay + 1} — {aimedBlade.HostDisplayName}",
-                        Extended = "Use a Screwdriver to eject this blade."
+                        Extended = liveHazard
+                            ? $"<color=#ffaa33>Hosting {liveVms} live VM(s) — Enter Maintenance Mode before ejecting with Screwdriver!</color>"
+                            : (isMaint ? "In Maintenance Mode — Safe to eject with Screwdriver." : "Use a Screwdriver to eject this blade.")
                     };
                 }
             }
@@ -364,10 +370,16 @@ namespace ModularServerRack
             {
                 Tool tool = attack.SourceItem as Tool;
                 float speed = Mathf.Clamp(tool != null ? tool.getToolSpeed() : 1f, 0.2f, 5f);
+                bool rackOnline = IsHostedRackOnline();
+                bool isMaint = MsrHypervisorEngine.GetHostMaintenanceState(aimedBlade.ReferenceId) == MsrHostMaintenanceState.InMaintenance;
+                int liveVms = 0;
+                bool liveHazard = rackOnline && MsrHypervisorEngine.TryGetLivePullHazard(aimedBlade.ReferenceId, out liveVms, out _);
                 var action = new DelayedActionInstance
                 {
-                    Duration = 0.65f / speed,
-                    ActionMessage = "Eject Blade"
+                    Duration = (liveHazard ? 1.15f : 0.65f) / speed,
+                    ActionMessage = liveHazard
+                        ? $"<color=#ff5533>LIVE PULL ({liveVms} LIVE VM{(liveVms == 1 ? "" : "s")}) — Drain in Maintenance Mode first!</color>"
+                        : (isMaint ? "Eject Drained Blade (Maintenance Safe)" : "Eject Blade")
                 };
 
                 if (tool != null && !tool.CanUseTool(ref action))
@@ -381,6 +393,11 @@ namespace ModularServerRack
 
                 if (GameManager.RunSimulation)
                 {
+                    if (rackOnline && !isMaint)
+                        MsrHypervisorEngine.NotifyRecklessHostPull(aimedBlade.ReferenceId, aimedBlade.HostDisplayName);
+                    else
+                        MsrHypervisorContext.MaintenanceHosts.Remove(aimedBlade.ReferenceId);
+
                     if (attack.OtherHand != null && attack.OtherHand.Get() == null)
                     {
                         OnServer.MoveToSlot(aimedBlade, attack.OtherHand);
@@ -423,7 +440,8 @@ namespace ModularServerRack
             {
                 byte encFlags = MsrHypervisorEngine.GetUnitLedFlags(ReferenceId);
                 bool encBusy = (encFlags & MsrHypervisorEngine.LedFlagBusy) != 0;
-                bool encWarn = (encFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || rackThermalWarn;
+                bool encMaint = (encFlags & MsrHypervisorEngine.LedFlagMaint) != 0;
+                bool encWarn = (encFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || encMaint || rackThermalWarn;
                 SetStatusVisuals(powerLit: true, busyLit: encBusy, warnLit: encWarn);
             }
 
@@ -446,7 +464,8 @@ namespace ModularServerRack
                 {
                     byte bFlags = MsrHypervisorEngine.GetUnitLedFlags(blade.ReferenceId);
                     bool bBusy = (bFlags & MsrHypervisorEngine.LedFlagBusy) != 0;
-                    bool bWarn = (bFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || rackThermalWarn;
+                    bool bMaint = (bFlags & MsrHypervisorEngine.LedFlagMaint) != 0;
+                    bool bWarn = (bFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || bMaint || rackThermalWarn;
                     blade.SetStatusVisuals(powerLit: true, busyLit: bBusy, warnLit: bWarn);
                 }
             }
@@ -471,6 +490,8 @@ namespace ModularServerRack
             {
                 MsrLocateBeacon.ClearIfUnitRemoved(blade.ReferenceId);
                 blade.SetStatusVisuals(powerLit: false, busyLit: false, warnLit: false);
+                if (GameManager.RunSimulation && !IsBeingDestroyed)
+                    MsrHypervisorContext.MaintenanceHosts.Remove(blade.ReferenceId);
             }
             NotifyParentRackHardwareChanged();
         }

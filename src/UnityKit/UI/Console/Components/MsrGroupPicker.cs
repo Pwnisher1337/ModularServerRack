@@ -16,18 +16,20 @@ namespace ModularServerRack.UI
             string clusterPreview,
             string clusterBadgeTxt,
             bool canPickCluster,
-            float width)
+            float width,
+            MsrNetworkSnapshot targetSnap = null)
         {
-            if (ctx == null || ctx.Snapshot == null || rack == null) return;
+            MsrNetworkSnapshot snap = targetSnap ?? ctx?.Snapshot;
+            if (ctx == null || snap == null || rack == null) return;
 
             if (canPickCluster)
             {
                 ImGui.SetNextItemWidth(width);
                 if (ImGui.BeginCombo("##RackBulkGroupCombo", clusterPreview))
                 {
-                    for (int g = 0; g < ctx.Snapshot.Groups.Count; g++)
+                    for (int g = 0; g < snap.Groups.Count; g++)
                     {
-                        string gName = ctx.Snapshot.Groups[g].GroupName;
+                        string gName = snap.Groups[g].GroupName;
                         bool isAll = string.Equals(rackGrpState, gName, StringComparison.OrdinalIgnoreCase);
                         if (ImGui.Selectable($"{gName}##rgrp_{g}", isAll))
                         {
@@ -58,11 +60,13 @@ namespace ModularServerRack.UI
             MsrUnitSnapshot unit,
             bool hasGroup,
             string comboPreview,
-            float comboOrBadgeW)
+            float comboOrBadgeW,
+            MsrNetworkSnapshot targetSnap = null)
         {
-            if (ctx == null || ctx.Snapshot == null || unit == null) return;
+            MsrNetworkSnapshot snap = targetSnap ?? ctx?.Snapshot;
+            if (ctx == null || snap == null || unit == null) return;
 
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Group:");
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Cluster:");
             ImGui.SameLine();
 
             if (!ctx.ViewOnly)
@@ -75,12 +79,12 @@ namespace ModularServerRack.UI
                         ctx.Motherboard.SendSetUnitGroup(unit.TargetThing, string.Empty);
                         ctx.RequestRefresh();
                     }
-                    if (ctx.Snapshot.Groups.Count > 0)
+                    if (snap.Groups.Count > 0)
                     {
                         ImGui.Separator();
-                        for (int g = 0; g < ctx.Snapshot.Groups.Count; g++)
+                        for (int g = 0; g < snap.Groups.Count; g++)
                         {
-                            string gName = ctx.Snapshot.Groups[g].GroupName;
+                            string gName = snap.Groups[g].GroupName;
                             bool isCur = string.Equals(unit.GroupName, gName, StringComparison.OrdinalIgnoreCase);
                             if (ImGui.Selectable($"{gName}##ugrp_{g}", isCur))
                             {
@@ -91,7 +95,7 @@ namespace ModularServerRack.UI
                     }
                     else
                     {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Create a group in the Groups tab.");
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Create a cluster in MSR-VE.");
                     }
                     ImGui.EndCombo();
                 }
@@ -105,8 +109,8 @@ namespace ModularServerRack.UI
             if (hasGroup)
             {
                 ImGui.SameLine();
-                if (MsrImGuiWidgets.Button("Open Group##JumpUnitGroup", MsrImGuiStyle.TonePrimary))
-                    ctx.OpenGroup(unit.GroupName);
+                if (MsrImGuiWidgets.Button("Open Cluster##JumpUnitGroup", MsrImGuiStyle.TonePrimary))
+                    ctx.OpenCluster(unit.GroupName, MsrVeNodeKind.ClusterRoot, snap.ScopeId);
             }
         }
 
@@ -115,17 +119,19 @@ namespace ModularServerRack.UI
             string id,
             MsrUnitSnapshot unit,
             float width,
-            string preview = "Assign Group...")
+            string preview = "Assign Cluster...",
+            MsrNetworkSnapshot targetSnap = null)
         {
-            if (ctx == null || ctx.Snapshot == null || unit == null || ctx.ViewOnly || ctx.Snapshot.Groups.Count == 0)
+            MsrNetworkSnapshot snap = targetSnap ?? ctx?.Snapshot;
+            if (ctx == null || snap == null || unit == null || ctx.ViewOnly || snap.Groups.Count == 0)
                 return;
 
             ImGui.SetNextItemWidth(width);
             if (ImGui.BeginCombo(id, preview))
             {
-                for (int g = 0; g < ctx.Snapshot.Groups.Count; g++)
+                for (int g = 0; g < snap.Groups.Count; g++)
                 {
-                    string gName = ctx.Snapshot.Groups[g].GroupName;
+                    string gName = snap.Groups[g].GroupName;
                     if (ImGui.Selectable($"{gName}##ag_{g}", false))
                     {
                         ctx.Motherboard.SendSetUnitGroup(unit.TargetThing, gName);

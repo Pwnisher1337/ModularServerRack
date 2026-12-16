@@ -61,8 +61,9 @@ namespace ModularServerRack.Simulation
 
         public static string ExportSerializedState()
         {
-            var sb = new StringBuilder(2048);
+            var sb = new StringBuilder(2560);
             AppendCoreSerializedLines(sb);
+            MsrGlobalMarketEngine.AppendHistorySerializedLines(sb);
             return sb.ToString();
         }
 
@@ -75,19 +76,24 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
             {
                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
-                sb.AppendLine(string.Format(inv, "CTEL|{0}|{1:R}|{2}|{3:R}|{4}|{5}|{6}|{7}|{8:R}|{9:R}|{10:R}",
+                sb.AppendLine(string.Format(inv, "CTEL|{0}|{1:R}|{2}|{3:R}|{4}|{5}|{6}|{7}|{8:R}|{9:R}|{10:R}|{11:R}|{12:R}|{13:R}",
                     c.ContractId, c.LastTransferRateGBps, Esc(c.TransferBottleneck),
                     c.LastMigrationRateGBps, Esc(c.MigrationBottleneck), Esc(c.HealthNote),
                     c.IsDedicatedFloorBreached ? 1 : 0,
-                    (int)c.SlaFaultSeverity, c.LiveUsageIndex, c.LiveRateCrHr, c.LiveExtraStorageIoGbps));
+                    (int)c.SlaFaultSeverity, c.LiveUsageIndex, c.LiveRateCrHr, c.LiveExtraStorageIoGbps,
+                    c.WorstVmDelayMs, c.GroupSanIoDelayMs, c.LiveBatchSpeedRatio));
 
                 for (int v = 0; v < c.Vms.Count; v++)
                 {
                     MsrVmInstance vm = c.Vms[v];
-                    sb.AppendLine(string.Format(inv, "VTEL|{0}|{1}|{2}|{3}|{4:R}|{5:R}|{6:R}|{7:R}|{8}|{9:R}|{10:R}|{11:R}|{12:R}|{13:R}|{14:R}",
+                    int clkFlags = (vm.IsCpuClockCapped ? 1 : 0)
+                                 | (vm.IsGpuClockCapped ? 2 : 0)
+                                 | ((vm.CpuClockOverrunMs > 0.01f || vm.GpuClockOverrunMs > 0.01f) ? 4 : 0);
+                    sb.AppendLine(string.Format(inv, "VTEL|{0}|{1}|{2}|{3}|{4:R}|{5:R}|{6:R}|{7:R}|{8}|{9:R}|{10:R}|{11:R}|{12:R}|{13:R}|{14:R}|{15:R}|{16:R}|{17}",
                         c.ContractId, v, Esc(vm.HostComputeName), Esc(vm.HostRackName),
                         vm.DemandCpuMhz, vm.LiveCpuMhz, vm.LiveCpuDuty, vm.ContentionPct, Esc(vm.StatusNote),
-                        vm.LiveRamGb, vm.LiveGpuTflops, vm.LiveGpuDuty, vm.LiveStorageIoGbps, vm.LiveWanGbps, vm.LiveLanGbps));
+                        vm.LiveRamGb, vm.LiveGpuMhz, vm.LiveGpuDuty, vm.LiveStorageIoGbps, vm.LiveWanGbps, vm.LiveLanGbps,
+                        vm.DemandGpuMhz, vm.EffectiveDelayMs, clkFlags));
                 }
             }
 
@@ -95,27 +101,43 @@ namespace ModularServerRack.Simulation
             foreach (long k in MsrHypervisorContext.UnitLedFlagsByRefId.Keys) utelIds.Add(k);
             foreach (long k in MsrHypervisorContext.HostLiveCpuMhzByRefId.Keys) utelIds.Add(k);
             foreach (long k in MsrHypervisorContext.HostAllocatedVcpuByRefId.Keys) utelIds.Add(k);
+            foreach (long k in MsrHypervisorContext.HostCpuDelayMsByRefId.Keys) utelIds.Add(k);
+            foreach (long k in MsrHypervisorContext.HostGpuDelayMsByRefId.Keys) utelIds.Add(k);
+            foreach (long k in MsrHypervisorContext.HostLiveGpuMhzByRefId.Keys) utelIds.Add(k);
+            foreach (long k in MsrHypervisorContext.HostAllocatedVgpuByRefId.Keys) utelIds.Add(k);
+            foreach (long k in MsrHypervisorContext.HostedLiveCustVmsByRefId.Keys) utelIds.Add(k);
+            foreach (long k in MsrHypervisorContext.MaintenanceHosts.Keys) utelIds.Add(k);
             foreach (long uid in utelIds)
             {
                 float uLoad = MsrHypervisorContext.UnitLoadByRefId.TryGetValue(uid, out float l) ? l : 0f;
                 byte uFlags = MsrHypervisorContext.UnitLedFlagsByRefId.TryGetValue(uid, out byte fl) ? fl : (byte)0;
                 float uMhz = MsrHypervisorContext.HostLiveCpuMhzByRefId.TryGetValue(uid, out float m) ? m : 0f;
                 int uVcpu = MsrHypervisorContext.HostAllocatedVcpuByRefId.TryGetValue(uid, out int vc) ? vc : 0;
-                sb.AppendLine(string.Format(inv, "UTEL|{0}|{1:R}|{2}|{3:R}|{4}", uid, uLoad, (int)uFlags, uMhz, uVcpu));
+                float uCpuDelay = MsrHypervisorContext.HostCpuDelayMsByRefId.TryGetValue(uid, out float cd) ? cd : 0f;
+                float uGpuDelay = MsrHypervisorContext.HostGpuDelayMsByRefId.TryGetValue(uid, out float gd) ? gd : 0f;
+                float uGpuMhz = MsrHypervisorContext.HostLiveGpuMhzByRefId.TryGetValue(uid, out float gm) ? gm : 0f;
+                int uVgpu = MsrHypervisorContext.HostAllocatedVgpuByRefId.TryGetValue(uid, out int vg) ? vg : 0;
+                int uCustVms = MsrHypervisorContext.HostedLiveCustVmsByRefId.TryGetValue(uid, out int cv) ? cv : 0;
+                MsrHostMaintenanceState uMaint = MsrHypervisorContext.GetHostMaintenanceState(uid);
+                sb.AppendLine(string.Format(inv, "UTEL|{0}|{1:R}|{2}|{3:R}|{4}|{5:R}|{6:R}|{7:R}|{8}|{9}|{10}",
+                    uid, uLoad, (int)uFlags, uMhz, uVcpu, uCpuDelay, uGpuDelay, uGpuMhz, uVgpu, uCustVms, (int)uMaint));
             }
+
+            foreach (var kv in MsrHypervisorContext.GroupSanIoDelayMsByKey)
+                sb.AppendLine(string.Format(inv, "GSAN|{0}|{1:R}", Esc(kv.Key), kv.Value));
 
             for (int i = 0; i < MsrHypervisorContext.ActiveRdVms.Count; i++)
             {
                 MsrHypervisorEngine.MsrRdVmEntry e = MsrHypervisorContext.ActiveRdVms[i];
                 MsrVmInstance vm = e.Vm;
                 sb.AppendLine(string.Format(inv,
-                    "RDVM|{0}|{1}|{2}|{3}|{4:R}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16:R}|{17:R}|{18:R}|{19:R}|{20:R}|{21}|{22:R}|{23:R}|{24:R}|{25:R}|{26:R}",
-                    vm.VmId, Esc(vm.Name), vm.CpuCores, vm.RamGb, vm.GpuTflops, vm.GpuVramGb,
+                    "RDVM|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16:R}|{17:R}|{18:R}|{19:R}|{20:R}|{21}|{22:R}|{23:R}|{24:R}|{25:R}|{26:R}",
+                    vm.VmId, Esc(vm.Name), vm.CpuCores, vm.RamGb, vm.GpuCores, vm.GpuVramGb,
                     (int)vm.Status, vm.HostComputeRefId, Esc(vm.HostComputeName), Esc(vm.HostRackName),
                     e.HostRackRefId, e.ScopeId, Esc(e.GroupName), Esc(e.ProjectTitle), (int)e.NodeId,
                     e.IsTransferWorker ? 1 : 0, vm.LifecycleProgress, vm.LifecycleDurationSec,
                     vm.DemandCpuMhz, vm.LiveCpuMhz, vm.LiveCpuDuty, Esc(vm.StatusNote),
-                    vm.LiveRamGb, vm.LiveGpuTflops,
+                    vm.LiveRamGb, vm.LiveGpuMhz,
                     vm.LiveStorageIoGbps, vm.LiveWanGbps, vm.LiveLanGbps));
             }
 
@@ -126,7 +148,19 @@ namespace ModularServerRack.Simulation
         private static void AppendCoreSerializedLines(StringBuilder sb)
         {
             var inv = CultureInfo.InvariantCulture;
-            sb.AppendLine($"V3|{MsrHypervisorContext.AccountCredits}|{MsrHypervisorContext.NextOfferId}|{MsrHypervisorContext.NextContractId}|{MsrHypervisorContext.NextVmId}|{MsrHypervisorContext.NextOrderId}");
+            sb.AppendLine($"V6|{MsrHypervisorContext.AccountCredits}|{MsrHypervisorContext.NextOfferId}|{MsrHypervisorContext.NextContractId}|{MsrHypervisorContext.NextVmId}|{MsrHypervisorContext.NextOrderId}|{MsrHypervisorContext.NextTunnelCreatedOrder}");
+            sb.AppendLine(string.Format(inv, "MKT|{0:R}|{1}|{2:R}|{3}",
+                MsrGlobalMarketEngine.WorldCalendarSeconds,
+                MsrGlobalMarketEngine.WorldMarketSeed,
+                MsrGlobalMarketEngine.NextEventTimerSec,
+                MsrGlobalMarketEngine.LastHistorySampleHalfDay));
+            for (int e = 0; e < MsrGlobalMarketEngine.ActiveEvents.Count; e++)
+            {
+                MsrActiveMarketEvent ev = MsrGlobalMarketEngine.ActiveEvents[e];
+                if (ev == null || ev.RemainingSec <= 0f) continue;
+                sb.AppendLine(string.Format(inv, "MKTE|{0}|{1:R}|{2:R}",
+                    ev.CatalogId, ev.RemainingSec, ev.TotalDurationSec));
+            }
 
             for (int i = 0; i < MsrHypervisorContext.Reputations.Length; i++)
                 sb.AppendLine($"REP|{i}|{MsrHypervisorContext.Reputations[i].Xp}|{MsrHypervisorContext.Reputations[i].CompletedContracts}");
@@ -135,30 +169,32 @@ namespace ModularServerRack.Simulation
             {
                 MsrContractOffer o = MsrHypervisorContext.AvailableOffers[i];
                 sb.AppendLine(string.Format(inv,
-                    "OFF|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10:R}|{11:R}|{12:R}|{13}|{14}|{15:R}|{16}|{17:R}|{18:R}|{19:R}|{20}|{21}|{22}|{23}|{24:R}|{25:R}|{26:R}|{27:R}|{28:R}|{29}|{30}|{31}|{32}|{33}|{34}|{35:R}|{36}|{37:R}|{38:R}|{39}|{40}",
+                    "OFF|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10:R}|{11:R}|{12:R}|{13}|{14}|{15}|{16}|{17:R}|{18:R}|{19:R}|{20}|{21}|{22}|{23}|{24:R}|{25:R}|{26:R}|{27:R}|{28:R}|{29}|{30}|{31}|{32}|{33}|{34}|{35}|{36}|{37:R}|{38:R}|{39}|{40}|{41}|{42:R}|{43}|{44}",
                     o.OfferId, Esc(o.ClientName), Esc(o.Title), Esc(o.VmPrefix), (int)o.Path, (int)o.Mode, o.Tier,
                     o.MinVms, o.StartVms, o.MaxVms,
                     o.MinExtraStorageTb, o.StartExtraStorageTb, o.MaxExtraStorageTb,
-                    o.VmCpuCores, o.VmRamGb, o.VmGpuTflops, o.VmGpuVramGb,
+                    o.VmCpuCores, o.VmRamGb, o.VmGpuCores, o.VmGpuVramGb,
                     o.VmStorageTb, o.VmStorageIoGbps, o.VmWanGbps,
                     o.MinWanTier, o.RequiresPinFirewall ? 1 : 0, o.RequiresBlackBoxL2 ? 1 : 0, o.StrictZeroThrottle ? 1 : 0,
                     o.InitialDownloadGb, o.ExpansionVmDownloadGb, o.UploadResultGb,
                     o.BatchComputeWorkUnits, o.BatchDeadlineSeconds,
                     o.PayoutPerCycle, o.ReputationReward,
                     (int)o.Size, o.MinGroupComputeHosts, o.MinGroupCpuCores, o.MinGroupRamGb,
-                    o.MinGroupGpuTflops, o.MinGroupGpuVramGb, o.MinGroupStorageTb, o.MinGroupStorageIoGbps,
-                    o.MaxGroupOvercommitRatio, (int)o.DiurnalProfile));
+                    o.MinGroupGpuCores, o.MinGroupGpuVramGb, o.MinGroupStorageTb, o.MinGroupStorageIoGbps,
+                    o.MaxGroupOvercommitRatio, (int)o.DiurnalProfile,
+                    o.BatchForbidInterruptions ? 1 : 0, o.BatchDeadlineMargin,
+                    o.TermDays, (int)o.BillingCadence));
             }
 
             for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
             {
                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
                 sb.AppendLine(string.Format(inv,
-                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17:R}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53:R}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}",
+                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}",
                     c.ContractId, Esc(c.ClientName), Esc(c.Title), Esc(c.VmPrefix), (int)c.Path, (int)c.Mode, c.Tier,
                     Esc(c.GroupName), c.AnchorRackRefId, c.AutoApproveScaling ? 1 : 0,
                     c.MinVms, c.MaxVms, c.MinExtraStorageTb, c.MaxExtraStorageTb, c.CurrentExtraStorageTb,
-                    c.VmCpuCores, c.VmRamGb, c.VmGpuTflops, c.VmGpuVramGb,
+                    c.VmCpuCores, c.VmRamGb, c.VmGpuCores, c.VmGpuVramGb,
                     c.VmStorageTb, c.VmStorageIoGbps, c.VmWanGbps,
                     c.MinWanTier, c.RequiresPinFirewall ? 1 : 0, c.RequiresBlackBoxL2 ? 1 : 0, c.StrictZeroThrottle ? 1 : 0,
                     c.ExpansionVmDownloadGb, c.UploadResultGb,
@@ -170,19 +206,26 @@ namespace ModularServerRack.Simulation
                     c.TotalEarnedCredits, c.CyclesPaid, c.NextVmSequence, c.NextScalingTimerSec,
                     c.OffboardNoticeRemainingSec, c.OffboardNoticeTotalSec,
                     (int)c.Size, c.MinGroupComputeHosts, c.MinGroupCpuCores, c.MinGroupRamGb,
-                    c.MinGroupGpuTflops, c.MinGroupGpuVramGb, c.MinGroupStorageTb, c.MinGroupStorageIoGbps,
+                    c.MinGroupGpuCores, c.MinGroupGpuVramGb, c.MinGroupStorageTb, c.MinGroupStorageIoGbps,
                     c.MaxGroupOvercommitRatio, c.DynamicOrchestratorTimerSec, c.DynamicTargetLoadFrac, c.LiveExtraStorageTb,
-                    (int)c.DiurnalProfile, c.CycleUsageIntegral, c.ContractTermSeconds, c.CyclePayableSeconds));
+                    (int)c.DiurnalProfile, c.CycleUsageIntegral, c.ContractTermSeconds, c.CyclePayableSeconds,
+                    c.BatchInitialDeadlineSeconds, c.BatchLastCheckpointUnits, c.BatchForbidInterruptions ? 1 : 0,
+                    c.BatchCheckpointBurstRemainingSec, c.VlanId, c.MigratingToScopeId, c.MigratingToVlanId,
+                    c.TermDays, c.TermElapsedSeconds, (int)c.BillingCadence,
+                    c.LockedMarketRateMultiplier, (int)c.RenewalState, c.RenewalProposedTermDays,
+                    c.RenewalProposedMarketMult, c.RenewalsCompleted, c.EarlyBreakPenaltyApplied ? 1 : 0,
+                    c.StatementElapsedSec, c.StatementHealthySec, c.StatementAccruedCr));
 
                 for (int v = 0; v < c.Vms.Count; v++)
                 {
                     MsrVmInstance vm = c.Vms[v];
                     sb.AppendLine(string.Format(inv,
-                        "VM|{0}|{1}|{2}|{3}|{4:R}|{5}|{6:R}|{7:R}|{8:R}|{9}|{10}|{11:R}|{12:R}|{13:R}|{14:R}|{15:R}",
-                        vm.VmId, Esc(vm.Name), vm.CpuCores, vm.RamGb, vm.GpuTflops, vm.GpuVramGb,
+                        "VM|{0}|{1}|{2}|{3}|{4}|{5}|{6:R}|{7:R}|{8:R}|{9}|{10}|{11:R}|{12:R}|{13:R}|{14:R}|{15:R}|{16}|{17}|{18:R}",
+                        vm.VmId, Esc(vm.Name), vm.CpuCores, vm.RamGb, vm.GpuCores, vm.GpuVramGb,
                         vm.StorageTb, vm.StorageIoGbps, vm.WanGbps, (int)vm.Status,
                         vm.HostComputeRefId, vm.DownloadTotalGb, vm.DownloadDoneGb,
-                        vm.LifecycleProgress, vm.LifecycleDurationSec, vm.LiveStorageTb));
+                        vm.LifecycleProgress, vm.LifecycleDurationSec, vm.LiveStorageTb,
+                        vm.IsHostPinned ? 1 : 0, vm.IsMaintenanceParked ? 1 : 0, vm.DirtyRecoveryRemainingSec));
                 }
 
                 if (c.PendingOrder != null)
@@ -204,14 +247,44 @@ namespace ModularServerRack.Simulation
                     h.Succeeded ? 1 : 0, h.TotalEarnedCredits, h.RepDelta, Esc(h.OutcomeNote)));
             }
 
-            foreach (var kv in MsrHypervisorContext.GroupOvercommitCap)
-                sb.AppendLine($"GOVC|{Esc(kv.Key)}|{kv.Value}");
+            foreach (var kv in MsrHypervisorContext.ClusterConfigs)
+            {
+                MsrVeClusterConfig cfg = kv.Value;
+                if (cfg == null) continue;
+                sb.AppendLine(string.Format(inv, "CLST|{0}|{1}|{2}|{3:R}|{4}|{5}",
+                    Esc(kv.Key),
+                    MsrHypervisorContext.NormalizeOvercommitRatio(cfg.OvercommitRatio),
+                    (int)cfg.PlacementPolicy,
+                    MsrHypervisorContext.NormalizeSanThinRatio(cfg.SanThinRatio),
+                    (int)cfg.HaPolicy,
+                    (int)cfg.DrsMode));
+                for (int vi = 0; vi < cfg.Vlans.Count; vi++)
+                {
+                    MsrVlanConfig vlan = cfg.Vlans[vi];
+                    if (vlan == null) continue;
+                    sb.AppendLine(string.Format(inv, "VLAN|{0}|{1}|{2}|{3}|{4}|{5}",
+                        Esc(kv.Key), vlan.VlanId, Esc(vlan.Name), (int)vlan.RoutingMode, (int)vlan.TenancyMode, vlan.WanQosCapPct));
+                }
+            }
 
-            foreach (var kv in MsrHypervisorContext.GroupPlacementPolicy)
-                sb.AppendLine($"GPOL|{Esc(kv.Key)}|{(int)kv.Value}");
+            for (int ti = 0; ti < MsrHypervisorContext.SiteTunnels.Count; ti++)
+            {
+                MsrSiteTunnelRecord t = MsrHypervisorContext.SiteTunnels[ti];
+                if (t == null || t.FirewallARefId == 0L || t.FirewallBRefId == 0L) continue;
+                sb.AppendLine(string.Format(inv, "TUN|{0}|{1}|{2}|{3}|{4}",
+                    t.FirewallARefId, t.EpochA, t.FirewallBRefId, t.EpochB, t.CreatedOrder));
+            }
 
-            foreach (var kv in MsrHypervisorContext.GroupSanThinRatio)
-                sb.AppendLine(string.Format(inv, "GTHN|{0}|{1:R}", Esc(kv.Key), kv.Value));
+            foreach (var kv in MsrHypervisorContext.MaintenanceHosts)
+            {
+                MsrHostMaintenanceRecord m = kv.Value;
+                if (m == null || m.HostRefId == 0L || m.State == MsrHostMaintenanceState.Active) continue;
+                sb.AppendLine(string.Format(inv, "MAINT|{0}|{1}|{2:R}|{3:R}",
+                    m.HostRefId, (int)m.State, m.DrainElapsedSec, m.DrainDurationSec));
+            }
+
+            if (MsrHypervisorContext.OnboardingDismissed)
+                sb.AppendLine("ONBD|1");
 
             MsrResearchEngine.AppendSerializedLines(sb);
         }
@@ -263,7 +336,7 @@ namespace ModularServerRack.Simulation
                         if (vm.HostComputeRefId == 0L) continue;
                         if (!MsrHypervisorContext.VmsByHostRefId.TryGetValue(vm.HostComputeRefId, out var hList))
                         {
-                            hList = new List<MsrVmInstance>();
+                            hList = MsrHypervisorContext.RentVmHostList();
                             MsrHypervisorContext.VmsByHostRefId[vm.HostComputeRefId] = hList;
                         }
                         hList.Add(vm);
@@ -330,6 +403,14 @@ namespace ModularServerRack.Simulation
         {
             bool legacyV1Payouts = false;
             bool isPreV3Save = false;
+            bool isPreV4Save = false;
+            bool isPreV5Save = false;
+            bool isPreV6Save = false;
+            bool sawMktLine = false;
+            bool sawMkthLine = false;
+            if (allowTelemetry)
+                MsrGlobalMarketEngine.ActiveEvents.Clear();
+
             MsrActiveContract curContract = null;
             Dictionary<int, MsrActiveContract> contractById = allowTelemetry
                 ? new Dictionary<int, MsrActiveContract>()
@@ -345,13 +426,27 @@ namespace ModularServerRack.Simulation
                     case "V1":
                         legacyV1Payouts = true;
                         isPreV3Save = true;
-                        goto case "V3";
+                        isPreV4Save = true;
+                        goto case "V4";
 
                     case "V2":
                         isPreV3Save = true;
-                        goto case "V3";
+                        isPreV4Save = true;
+                        goto case "V4";
 
                     case "V3":
+                        isPreV4Save = true;
+                        goto case "V4";
+
+                    case "V4":
+                        isPreV5Save = true;
+                        goto case "V5";
+
+                    case "V5":
+                        isPreV6Save = true;
+                        goto case "V6";
+
+                    case "V6":
                         if (p.Length >= 6)
                         {
                             MsrHypervisorContext.AccountCredits = ParseLong(p[1]);
@@ -359,7 +454,43 @@ namespace ModularServerRack.Simulation
                             MsrHypervisorContext.NextContractId = Math.Max(1, ParseInt(p[3], 1));
                             MsrHypervisorContext.NextVmId = Math.Max(1, ParseInt(p[4], 1));
                             MsrHypervisorContext.NextOrderId = Math.Max(1, ParseInt(p[5], 1));
+                            if (p.Length >= 7)
+                                MsrHypervisorContext.NextTunnelCreatedOrder = Math.Max(1, ParseInt(p[6], 1));
                         }
+                        break;
+
+                    case "MKT":
+                        if (p.Length >= 5)
+                        {
+                            sawMktLine = true;
+                            MsrGlobalMarketEngine.WorldCalendarSeconds = Math.Max(0.0, ParseDouble(p[1]));
+                            MsrGlobalMarketEngine.WorldMarketSeed = Math.Max(1, ParseInt(p[2], 42421));
+                            MsrGlobalMarketEngine.NextEventTimerSec = Math.Max(60f, ParseFloat(p[3], 3600f));
+                            MsrGlobalMarketEngine.LastHistorySampleHalfDay = Math.Max(0L, ParseLong(p[4]));
+                        }
+                        break;
+
+                    case "MKTE":
+                        if (p.Length >= 4)
+                        {
+                            int catId = ParseInt(p[1], -1);
+                            float remSec = ParseFloat(p[2]);
+                            float totSec = ParseFloat(p[3], MsrCalendarAndMarketMath.ContractDaySeconds * 4f);
+                            if (catId >= 0 && catId < MsrGlobalMarketEngine.EventCatalog.Length && remSec > 0.1f)
+                            {
+                                MsrGlobalMarketEngine.ActiveEvents.Add(new MsrActiveMarketEvent
+                                {
+                                    CatalogId = catId,
+                                    RemainingSec = remSec,
+                                    TotalDurationSec = Math.Max(remSec, totSec)
+                                });
+                            }
+                        }
+                        break;
+
+                    case "MKTH":
+                        if (MsrGlobalMarketEngine.ImportHistoryLine(p))
+                            sawMkthLine = true;
                         break;
 
                     case "REP":
@@ -380,6 +511,24 @@ namespace ModularServerRack.Simulation
                             int offId = ParseInt(p[1]);
                             var offPath = (MsrHostingPathKind)Mathf.Clamp(ParseInt(p[5]), 0, 7);
                             var offMode = (MsrWorkloadMode)Mathf.Clamp(ParseInt(p[6]), 0, 1);
+                            int offTier = Mathf.Clamp(ParseInt(p[7], 1), 1, 4);
+                            int vmGpuCores = isPreV4Save
+                                ? MsrHardwareSpecs.MigrateLegacyTflopsToGpuCores(ParseFloat(p[16]), offTier)
+                                : ParseInt(p[16]);
+                            int minGrpGpuCores = p.Length >= 37
+                                ? (isPreV4Save
+                                    ? MsrHardwareSpecs.MigrateLegacyTflopsToGpuCores(ParseFloat(p[36]), offTier)
+                                    : ParseInt(p[36]))
+                                : 0;
+                            var offSize = p.Length >= 33
+                                ? (MsrContractSize)Mathf.Clamp(ParseInt(p[32]), 0, 3)
+                                : MsrContractGenerator.InferSizeFromVmCount(Math.Max(1, ParseInt(p[9], 1)), Math.Max(1, ParseInt(p[10], 1)));
+                            int offTermDays = p.Length >= 45
+                                ? (offMode == MsrWorkloadMode.SlaContinuous ? MsrCalendarAndMarketMath.ClampTermDays(ParseInt(p[44])) : 0)
+                                : (offMode == MsrWorkloadMode.SlaContinuous ? MsrCalendarAndMarketMath.InferLegacyTermDays(offTier, offSize, offId) : 0);
+                            var offCadence = p.Length >= 46
+                                ? (MsrBillingCadence)Mathf.Clamp(ParseInt(p[45]), 0, 2)
+                                : MsrCalendarAndMarketMath.ResolveBillingCadence(offTermDays);
                             MsrHypervisorContext.AvailableOffers.Add(new MsrContractOffer
                             {
                                 OfferId = offId,
@@ -388,7 +537,7 @@ namespace ModularServerRack.Simulation
                                 VmPrefix = Unesc(p[4]),
                                 Path = offPath,
                                 Mode = offMode,
-                                Tier = Mathf.Clamp(ParseInt(p[7], 1), 1, 4),
+                                Tier = offTier,
                                 MinVms = Math.Max(1, ParseInt(p[8], 1)),
                                 StartVms = Math.Max(1, ParseInt(p[9], 1)),
                                 MaxVms = Math.Max(1, ParseInt(p[10], 1)),
@@ -397,7 +546,7 @@ namespace ModularServerRack.Simulation
                                 MaxExtraStorageTb = ParseFloat(p[13]),
                                 VmCpuCores = ParseInt(p[14], 4),
                                 VmRamGb = ParseInt(p[15], 8),
-                                VmGpuTflops = ParseFloat(p[16]),
+                                VmGpuCores = vmGpuCores,
                                 VmGpuVramGb = ParseInt(p[17]),
                                 VmStorageTb = ParseFloat(p[18], 1f),
                                 VmStorageIoGbps = ParseFloat(p[19], 0.5f),
@@ -413,20 +562,22 @@ namespace ModularServerRack.Simulation
                                 BatchDeadlineSeconds = ParseFloat(p[29]),
                                 PayoutPerCycle = ParseInt(p[30], 250),
                                 ReputationReward = ParseInt(p[31], 25),
-                                Size = p.Length >= 33
-                                    ? (MsrContractSize)Mathf.Clamp(ParseInt(p[32]), 0, 3)
-                                    : MsrContractGenerator.InferSizeFromVmCount(Math.Max(1, ParseInt(p[9], 1)), Math.Max(1, ParseInt(p[10], 1))),
+                                Size = offSize,
                                 MinGroupComputeHosts = p.Length >= 34 ? ParseInt(p[33]) : 0,
                                 MinGroupCpuCores = p.Length >= 35 ? ParseInt(p[34]) : 0,
                                 MinGroupRamGb = p.Length >= 36 ? ParseInt(p[35]) : 0,
-                                MinGroupGpuTflops = p.Length >= 37 ? ParseFloat(p[36]) : 0f,
+                                MinGroupGpuCores = minGrpGpuCores,
                                 MinGroupGpuVramGb = p.Length >= 38 ? ParseInt(p[37]) : 0,
                                 MinGroupStorageTb = p.Length >= 39 ? ParseFloat(p[38]) : 0f,
                                 MinGroupStorageIoGbps = p.Length >= 40 ? ParseFloat(p[39]) : 0f,
                                 MaxGroupOvercommitRatio = p.Length >= 41 ? ParseInt(p[40]) : 0,
                                 DiurnalProfile = p.Length >= 42
                                     ? (MsrDiurnalProfile)Mathf.Clamp(ParseInt(p[41]), 0, 2)
-                                    : MsrLivingVmSim.InferDefaultDiurnalProfile(offPath, offMode, offId)
+                                    : MsrLivingVmSim.InferDefaultDiurnalProfile(offPath, offMode, offId),
+                                BatchForbidInterruptions = p.Length >= 44 && ParseInt(p[42]) != 0,
+                                BatchDeadlineMargin = p.Length >= 44 ? Math.Max(1.05f, ParseFloat(p[43], 1.35f)) : 1.35f,
+                                TermDays = offTermDays,
+                                BillingCadence = offCadence
                             });
                         }
                         break;
@@ -437,6 +588,7 @@ namespace ModularServerRack.Simulation
                             int conId = ParseInt(p[1]);
                             var conPath = (MsrHostingPathKind)Mathf.Clamp(ParseInt(p[5]), 0, 7);
                             var conMode = (MsrWorkloadMode)Mathf.Clamp(ParseInt(p[6]), 0, 1);
+                            int conTier = Mathf.Clamp(ParseInt(p[7], 1), 1, 4);
                             float cycTimer = Math.Max(0f, ParseFloat(p[31]));
                             float parsedSla = Mathf.Clamp(ParseFloat(p[32], 100f), 0f, 100f);
                             float rawUsageInt = p.Length >= 64 ? Math.Max(0f, ParseFloat(p[63])) : cycTimer;
@@ -458,6 +610,53 @@ namespace ModularServerRack.Simulation
                                 initPaySec = 0f;
                                 initUsageInt = 0f;
                             }
+                            int vmGpuCores = isPreV4Save
+                                ? MsrHardwareSpecs.MigrateLegacyTflopsToGpuCores(ParseFloat(p[18]), conTier)
+                                : ParseInt(p[18]);
+                            int minGrpGpuCores = p.Length >= 55
+                                ? (isPreV4Save
+                                    ? MsrHardwareSpecs.MigrateLegacyTflopsToGpuCores(ParseFloat(p[54]), conTier)
+                                    : ParseInt(p[54]))
+                                : 0;
+                            float batchTotal = ParseFloat(p[35]);
+                            float batchProg = ParseFloat(p[36]);
+                            float batchRem = ParseFloat(p[37]);
+                            float ageSec = ParseFloat(p[30]);
+                            float initDeadline = p.Length >= 67 ? Math.Max(0f, ParseFloat(p[66])) : Math.Max(batchRem, ageSec + batchRem);
+                            float lastCkpt = p.Length >= 68
+                                ? Math.Max(0f, ParseFloat(p[67]))
+                                : (batchTotal > 0.01f ? (float)(Math.Floor(Math.Max(0f, batchProg / batchTotal) * 5f + 0.001f) * 0.20 * batchTotal) : 0f);
+                            bool forbidInt = p.Length >= 69 && ParseInt(p[68]) != 0;
+                            float burstRem = p.Length >= 70 ? Math.Max(0f, ParseFloat(p[69])) : 0f;
+
+                            var conSize = p.Length >= 51
+                                ? (MsrContractSize)Mathf.Clamp(ParseInt(p[50]), 0, 3)
+                                : MsrContractGenerator.InferSizeFromVmCount(Math.Max(1, ParseInt(p[11], 1)), Math.Max(1, ParseInt(p[12], 1)));
+                            int termDays = p.Length >= 74 ? ParseInt(p[73]) : 0;
+                            float termSec = p.Length >= 65 ? Math.Max(0f, ParseFloat(p[64])) : 0f;
+                            float termElap = p.Length >= 75 ? Math.Max(0f, ParseFloat(p[74])) : 0f;
+                            var cadence = p.Length >= 76
+                                ? (MsrBillingCadence)Mathf.Clamp(ParseInt(p[75]), 0, 2)
+                                : MsrCalendarAndMarketMath.ResolveBillingCadence(termDays);
+                            float lockedMkt = p.Length >= 77 ? Mathf.Clamp(ParseFloat(p[76], 1.0f), 0.50f, 1.50f) : 1.0f;
+                            var renState = p.Length >= 78 ? (MsrRenewalState)Mathf.Clamp(ParseInt(p[77]), 0, 3) : MsrRenewalState.None;
+                            int renPropDays = p.Length >= 79 ? ParseInt(p[78]) : 0;
+                            float renPropMkt = p.Length >= 80 ? Mathf.Clamp(ParseFloat(p[79], 1.0f), 0.50f, 1.50f) : 1.0f;
+                            int renewalsDone = p.Length >= 81 ? Math.Max(0, ParseInt(p[80])) : 0;
+                            bool earlyApplied = p.Length >= 82 && ParseInt(p[81]) != 0;
+                            float stmtElap = p.Length >= 83 ? Math.Max(0f, ParseFloat(p[82])) : 0f;
+                            float stmtHealthy = p.Length >= 84 ? Math.Max(0f, ParseFloat(p[83])) : 0f;
+                            long stmtAccrued = p.Length >= 85 ? Math.Max(0L, ParseLong(p[84])) : 0L;
+
+                            if ((isPreV6Save || termDays <= 0) && conMode == MsrWorkloadMode.SlaContinuous)
+                            {
+                                termDays = MsrCalendarAndMarketMath.InferLegacyActiveTermDays(conTier, conSize == MsrContractSize.DedicatedGroup);
+                                termSec = termDays * MsrCalendarAndMarketMath.ContractDaySeconds;
+                                termElap = Mathf.Min(ageSec, Math.Max(0f, termSec - MsrCalendarAndMarketMath.ContractDaySeconds * 2f));
+                                cadence = MsrCalendarAndMarketMath.ResolveBillingCadence(termDays);
+                                lockedMkt = 1.0f;
+                            }
+
                             curContract = new MsrActiveContract
                             {
                                 ContractId = conId,
@@ -466,7 +665,7 @@ namespace ModularServerRack.Simulation
                                 VmPrefix = Unesc(p[4]),
                                 Path = conPath,
                                 Mode = conMode,
-                                Tier = Mathf.Clamp(ParseInt(p[7], 1), 1, 4),
+                                Tier = conTier,
                                 GroupName = Unesc(p[8]),
                                 AnchorRackRefId = ParseLong(p[9]),
                                 AutoApproveScaling = ParseInt(p[10]) != 0,
@@ -477,7 +676,7 @@ namespace ModularServerRack.Simulation
                                 CurrentExtraStorageTb = ParseFloat(p[15]),
                                 VmCpuCores = ParseInt(p[16], 4),
                                 VmRamGb = ParseInt(p[17], 8),
-                                VmGpuTflops = ParseFloat(p[18]),
+                                VmGpuCores = vmGpuCores,
                                 VmGpuVramGb = ParseInt(p[19]),
                                 VmStorageTb = ParseFloat(p[20], 1f),
                                 VmStorageIoGbps = ParseFloat(p[21], 0.5f),
@@ -489,14 +688,18 @@ namespace ModularServerRack.Simulation
                                 ExpansionVmDownloadGb = ParseFloat(p[27], 1.5f),
                                 UploadResultGb = ParseFloat(p[28]),
                                 Phase = (MsrContractPhase)Mathf.Clamp(ParseInt(p[29]), 0, 6),
-                                AgeSeconds = ParseFloat(p[30]),
+                                AgeSeconds = ageSec,
                                 CycleTimerSeconds = cycTimer,
                                 SlaHealth = parsedSla,
                                 TransferTotalGb = ParseFloat(p[33]),
                                 TransferDoneGb = ParseFloat(p[34]),
-                                BatchTotalUnits = ParseFloat(p[35]),
-                                BatchProgressUnits = ParseFloat(p[36]),
-                                BatchDeadlineRemainingSec = ParseFloat(p[37]),
+                                BatchTotalUnits = batchTotal,
+                                BatchProgressUnits = batchProg,
+                                BatchDeadlineRemainingSec = batchRem,
+                                BatchInitialDeadlineSeconds = initDeadline,
+                                BatchLastCheckpointUnits = lastCkpt,
+                                BatchForbidInterruptions = forbidInt,
+                                BatchCheckpointBurstRemainingSec = burstRem,
                                 MigratingToGroup = Unesc(p[38]),
                                 MigrationTotalGb = ParseFloat(p[39]),
                                 MigrationDoneGb = ParseFloat(p[40]),
@@ -509,13 +712,11 @@ namespace ModularServerRack.Simulation
                                 NextScalingTimerSec = ParseFloat(p[47], 90f),
                                 OffboardNoticeRemainingSec = p.Length >= 49 ? ParseFloat(p[48]) : 0f,
                                 OffboardNoticeTotalSec = p.Length >= 50 ? ParseFloat(p[49]) : 0f,
-                                Size = p.Length >= 51
-                                    ? (MsrContractSize)Mathf.Clamp(ParseInt(p[50]), 0, 3)
-                                    : MsrContractGenerator.InferSizeFromVmCount(Math.Max(1, ParseInt(p[11], 1)), Math.Max(1, ParseInt(p[12], 1))),
+                                Size = conSize,
                                 MinGroupComputeHosts = p.Length >= 52 ? ParseInt(p[51]) : 0,
                                 MinGroupCpuCores = p.Length >= 53 ? ParseInt(p[52]) : 0,
                                 MinGroupRamGb = p.Length >= 54 ? ParseInt(p[53]) : 0,
-                                MinGroupGpuTflops = p.Length >= 55 ? ParseFloat(p[54]) : 0f,
+                                MinGroupGpuCores = minGrpGpuCores,
                                 MinGroupGpuVramGb = p.Length >= 56 ? ParseInt(p[55]) : 0,
                                 MinGroupStorageTb = p.Length >= 57 ? ParseFloat(p[56]) : 0f,
                                 MinGroupStorageIoGbps = p.Length >= 58 ? ParseFloat(p[57]) : 0f,
@@ -527,8 +728,23 @@ namespace ModularServerRack.Simulation
                                     ? (MsrDiurnalProfile)Mathf.Clamp(ParseInt(p[62]), 0, 2)
                                     : MsrLivingVmSim.InferDefaultDiurnalProfile(conPath, conMode, conId),
                                 CycleUsageIntegral = initUsageInt,
-                                ContractTermSeconds = p.Length >= 65 ? Math.Max(0f, ParseFloat(p[64])) : 0f,
-                                CyclePayableSeconds = initPaySec
+                                ContractTermSeconds = termSec,
+                                CyclePayableSeconds = initPaySec,
+                                VlanId = p.Length >= 71 ? MsrVlanConfig.ClampVlanId(ParseInt(p[70], 1)) : 1,
+                                MigratingToScopeId = p.Length >= 72 ? ParseLong(p[71]) : 0L,
+                                MigratingToVlanId = p.Length >= 73 ? MsrVlanConfig.ClampVlanId(ParseInt(p[72], 1)) : 1,
+                                TermDays = termDays,
+                                TermElapsedSeconds = termElap,
+                                BillingCadence = cadence,
+                                LockedMarketRateMultiplier = lockedMkt,
+                                RenewalState = renState,
+                                RenewalProposedTermDays = renPropDays,
+                                RenewalProposedMarketMult = renPropMkt,
+                                RenewalsCompleted = renewalsDone,
+                                EarlyBreakPenaltyApplied = earlyApplied,
+                                StatementElapsedSec = stmtElap,
+                                StatementHealthySec = stmtHealthy,
+                                StatementAccruedCr = stmtAccrued
                             };
                             MsrHypervisorContext.ActiveContracts.Add(curContract);
                             if (contractById != null)
@@ -539,13 +755,16 @@ namespace ModularServerRack.Simulation
                     case "VM":
                         if (curContract != null && p.Length >= 14)
                         {
+                            int vmGpuCores = isPreV4Save
+                                ? MsrHardwareSpecs.MigrateLegacyTflopsToGpuCores(ParseFloat(p[5]), curContract.Tier)
+                                : ParseInt(p[5]);
                             curContract.Vms.Add(new MsrVmInstance
                             {
                                 VmId = ParseInt(p[1]),
                                 Name = Unesc(p[2]),
                                 CpuCores = ParseInt(p[3], 4),
                                 RamGb = ParseInt(p[4], 8),
-                                GpuTflops = ParseFloat(p[5]),
+                                GpuCores = vmGpuCores,
                                 GpuVramGb = ParseInt(p[6]),
                                 StorageTb = ParseFloat(p[7], 1f),
                                 StorageIoGbps = ParseFloat(p[8], 0.5f),
@@ -556,7 +775,10 @@ namespace ModularServerRack.Simulation
                                 DownloadDoneGb = ParseFloat(p[13]),
                                 LifecycleProgress = p.Length >= 15 ? ParseFloat(p[14]) : 0f,
                                 LifecycleDurationSec = p.Length >= 16 ? ParseFloat(p[15], 3.5f) : 3.5f,
-                                LiveStorageTb = p.Length >= 17 ? Math.Max(0f, ParseFloat(p[16])) : 0f
+                                LiveStorageTb = p.Length >= 17 ? Math.Max(0f, ParseFloat(p[16])) : 0f,
+                                IsHostPinned = p.Length >= 18 && ParseInt(p[17]) != 0,
+                                IsMaintenanceParked = p.Length >= 19 && ParseInt(p[18]) != 0,
+                                DirtyRecoveryRemainingSec = p.Length >= 20 ? Math.Max(0f, ParseFloat(p[19])) : 0f
                             });
                         }
                         break;
@@ -596,17 +818,106 @@ namespace ModularServerRack.Simulation
 
                     case "GOVC":
                         if (p.Length >= 3 && MsrHypervisorContext.TryParseScopedGroupKey(Unesc(p[1]), out long govcScope, out string govcGrp))
-                            MsrHypervisorContext.SetGroupOvercommitRatio(govcScope, govcGrp, ParseInt(p[2], MsrHypervisorEngine.DefaultOvercommitRatio));
+                        {
+                            MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(govcScope, govcGrp, allowAutoDrsDefault: false);
+                            if (cfg != null) cfg.OvercommitRatio = MsrHypervisorContext.NormalizeOvercommitRatio(ParseInt(p[2], MsrHypervisorEngine.DefaultOvercommitRatio));
+                        }
                         break;
 
                     case "GPOL":
                         if (p.Length >= 3 && MsrHypervisorContext.TryParseScopedGroupKey(Unesc(p[1]), out long gpolScope, out string gpolGrp))
-                            MsrHypervisorContext.SetGroupPlacementPolicy(gpolScope, gpolGrp, MsrHypervisorContext.NormalizePlacementPolicy(ParseInt(p[2], (int)MsrHypervisorEngine.DefaultPlacementPolicy)));
+                        {
+                            MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(gpolScope, gpolGrp, allowAutoDrsDefault: false);
+                            if (cfg != null) cfg.PlacementPolicy = MsrHypervisorContext.NormalizePlacementPolicy(ParseInt(p[2], (int)MsrHypervisorEngine.DefaultPlacementPolicy));
+                        }
                         break;
 
                     case "GTHN":
                         if (p.Length >= 3 && MsrHypervisorContext.TryParseScopedGroupKey(Unesc(p[1]), out long gthnScope, out string gthnGrp))
-                            MsrHypervisorContext.SetGroupSanThinRatio(gthnScope, gthnGrp, ParseFloat(p[2], MsrHypervisorEngine.DefaultSanThinRatio));
+                        {
+                            MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(gthnScope, gthnGrp, allowAutoDrsDefault: false);
+                            if (cfg != null) cfg.SanThinRatio = MsrHypervisorContext.NormalizeSanThinRatio(ParseFloat(p[2], MsrHypervisorEngine.DefaultSanThinRatio));
+                        }
+                        break;
+
+                    case "CLST":
+                        if (p.Length >= 7 && MsrHypervisorContext.TryParseScopedGroupKey(Unesc(p[1]), out long clstScope, out string clstName))
+                        {
+                            MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(clstScope, clstName, allowAutoDrsDefault: false);
+                            if (cfg != null)
+                            {
+                                cfg.OvercommitRatio = MsrHypervisorContext.NormalizeOvercommitRatio(ParseInt(p[2], MsrHypervisorEngine.DefaultOvercommitRatio));
+                                cfg.PlacementPolicy = MsrHypervisorContext.NormalizePlacementPolicy(ParseInt(p[3], (int)MsrHypervisorEngine.DefaultPlacementPolicy));
+                                cfg.SanThinRatio = MsrHypervisorContext.NormalizeSanThinRatio(ParseFloat(p[4], MsrHypervisorEngine.DefaultSanThinRatio));
+                                cfg.HaPolicy = (MsrClusterHaPolicy)Mathf.Clamp(ParseInt(p[5], (int)MsrClusterHaPolicy.AutoQuorum), 0, 1);
+                                cfg.DrsMode = (MsrClusterDrsMode)Mathf.Clamp(ParseInt(p[6], (int)MsrClusterDrsMode.Manual), 0, 1);
+                            }
+                        }
+                        break;
+
+                    case "VLAN":
+                        if (p.Length >= 7 && MsrHypervisorContext.TryParseScopedGroupKey(Unesc(p[1]), out long vlanScope, out string vlanCluster))
+                        {
+                            MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(vlanScope, vlanCluster, allowAutoDrsDefault: false);
+                            if (cfg != null)
+                            {
+                                int vlanId = MsrVlanConfig.ClampVlanId(ParseInt(p[2], 1));
+                                string vlanName = Unesc(p[3]);
+                                var route = (MsrVlanRoutingMode)Mathf.Clamp(ParseInt(p[4]), 0, 3);
+                                var tenancy = (MsrVlanTenancyMode)Mathf.Clamp(ParseInt(p[5]), 0, 1);
+                                int qos = MsrVlanConfig.ClampWanQosPct(ParseInt(p[6], 100));
+                                cfg.UpsertVlan(vlanId, vlanName, route, tenancy, qos);
+                            }
+                        }
+                        break;
+
+                    case "TUN":
+                        if (p.Length >= 6)
+                        {
+                            long fwA = ParseLong(p[1]);
+                            int epA = Math.Max(1, ParseInt(p[2], 1));
+                            long fwB = ParseLong(p[3]);
+                            int epB = Math.Max(1, ParseInt(p[4], 1));
+                            int order = Math.Max(1, ParseInt(p[5], 1));
+                            if (fwA != 0L && fwB != 0L && fwA != fwB)
+                            {
+                                MsrHypervisorContext.SiteTunnels.Add(new MsrSiteTunnelRecord
+                                {
+                                    FirewallARefId = fwA,
+                                    EpochA = epA,
+                                    FirewallBRefId = fwB,
+                                    EpochB = epB,
+                                    CreatedOrder = order
+                                });
+                                if (order >= MsrHypervisorContext.NextTunnelCreatedOrder)
+                                    MsrHypervisorContext.NextTunnelCreatedOrder = order + 1;
+                            }
+                        }
+                        break;
+
+                    case "MAINT":
+                        if (p.Length >= 5)
+                        {
+                            long hostId = ParseLong(p[1]);
+                            if (hostId != 0L)
+                            {
+                                var state = (MsrHostMaintenanceState)Mathf.Clamp(ParseInt(p[2]), 0, 2);
+                                if (state != MsrHostMaintenanceState.Active)
+                                {
+                                    MsrHypervisorContext.MaintenanceHosts[hostId] = new MsrHostMaintenanceRecord
+                                    {
+                                        HostRefId = hostId,
+                                        State = state,
+                                        DrainElapsedSec = Math.Max(0f, ParseFloat(p[3])),
+                                        DrainDurationSec = Math.Max(0.5f, ParseFloat(p[4], MsrHostMaintenanceRecord.DefaultDrainDurationSec))
+                                    };
+                                }
+                            }
+                        }
+                        break;
+
+                    case "ONBD":
+                        MsrHypervisorContext.OnboardingDismissed = ParseInt(p[1]) != 0;
                         break;
 
                     case "RACT":
@@ -635,6 +946,12 @@ namespace ModularServerRack.Simulation
                             }
                             if (p.Length >= 12)
                                 cTel.LiveExtraStorageIoGbps = Math.Max(0f, ParseFloat(p[11]));
+                            if (p.Length >= 15)
+                            {
+                                cTel.WorstVmDelayMs = Math.Max(0f, ParseFloat(p[12]));
+                                cTel.GroupSanIoDelayMs = Math.Max(0f, ParseFloat(p[13]));
+                                cTel.LiveBatchSpeedRatio = Math.Max(0f, ParseFloat(p[14], 1f));
+                            }
                         }
                         break;
 
@@ -656,12 +973,21 @@ namespace ModularServerRack.Simulation
                                 if (p.Length >= 16)
                                 {
                                     vm.LiveRamGb = ParseFloat(p[10]);
-                                    vm.LiveGpuTflops = ParseFloat(p[11]);
+                                    vm.LiveGpuMhz = ParseFloat(p[11]);
                                     vm.LiveGpuDuty = ParseFloat(p[12]);
                                     vm.LiveStorageIoGbps = ParseFloat(p[13]);
                                     vm.LiveWanGbps = ParseFloat(p[14]);
                                     vm.LiveLanGbps = ParseFloat(p[15]);
-                                    vm.GpuLoadProfile = MsrLivingVmSim.ResolveGpuLoadProfile(vm.Name, vc.Path, vc.Mode, vm.GpuTflops);
+                                    vm.GpuLoadProfile = MsrLivingVmSim.ResolveGpuLoadProfile(vm.Name, vc.Path, vc.Mode, vm.GpuCores);
+                                }
+                                if (p.Length >= 19)
+                                {
+                                    vm.DemandGpuMhz = ParseFloat(p[16]);
+                                    vm.EffectiveDelayMs = Math.Max(0f, ParseFloat(p[17]));
+                                    int clkFlags = ParseInt(p[18]);
+                                    vm.IsCpuClockCapped = (clkFlags & 1) != 0;
+                                    vm.IsGpuClockCapped = (clkFlags & 2) != 0;
+                                    vm.CpuClockOverrunMs = (clkFlags & 4) != 0 ? vm.EffectiveDelayMs : 0f;
                                 }
                             }
                         }
@@ -677,7 +1003,37 @@ namespace ModularServerRack.Simulation
                                 MsrHypervisorContext.UnitLedFlagsByRefId[uid] = (byte)Mathf.Clamp(ParseInt(p[3]), 0, 255);
                                 MsrHypervisorContext.HostLiveCpuMhzByRefId[uid] = ParseFloat(p[4]);
                                 MsrHypervisorContext.HostAllocatedVcpuByRefId[uid] = ParseInt(p[5]);
+                                if (p.Length >= 10)
+                                {
+                                    MsrHypervisorContext.HostCpuDelayMsByRefId[uid] = Math.Max(0f, ParseFloat(p[6]));
+                                    MsrHypervisorContext.HostGpuDelayMsByRefId[uid] = Math.Max(0f, ParseFloat(p[7]));
+                                    MsrHypervisorContext.HostLiveGpuMhzByRefId[uid] = Math.Max(0f, ParseFloat(p[8]));
+                                    MsrHypervisorContext.HostAllocatedVgpuByRefId[uid] = Math.Max(0, ParseInt(p[9]));
+                                }
+                                if (p.Length >= 11)
+                                    MsrHypervisorContext.HostedLiveCustVmsByRefId[uid] = Math.Max(0, ParseInt(p[10]));
+                                if (p.Length >= 12)
+                                {
+                                    var mState = (MsrHostMaintenanceState)Mathf.Clamp(ParseInt(p[11]), 0, 2);
+                                    if (mState != MsrHostMaintenanceState.Active && !MsrHypervisorContext.MaintenanceHosts.ContainsKey(uid))
+                                    {
+                                        MsrHypervisorContext.MaintenanceHosts[uid] = new MsrHostMaintenanceRecord
+                                        {
+                                            HostRefId = uid,
+                                            State = mState
+                                        };
+                                    }
+                                }
                             }
+                        }
+                        break;
+
+                    case "GSAN":
+                        if (allowTelemetry && p.Length >= 3)
+                        {
+                            string skey = Unesc(p[1]);
+                            if (!string.IsNullOrEmpty(skey))
+                                MsrHypervisorContext.GroupSanIoDelayMsByKey[skey] = Math.Max(0f, ParseFloat(p[2]));
                         }
                         break;
 
@@ -690,7 +1046,7 @@ namespace ModularServerRack.Simulation
                                 Name = Unesc(p[2]),
                                 CpuCores = ParseInt(p[3]),
                                 RamGb = ParseInt(p[4]),
-                                GpuTflops = ParseFloat(p[5]),
+                                GpuCores = ParseInt(p[5]),
                                 GpuVramGb = ParseInt(p[6]),
                                 Status = (MsrVmStatus)Mathf.Clamp(ParseInt(p[7]), 0, 6),
                                 HostComputeRefId = ParseLong(p[8]),
@@ -703,13 +1059,13 @@ namespace ModularServerRack.Simulation
                                 LiveCpuDuty = ParseFloat(p[21]),
                                 StatusNote = Unesc(p[22]),
                                 LiveRamGb = p.Length >= 25 ? ParseFloat(p[23]) : 0f,
-                                LiveGpuTflops = p.Length >= 25 ? ParseFloat(p[24]) : 0f,
+                                LiveGpuMhz = p.Length >= 25 ? ParseFloat(p[24]) : 0f,
                                 LiveStorageIoGbps = p.Length >= 28 ? ParseFloat(p[25]) : 0f,
                                 LiveWanGbps = p.Length >= 28 ? ParseFloat(p[26]) : 0f,
                                 LiveLanGbps = p.Length >= 28 ? ParseFloat(p[27]) : 0f
                             };
-                            if (rdVm.GpuTflops > 0.01f && rdVm.LiveGpuTflops > 0f)
-                                rdVm.LiveGpuDuty = Mathf.Clamp01(rdVm.LiveGpuTflops / rdVm.GpuTflops);
+                            if (rdVm.GpuCores > 0 && rdVm.LiveGpuMhz > 1f)
+                                rdVm.LiveGpuDuty = Mathf.Clamp01(rdVm.LiveGpuMhz / (rdVm.GpuCores * 1500f));
                             var rdEntry = new MsrHypervisorEngine.MsrRdVmEntry
                             {
                                 Vm = rdVm,
@@ -733,6 +1089,21 @@ namespace ModularServerRack.Simulation
                 }
             }
 
+            if (!sawMktLine)
+            {
+                MsrGlobalMarketEngine.Reset();
+            }
+            else if (!sawMkthLine)
+            {
+                if (allowTelemetry) MsrGlobalMarketEngine.SyncClientHistoryToClock();
+                else MsrGlobalMarketEngine.BackfillHistoryFromCurrentClock();
+                MsrGlobalMarketEngine.RecomputeLiveRates();
+            }
+            else
+            {
+                MsrGlobalMarketEngine.RecomputeLiveRates();
+            }
+
             // Ensure legacy V1/V2 saves initialize persisted LiveStorageTb / LiveExtraStorageTb consistently
             for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
             {
@@ -754,6 +1125,11 @@ namespace ModularServerRack.Simulation
             if (isPreV3Save && !allowTelemetry)
             {
                 MsrHypervisorContext.PendingLegacyV2GroupOvercommitMigration = true;
+            }
+
+            if (isPreV5Save && !allowTelemetry)
+            {
+                MigrateLegacyPreV5ContractIsolation();
             }
 
             // One-time seamless migration for legacy V1 saves (SLA switched from Cr/min -> Cr/hr at 90x lower, Batch / 15)
@@ -782,6 +1158,29 @@ namespace ModularServerRack.Simulation
                         c.CurrentPayoutPerCycle = Math.Max(5, Mathf.RoundToInt(c.CurrentPayoutPerCycle / 15f));
                     }
                 }
+            }
+        }
+
+        private static void MigrateLegacyPreV5ContractIsolation()
+        {
+            for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                if (!c.IsDedicatedGroup && !c.RequiresBlackBoxL2)
+                    continue;
+                MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(c.AnchorRackRefId, c.GroupName, allowAutoDrsDefault: false);
+                if (cfg == null) continue;
+                if (cfg.Vlans.Count >= MsrVeClusterConfig.MaxVlansPerCluster)
+                {
+                    c.VlanId = 1;
+                    continue;
+                }
+                int vid = cfg.SuggestNextVlanId();
+                MsrVlanRoutingMode route = c.RequiresBlackBoxL2
+                    ? MsrVlanRoutingMode.AirGapEnclave
+                    : (c.RequiresPinFirewall ? MsrVlanRoutingMode.FirewallPin : MsrVlanRoutingMode.PublicWan);
+                cfg.UpsertVlan(vid, c.ClientName, route, MsrVlanTenancyMode.SingleClientIsolated, 100);
+                c.VlanId = vid;
             }
         }
 
@@ -827,5 +1226,8 @@ namespace ModularServerRack.Simulation
 
         private static float ParseFloat(string s, float def = 0f) =>
             float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) ? v : def;
+
+        private static double ParseDouble(string s, double def = 0.0) =>
+            double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : def;
     }
 }

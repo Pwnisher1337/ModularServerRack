@@ -109,6 +109,18 @@ namespace ModularServerRack.UI
                             "Inspect",
                             c => c.OpenContract(cid)));
                     }
+                    else if (con.Mode == MsrWorkloadMode.BatchJob && con.Phase == MsrContractPhase.Running &&
+                             !string.IsNullOrEmpty(con.HealthNote) &&
+                             (con.HealthNote.Contains("Rolled back") || con.HealthNote.Contains("stalled")))
+                    {
+                        Add(new NocIncident(
+                            IncidentSeverity.Critical,
+                            "BATCH FAULT",
+                            MsrImGuiStyle.StatusErr,
+                            $"'{con.Title}' ({con.GroupName}): {con.HealthNote}",
+                            "Inspect",
+                            c => c.OpenContract(cid)));
+                    }
                     else if (con.Phase == MsrContractPhase.Running && con.RunningVmCount < con.ActiveVmCount)
                     {
                         Add(new NocIncident(
@@ -116,6 +128,17 @@ namespace ModularServerRack.UI
                             "DEGRADED",
                             MsrImGuiStyle.StatusWarn,
                             $"'{con.Title}' ({con.GroupName}): {con.RunningVmCount}/{con.ActiveVmCount} VMs online — {con.HealthNote}",
+                            "Inspect",
+                            c => c.OpenContract(cid)));
+                    }
+                    else if (con.Phase == MsrContractPhase.Running && con.WorstVmDelayMs > 20f)
+                    {
+                        bool critDelay = con.Archetype == MsrWorkloadArchetype.LatencyCritical || con.WorstVmDelayMs > 45f;
+                        Add(new NocIncident(
+                            critDelay ? IncidentSeverity.Critical : IncidentSeverity.Warning,
+                            "VM DELAY",
+                            critDelay ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                            $"'{con.Title}' ({con.GroupName}): VM scheduling/SAN delay at {con.WorstVmDelayMs:F0} ms.",
                             "Inspect",
                             c => c.OpenContract(cid)));
                     }
@@ -130,6 +153,21 @@ namespace ModularServerRack.UI
                             ord.IsScaleUp ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan,
                             $"'{con.Title}' ({con.GroupName}): {ord.Reason}",
                             "Resolve",
+                            c => c.OpenContract(cid)));
+                    }
+
+                    if (con.RenewalState == MsrRenewalState.OfferPending && con.Phase != MsrContractPhase.Terminating)
+                    {
+                        float renewMkt = con.RenewalProposedMarketMult > 0.01f
+                            ? con.RenewalProposedMarketMult
+                            : MsrGlobalMarketEngine.GetPathMarketMultiplier(con.Path);
+                        float effRenew = renewMkt * MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(con.Path);
+                        Add(new NocIncident(
+                            IncidentSeverity.Action,
+                            "RENEWAL",
+                            MsrImGuiStyle.AccentOrange,
+                            $"'{con.Title}' ({con.GroupName}): matures in {MsrCalendarAndMarketMath.FormatDaysShort(con.TermRemainingSeconds)} — renew +{con.RenewalProposedTermDays}d @ {renewMkt:F2}x ({effRenew:F2}x eff).",
+                            "Respond",
                             c => c.OpenContract(cid)));
                     }
                 }
@@ -200,8 +238,8 @@ namespace ModularServerRack.UI
                     "LAN OVER",
                     MsrImGuiStyle.StatusErr,
                     $"LAN switch fabric over-subscribed ({snap.ManagedServers}/{snap.TotalLanMaxServers} servers) — install more LAN Switch Modules.",
-                    "Workloads",
-                    c => c.OpenWorkloads()));
+                    "Monitor",
+                    c => c.OpenMonitoring(MsrMonitoringSubTab.HealthAndTriage)));
             }
 
             // 5. Group CPU Contention & SAN Capacity Alerts
@@ -217,6 +255,37 @@ namespace ModularServerRack.UI
                         "CPU OVER",
                         MsrImGuiStyle.StatusWarn,
                         $"Group '{gName}' physical CPU MHz saturated ({MsrHardwareSpecs.FormatCpuFreqMhz(alloc.ContractDemandCpuMhz)} demand vs {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineCpuMhz)} online).",
+                        "Group",
+                        c => c.OpenGroup(gName)));
+                }
+                if (alloc.HasGpuContention)
+                {
+                    Add(new NocIncident(
+                        IncidentSeverity.Warning,
+                        "GPU OVER",
+                        MsrImGuiStyle.StatusWarn,
+                        $"Group '{gName}' physical GPU MHz saturated ({MsrHardwareSpecs.FormatCpuFreqMhz(alloc.ContractDemandGpuMhz)} demand vs {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineGpuMhz)} online).",
+                        "Group",
+                        c => c.OpenGroup(gName)));
+                }
+                if (alloc.WorstHostCpuDelayMs > 20f || alloc.WorstHostGpuDelayMs > 20f)
+                {
+                    bool critHostDelay = alloc.WorstHostCpuDelayMs > 35f || alloc.WorstHostGpuDelayMs > 35f;
+                    Add(new NocIncident(
+                        critHostDelay ? IncidentSeverity.Critical : IncidentSeverity.Warning,
+                        "HOST DELAY",
+                        critHostDelay ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                        $"Group '{gName}' host scheduling delay high (CPU {alloc.WorstHostCpuDelayMs:F0} ms · GPU {alloc.WorstHostGpuDelayMs:F0} ms) — lower overcommit or add fast hosts.",
+                        "Group",
+                        c => c.OpenGroup(gName)));
+                }
+                if (alloc.GroupSanIoDelayMs > 12f)
+                {
+                    Add(new NocIncident(
+                        IncidentSeverity.Warning,
+                        "SAN WAIT",
+                        MsrImGuiStyle.StatusWarn,
+                        $"Group '{gName}' SAN I/O queue delay at +{alloc.GroupSanIoDelayMs:F0} ms — add NVMe SSDs or Storage nodes.",
                         "Group",
                         c => c.OpenGroup(gName)));
                 }
@@ -265,9 +334,16 @@ namespace ModularServerRack.UI
             else WarningCount++;
         }
 
-        public void Draw(MsrConsoleContext ctx, MsrTelemetryPopupWindow telemetryPopup)
+        public void Draw(
+            MsrConsoleContext ctx,
+            MsrTelemetryPopupWindow telemetryPopup,
+            bool showGuideButton = false,
+            bool guideActive = false,
+            Action onToggleGuide = null)
         {
             float sp = ImGui.GetStyle().ItemSpacing.x;
+            string guideLbl = guideActive ? "Hide Guide##OvGuideToggle" : "? Guide##OvGuideToggle";
+            float guideW = showGuideButton ? MsrImGuiWidgets.MeasureButtonWidth(guideLbl) + sp : 0f;
             string popLbl = telemetryPopup != null && telemetryPopup.IsOpen
                 ? "Close Telemetry Popup##OvTelPop"
                 : "Pop Out Telemetry##OvTelPop";
@@ -275,6 +351,7 @@ namespace ModularServerRack.UI
 
             if (_incidents.Count == 0)
             {
+                float rightNomW = guideW + popW;
                 MsrImGuiWidgets.FramedCard(
                     "OvNominalStrip",
                     MsrImGuiStyle.CardBg,
@@ -288,10 +365,18 @@ namespace ModularServerRack.UI
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.TextSecondary,
                             "No thermal, power, SLA, LAN, or scaling alerts on this datacenter network.",
-                            Mathf.Max(120f, ImGui.GetContentRegionAvail().x - popW - padR - 14f));
+                            Mathf.Max(120f, ImGui.GetContentRegionAvail().x - rightNomW - padR - 14f));
 
                         ImGui.SameLine();
-                        MsrImGuiWidgets.AlignRight(popW + padR, minGap: 8f);
+                        MsrImGuiWidgets.AlignRight(rightNomW + padR, minGap: 8f);
+                        if (showGuideButton)
+                        {
+                            if (MsrImGuiWidgets.Button(guideLbl, guideActive ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                                onToggleGuide?.Invoke();
+                            if (ImGui.IsItemHovered())
+                                MsrImGuiWidgets.ShowTooltip("Show or hide the 5-step Datacenter Commissioning Guide.");
+                            ImGui.SameLine();
+                        }
                         if (MsrImGuiWidgets.Button(popLbl, telemetryPopup != null && telemetryPopup.IsOpen ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
                             telemetryPopup?.Toggle();
                     });
@@ -304,7 +389,7 @@ namespace ModularServerRack.UI
                 ? "Collapse##OvIncMore"
                 : $"Show All ({_incidents.Count})##OvIncMore";
             float moreW = hasOverflow ? MsrImGuiWidgets.MeasureButtonWidth(moreLbl) + sp : 0f;
-            float rightW = moreW + popW + 4f;
+            float rightW = guideW + moreW + popW + 4f;
 
             MsrImGuiWidgets.FramedCard(
                 "OvIncidentHdrStrip",
@@ -328,6 +413,14 @@ namespace ModularServerRack.UI
 
                     ImGui.SameLine();
                     MsrImGuiWidgets.AlignRight(rightW + padR, minGap: 8f);
+                    if (showGuideButton)
+                    {
+                        if (MsrImGuiWidgets.Button(guideLbl, guideActive ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                            onToggleGuide?.Invoke();
+                        if (ImGui.IsItemHovered())
+                            MsrImGuiWidgets.ShowTooltip("Show or hide the 5-step Datacenter Commissioning Guide.");
+                        ImGui.SameLine();
+                    }
                     if (hasOverflow)
                     {
                         if (MsrImGuiWidgets.Button(moreLbl, MsrImGuiStyle.ToneDark))

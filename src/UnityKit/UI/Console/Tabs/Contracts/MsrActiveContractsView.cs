@@ -14,12 +14,26 @@ namespace ModularServerRack.UI
     /// </summary>
     internal sealed class MsrActiveContractsView
     {
+        private struct MigTargetOption
+        {
+            public MsrNetworkSnapshot Snap;
+            public MsrGroupSnapshot Group;
+            public string SiteName;
+        }
+
         private int _selectedContractId;
         private bool _selectNewestOnNextDraw;
         private bool _alertsOnlyFilter;
         private string _searchFilter = string.Empty;
         private MsrInlineConfirmState _confirmCancel;
         private readonly List<MsrActiveContract> _sortedBuffer = new List<MsrActiveContract>();
+        private readonly List<MigTargetOption> _migTargets = new List<MigTargetOption>(16);
+
+        private int _migPopContractId;
+        private long _migDestScopeId;
+        private string _migDestCluster = string.Empty;
+        private int _migDestVlanId = 1;
+        private bool _migAutoIsoVlan;
 
         public void Reset()
         {
@@ -28,6 +42,12 @@ namespace ModularServerRack.UI
             _alertsOnlyFilter = false;
             _searchFilter = string.Empty;
             _confirmCancel.Clear();
+            _migTargets.Clear();
+            _migPopContractId = 0;
+            _migDestScopeId = 0L;
+            _migDestCluster = string.Empty;
+            _migDestVlanId = 1;
+            _migAutoIsoVlan = false;
         }
 
         public void ClearConfirmations()
@@ -57,8 +77,8 @@ namespace ModularServerRack.UI
             {
                 MsrImGuiWidgets.InfoBox(
                     "NoActiveContractsBox",
-                    "No Active Contracts on this Data Cable network",
-                    "Assign your 2U Compute & 2U Storage Servers into a Server Group, install a LAN Switch + WAN Uplink Module, and accept an offer from Available Offers to download and spawn your first VMs.",
+                    "No Active Contracts on this Site or paired UP Sites",
+                    "Assign your 2U Compute & 2U Storage Servers into an MSR-VE Cluster, install a LAN Switch + WAN Uplink Module, and accept an offer from Available Offers to download and spawn your first VMs.",
                     MsrImGuiStyle.AccentOrange,
                     badgeText: "READY",
                     drawFooter: () =>
@@ -66,8 +86,8 @@ namespace ModularServerRack.UI
                         if (MsrImGuiWidgets.Button("Browse Available Offers##EmptyToOffers", MsrImGuiStyle.ToneOrange))
                             ctx.ContractsSubTab = MsrContractsSubTab.Offers;
                         ImGui.SameLine();
-                        if (MsrImGuiWidgets.Button("Manage Server Groups##EmptyToGroups", MsrImGuiStyle.TonePrimary))
-                            ctx.SwitchTab(MsrConsoleTabId.Groups);
+                        if (MsrImGuiWidgets.Button("Manage MSR-VE Clusters##EmptyToGroups", MsrImGuiStyle.TonePrimary))
+                            ctx.SwitchTab(MsrConsoleTabId.MsrVe);
                     });
                 return;
             }
@@ -154,7 +174,7 @@ namespace ModularServerRack.UI
 
                     if (contracts.Count >= 5)
                     {
-                        MsrImGuiWidgets.SearchInput("ActiveContractSearch", ref _searchFilter, "Filter title, client, group...", width: ImGui.GetContentRegionAvail().x);
+                        MsrImGuiWidgets.SearchInput("ActiveContractSearch", ref _searchFilter, "Filter title, client, cluster...", width: ImGui.GetContentRegionAvail().x);
                         ImGui.Spacing();
                     }
                 }
@@ -206,6 +226,7 @@ namespace ModularServerRack.UI
         {
             if (c == null) return false;
             if (c.PendingOrder != null) return true;
+            if (c.RenewalState == MsrRenewalState.OfferPending && c.Phase != MsrContractPhase.Terminating) return true;
             if (c.IsDedicatedFloorBreached) return true;
             if (c.Mode == MsrWorkloadMode.SlaContinuous && c.SlaHealth < MsrHypervisorEngine.SlaPayoutMinHealth) return true;
             if (c.IsInOffboardNotice) return true;
@@ -224,15 +245,16 @@ namespace ModularServerRack.UI
             if (c.IsDedicatedFloorBreached) return 1;
             if (c.Mode == MsrWorkloadMode.SlaContinuous && c.SlaHealth < MsrHypervisorEngine.SlaPayoutMinHealth) return 2;
             if (c.PendingOrder != null) return 3;
+            if (c.RenewalState == MsrRenewalState.OfferPending && c.Phase != MsrContractPhase.Terminating) return 4;
             for (int i = 0; i < c.Vms.Count; i++)
             {
                 if (c.Vms[i].Status == MsrVmStatus.Offline || c.Vms[i].Status == MsrVmStatus.Degraded)
-                    return 4;
+                    return 5;
             }
-            if (c.IsInOffboardNotice) return 5;
-            if (c.Phase == MsrContractPhase.Migrating || c.Phase == MsrContractPhase.Terminating) return 6;
-            if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading) return 7;
-            return 8;
+            if (c.IsInOffboardNotice) return 6;
+            if (c.Phase == MsrContractPhase.Migrating || c.Phase == MsrContractPhase.Terminating) return 7;
+            if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading) return 8;
+            return 9;
         }
 
         private static int CompareContractsByPriority(MsrActiveContract a, MsrActiveContract b)
@@ -248,7 +270,8 @@ namespace ModularServerRack.UI
         private static bool DrawActiveContractListCard(MsrActiveContract c, bool selected)
         {
             (string phTxt, Vector4 phCol) = MsrConsoleFormatters.GetContractPhaseBadge(c);
-            int dispPay = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrConfig.ContractPayoutMultiplier));
+            float contractEffMult = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
+            int dispPay = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrConfig.ContractPayoutMultiplier * contractEffMult));
 
             string rightTag;
             Vector4 rightCol;
@@ -256,6 +279,11 @@ namespace ModularServerRack.UI
             {
                 rightTag = c.PendingOrder.IsScaleUp ? "!SCALE UP" : "!SCALE DN";
                 rightCol = c.PendingOrder.IsScaleUp ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan;
+            }
+            else if (c.RenewalState == MsrRenewalState.OfferPending && c.Phase != MsrContractPhase.Terminating)
+            {
+                rightTag = $"RENEW {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)}";
+                rightCol = MsrImGuiStyle.AccentOrange;
             }
             else if (c.Phase == MsrContractPhase.Downloading)
             {
@@ -292,7 +320,7 @@ namespace ModularServerRack.UI
                 else
                 {
                     int livePay = MsrMeteredBilling.GetDisplayLiveSlaRateInt(
-                        c, MsrConfig.ContractPayoutMultiplier, MsrHypervisorEngine.MarketRateMultiplier);
+                        c, MsrConfig.ContractPayoutMultiplier, contractEffMult);
                     rightTag = $"+{livePay:N0} Cr/hr";
                     rightCol = c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble
                         ? MsrImGuiStyle.StatusWarn
@@ -307,10 +335,22 @@ namespace ModularServerRack.UI
 
             string sizeShort = MsrContractGenerator.GetContractSizeShort(c.Size);
             (string diurTxt, _, _) = MsrConsoleFormatters.GetDiurnalBadge(c.DiurnalProfile);
-            string stateSnippet = c.Mode == MsrWorkloadMode.SlaContinuous
-                ? $"SLA {c.SlaHealth:F0}%"
-                : $"Batch {c.BatchFraction * 100f:F0}%";
-            string sub = $"T{c.Tier} {sizeShort} · {diurTxt}  ·  {c.GroupName}  ·  {c.RunningVmCount}/{c.Vms.Count} VM  ·  {stateSnippet}";
+            string stateSnippet;
+            if (c.Mode == MsrWorkloadMode.SlaContinuous)
+            {
+                string termSnippet = c.TermDays > 0
+                    ? $" · {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} ({c.LockedMarketRateMultiplier:F2}x)"
+                    : string.Empty;
+                string renewSnippet = c.RenewalState == MsrRenewalState.WillRenew ? " · RENEW"
+                                    : c.RenewalState == MsrRenewalState.WillExpire ? " · EXPIRE"
+                                    : string.Empty;
+                stateSnippet = $"SLA {c.SlaHealth:F0}%{termSnippet}{renewSnippet}";
+            }
+            else
+            {
+                stateSnippet = $"Batch {c.BatchFraction * 100f:F0}%";
+            }
+            string sub = $"T{c.Tier} {sizeShort} · {diurTxt}  ·  {c.GroupName} · VLAN {c.VlanId}  ·  {c.RunningVmCount}/{c.Vms.Count} VM  ·  {stateSnippet}";
 
             float barFrac;
             Vector4 barCol;
@@ -344,7 +384,12 @@ namespace ModularServerRack.UI
                        : phCol;
             }
 
-            Vector4? borderTint = (c.PendingOrder != null && !selected) ? (Vector4?)MsrImGuiStyle.StatusWarn : null;
+            Vector4? borderTint = !selected
+                ? (c.PendingOrder != null ? (Vector4?)MsrImGuiStyle.StatusWarn
+                    : (c.RenewalState == MsrRenewalState.OfferPending && c.Phase != MsrContractPhase.Terminating
+                        ? (Vector4?)MsrImGuiStyle.AccentOrange
+                        : null))
+                : null;
 
             return MsrImGuiWidgets.SelectableCard(
                 $"active_con_{c.ContractId}",
@@ -362,7 +407,7 @@ namespace ModularServerRack.UI
 
         private void DrawContractInspector(MsrConsoleContext ctx, MsrActiveContract c, ref MsrTimedBanner feedback)
         {
-            MsrNetworkSnapshot snap = ctx.Snapshot;
+            MsrNetworkSnapshot contractSnap = FindSnapshotForContract(ctx, c);
             (string phTxt, Vector4 phCol) = MsrConsoleFormatters.GetContractPhaseBadge(c);
             string pathShort = MsrContractGenerator.GetPathShortName(c.Path);
             string sizeFull = MsrContractGenerator.GetContractSizeFull(c.Size);
@@ -372,7 +417,7 @@ namespace ModularServerRack.UI
             // =================================================================
             // 1. HEADER & ACTION CLUSTER
             // =================================================================
-            DrawInspectorHeader(ctx, c, phTxt, phCol, pathShort, sizeFull, breachFine, breachRep, ref feedback);
+            DrawInspectorHeader(ctx, contractSnap, c, phTxt, phCol, pathShort, sizeFull, breachFine, breachRep, ref feedback);
 
             ImGui.Spacing();
             ImGui.Separator();
@@ -402,27 +447,39 @@ namespace ModularServerRack.UI
             }
             else
             {
+                bool expElig = c.BatchInitialDeadlineSeconds > 1f &&
+                               c.BatchDeadlineRemainingSec >= c.BatchInitialDeadlineSeconds * 0.20f;
                 string batchVal = c.Phase == MsrContractPhase.Uploading ? $"Upload {c.TransferFraction * 100f:F0}%"
                                 : c.Phase == MsrContractPhase.Downloading ? $"DL {c.TransferFraction * 100f:F0}%"
                                 : $"{c.BatchFraction * 100f:F0}%";
+                float chkFrac = c.BatchTotalUnits > 0.01f ? c.BatchLastCheckpointUnits / c.BatchTotalUnits : 0f;
+                string chkLabel = c.BatchForbidInterruptions
+                    ? "STRICT NO-INT"
+                    : $"Chk {Mathf.FloorToInt(chkFrac * 100f)}%";
+                string expTag = expElig ? " · +20% EXP" : string.Empty;
                 kpiHealth = new MsrKpiItem("BATCH PROGRESS", batchVal,
-                    $"Deadline {MsrConsoleFormatters.FormatTimeShort(c.BatchDeadlineRemainingSec)} left",
+                    $"Left {MsrConsoleFormatters.FormatTimeShort(c.BatchDeadlineRemainingSec)} · {chkLabel}{expTag}",
                     c.BatchDeadlineRemainingSec < 60f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute);
             }
+
+            float contractEffMult = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
+            float liveMktMult = MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
+            float repYieldMult = MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(c.Path);
+            dispPayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrConfig.ContractPayoutMultiplier * contractEffMult));
 
             string payVal, paySub;
             Vector4 payAcc;
             if (c.Mode == MsrWorkloadMode.SlaContinuous)
             {
                 int livePayInt = MsrMeteredBilling.GetDisplayLiveSlaRateInt(
-                    c, MsrConfig.ContractPayoutMultiplier, MsrHypervisorEngine.MarketRateMultiplier);
+                    c, MsrConfig.ContractPayoutMultiplier, contractEffMult);
                 payVal = c.Phase == MsrContractPhase.Downloading ? $"+{dispPayout:N0} Cr/hr nom"
                        : c.IsDeployingInitialCluster ? "Booting (0 Cr/hr)"
                        : c.IsSlaPayoutSuspended ? "0 Cr/hr (Paused)"
                        : $"+{livePayInt:N0} Cr/hr live";
                 paySub = c.Phase == MsrContractPhase.Downloading
-                    ? $"Breach fine -{breachFine:N0} Cr"
-                    : $"Nom +{dispPayout:N0}/hr ({bill.UsageIndex:F2}x) · Earned {c.TotalEarnedCredits:N0} Cr";
+                    ? $"Lock {c.LockedMarketRateMultiplier:F2}x · Breach -{breachFine:N0} Cr"
+                    : $"Nom +{dispPayout:N0}/hr ({bill.UsageIndex:F2}x) · Lock {c.LockedMarketRateMultiplier:F2}x · +{(repYieldMult - 1f) * 100f:F0}% Yield";
                 payAcc = c.IsSlaPayoutSuspended ? MsrImGuiStyle.StatusErr
                        : c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble ? MsrImGuiStyle.StatusWarn
                        : MsrImGuiStyle.AccentOrange;
@@ -430,7 +487,7 @@ namespace ModularServerRack.UI
             else
             {
                 payVal = $"{dispPayout:N0} Cr Reward";
-                paySub = $"Miss Fine -{breachFine:N0} Cr / -{breachRep} Rep";
+                paySub = $"Spot {liveMktMult:F2}x · +{(repYieldMult - 1f) * 100f:F0}% Yield · Miss -{breachFine:N0} Cr";
                 payAcc = MsrImGuiStyle.AccentOrange;
             }
 
@@ -442,21 +499,47 @@ namespace ModularServerRack.UI
             Vector4 vmAcc = c.RunningVmCount < c.ActiveVmCount ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute;
 
             string fpVal = $"{c.TotalCpuCores} vCPU · {MsrHardwareSpecs.FormatCapacityGb(c.TotalRamGb)}";
-            string gpuPart = c.TotalGpuTflops > 0.01f ? $"{c.TotalGpuTflops:F0} TF ({c.TotalGpuVramGb}G) · " : string.Empty;
+            string gpuPart = c.TotalGpuCores > 0
+                ? $"{c.TotalGpuCores} vGPU ({MsrHardwareSpecs.FormatCpuFreqMhz(c.TotalLiveGpuMhz)} · {c.TotalGpuVramGb}G) · "
+                : string.Empty;
             string fpSub = $"{gpuPart}{MsrHardwareSpecs.FormatStorageTb(c.TotalStorageTb)} · {c.TotalStorageIoGbps:F1} GB/s · {c.TotalWanGbps:F1}G WAN";
+
+            Vector4 delayCol = MsrConsoleFormatters.GetDelayColor(c.Archetype, c.WorstVmDelayMs);
+            string delayVal = c.RunningVmCount > 0 ? $"{c.WorstVmDelayMs:F0} ms" : "0 ms";
+            string delaySub = c.GroupSanIoDelayMs > 0.1f
+                ? $"SAN I/O +{c.GroupSanIoDelayMs:F1} ms"
+                : MsrComputePhysics.GetArchetypeShortTag(c.Archetype);
 
             MsrImGuiWidgets.KpiStrip(
                 kpiHealth,
                 new MsrKpiItem("REVENUE & RISK", payVal, paySub, payAcc),
                 new MsrKpiItem("VM FLEET", $"{c.RunningVmCount} / {c.Vms.Count} Online", vmSub, vmAcc),
-                new MsrKpiItem("LIVE FOOTPRINT", fpVal, fpSub, MsrImGuiStyle.AccentCyan));
+                new MsrKpiItem("LIVE FOOTPRINT", fpVal, fpSub, MsrImGuiStyle.AccentCyan),
+                new MsrKpiItem("SCHED & SAN DELAY", delayVal, delaySub, delayCol));
 
             ImGui.Spacing();
 
             // =================================================================
             // 3. LIVE TRANSFER / NOTICE / BATCH PROGRESS BAR (WHEN ACTIVE)
             // =================================================================
-            DrawPhaseProgressBar(c);
+            DrawPhaseProgressBar(ctx, contractSnap, c, ref feedback);
+
+            // =================================================================
+            // 3B. FIXED-TERM SLA PROGRESS, STATEMENT DIVIDEND & RENEWAL QUOTE
+            // =================================================================
+            if (c.Mode == MsrWorkloadMode.SlaContinuous && c.TermDays > 0)
+            {
+                DrawFixedTermProgressCard(c, liveMktMult, repYieldMult);
+                ImGui.Spacing();
+            }
+
+            if (c.Mode == MsrWorkloadMode.SlaContinuous &&
+                c.Phase != MsrContractPhase.Terminating &&
+                c.RenewalState != MsrRenewalState.None)
+            {
+                DrawRenewalOfferBanner(ctx, c, repYieldMult, ref feedback);
+                ImGui.Spacing();
+            }
 
             // =================================================================
             // 4. DIAGNOSTIC HEALTH CALLOUT (ONLY WHEN FAULT / RISK / BREACH)
@@ -532,7 +615,7 @@ namespace ModularServerRack.UI
                 $"{sanSummary}{compNote}  ·  I/O {c.TotalLiveStorageIoGbps:F1}/{c.TotalStorageIoGbps:F1} GB/s  ·  WAN {c.TotalLiveWanGbps:F1}/{c.TotalWanGbps:F1}G  ·  LAN {c.TotalLiveLanGbps:F1}G",
                 c.VmPrefix,
                 MsrImGuiStyle.UnitCompute,
-                $"VM hostname prefix '{c.VmPrefix}'. Click any physical host server link below to inspect it in Racks & Servers.",
+                $"VM hostname prefix '{c.VmPrefix}'. Click any physical host server link below to inspect it in the Hardware tab.",
                 MsrImGuiStyle.TextPrimary);
             ImGui.Spacing();
 
@@ -545,12 +628,13 @@ namespace ModularServerRack.UI
             }
             else
             {
-                MsrVmTableView.DrawContractVmTable(ctx, $"##ContractVmsTbl_{c.ContractId}", c.Vms);
+                MsrVmTableView.DrawContractVmTable(ctx, $"##ContractVmsTbl_{c.ContractId}", c.Vms, c);
             }
         }
 
         private void DrawInspectorHeader(
             MsrConsoleContext ctx,
+            MsrNetworkSnapshot contractSnap,
             MsrActiveContract c,
             string phTxt,
             Vector4 phCol,
@@ -560,38 +644,61 @@ namespace ModularServerRack.UI
             int breachRep,
             ref MsrTimedBanner feedback)
         {
-            MsrNetworkSnapshot snap = ctx.Snapshot;
+            MsrNetworkSnapshot srcSnap = contractSnap ?? ctx.Snapshot;
+            long srcScopeId = srcSnap != null ? srcSnap.ScopeId : 0L;
             float sp = ImGui.GetStyle().ItemSpacing.x;
 
             // Compute right-aligned action cluster width first
             bool isTerminating = c.Phase == MsrContractPhase.Terminating;
             bool isLongTermActive = c.Mode == MsrWorkloadMode.SlaContinuous &&
                                     (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Migrating);
+            bool isEarlyTermBreak = isLongTermActive && c.ContractTermSeconds > 1f && !c.EarlyBreakPenaltyApplied;
             bool isActiveBatch = c.Mode == MsrWorkloadMode.BatchJob &&
                                  (c.Phase == MsrContractPhase.Running ||
                                   c.Phase == MsrContractPhase.Migrating ||
                                   c.Phase == MsrContractPhase.Uploading);
             bool isPaidDownloadCancel = c.Phase == MsrContractPhase.Downloading &&
                                         c.AgeSeconds >= MsrHypervisorEngine.DownloadFreeCancelGraceSec;
-            bool requiresConfirm = isTerminating || isActiveBatch || isPaidDownloadCancel;
-            int confirmId = c.ContractId * 4 + (isTerminating ? 1 : isActiveBatch ? 2 : 3);
+            bool requiresConfirm = isTerminating || isActiveBatch || isPaidDownloadCancel || isEarlyTermBreak;
+            int confirmId = c.ContractId * 5 + (isTerminating ? 1 : isActiveBatch ? 2 : isEarlyTermBreak ? 4 : 3);
 
             string cancelLabel = isTerminating ? "Force Cut"
+                               : isEarlyTermBreak ? "Break Term"
                                : isLongTermActive ? "End Contract"
                                : isActiveBatch ? "Abandon"
                                : "Cancel";
 
-            bool canShowMigrate = c.Phase == MsrContractPhase.Running && !ctx.ViewOnly && snap.Groups.Count > 1;
-            float migComboW = canShowMigrate ? MsrImGuiWidgets.MeasureComboWidth("Live Migrate...", minWidth: 170f) : 0f;
+            CollectMigrationTargets(ctx, srcScopeId, c);
+            bool canShowMigrate = c.Phase == MsrContractPhase.Running && !ctx.ViewOnly && _migTargets.Count > 0;
+            string migBtnLbl = $"Live Migrate...##MigBtn_{c.ContractId}";
+            float migBtnW = canShowMigrate ? MsrImGuiWidgets.MeasureButtonWidth(migBtnLbl) : 0f;
 
             bool showConfirmButtons = requiresConfirm && _confirmCancel.IsPending(confirmId) && !ctx.ViewOnly;
-            int penCr = isPaidDownloadCancel ? Math.Max(5, Mathf.RoundToInt(breachFine * 0.25f)) : breachFine;
-            int penRep = isPaidDownloadCancel ? Math.Max(5, Mathf.RoundToInt(breachRep * 0.25f)) : breachRep;
+            int penCr, penRep;
+            if (isEarlyTermBreak)
+            {
+                MsrHypervisorEngine.ComputeEarlyTerminationPenalty(c, out penCr, out penRep);
+            }
+            else if (isPaidDownloadCancel)
+            {
+                penCr = Math.Max(5, Mathf.RoundToInt(breachFine * 0.25f));
+                penRep = Math.Max(5, Mathf.RoundToInt(breachRep * 0.25f));
+            }
+            else if (isTerminating && c.EarlyBreakPenaltyApplied)
+            {
+                penCr = Math.Max(5, Mathf.RoundToInt(breachFine * 0.50f));
+                penRep = Math.Max(5, Mathf.RoundToInt(breachRep * 0.50f));
+            }
+            else
+            {
+                penCr = breachFine;
+                penRep = breachRep;
+            }
             string confLbl = $"Confirm (-{penCr:N0} Cr)##canconf_{c.ContractId}";
             string keepLbl = $"Keep##cankeep_{c.ContractId}";
 
             float rightW = 0f;
-            if (canShowMigrate) rightW += migComboW + sp;
+            if (canShowMigrate) rightW += migBtnW + sp;
             if (showConfirmButtons)
                 rightW += MsrImGuiWidgets.MeasureButtonWidth(confLbl) + sp + MsrImGuiWidgets.MeasureButtonWidth(keepLbl);
             else
@@ -607,32 +714,16 @@ namespace ModularServerRack.UI
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
 
+            string migPopId = $"##MigPop_{c.ContractId}";
             if (canShowMigrate)
             {
-                float payloadGb = c.ComputeMigrationPayloadGb();
-                if (MsrGroupPicker.DrawAnnotatedGroupCombo(
-                        snap,
-                        $"##MigCombo_{c.ContractId}",
-                        "Live Migrate...",
-                        selectedGroup: null,
-                        evaluateGroup: dst =>
-                        {
-                            bool canMig = MsrHypervisorEngine.CanMigrateContractTo(snap, c, dst.GroupName, out string mReason);
-                            float estSec = EstimateMigrationSeconds(ctx, c.GroupName, dst.GroupName, payloadGb);
-                            string label = canMig
-                                ? $"{dst.GroupName}  (READY · {payloadGb:F0} GB · ~{MsrConsoleFormatters.FormatTimeShort(estSec)})"
-                                : $"{dst.GroupName}  [{mReason}]";
-                            return (canMig, label);
-                        },
-                        out string destGroup,
-                        excludeGroup: c.GroupName,
-                        disableNonReady: true,
-                        minWidth: 170f))
+                if (MsrImGuiWidgets.Button(migBtnLbl, MsrImGuiStyle.TonePrimary))
                 {
-                    ctx.Motherboard.SendMigrateContract(ctx.GetAnchorRackForGroupOps(), c.ContractId, destGroup);
-                    feedback.Show($"Started Live Migration of '{c.Title}' -> '{destGroup}'.", 5.0f, MsrImGuiStyle.AccentOrange);
-                    ctx.RequestRefresh();
+                    InitMigratePopupForContract(c);
+                    ImGui.OpenPopup(migPopId);
                 }
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.ShowTooltip("Live migrate this contract to another Cluster, VLAN, or UP Site.");
                 ImGui.SameLine();
             }
 
@@ -644,13 +735,21 @@ namespace ModularServerRack.UI
                     ctx.Motherboard.SendCancelContract(c.ContractId, forceImmediate: isTerminating);
                     feedback.Show(isTerminating
                         ? $"Force-cut '{c.Title}' — Fine -{penCr:N0} Cr, -{penRep} Rep."
-                        : isActiveBatch
-                            ? $"Abandoned '{c.Title}' — Fine -{penCr:N0} Cr, -{penRep} Rep."
-                            : $"Cancelled '{c.Title}' mid-download — Fee -{penCr:N0} Cr, -{penRep} Rep.", 5.0f, MsrImGuiStyle.StatusErr);
+                        : isEarlyTermBreak
+                            ? $"Broke fixed term early on '{c.Title}' — Buyout -{penCr:N0} Cr, -{penRep} Rep. Keep SLA >= 80% during offboarding."
+                            : isActiveBatch
+                                ? $"Abandoned '{c.Title}' — Fine -{penCr:N0} Cr, -{penRep} Rep."
+                                : $"Cancelled '{c.Title}' mid-download — Fee -{penCr:N0} Cr, -{penRep} Rep.", 5.5f, isEarlyTermBreak ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusErr);
                     ctx.RequestRefresh();
                 }
                 if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip($"Click to confirm {(isTerminating ? "Force Cut" : isActiveBatch ? "Abandonment" : "mid-download Cancel")}: -{penCr:N0} Cr fine and -{penRep} Rep.");
+                {
+                    string actionVerb = isTerminating ? "Force Cut"
+                                      : isEarlyTermBreak ? "Early Term Buyout"
+                                      : isActiveBatch ? "Abandonment"
+                                      : "mid-download Cancel";
+                    MsrImGuiWidgets.ShowTooltip($"Click to confirm {actionVerb}: -{penCr:N0} Cr fine and -{penRep} Rep.");
+                }
 
                 ImGui.SameLine();
                 if (MsrImGuiWidgets.Button(keepLbl, MsrImGuiStyle.ToneDark))
@@ -680,14 +779,22 @@ namespace ModularServerRack.UI
                 {
                     string tip;
                     if (isTerminating)
-                        tip = $"Abruptly cuts offboarding before notice/export finishes!\nPenalty: -{breachFine:N0} Cr fine and -{breachRep} Rep.\nRequires 2-step confirmation.";
+                    {
+                        string surTag = c.EarlyBreakPenaltyApplied ? "50% dirty-cut surcharge" : "Full breach fine";
+                        tip = $"Abruptly cuts offboarding before notice/export finishes!\nPenalty ({surTag}): -{penCr:N0} Cr fine and -{penRep} Rep.\nRequires 2-step confirmation.";
+                    }
+                    else if (isEarlyTermBreak)
+                    {
+                        float noticeSec = MsrHypervisorEngine.ComputeOffboardNoticeSeconds(c.Tier);
+                        tip = $"Breaks this fixed-term SLA contract early ({MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} left).\nProrated Early Buyout: -{penCr:N0} Cr and -{penRep} Rep, followed by {MsrConsoleFormatters.FormatTimeShort(noticeSec)} notice + {c.ComputeOffboardPayloadGb():F1} GB export.\nWait for maturity at 0.0d (or let renewal expire) to avoid buyout fees!\nRequires 2-step confirmation.";
+                    }
                     else if (isLongTermActive)
                     {
                         float noticeSec = MsrHypervisorEngine.ComputeOffboardNoticeSeconds(c.Tier);
                         tip = $"Serves termination notice:\n1. Mandatory Notice Period ({MsrConsoleFormatters.FormatTimeShort(noticeSec)}): VMs stay live and SLA remains active.\n2. Final WAN Data Export ({c.ComputeOffboardPayloadGb():F1} GB).\nFinish with >= 80% SLA for 0 Cr fine.";
                     }
                     else if (isActiveBatch)
-                        tip = $"Abandons this active Batch Job before completion.\nPenalty: -{breachFine:N0} Cr fine and -{breachRep} Rep.\nRequires 2-step confirmation.";
+                        tip = $"Abandons this active Batch Job before completion.\nPenalty: -{penCr:N0} Cr fine and -{penRep} Rep.\nRequires 2-step confirmation.";
                     else
                     {
                         float graceLeft = MsrHypervisorEngine.DownloadFreeCancelGraceSec - c.AgeSeconds;
@@ -699,53 +806,243 @@ namespace ModularServerRack.UI
                 }
             }
 
-            // Row 2: Tier/Size/Path/Group badges + Client Name (truncated cleanly so badges never clip)
+            if (canShowMigrate)
+                DrawLiveMigratePopup(ctx, migPopId, srcSnap, c, ref feedback);
+
+            // Row 2: Tier/Size/Path/Site/Cluster/VLAN badges + Client Name
             MsrImGuiWidgets.Badge($"T{c.Tier}", MsrImGuiStyle.GetTierVec(c.Tier));
             ImGui.SameLine();
             MsrImGuiWidgets.Badge(sizeFull, c.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentCyan);
             ImGui.SameLine();
             MsrImGuiWidgets.Badge(pathShort, MsrImGuiStyle.TextSecondary);
             ImGui.SameLine();
+            (string archTxt, Vector4 archCol, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(c.Archetype);
+            MsrImGuiWidgets.Badge(archTxt, archCol);
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.ShowTooltip(archTip);
+            ImGui.SameLine();
             MsrConsoleFormatters.DrawDiurnalBadge(c.DiurnalProfile);
             ImGui.SameLine();
 
+            if (srcSnap != null && ctx.Snapshot != null && srcSnap.ScopeId != ctx.Snapshot.ScopeId)
+            {
+                MsrImGuiWidgets.Badge(srcSnap.NetworkName, MsrImGuiStyle.StatusOk);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.ShowTooltip($"Hosted on paired Site '{srcSnap.NetworkName}'. Click Cluster badge to inspect in MSR-VE.");
+                ImGui.SameLine();
+            }
+
             string groupBadge = c.Phase == MsrContractPhase.Migrating
                 ? $"{c.GroupName} -> {c.MigratingToGroup}"
-                : (c.IsDedicatedGroup ? $"Exclusive: {c.GroupName}" : $"Group: {c.GroupName}");
+                : (c.IsDedicatedGroup ? $"Exclusive: {c.GroupName}" : $"Cluster: {c.GroupName}");
             MsrImGuiWidgets.Badge(groupBadge, MsrImGuiStyle.AccentOrange);
             if (ImGui.IsItemHovered())
             {
-                MsrImGuiWidgets.ShowTooltip($"Click to inspect Server Group '{c.GroupName}' in the Groups tab.");
+                MsrImGuiWidgets.ShowTooltip($"Click to inspect MSR-VE Cluster '{c.GroupName}'.");
                 if (ImGui.IsItemClicked())
-                    ctx.OpenGroup(c.GroupName);
+                    ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterRoot, srcScopeId);
+            }
+            ImGui.SameLine();
+
+            MsrImGuiWidgets.Badge($"VLAN {c.VlanId}", MsrImGuiStyle.UnitNetwork);
+            if (ImGui.IsItemHovered())
+            {
+                MsrVeClusterConfig cCfg = MsrHypervisorEngine.FindClusterConfig(srcScopeId, c.GroupName);
+                MsrVlanConfig vCfg = cCfg != null ? cCfg.GetVlan(c.VlanId) : MsrVlanConfig.CreateDefault();
+                MsrImGuiWidgets.ShowTooltip($"VLAN {vCfg.VlanId} ({vCfg.Name}) · {MsrVeVlansView.FormatRoutingShort(vCfg.RoutingMode)} · WAN QoS {vCfg.WanQosCapPct}%\nClick to inspect VLANs in MSR-VE.");
+                if (ImGui.IsItemClicked())
+                    ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterVlans, srcScopeId);
             }
             ImGui.SameLine();
             MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, $"—  {c.ClientName}");
         }
 
-        private static void DrawPhaseProgressBar(MsrActiveContract c)
+        private static void DrawFixedTermProgressCard(MsrActiveContract c, float liveMktMult, float repYieldMult)
         {
+            float cadenceDur = MsrCalendarAndMarketMath.GetCadenceDurationSeconds(c.BillingCadence);
+            float stmtLeft = Mathf.Max(0f, cadenceDur - c.StatementElapsedSec);
+            float stmtUptimePct = c.StatementElapsedSec > 1f
+                ? Mathf.Clamp(c.StatementHealthySec / c.StatementElapsedSec * 100f, 0f, 100f)
+                : 100f;
+            int estDividendCr = MsrCalendarAndMarketMath.ComputeCleanStatementDividend(c.StatementAccruedCr, c.BillingCadence, out int stmtXp);
+            int liveBonusCr = MsrHypervisorEngine.ComputeTermCompletionBonus(c);
+            int nomBonusCr = MsrCalendarAndMarketMath.ComputeTermCompletionBonus(
+                c.CurrentPayoutPerCycle, c.TermDays, c.LockedMarketRateMultiplier,
+                repYieldMult, MsrConfig.ContractPayoutMultiplier, 100f);
+
+            float lockDelta = c.LockedMarketRateMultiplier - liveMktMult;
+            Vector4 lockCol = lockDelta >= 0.04f ? MsrImGuiStyle.StatusOk
+                            : lockDelta <= -0.05f ? MsrImGuiStyle.StatusWarn
+                            : MsrImGuiStyle.AccentCyan;
+            Vector4 cardBarCol = c.EarlyBreakPenaltyApplied ? MsrImGuiStyle.StatusErr : lockCol;
+
+            MsrImGuiWidgets.FramedCard(
+                $"TermCard_{c.ContractId}",
+                MsrImGuiStyle.CardBg,
+                cardBarCol,
+                MsrImGuiStyle.Border,
+                4.5f,
+                padR =>
+                {
+                    MsrImGuiWidgets.Badge($"TERM {c.TermDays}D", MsrImGuiStyle.AccentCyan);
+                    if (c.RenewalsCompleted > 0)
+                    {
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.Badge($"RENEWED x{c.RenewalsCompleted}", MsrImGuiStyle.StatusOk);
+                    }
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.Badge(MsrCalendarAndMarketMath.FormatCadenceLabel(c.BillingCadence).ToUpperInvariant(), MsrImGuiStyle.TextSecondary);
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.Badge($"LOCK {c.LockedMarketRateMultiplier:F2}x", lockCol);
+                    ImGui.SameLine();
+                    float yieldPct = (repYieldMult - 1f) * 100f;
+                    MsrImGuiWidgets.TextEllipsis(
+                        MsrImGuiStyle.TextSecondary,
+                        $"vs Spot {liveMktMult:F2}x  ·  Standing Yield +{yieldPct:F0}% ({repYieldMult:F2}x)  ·  Total Earned {c.TotalEarnedCredits:N0} Cr",
+                        Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
+
+                    ImGui.Spacing();
+
+                    string bonusNote = liveBonusCr > 0
+                        ? $"+15% Maturity Bonus ~+{liveBonusCr:N0} Cr"
+                        : nomBonusCr > 0
+                            ? $"Maturity +{nomBonusCr:N0} Cr paused (needs >=80% SLA)"
+                            : string.Empty;
+                    string termBarTxt = $"Term Progress: {MsrCalendarAndMarketMath.FormatDaysShort(c.TermElapsedSeconds)} / {c.TermDays}d ({MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} left)" +
+                                        (string.IsNullOrEmpty(bonusNote) ? string.Empty : $" · {bonusNote}");
+                    MsrImGuiWidgets.UsageBar(c.TermFraction, termBarTxt, lockCol);
+
+                    string stmtLabel = MsrCalendarAndMarketMath.FormatCadenceLabel(c.BillingCadence);
+                    Vector4 stmtCol = stmtUptimePct >= 95f ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn;
+                    string stmtText = $"Next {stmtLabel} Statement in {MsrConsoleFormatters.FormatTimeShort(stmtLeft)} · Accrued {c.StatementAccruedCr:N0} Cr · Clean Uptime {stmtUptimePct:F0}%";
+                    if (stmtUptimePct >= 95f)
+                        stmtText += $" (>=95% -> +5% ~+{estDividendCr:N0} Cr, +{stmtXp} XP)";
+                    else
+                        stmtText += " (below 95% dividend threshold)";
+                    MsrImGuiWidgets.TextEllipsis(stmtCol, stmtText, Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
+                });
+        }
+
+        private static void DrawRenewalOfferBanner(MsrConsoleContext ctx, MsrActiveContract c, float repYieldMult, ref MsrTimedBanner feedback)
+        {
+            float proposedMkt = c.RenewalProposedMarketMult > 0.01f
+                ? c.RenewalProposedMarketMult
+                : MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
+            float proposedEff = proposedMkt * repYieldMult;
+            int proposedDays = c.RenewalProposedTermDays > 0 ? c.RenewalProposedTermDays : c.TermDays;
+
+            bool isPending = c.RenewalState == MsrRenewalState.OfferPending;
+            bool isWillRenew = c.RenewalState == MsrRenewalState.WillRenew;
+            Vector4 accent = isPending ? MsrImGuiStyle.AccentOrange
+                           : isWillRenew ? MsrImGuiStyle.StatusOk
+                           : MsrImGuiStyle.AccentCyan;
+            string badge = isPending ? "RENEWAL OFFER"
+                         : isWillRenew ? "AUTO-RENEW ARMED"
+                         : "WILL EXPIRE CLEANLY";
+
+            MsrTimedBanner localFeedback = feedback;
+            MsrImGuiWidgets.FramedCard(
+                $"RenewalCard_{c.ContractId}",
+                MsrImGuiStyle.CardBg,
+                accent,
+                accent,
+                4.5f,
+                padR =>
+                {
+                    MsrImGuiWidgets.Badge(badge, accent);
+                    ImGui.SameLine();
+                    string detail = isWillRenew
+                        ? $"Matures in {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} (+15% bonus paid), then rolls directly into +{proposedDays}d locked @ {proposedMkt:F2}x ({proposedEff:F2}x eff) with zero transfer downtime."
+                        : isPending
+                            ? $"Client invites +{proposedDays}d renewal locked at current Spot {proposedMkt:F2}x ({proposedEff:F2}x eff vs {c.LockedMarketRateMultiplier:F2}x now). Matures in {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)}."
+                            : $"Scheduled to mature cleanly in {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} (+15% bonus paid, 0 early-break penalty) and release cluster resources.";
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, detail, Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
+
+                    if (!ctx.ViewOnly)
+                    {
+                        ImGui.Spacing();
+                        if (isPending)
+                        {
+                            if (ctx.ControlButton($"Renew +{proposedDays}d @ {proposedMkt:F2}x##renYes_{c.ContractId}", MsrImGuiStyle.TonePrimary))
+                            {
+                                ctx.Motherboard.SendResolveContractRenewal(c.ContractId, renew: true);
+                                localFeedback.Show($"Locked renewal for '{c.Title}': +{proposedDays}d @ {proposedMkt:F2}x at maturity.", 4.5f, MsrImGuiStyle.StatusOk);
+                                ctx.RequestRefresh();
+                            }
+                            ImGui.SameLine();
+                            if (ctx.ControlButton($"Let Expire Cleanly##renNo_{c.ContractId}", MsrImGuiStyle.ToneDark))
+                            {
+                                ctx.Motherboard.SendResolveContractRenewal(c.ContractId, renew: false);
+                                localFeedback.Show($"'{c.Title}' set to expire cleanly at maturity with 0 penalty.", 4.5f);
+                                ctx.RequestRefresh();
+                            }
+                        }
+                        else if (isWillRenew)
+                        {
+                            if (ctx.ControlButton($"Switch to Expire Cleanly##renNo2_{c.ContractId}", MsrImGuiStyle.ToneDark))
+                            {
+                                ctx.Motherboard.SendResolveContractRenewal(c.ContractId, renew: false);
+                                localFeedback.Show($"Switched '{c.Title}' to expire cleanly at maturity.", 4.5f);
+                                ctx.RequestRefresh();
+                            }
+                        }
+                        else
+                        {
+                            if (ctx.ControlButton($"Switch to Renew +{proposedDays}d @ {proposedMkt:F2}x##renYes2_{c.ContractId}", MsrImGuiStyle.TonePrimary))
+                            {
+                                ctx.Motherboard.SendResolveContractRenewal(c.ContractId, renew: true);
+                                localFeedback.Show($"Armed seamless +{proposedDays}d renewal @ {proposedMkt:F2}x for '{c.Title}'.", 4.5f, MsrImGuiStyle.StatusOk);
+                                ctx.RequestRefresh();
+                            }
+                        }
+                    }
+                });
+            feedback = localFeedback;
+        }
+
+        private static void DrawPhaseProgressBar(MsrConsoleContext ctx, MsrNetworkSnapshot contractSnap, MsrActiveContract c, ref MsrTimedBanner feedback)
+        {
+            long srcScopeId = contractSnap != null ? contractSnap.ScopeId : (ctx?.Snapshot?.ScopeId ?? 0L);
+
             if (c.Phase == MsrContractPhase.Downloading)
             {
                 string eta = MsrConsoleFormatters.FormatEta(c.TransferTotalGb - c.TransferDoneGb, c.LastTransferRateGBps);
-                MsrImGuiWidgets.UsageBar(c.TransferFraction,
-                    $"Downloading {c.TransferDoneGb:F1} / {c.TransferTotalGb:F1} GB ({c.TransferFraction * 100f:F0}%) · {c.TransferBottleneck} · ETA {eta}",
-                    MsrImGuiStyle.AccentCyan);
+                string dlText = c.Mode == MsrWorkloadMode.BatchJob
+                    ? $"Downloading {c.TransferDoneGb:F1} / {c.TransferTotalGb:F1} GB ({c.TransferFraction * 100f:F0}%) · {c.TransferBottleneck} · ETA {eta} · Deadline {MsrConsoleFormatters.FormatTimeShort(c.BatchDeadlineRemainingSec)} left"
+                    : $"Downloading {c.TransferDoneGb:F1} / {c.TransferTotalGb:F1} GB ({c.TransferFraction * 100f:F0}%) · {c.TransferBottleneck} · ETA {eta}";
+                MsrImGuiWidgets.UsageBar(c.TransferFraction, dlText, MsrImGuiStyle.AccentCyan);
                 ImGui.Spacing();
             }
             else if (c.Phase == MsrContractPhase.Migrating)
             {
                 string eta = MsrConsoleFormatters.FormatEta(c.MigrationTotalGb - c.MigrationDoneGb, c.LastMigrationRateGBps);
+                bool crossSite = c.MigratingToScopeId != 0L && c.MigratingToScopeId != srcScopeId;
+                MsrNetworkSnapshot dstSnap = crossSite && ctx != null ? ctx.GetSiteSnapshot(c.MigratingToScopeId, allowPaused: true) : null;
+                string dstPrefix = crossSite ? $"{(dstSnap != null ? dstSnap.NetworkName : $"Site {c.MigratingToScopeId}")} · " : string.Empty;
+                int dstVlan = c.MigratingToVlanId <= 1 ? 1 : c.MigratingToVlanId;
+
                 MsrImGuiWidgets.UsageBar(c.MigrationFraction,
-                    $"Live Migrating -> {c.MigratingToGroup}: {c.MigrationDoneGb:F1} / {c.MigrationTotalGb:F1} GB ({c.MigrationFraction * 100f:F0}%) · {c.MigrationBottleneck} · ETA {eta}",
+                    $"Live Migrating -> {dstPrefix}{c.MigratingToGroup} (VLAN {dstVlan}): {c.MigrationDoneGb:F1} / {c.MigrationTotalGb:F1} GB ({c.MigrationFraction * 100f:F0}%) · {c.MigrationBottleneck} · ETA {eta}",
                     MsrImGuiStyle.AccentOrange);
+
+                if (ctx != null && !ctx.ViewOnly)
+                {
+                    if (ctx.ControlButton($"Cancel Migration##canMig_{c.ContractId}", MsrImGuiStyle.ToneDanger))
+                    {
+                        ctx.Motherboard.SendCancelContractMigration(c.ContractId);
+                        feedback.Show($"Cancelled Live Migration for '{c.Title}' — workloads rolled back to '{c.GroupName}'.", 4.5f, MsrImGuiStyle.StatusWarn);
+                        ctx.RequestRefresh();
+                    }
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Aborts shadow copy and restores original cluster seamlessly.");
+                }
                 ImGui.Spacing();
             }
             else if (c.Phase == MsrContractPhase.Uploading)
             {
                 string eta = MsrConsoleFormatters.FormatEta(c.TransferTotalGb - c.TransferDoneGb, c.LastTransferRateGBps);
                 MsrImGuiWidgets.UsageBar(c.TransferFraction,
-                    $"Uploading Results {c.TransferDoneGb:F1} / {c.TransferTotalGb:F1} GB ({c.TransferFraction * 100f:F0}%) · {c.TransferBottleneck} · ETA {eta}",
+                    $"Uploading Results {c.TransferDoneGb:F1} / {c.TransferTotalGb:F1} GB ({c.TransferFraction * 100f:F0}%) · {c.TransferBottleneck} · ETA {eta} · Deadline {MsrConsoleFormatters.FormatTimeShort(c.BatchDeadlineRemainingSec)} left",
                     MsrImGuiStyle.StatusOk);
                 ImGui.Spacing();
             }
@@ -766,9 +1063,41 @@ namespace ModularServerRack.UI
             }
             else if (c.Mode == MsrWorkloadMode.BatchJob)
             {
+                MsrGroupSnapshot grp = contractSnap != null ? MsrConsoleContext.FindGroup(contractSnap, c.GroupName) : null;
+                float estEtaSec = grp != null && contractSnap != null
+                    ? MsrComputePhysics.EstimateBatchEtaOnCluster(
+                        c.Tier, c.TransferTotalGb, c.TransferDoneGb, c.BatchTotalUnits, c.BatchProgressUnits,
+                        c.UploadResultGb, 0f, c.Phase, grp.OnlineCpuCores, grp.OnlineGpuCores,
+                        grp.AvgCpuClockGhz, grp.AvgGpuClockGhz, c.LiveBatchSpeedRatio,
+                        contractSnap.TotalWanBandwidthGbps, contractSnap.TotalLanFabricGbps, grp.OnlineStorageThroughputGbps)
+                    : 0f;
+                string etaTxt = estEtaSec > 0.5f ? $" · Total ETA {MsrConsoleFormatters.FormatTimeShort(estEtaSec)}" : string.Empty;
                 MsrImGuiWidgets.UsageBar(c.BatchFraction,
-                    $"Batch Compute {c.BatchFraction * 100f:F0}% · Deadline {MsrConsoleFormatters.FormatTimeShort(c.BatchDeadlineRemainingSec)} remaining",
+                    $"Batch Compute {c.BatchFraction * 100f:F0}% · Speed {c.LiveBatchSpeedRatio:F2}x{etaTxt} · Deadline {MsrConsoleFormatters.FormatTimeShort(c.BatchDeadlineRemainingSec)} left",
                     MsrImGuiStyle.UnitCompute);
+
+                bool expElig = c.BatchInitialDeadlineSeconds > 1f && c.BatchDeadlineRemainingSec >= c.BatchInitialDeadlineSeconds * 0.20f;
+                if (c.BatchForbidInterruptions)
+                {
+                    MsrImGuiWidgets.Badge("STRICT NO-INTERRUPT", MsrImGuiStyle.StatusErr);
+                }
+                else
+                {
+                    float chkPct = c.BatchTotalUnits > 0.01f ? (c.BatchLastCheckpointUnits / c.BatchTotalUnits) * 100f : 0f;
+                    string chkStr = $"SAN CHECKPOINT: {chkPct:F0}% / 20% steps (20/40/60/80%)";
+                    if (c.BatchCheckpointBurstRemainingSec > 0.1f)
+                        chkStr += $" · SAVING ({c.BatchCheckpointBurstRemainingSec:F1}s I/O)";
+                    MsrImGuiWidgets.Badge(chkStr, MsrImGuiStyle.AccentCyan);
+                }
+                ImGui.SameLine();
+                MsrImGuiWidgets.Badge(
+                    expElig ? "EXPRESS +20% ELIGIBLE" : "EXPRESS BONUS MISSED",
+                    expElig ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted);
+                if (estEtaSec > c.BatchDeadlineRemainingSec)
+                {
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.Badge("ETA OVER DEADLINE", MsrImGuiStyle.StatusErr);
+                }
                 ImGui.Spacing();
             }
         }
@@ -892,12 +1221,14 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"Status: {c.HealthNote}");
             }
 
-            string openGrpLbl = $"Inspect Group '{c.GroupName}'##OpenGrp_{c.ContractId}";
+            MsrNetworkSnapshot contractSnap = FindSnapshotForContract(ctx, c);
+            long scopeId = contractSnap != null ? contractSnap.ScopeId : (ctx?.Snapshot?.ScopeId ?? 0L);
+            string openGrpLbl = $"Inspect Cluster '{c.GroupName}'##OpenGrp_{c.ContractId}";
             float btnW = MsrImGuiWidgets.MeasureButtonWidth(openGrpLbl) + 4f;
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(btnW, minGap: 8f);
             if (MsrImGuiWidgets.Button(openGrpLbl, MsrImGuiStyle.ToneDark))
-                ctx.OpenGroup(c.GroupName);
+                ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterRoot, scopeId);
         }
 
         private static void DrawLiveMeteredBillingSection(MsrActiveContract c, MsrMeteredBillBreakdown bill)
@@ -928,10 +1259,11 @@ namespace ModularServerRack.UI
             float cyclePayPct = c.CycleTimerSeconds > 0.25f
                 ? Mathf.Clamp(c.CyclePayableSeconds / c.CycleTimerSeconds * 100f, 0f, 100f)
                 : (bill.SlaFactor * 100f);
+            float yieldPct = (bill.ReputationYieldMultiplier - 1f) * 100f;
             string billTip =
                 "Hybrid Metered SLA Formula: 20% Fixed Reserved + 80% UsageIndex (clamped 0.25x–1.30x).\n" +
-                $"Nominal Rate: +{bill.DisplayNominalCrHr:F0} Cr/hr · Market {bill.MarketRateMultiplier:F2}x · SLA Factor {bill.SlaFactor * 100f:F0}%\n" +
-                $"Live UsageIndex: {bill.UsageIndex:F2}x (raw {bill.RawUsageIndex:F2}x)\n" +
+                $"Nominal Rate: +{bill.DisplayNominalCrHr:F0} Cr/hr · Locked Market {bill.LockedMarketMultiplier:F2}x · Standing Yield +{yieldPct:F0}% ({bill.ReputationYieldMultiplier:F2}x) = {bill.MarketRateMultiplier:F2}x eff\n" +
+                $"SLA Factor {bill.SlaFactor * 100f:F0}% · Live UsageIndex {bill.UsageIndex:F2}x (raw {bill.RawUsageIndex:F2}x)\n" +
                 $"Current 60s Window Avg ({c.CycleTimerSeconds:F0}/60s): {cycleAvgUsage:F2}x usage · {cyclePayPct:F0}% effective SLA\n" +
                 (c.IsDedicatedGroup
                     ? "Dedicated Lease: baselines use your contracted midpoint VM fleet & SAN so auto-scaling lifts pay during bursts."
@@ -939,7 +1271,7 @@ namespace ModularServerRack.UI
 
             MsrImGuiWidgets.BadgedSectionHeader(
                 "LIVE METERED BILLING (20% RESERVED + 80% USAGE)",
-                $"Nom +{bill.DisplayNominalCrHr:F0} Cr/hr  ·  SLA {bill.SlaFactor * 100f:F0}%  ·  Cycle {c.CycleTimerSeconds:F0}/60s",
+                $"Nom +{bill.DisplayNominalCrHr:F0} Cr/hr  ·  Lock {bill.LockedMarketMultiplier:F2}x  ·  Yield +{yieldPct:F0}%  ·  Cycle {c.CycleTimerSeconds:F0}/60s",
                 rightBadge,
                 badgeCol,
                 billTip,
@@ -1012,13 +1344,13 @@ namespace ModularServerRack.UI
 
                 if (bill.HasGpu)
                 {
-                    string gpuDetail = $"{bill.ActualGpuTflops:F1} / {bill.ExpectedGpuTflops:F1} TF ({bill.GpuRatio:F2}x)";
+                    string gpuDetail = $"{MsrHardwareSpecs.FormatCpuFreqMhz(bill.ActualGpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(bill.ExpectedGpuMhz)} ({bill.GpuRatio:F2}x)";
                     AddBillRow(
                         "GPU Accelerators",
                         MsrImGuiStyle.AccentOrange,
                         $"80% x {bill.NormGpuWeight * 100f:F0}%",
                         gpuDetail,
-                        $"Live delivered GPU TFLOPS vs expected baseline ({bill.GpuRatio:F2}x)",
+                        $"Live delivered GPU GHz vs expected tier-anchored baseline ({bill.GpuRatio:F2}x)",
                         lineGpu,
                         activeRateCol);
                 }
@@ -1051,7 +1383,7 @@ namespace ModularServerRack.UI
                     "Total Live Rate",
                     MsrImGuiStyle.TextPrimary,
                     $"SLA {bill.SlaFactor * 100f:F0}%",
-                    $"Usage {bill.UsageIndex:F2}x{clampNote} · Cycle avg {cycleAvgUsage:F2}x{cycleSlaNote} · Market {bill.MarketRateMultiplier:F2}x",
+                    $"Usage {bill.UsageIndex:F2}x{clampNote} · Cycle avg {cycleAvgUsage:F2}x{cycleSlaNote} · Lock {bill.LockedMarketMultiplier:F2}x + Yield {bill.ReputationYieldMultiplier:F2}x = {bill.MarketRateMultiplier:F2}x eff",
                     null,
                     totalTenths,
                     bill.SlaFactor <= 0f ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOk);
@@ -1060,14 +1392,293 @@ namespace ModularServerRack.UI
             }
         }
 
-        private static float EstimateMigrationSeconds(MsrConsoleContext ctx, string srcGroup, string dstGroup, float payloadGb)
+        private void CollectMigrationTargets(MsrConsoleContext ctx, long srcScopeId, MsrActiveContract c)
         {
-            MsrGroupSnapshot src = ctx.FindGroup(srcGroup);
-            MsrGroupSnapshot dst = ctx.FindGroup(dstGroup);
-            float lanGBps = ctx.Snapshot.TotalLanFabricGbps / 8f;
+            _migTargets.Clear();
+            if (ctx?.Snapshot != null)
+                AppendMigrationTargetsFromSnapshot(ctx.Snapshot, srcScopeId, c);
+
+            if (ctx != null)
+            {
+                for (int i = 0; i < ctx.LinkedSites.Count; i++)
+                {
+                    MsrLinkedSiteSnapshot ls = ctx.LinkedSites[i];
+                    if (ls.IsUp && ls.Snapshot != null)
+                        AppendMigrationTargetsFromSnapshot(ls.Snapshot, srcScopeId, c);
+                }
+            }
+        }
+
+        private void AppendMigrationTargetsFromSnapshot(MsrNetworkSnapshot snap, long srcScopeId, MsrActiveContract c)
+        {
+            if (snap == null) return;
+            for (int g = 0; g < snap.Groups.Count; g++)
+            {
+                MsrGroupSnapshot grp = snap.Groups[g];
+                if (snap.ScopeId == srcScopeId &&
+                    string.Equals(grp.GroupName, c.GroupName, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                _migTargets.Add(new MigTargetOption
+                {
+                    Snap = snap,
+                    Group = grp,
+                    SiteName = snap.NetworkName
+                });
+            }
+        }
+
+        private void InitMigratePopupForContract(MsrActiveContract c)
+        {
+            if (_migTargets.Count == 0) return;
+
+            bool validCurrent = _migPopContractId == c.ContractId;
+            if (validCurrent)
+            {
+                bool found = false;
+                for (int i = 0; i < _migTargets.Count; i++)
+                {
+                    if (_migTargets[i].Snap.ScopeId == _migDestScopeId &&
+                        string.Equals(_migTargets[i].Group.GroupName, _migDestCluster, StringComparison.OrdinalIgnoreCase))
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) validCurrent = false;
+            }
+
+            if (!validCurrent)
+            {
+                _migPopContractId = c.ContractId;
+                _migDestScopeId = _migTargets[0].Snap.ScopeId;
+                _migDestCluster = _migTargets[0].Group.GroupName;
+                bool needIso = c.IsDedicatedGroup || c.RequiresBlackBoxL2;
+                _migDestVlanId = 1;
+                _migAutoIsoVlan = needIso;
+                if (needIso)
+                {
+                    MsrVeClusterConfig cfg = MsrHypervisorEngine.FindClusterConfig(_migDestScopeId, _migDestCluster);
+                    if (cfg != null)
+                    {
+                        for (int i = 0; i < cfg.Vlans.Count; i++)
+                        {
+                            MsrVlanConfig v = cfg.Vlans[i];
+                            if (v != null && v.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated)
+                            {
+                                _migDestVlanId = v.VlanId;
+                                _migAutoIsoVlan = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private void DrawLiveMigratePopup(
+            MsrConsoleContext ctx,
+            string popId,
+            MsrNetworkSnapshot srcSnap,
+            MsrActiveContract c,
+            ref MsrTimedBanner feedback)
+        {
+            if (!ImGui.BeginPopup(popId)) return;
+
+            if (_migTargets.Count == 0)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No other destination clusters available.");
+                ImGui.EndPopup();
+                return;
+            }
+
+            MigTargetOption selOpt = _migTargets[0];
+            for (int i = 0; i < _migTargets.Count; i++)
+            {
+                if (_migTargets[i].Snap.ScopeId == _migDestScopeId &&
+                    string.Equals(_migTargets[i].Group.GroupName, _migDestCluster, StringComparison.OrdinalIgnoreCase))
+                {
+                    selOpt = _migTargets[i];
+                    break;
+                }
+            }
+
+            MsrNetworkSnapshot dstSnap = selOpt.Snap;
+            string dstCluster = selOpt.Group.GroupName;
+            float payloadGb = c.ComputeMigrationPayloadGb();
+            bool crossSite = srcSnap != null && dstSnap != null && srcSnap.ScopeId != dstSnap.ScopeId;
+
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"LIVE MIGRATE '{c.Title}' ({payloadGb:F1} GB)");
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            // 1. Dest Site & Cluster Combo
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Destination:");
+            ImGui.SameLine();
+            string destPrev = ctx.HasUpLinkedSites || crossSite
+                ? $"{selOpt.SiteName} · {dstCluster}"
+                : dstCluster;
+            if (MsrImGuiWidgets.BeginAutoCombo("##MigDestClus", destPrev, minWidth: 230f, maxWidth: 360f))
+            {
+                for (int i = 0; i < _migTargets.Count; i++)
+                {
+                    MigTargetOption opt = _migTargets[i];
+                    bool canOpt = MsrHypervisorEngine.CanMigrateContractTo(
+                        srcSnap, opt.Snap, c, opt.Group.GroupName, _migDestVlanId, _migAutoIsoVlan, out string optReason);
+                    float est = EstimateMigrationSeconds(srcSnap, opt.Snap, c, opt.Group.GroupName, _migDestVlanId);
+                    string siteTag = ctx.HasUpLinkedSites ? $"[{opt.SiteName}] " : string.Empty;
+                    string optLbl = canOpt
+                        ? $"{siteTag}{opt.Group.GroupName}  (READY · ~{MsrConsoleFormatters.FormatTimeShort(est)})##mt_{i}"
+                        : $"{siteTag}{opt.Group.GroupName}  [{optReason}]##mt_{i}";
+                    bool isSel = opt.Snap.ScopeId == dstSnap.ScopeId &&
+                                 string.Equals(opt.Group.GroupName, dstCluster, StringComparison.OrdinalIgnoreCase);
+                    if (ImGui.Selectable(optLbl, isSel))
+                    {
+                        _migDestScopeId = opt.Snap.ScopeId;
+                        _migDestCluster = opt.Group.GroupName;
+                        dstSnap = opt.Snap;
+                        dstCluster = opt.Group.GroupName;
+                    }
+                }
+                ImGui.EndCombo();
+            }
+
+            // 2. Dest VLAN Combo
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Target VLAN:");
+            ImGui.SameLine();
+            MsrVeClusterConfig dstCfg = MsrHypervisorEngine.FindClusterConfig(dstSnap.ScopeId, dstCluster);
+            MsrVlanConfig curV = dstCfg != null ? dstCfg.GetVlan(_migDestVlanId) : MsrVlanConfig.CreateDefault();
+            string vlanPrev = _migAutoIsoVlan ? "+ Auto-Create Isolated" : $"VLAN {curV.VlanId} ({curV.Name})";
+            if (MsrImGuiWidgets.BeginAutoCombo("##MigDestVlan", vlanPrev, minWidth: 230f, maxWidth: 360f))
+            {
+                if (dstCfg != null)
+                {
+                    for (int vi = 0; vi < dstCfg.Vlans.Count; vi++)
+                    {
+                        MsrVlanConfig v = dstCfg.Vlans[vi];
+                        if (v == null) continue;
+                        string iso = v.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated ? "ISO" : "SHR";
+                        string lbl = $"VLAN {v.VlanId} · {v.Name} [{iso} · {MsrVeVlansView.FormatRoutingShort(v.RoutingMode)}]##mv_{v.VlanId}";
+                        if (ImGui.Selectable(lbl, !_migAutoIsoVlan && v.VlanId == _migDestVlanId))
+                        {
+                            _migDestVlanId = v.VlanId;
+                            _migAutoIsoVlan = false;
+                        }
+                    }
+                }
+                else
+                {
+                    if (ImGui.Selectable("VLAN 1 · Default [SHR · Public WAN]##mv_1", !_migAutoIsoVlan))
+                    {
+                        _migDestVlanId = 1;
+                        _migAutoIsoVlan = false;
+                    }
+                }
+                ImGui.Separator();
+                bool maxVlans = dstCfg != null && dstCfg.Vlans.Count >= MsrVeClusterConfig.MaxVlansPerCluster;
+                if (ImGui.Selectable(
+                        maxVlans ? "+ Auto-Create Isolated VLAN [Max 8 reached]##mv_auto" : "+ Auto-Create Isolated VLAN##mv_auto",
+                        _migAutoIsoVlan,
+                        maxVlans ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
+                {
+                    _migDestVlanId = 1;
+                    _migAutoIsoVlan = true;
+                }
+                ImGui.EndCombo();
+            }
+
+            // 3. Tunnel / Validation & ETA Summary
+            bool ready = MsrHypervisorEngine.CanMigrateContractTo(
+                srcSnap, dstSnap, c, dstCluster, _migDestVlanId, _migAutoIsoVlan, out string blockReason);
+            float estSec = EstimateMigrationSeconds(srcSnap, dstSnap, c, dstCluster, _migDestVlanId);
+
+            ImGui.Spacing();
+            if (crossSite)
+            {
+                float wanPipeGbps = Math.Min(srcSnap.TotalWanBandwidthGbps, dstSnap.TotalWanBandwidthGbps);
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
+                    $"Cross-Site Tunnel: {srcSnap.NetworkName} -> {dstSnap.NetworkName} (WAN pipe {wanPipeGbps:F1}G · Est. {MsrConsoleFormatters.FormatTimeShort(estSec)})");
+            }
+            else
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
+                    $"Local LAN/SAN Mirror: Est. {MsrConsoleFormatters.FormatTimeShort(estSec)}");
+            }
+
+            if (!ready)
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, $"Blocked: {blockReason}");
+
+            ImGui.Spacing();
+            if (MsrImGuiWidgets.ControlButton("Start Live Migration##MigGo", MsrImGuiStyle.ToneOrange, !ready))
+            {
+                MsrRack12U anchor = ctx.GetAnchorRackForSnapshot(srcSnap);
+                ctx.Motherboard.SendMigrateContract(anchor, c.ContractId, dstSnap.ScopeId, dstCluster, _migDestVlanId, _migAutoIsoVlan);
+                string dstLabel = crossSite ? $"{dstSnap.NetworkName} · {dstCluster}" : dstCluster;
+                feedback.Show($"Started Live Migration of '{c.Title}' -> '{dstLabel}'.", 5.0f, MsrImGuiStyle.AccentOrange);
+                ImGui.CloseCurrentPopup();
+                ctx.RequestRefresh();
+            }
+            ImGui.SameLine();
+            if (MsrImGuiWidgets.Button("Close##MigClose", MsrImGuiStyle.ToneDark))
+                ImGui.CloseCurrentPopup();
+
+            ImGui.EndPopup();
+        }
+
+        private static MsrNetworkSnapshot FindSnapshotForContract(MsrConsoleContext ctx, MsrActiveContract c)
+        {
+            if (ctx == null || c == null) return ctx?.Snapshot;
+            if (c.AnchorRackRefId != 0L)
+            {
+                if (SnapshotContainsRack(ctx.Snapshot, c.AnchorRackRefId))
+                    return ctx.Snapshot;
+                for (int i = 0; i < ctx.LinkedSites.Count; i++)
+                {
+                    MsrLinkedSiteSnapshot ls = ctx.LinkedSites[i];
+                    if (ls.Snapshot != null && SnapshotContainsRack(ls.Snapshot, c.AnchorRackRefId))
+                        return ls.Snapshot;
+                }
+            }
+            return ctx.Snapshot;
+        }
+
+        private static bool SnapshotContainsRack(MsrNetworkSnapshot snap, long rackRefId)
+        {
+            if (snap == null || rackRefId == 0L) return false;
+            for (int i = 0; i < snap.Racks.Count; i++)
+            {
+                if (snap.Racks[i].ReferenceId == rackRefId) return true;
+            }
+            return false;
+        }
+
+        private static float EstimateMigrationSeconds(
+            MsrNetworkSnapshot srcSnap,
+            MsrNetworkSnapshot dstSnap,
+            MsrActiveContract c,
+            string dstGroup,
+            int dstVlanId)
+        {
+            if (srcSnap == null || dstSnap == null || c == null) return 0f;
+            float payloadGb = c.ComputeMigrationPayloadGb();
+            MsrGroupSnapshot src = MsrConsoleContext.FindGroup(srcSnap, c.GroupName);
+            MsrGroupSnapshot dst = MsrConsoleContext.FindGroup(dstSnap, dstGroup);
             float srcSan = src != null ? src.OnlineStorageThroughputGbps : 0f;
             float dstSan = dst != null ? dst.OnlineStorageThroughputGbps : 0f;
-            float rate = Mathf.Min(lanGBps, Mathf.Min(srcSan, dstSan));
+            float lanGBps = Math.Min(srcSnap.TotalLanFabricGbps, dstSnap.TotalLanFabricGbps) / 8f;
+
+            float rate = Math.Min(lanGBps, Math.Min(srcSan, dstSan));
+            if (srcSnap.ScopeId != dstSnap.ScopeId)
+            {
+                float wanGbps = Math.Min(srcSnap.TotalWanBandwidthGbps, dstSnap.TotalWanBandwidthGbps);
+                MsrVeClusterConfig cfg = MsrHypervisorEngine.FindClusterConfig(dstSnap.ScopeId, dstGroup);
+                if (cfg != null)
+                {
+                    MsrVlanConfig v = cfg.GetVlan(dstVlanId);
+                    if (v != null && v.WanQosCapPct < 100)
+                        wanGbps *= v.WanQosCapPct / 100f;
+                }
+                rate = Math.Min(rate, wanGbps / 8f);
+            }
             return rate > 0.01f ? payloadGb / rate : 0f;
         }
     }

@@ -14,14 +14,14 @@ namespace ModularServerRack.UI
             MsrUnitSnapshot unit,
             float hostLiveMhz,
             int allocRamGb,
-            float allocGpuTf,
+            int allocVgpu,
             bool anyDegradedVm,
             float liveRamGb = 0f,
-            float liveGpuTf = 0f)
+            float liveGpuMhz = 0f)
         {
             if (unit == null) return;
 
-            bool hasGpu = unit.Specs.GpuTflops > 0.01f;
+            bool hasGpu = unit.Specs.GpuCores > 0;
             int cols = hasGpu ? 3 : 2;
             ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.PadOuterX;
@@ -30,7 +30,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Host CPU Clock (Live)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableSetupColumn("Host RAM (Live / Reserved)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 if (hasGpu)
-                    ImGui.TableSetupColumn("Host GPU (Live / Reserved)", ImGuiTableColumnFlags.WidthStretch, 1f);
+                    ImGui.TableSetupColumn("Host GPU Clock & vGPU", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableHeadersRow();
 
                 float cpuFrac = unit.Specs.CpuMhz > 1f ? hostLiveMhz / unit.Specs.CpuMhz : 0f;
@@ -57,12 +57,14 @@ namespace ModularServerRack.UI
 
                 if (hasGpu)
                 {
-                    float gpuResFrac = allocGpuTf / unit.Specs.GpuTflops;
-                    float gpuLiveFrac = liveGpuTf / unit.Specs.GpuTflops;
-                    string gpuTxt = liveGpuTf > 0.05f
-                        ? $"{liveGpuTf:F0} / {allocGpuTf:F0} / {unit.Specs.GpuTflops:F0} TF"
-                        : $"{allocGpuTf:F0} / {unit.Specs.GpuTflops:F0} TF";
-                    string gpuTip = $"GPU Live Active: {liveGpuTf:F1} TF\nGPU Reserved Quota (1:1): {allocGpuTf:F0} TF\nPhysical Host GPU: {unit.Specs.GpuTflops:F0} TF";
+                    int ovc = !string.IsNullOrEmpty(unit.GroupName)
+                        ? MsrHypervisorEngine.GetGroupOvercommitRatio(unit.GroupName)
+                        : MsrHypervisorEngine.DefaultOvercommitRatio;
+                    int maxHostVgpu = System.Math.Max(1, unit.Specs.GpuCores * ovc);
+                    float gpuResFrac = (float)allocVgpu / maxHostVgpu;
+                    float gpuLiveFrac = unit.Specs.GpuMhz > 1f ? liveGpuMhz / unit.Specs.GpuMhz : 0f;
+                    string gpuTxt = $"{MsrHardwareSpecs.FormatCpuFreqMhz(liveGpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.GpuMhz)} · {allocVgpu}v";
+                    string gpuTip = $"GPU Live Active: {MsrHardwareSpecs.FormatCpuFreqMhz(liveGpuMhz)}\nvGPU Reserved: {allocVgpu} / {maxHostVgpu} vGPU ({ovc}:1 cap)\nPhysical Host GPU: {unit.Specs.GpuCores} pGPU ({MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.GpuMhz)})";
                     ImGui.TableSetColumnIndex(2);
                     MsrImGuiWidgets.DualUsageBar(gpuLiveFrac, gpuResFrac, gpuTxt,
                         gpuLiveFrac > 0.92f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentOrange, tooltip: gpuTip);
@@ -82,7 +84,7 @@ namespace ModularServerRack.UI
             {
                 ImGui.TableSetupColumn("CPU Clock Pool (Live / Peak)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableSetupColumn("RAM Pool (Live / Res)", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableSetupColumn("GPU Pool (Live / Res)", ImGuiTableColumnFlags.WidthStretch, 1f);
+                ImGui.TableSetupColumn("GPU Clock & vGPU Pool", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableSetupColumn("SAN Storage (Live / Virt)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableHeadersRow();
 
@@ -103,12 +105,14 @@ namespace ModularServerRack.UI
                     : $"{MsrHardwareSpecs.FormatCapacityGb(grpAlloc.TotalUsedRamGb)} / {MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb)}";
                 string ramTip = $"RAM Live Guest Demand: {grpAlloc.LiveRamGb:F1} GB\nRAM Reserved (1:1): {MsrHardwareSpecs.FormatCapacityGb(grpAlloc.TotalUsedRamGb)}\nOnline Physical RAM: {MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb)}";
 
-                float gpuLiveFrac = grp.OnlineGpuTflops > 0.01f ? grpAlloc.LiveGpuTflops / grp.OnlineGpuTflops : 0f;
-                float gpuResFrac = grp.OnlineGpuTflops > 0.01f ? grpAlloc.TotalUsedGpuTflops / grp.OnlineGpuTflops : 0f;
-                string gpuTxt = grpAlloc.LiveGpuTflops > 0.05f
-                    ? $"{grpAlloc.LiveGpuTflops:F0} / {grpAlloc.TotalUsedGpuTflops:F0} / {grp.OnlineGpuTflops:F0} TF"
-                    : $"{grpAlloc.TotalUsedGpuTflops:F0} / {grp.OnlineGpuTflops:F0} TF";
-                string gpuTip = $"GPU Live Active: {grpAlloc.LiveGpuTflops:F1} TF\nGPU Reserved (1:1): {grpAlloc.TotalUsedGpuTflops:F0} TF\nOnline Physical GPU: {grp.OnlineGpuTflops:F0} TF";
+                int ovc = MsrHypervisorEngine.GetGroupOvercommitRatio(grp.GroupName);
+                int maxVgpu = System.Math.Max(1, grp.OnlineGpuCores * ovc);
+                float gpuLiveFrac = grp.OnlineGpuMhz > 1f ? grpAlloc.TotalDemandGpuMhz / grp.OnlineGpuMhz : 0f;
+                float gpuResFrac = grp.OnlineGpuCores > 0 ? (float)grpAlloc.TotalUsedGpuCores / maxVgpu : 0f;
+                string gpuTxt = grpAlloc.HasGpuContention
+                    ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(grpAlloc.ContractDemandGpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineGpuMhz)} (OVER!)"
+                    : $"{MsrHardwareSpecs.FormatCpuFreqMhz(grpAlloc.TotalLiveGpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineGpuMhz)}";
+                string gpuTip = $"GPU Live Clock: {MsrHardwareSpecs.FormatCpuFreqMhz(grpAlloc.TotalLiveGpuMhz)}\nGPU Demand: {MsrHardwareSpecs.FormatCpuFreqMhz(grpAlloc.TotalDemandGpuMhz)}\nvGPU Reserved: {grpAlloc.TotalUsedGpuCores} / {grp.OnlineGpuCores * ovc} ({ovc}:1 cap)\nVRAM (1:1): {grpAlloc.CommittedGpuVramGb} / {grp.OnlineGpuVramGb} GB\nOnline Physical GPU Pool: {grp.OnlineGpuCores} pGPU ({MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineGpuMhz)})";
 
                 float sanPhysFrac = grp.OnlineStorageTb > 0.01f ? grpAlloc.LiveTotalStorageTb / grp.OnlineStorageTb : 0f;
                 float sanResFrac = grp.OnlineStorageTb > 0.01f ? Mathf.Clamp01(grpAlloc.CommittedStorageTb / grp.OnlineStorageTb) : 0f;
@@ -254,13 +258,13 @@ namespace ModularServerRack.UI
             int usedContractVcpu,
             float netVcpuRatio,
             int usedRam,
-            float usedGpuTf,
+            int usedGpuCores,
             int usedGpuVram,
             float usedStorTb,
             float usedStorIo,
             float usedWanGbps,
             float liveRamGb = 0f,
-            float liveGpuTf = 0f,
+            float liveGpuMhz = 0f,
             float liveStorTb = 0f,
             float liveStorIo = 0f,
             float liveWanGbps = 0f,
@@ -301,13 +305,12 @@ namespace ModularServerRack.UI
                     $"{snapshot.TotalRams} DIMM(s) installed across Compute hosts · Live {liveRamGb:F1} GB / Reserved {MsrHardwareSpecs.FormatCapacityGb(usedRam)}",
                     MsrImGuiStyle.AccentCyan);
 
-                float gpuLiveFrac = snapshot.TotalGpuTflops > 0.01f ? liveGpuTf / snapshot.TotalGpuTflops : 0f;
-                float gpuResFrac = snapshot.TotalGpuTflops > 0.01f ? usedGpuTf / snapshot.TotalGpuTflops : 0f;
-                string gpuTxt = liveGpuTf > 0.05f
-                    ? $"{liveGpuTf:F0} / {usedGpuTf:F0} / {snapshot.TotalGpuTflops:F0} TF"
-                    : $"{usedGpuTf:F0} / {snapshot.TotalGpuTflops:F0} TF";
+                int estNetMaxVgpu = snapshot.TotalGpuCores * MsrHypervisorEngine.DefaultOvercommitRatio;
+                float gpuLiveFrac = snapshot.TotalGpuMhz > 1f ? liveGpuMhz / snapshot.TotalGpuMhz : 0f;
+                float gpuResFrac = estNetMaxVgpu > 0 ? Mathf.Clamp01((float)usedGpuCores / estNetMaxVgpu) : 0f;
+                string gpuTxt = $"{MsrHardwareSpecs.FormatCpuFreqMhz(liveGpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(snapshot.TotalGpuMhz)}";
                 AddDualPoolBarRow("GPU Accelerators", gpuLiveFrac, gpuResFrac, gpuTxt,
-                    $"Live {liveGpuTf:F1} TF · VRAM {usedGpuVram}/{snapshot.TotalGpuVramGb} GB · {snapshot.TotalGpus} GPU card(s)",
+                    $"{snapshot.TotalGpus} GPU card(s) ({snapshot.TotalGpuCores} pGPU @ max {snapshot.MaxGpuClockGhz:F1} GHz) · {usedGpuCores} vGPU · VRAM {usedGpuVram}/{snapshot.TotalGpuVramGb} GB",
                     MsrImGuiStyle.AccentOrange);
 
                 float sanLiveFrac = snapshot.TotalStorageTb > 0.01f ? liveStorTb / snapshot.TotalStorageTb : 0f;
@@ -353,9 +356,9 @@ namespace ModularServerRack.UI
                     snapshot.SecurityLevel == MsrSecurityLevel.HardenedBlackBox
                         ? $"Air-gapped PIN-locked enclave ('{snapshot.SecurityNetworkId}') — qualifies for Black Box Defense!"
                         : snapshot.IsBridgedAirGapBroken
-                            ? $"Air-gap broken by bridged wireless/unsecured Firewall (Primary '{snapshot.SecurityNetworkId}' — check Security tab)"
+                            ? $"Air-gap broken by bridged wireless/unsecured Firewall (Primary '{snapshot.SecurityNetworkId}' — check MSR-VE -> Firewall & SDN)"
                             : snapshot.HasFirewall
-                                ? $"ID '{snapshot.SecurityNetworkId}' · PIN {(snapshot.HasPin ? "ON" : "OFF")} · Wireless {(snapshot.WirelessEnabled ? "ON" : "OFF")} (configure in Security tab)"
+                                ? $"ID '{snapshot.SecurityNetworkId}' · PIN {(snapshot.HasPin ? "ON" : "OFF")} · Wireless {(snapshot.WirelessEnabled ? "ON" : "OFF")} (configure in MSR-VE -> Firewall & SDN)"
                                 : "No Firewall Module installed",
                     snapshot.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
                         : snapshot.IsBridgedAirGapBroken ? MsrImGuiStyle.StatusWarn

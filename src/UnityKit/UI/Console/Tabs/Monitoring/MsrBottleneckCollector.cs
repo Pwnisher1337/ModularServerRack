@@ -1,0 +1,1164 @@
+using System;
+using System.Collections.Generic;
+using ModularServerRack.Simulation;
+using UnityEngine;
+
+namespace ModularServerRack.UI
+{
+    internal enum MsrBottleneckSeverity : byte
+    {
+        Critical = 0,
+        Warning = 1,
+        Advisory = 2
+    }
+
+    internal enum MsrBottleneckCategory : byte
+    {
+        ThermalAndPower = 0,
+        NoisyNeighborDelay = 1,
+        SiliconClockCap = 2,
+        PlacementAndPinning = 3,
+        BatchDeadline = 4,
+        SanStorageAndIo = 5,
+        NetworkFabric = 6
+    }
+
+    internal enum MsrBottleneckJumpKind : byte
+    {
+        None = 0,
+        InspectRack = 1,
+        InspectHost = 2,
+        FilterHostVms = 3,
+        FilterVms = 4,
+        OpenContract = 5,
+        OpenGroup = 6,
+        OpenSecurity = 7
+    }
+
+    internal struct MsrBottleneckItem
+    {
+        public MsrBottleneckSeverity Severity;
+        public MsrBottleneckCategory Category;
+        public float SortScore;
+        public string SiteNetworkId;
+        public string BadgeText;
+        public Vector4 BadgeColor;
+        public string TargetLabel;
+        public string Diagnosis;
+        public long LocateRackRefId;
+        public long LocateUnitRefId;
+        public string LocateLabel;
+        public MsrBottleneckJumpKind JumpKind;
+        public long JumpRackRefId;
+        public long JumpUnitRefId;
+        public long JumpSiteScopeId;
+        public int JumpContractId;
+        public string JumpGroupName;
+        public MsrVeNodeKind JumpVeKind;
+        public bool JumpFocusTunnels;
+        public MsrVmTriageFilter JumpVmFilter;
+        public string PrimaryActionLabel;
+    }
+
+    /// <summary>
+    /// Zero-closure root-cause diagnostic collector for the Monitoring tab.
+    /// Evaluates physical rack thermals, per-host noisy neighbors, silicon clock caps,
+    /// pinned-host faults, Batch deadline ETA overruns, Cluster SAN queues, LAN/WAN/VLAN QoS,
+    /// Bridged SDN faults, Split-Quorum HA faults, and Cross-Site Tunnel faults once per 0.5s refresh.
+    /// </summary>
+    internal sealed class MsrBottleneckCollector
+    {
+        private sealed class BottleneckComparer : IComparer<MsrBottleneckItem>
+        {
+            public int Compare(MsrBottleneckItem a, MsrBottleneckItem b)
+            {
+                int sev = a.Severity.CompareTo(b.Severity);
+                if (sev != 0) return sev;
+                return b.SortScore.CompareTo(a.SortScore);
+            }
+        }
+
+        private readonly struct UnitRackPair
+        {
+            public readonly MsrRackSnapshot Rack;
+            public readonly MsrUnitSnapshot Unit;
+            public UnitRackPair(MsrRackSnapshot rack, MsrUnitSnapshot unit)
+            {
+                Rack = rack;
+                Unit = unit;
+            }
+        }
+
+        private readonly struct QosCapKey : IEquatable<QosCapKey>
+        {
+            public readonly long ScopeId;
+            public readonly string ClusterName;
+            public readonly int VlanId;
+
+            public QosCapKey(long scopeId, string clusterName, int vlanId)
+            {
+                ScopeId = scopeId;
+                ClusterName = clusterName ?? string.Empty;
+                VlanId = vlanId;
+            }
+
+            public bool Equals(QosCapKey other) =>
+                ScopeId == other.ScopeId && VlanId == other.VlanId &&
+                string.Equals(ClusterName, other.ClusterName, StringComparison.OrdinalIgnoreCase);
+
+            public override bool Equals(object obj) => obj is QosCapKey o && Equals(o);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = ScopeId.GetHashCode();
+                    h = (h * 397) ^ VlanId;
+                    h = (h * 397) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(ClusterName);
+                    return h;
+                }
+            }
+        }
+
+        private static readonly BottleneckComparer ItemComparer = new BottleneckComparer();
+
+        private readonly List<MsrBottleneckItem> _items = new List<MsrBottleneckItem>(32);
+        private readonly Dictionary<int, MsrActiveContract> _vmIdToContract = new Dictionary<int, MsrActiveContract>(128);
+        private readonly Dictionary<long, UnitRackPair> _unitByRefId = new Dictionary<long, UnitRackPair>(128);
+        private readonly Dictionary<string, MsrGroupSnapshot> _groupByName = new Dictionary<string, MsrGroupSnapshot>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<MsrNetworkSnapshot> _singleSnapBuf = new List<MsrNetworkSnapshot>(1);
+        private readonly HashSet<QosCapKey> _emittedQosCaps = new HashSet<QosCapKey>();
+
+        public IReadOnlyList<MsrBottleneckItem> Items => _items;
+        public int CriticalCount { get; private set; }
+        public int WarningCount { get; private set; }
+        public int AdvisoryCount { get; private set; }
+
+        // Cached KPI summary fields updated during Collect()
+        public float MaxHostDelayMs { get; private set; }
+        public string WorstHostName { get; private set; } = string.Empty;
+        public long WorstHostRefId { get; private set; }
+        public string WorstHostGroupName { get; private set; } = string.Empty;
+        public int ClockCappedVmCount { get; private set; }
+        public int HealthyCustomerVms { get; private set; }
+        public int TotalCustomerVms { get; private set; }
+        public int IssueVmCount { get; private set; }
+        public int PinnedVmCount { get; private set; }
+        public int RdVmCount { get; private set; }
+        public float WorstGroupSanDelayMs { get; private set; }
+        public float LiveSanIoGBps { get; private set; }
+        public float CapSanIoGBps { get; private set; }
+        public bool AnySanFull { get; private set; }
+        public bool AnySanHigh { get; private set; }
+        public float LiveWanGbps { get; private set; }
+
+        public void Reset()
+        {
+            _items.Clear();
+            _vmIdToContract.Clear();
+            _unitByRefId.Clear();
+            _groupByName.Clear();
+            _emittedQosCaps.Clear();
+            CriticalCount = 0;
+            WarningCount = 0;
+            AdvisoryCount = 0;
+            MaxHostDelayMs = 0f;
+            WorstHostName = string.Empty;
+            WorstHostRefId = 0L;
+            WorstHostGroupName = string.Empty;
+            ClockCappedVmCount = 0;
+            HealthyCustomerVms = 0;
+            TotalCustomerVms = 0;
+            IssueVmCount = 0;
+            PinnedVmCount = 0;
+            RdVmCount = 0;
+            WorstGroupSanDelayMs = 0f;
+            LiveSanIoGBps = 0f;
+            CapSanIoGBps = 0f;
+            AnySanFull = false;
+            AnySanHigh = false;
+            LiveWanGbps = 0f;
+        }
+
+        public void Collect(
+            MsrNetworkSnapshot snap,
+            List<MsrActiveContract> contracts,
+            List<MsrHypervisorEngine.MsrRdVmEntry> rdVms)
+        {
+            _singleSnapBuf.Clear();
+            if (snap != null) _singleSnapBuf.Add(snap);
+            CollectMultiSite(null, _singleSnapBuf, contracts, rdVms);
+        }
+
+        public void CollectMultiSite(
+            MsrConsoleContext ctx,
+            IReadOnlyList<MsrNetworkSnapshot> snaps,
+            List<MsrActiveContract> contracts,
+            List<MsrHypervisorEngine.MsrRdVmEntry> rdVms)
+        {
+            Reset();
+            if (snaps == null || snaps.Count == 0) return;
+
+            bool multiSite = snaps.Count > 1;
+            MsrNetworkSnapshot primarySnap = snaps[0];
+
+            // Index contracts by VmId and calculate VM triage KPI aggregates
+            float liveWan = 0f;
+            float liveSanIo = 0f;
+            if (contracts != null)
+            {
+                for (int ci = 0; ci < contracts.Count; ci++)
+                {
+                    MsrActiveContract con = contracts[ci];
+                    if (con == null) continue;
+
+                    MsrNetworkSnapshot conSnap = FindOwningSnapshot(snaps, con) ?? primarySnap;
+                    long conScopeId = conSnap != null ? conSnap.ScopeId : 0L;
+                    string conSiteId = conSnap != null ? (conSnap.NetworkName ?? string.Empty) : string.Empty;
+
+                    liveWan += con.TotalLiveWanGbps;
+                    liveSanIo += con.TotalLiveStorageIoGbps;
+                    if (con.Phase == MsrContractPhase.Downloading || con.Phase == MsrContractPhase.Uploading ||
+                        (con.Phase == MsrContractPhase.Terminating && !con.IsInOffboardNotice))
+                    {
+                        float xfer = Math.Max(0f, con.LastTransferRateGBps);
+                        liveSanIo += xfer;
+                        liveWan += xfer * 8f;
+                    }
+                    else if (con.Phase == MsrContractPhase.Migrating)
+                    {
+                        liveSanIo += Math.Max(0f, con.LastMigrationRateGBps) * 2f;
+                    }
+
+                    // Milestone D: VLAN WAN QoS Cap bottleneck check
+                    if ((con.Phase == MsrContractPhase.Running || con.Phase == MsrContractPhase.Downloading || con.Phase == MsrContractPhase.Uploading) &&
+                        conSnap != null && !string.IsNullOrEmpty(con.GroupName))
+                    {
+                        MsrVeClusterConfig vCfgCluster = MsrHypervisorEngine.FindClusterConfig(conScopeId, con.GroupName);
+                        MsrVlanConfig vCfg = vCfgCluster != null ? vCfgCluster.GetVlan(con.VlanId) : null;
+                        bool xferSaysVlan = !string.IsNullOrEmpty(con.TransferBottleneck) &&
+                                            con.TransferBottleneck.IndexOf("VLAN", StringComparison.OrdinalIgnoreCase) >= 0;
+                        float vlanWanCap = (vCfg != null && conSnap.TotalWanBandwidthGbps > 0.01f)
+                            ? conSnap.TotalWanBandwidthGbps * (vCfg.WanQosCapPct / 100f)
+                            : float.MaxValue;
+                        bool runtimeVlanCapped = vCfg != null && vCfg.WanQosCapPct < 100 &&
+                                                 conSnap.TotalWanBandwidthGbps > 0.01f &&
+                                                 con.TotalWanGbps > vlanWanCap + 0.05f;
+
+                        if ((xferSaysVlan || runtimeVlanCapped) &&
+                            _emittedQosCaps.Add(new QosCapKey(conScopeId, con.GroupName, con.VlanId)))
+                        {
+                            int capPct = vCfg != null ? vCfg.WanQosCapPct : 100;
+                            string capNote = conSnap.TotalWanBandwidthGbps > 0.01f
+                                ? $"{vlanWanCap:F1}/{conSnap.TotalWanBandwidthGbps:F1} Gbps ({capPct}% QoS cap)"
+                                : $"{capPct}% QoS cap";
+                            AddItem(new MsrBottleneckItem
+                            {
+                                Severity = MsrBottleneckSeverity.Warning,
+                                Category = MsrBottleneckCategory.NetworkFabric,
+                                SortScore = 58f + (100 - capPct) * 0.25f,
+                                SiteNetworkId = conSiteId,
+                                BadgeText = "VLAN QOS",
+                                BadgeColor = MsrImGuiStyle.StatusWarn,
+                                TargetLabel = PrefixSite(multiSite, conSiteId, $"VLAN {con.VlanId} ({con.GroupName})"),
+                                Diagnosis = $"VLAN {con.VlanId} WAN throughput throttled at {capNote} — raise VLAN QoS % in MSR-VE -> VLANs.",
+                                JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                                JumpSiteScopeId = conScopeId,
+                                JumpGroupName = con.GroupName,
+                                JumpVeKind = MsrVeNodeKind.ClusterVlans,
+                                PrimaryActionLabel = "VLAN QoS"
+                            });
+                        }
+                    }
+
+                    bool checkPlacementFault = con.Phase == MsrContractPhase.Running || con.Phase == MsrContractPhase.Migrating;
+                    int pinnedOfflineCount = 0;
+                    int unplacedCount = 0;
+                    int maxUnplacedCpu = 0;
+                    int maxUnplacedRam = 0;
+                    int maxUnplacedVram = 0;
+
+                    for (int vi = 0; vi < con.Vms.Count; vi++)
+                    {
+                        MsrVmInstance vm = con.Vms[vi];
+                        if (vm == null) continue;
+                        if (vm.VmId > 0)
+                            _vmIdToContract[vm.VmId] = con;
+
+                        TotalCustomerVms++;
+                        if (vm.IsHostPinned) PinnedVmCount++;
+                        bool isCapped = vm.IsCpuClockCapped || vm.IsGpuClockCapped;
+                        if (isCapped) ClockCappedVmCount++;
+
+                        bool isDelayBad = IsVmDelayBreaching(con.Archetype, vm.EffectiveDelayMs);
+                        bool isUnplacedFault = checkPlacementFault && vm.HostComputeRefId == 0L;
+                        bool isStatusFault = vm.Status == MsrVmStatus.Offline || vm.Status == MsrVmStatus.Degraded;
+                        if (isStatusFault || isUnplacedFault || isCapped || isDelayBad)
+                            IssueVmCount++;
+                        else if (vm.Status == MsrVmStatus.Running || vm.Status == MsrVmStatus.Downloading ||
+                                 vm.Status == MsrVmStatus.Provisioning || vm.Status == MsrVmStatus.Migrating)
+                            HealthyCustomerVms++;
+
+                        if (checkPlacementFault)
+                        {
+                            if (vm.IsHostPinned && isStatusFault)
+                            {
+                                pinnedOfflineCount++;
+                            }
+                            else if (vm.HostComputeRefId == 0L)
+                            {
+                                unplacedCount++;
+                                if (vm.CpuCores > maxUnplacedCpu) maxUnplacedCpu = vm.CpuCores;
+                                if (vm.RamGb > maxUnplacedRam) maxUnplacedRam = vm.RamGb;
+                                if (vm.GpuVramGb > maxUnplacedVram) maxUnplacedVram = vm.GpuVramGb;
+                            }
+                        }
+                    }
+
+                    if (pinnedOfflineCount > 0)
+                    {
+                        for (int vi = 0; vi < con.Vms.Count; vi++)
+                        {
+                            MsrVmInstance pvm = con.Vms[vi];
+                            if (pvm == null || !pvm.IsHostPinned) continue;
+                            if (pvm.Status != MsrVmStatus.Offline && pvm.Status != MsrVmStatus.Degraded) continue;
+
+                            long pHostId = pvm.HostComputeRefId;
+                            MsrUnitSnapshot hUnit = null;
+                            MsrRackSnapshot hRack = pHostId != 0L ? FindRackForUnitLinear(conSnap, pHostId, out hUnit) : null;
+                            string hLbl = hUnit != null && hRack != null
+                                ? $"{hUnit.DisplayName} ({hRack.DisplayName})"
+                                : (string.IsNullOrEmpty(pvm.HostComputeName) ? "missing host" : $"{pvm.HostComputeName} ({pvm.HostRackName})");
+                            AddItem(new MsrBottleneckItem
+                            {
+                                Severity = MsrBottleneckSeverity.Critical,
+                                Category = MsrBottleneckCategory.PlacementAndPinning,
+                                SortScore = 92f,
+                                SiteNetworkId = conSiteId,
+                                BadgeText = "PIN OFFLINE",
+                                BadgeColor = MsrImGuiStyle.StatusErr,
+                                TargetLabel = PrefixSite(multiSite, conSiteId, pvm.Name),
+                                Diagnosis = $"Pinned VM '{pvm.Name}' ('{con.Title}') cannot run on pinned host '{hLbl}' (host offline or lacks 1:1 RAM/VRAM) — restore host or unpin/move VM.",
+                                LocateRackRefId = hRack != null ? hRack.ReferenceId : 0L,
+                                LocateUnitRefId = hUnit != null ? hUnit.ReferenceId : 0L,
+                                LocateLabel = hLbl,
+                                JumpKind = MsrBottleneckJumpKind.FilterVms,
+                                JumpGroupName = con.GroupName,
+                                JumpVmFilter = MsrVmTriageFilter.Pinned,
+                                PrimaryActionLabel = "Filter VMs"
+                            });
+                        }
+                    }
+
+                    if (unplacedCount > 0)
+                    {
+                        bool critUnplaced = (con.Mode == MsrWorkloadMode.SlaContinuous && con.SlaHealth < 95f) ||
+                                            con.Mode == MsrWorkloadMode.BatchJob;
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = critUnplaced ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                            Category = MsrBottleneckCategory.PlacementAndPinning,
+                            SortScore = critUnplaced ? 84f : 55f,
+                            SiteNetworkId = conSiteId,
+                            BadgeText = "UNPLACED VM",
+                            BadgeColor = critUnplaced ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                            TargetLabel = PrefixSite(multiSite, conSiteId, con.Title),
+                            Diagnosis = $"{unplacedCount}/{con.ActiveVmCount} VM(s) on '{con.Title}' have no single host in Cluster '{con.GroupName}' with {maxUnplacedCpu}v / {MsrHardwareSpecs.FormatCapacityGb(maxUnplacedRam)} RAM{(maxUnplacedVram > 0 ? $" / {maxUnplacedVram}G VRAM" : "")} free.",
+                            JumpKind = MsrBottleneckJumpKind.FilterVms,
+                            JumpGroupName = con.GroupName,
+                            JumpVmFilter = MsrVmTriageFilter.IssuesOnly,
+                            PrimaryActionLabel = "Filter VMs"
+                        });
+                    }
+                }
+            }
+
+            if (rdVms != null)
+            {
+                RdVmCount = rdVms.Count;
+                for (int ri = 0; ri < rdVms.Count; ri++)
+                {
+                    MsrVmInstance rvm = rdVms[ri].Vm;
+                    if (rvm != null && rvm.IsHoldingPoolResources)
+                    {
+                        liveWan += rvm.LiveWanGbps;
+                        liveSanIo += rvm.LiveStorageIoGbps;
+                    }
+                }
+            }
+            LiveWanGbps = liveWan;
+            LiveSanIoGBps = liveSanIo;
+
+            float totalCapSanIo = 0f;
+            for (int si = 0; si < snaps.Count; si++)
+            {
+                MsrNetworkSnapshot snap = snaps[si];
+                if (snap == null) continue;
+
+                long scopeId = MsrHypervisorEngine.GetNetworkScopeId(snap);
+                string siteId = snap.NetworkName ?? string.Empty;
+                totalCapSanIo += snap.TotalStorageThroughputGbps;
+
+                _groupByName.Clear();
+                for (int g = 0; g < snap.Groups.Count; g++)
+                {
+                    MsrGroupSnapshot gs = snap.Groups[g];
+                    if (!string.IsNullOrEmpty(gs.GroupName))
+                        _groupByName[gs.GroupName] = gs;
+                }
+
+                // Index Racks + Units + Evaluate Rule 1 (Thermal/Power) and Rule 2 & 3 (Host Delay / Noisy Neighbor / Clock Cap)
+                MsrUnitSnapshot primaryLanNet = null;
+                MsrRackSnapshot primaryLanNetRack = null;
+                MsrUnitSnapshot primaryWanNet = null;
+                MsrRackSnapshot primaryWanNetRack = null;
+
+                for (int ri = 0; ri < snap.Racks.Count; ri++)
+                {
+                    MsrRackSnapshot rack = snap.Racks[ri];
+                    EvaluateRackThermalAndPower(rack, siteId, multiSite);
+                    bool rackActive = rack.IsOnline && !rack.IsHalted;
+
+                    for (int ui = 0; ui < rack.Units.Count; ui++)
+                    {
+                        MsrUnitSnapshot unit = rack.Units[ui];
+                        _unitByRefId[unit.ReferenceId] = new UnitRackPair(rack, unit);
+
+                        if (unit.Kind == MsrUnitKind.Network1U && rackActive)
+                        {
+                            if (unit.WanCount > 0 && (primaryWanNet == null || unit.Specs.WanBandwidthGbps > primaryWanNet.Specs.WanBandwidthGbps))
+                            {
+                                primaryWanNet = unit;
+                                primaryWanNetRack = rack;
+                            }
+                            if (unit.LanCount > 0 && (primaryLanNet == null || unit.Specs.LanMaxServers > primaryLanNet.Specs.LanMaxServers))
+                            {
+                                primaryLanNet = unit;
+                                primaryLanNetRack = rack;
+                            }
+                        }
+
+                        if (unit.Kind == MsrUnitKind.BladeChassis4U && unit.Blades != null)
+                        {
+                            for (int bi = 0; bi < unit.Blades.Length; bi++)
+                            {
+                                MsrUnitSnapshot blade = unit.Blades[bi];
+                                if (blade == null) continue;
+                                _unitByRefId[blade.ReferenceId] = new UnitRackPair(rack, blade);
+                                if (rackActive && blade.IsCompute)
+                                    EvaluateComputeHost(snap, scopeId, siteId, rack, blade, multiSite);
+                            }
+                        }
+                        else if (rackActive && unit.IsCompute)
+                        {
+                            EvaluateComputeHost(snap, scopeId, siteId, rack, unit, multiSite);
+                        }
+                    }
+                }
+
+                // Rule 5: Batch Deadline ETA Overrun & Checkpoint Rollback Alerts for contracts on this site
+                if (contracts != null)
+                {
+                    for (int ci = 0; ci < contracts.Count; ci++)
+                    {
+                        MsrActiveContract con = contracts[ci];
+                        if (con == null || con.Mode != MsrWorkloadMode.BatchJob) continue;
+                        if (con.Phase != MsrContractPhase.Downloading && con.Phase != MsrContractPhase.Running && con.Phase != MsrContractPhase.Uploading)
+                            continue;
+                        if ((FindOwningSnapshot(snaps, con) ?? primarySnap) != snap)
+                            continue;
+
+                        EvaluateBatchDeadline(snap, siteId, con, multiSite);
+                    }
+                }
+
+                // Rule 6: SAN Storage & I/O Wait + HA Split-Quorum per Cluster
+                for (int gi = 0; gi < snap.Groups.Count; gi++)
+                {
+                    MsrGroupSnapshot grp = snap.Groups[gi];
+                    EvaluateGroupSan(snap, scopeId, siteId, grp, multiSite);
+
+                    if (grp.IsSplitQuorumFault)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Critical,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = 97f + grp.SplitQuorumOfflineVms * 0.5f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "SPLIT QUORUM",
+                            BadgeColor = MsrImGuiStyle.StatusErr,
+                            TargetLabel = PrefixSite(multiSite, siteId, $"Cluster '{grp.GroupName}'"),
+                            Diagnosis = $"HA Split-Quorum ({grp.OnlineActiveComputeHosts}/{grp.QuorumNeeded} active compute hosts needed) — {grp.SplitQuorumOfflineVms} VM(s) held offline; restore hosts or Force-Recover Split-Quorum.",
+                            JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                            JumpSiteScopeId = scopeId,
+                            JumpGroupName = grp.GroupName,
+                            JumpVeKind = MsrVeNodeKind.ClusterRoot,
+                            PrimaryActionLabel = "Cluster HA"
+                        });
+                    }
+                }
+
+                // Rule 7: Shared Network Fabric + Bridged-Cable SDN Faults
+                if (snap.LanCapacityShortfall)
+                {
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = MsrBottleneckSeverity.Critical,
+                        Category = MsrBottleneckCategory.NetworkFabric,
+                        SortScore = 88f,
+                        SiteNetworkId = siteId,
+                        BadgeText = "LAN PORTS",
+                        BadgeColor = MsrImGuiStyle.StatusErr,
+                        TargetLabel = snap.NetworkName,
+                        Diagnosis = $"{snap.ManagedServers}/{snap.TotalLanMaxServers} managed servers — install another LAN Switch Module on a 1U Network Chassis.",
+                        LocateRackRefId = primaryLanNetRack != null ? primaryLanNetRack.ReferenceId : 0L,
+                        LocateUnitRefId = primaryLanNet != null ? primaryLanNet.ReferenceId : 0L,
+                        LocateLabel = primaryLanNet != null && primaryLanNetRack != null ? $"{primaryLanNet.DisplayName} ({primaryLanNetRack.DisplayName})" : string.Empty,
+                        JumpKind = primaryLanNet != null ? MsrBottleneckJumpKind.InspectHost : MsrBottleneckJumpKind.None,
+                        JumpRackRefId = primaryLanNetRack != null ? primaryLanNetRack.ReferenceId : 0L,
+                        JumpUnitRefId = primaryLanNet != null ? primaryLanNet.ReferenceId : 0L,
+                        PrimaryActionLabel = primaryLanNet != null ? "Inspect" : "Configure"
+                    });
+                }
+
+                MsrSdnDiagnostics sdn = snap.SdnDiagnostics;
+                if ((sdn != null && sdn.HasBridgedFault) || snap.IsBridgedAirGapBroken)
+                {
+                    bool conflict = sdn != null && sdn.HasConflictingNetworkIds;
+                    string diag = conflict
+                        ? $"Bridged Data Cable fault: {sdn.OnlineFirewallCount} Firewalls with conflicting Network IDs ({sdn.ConflictingNetworkIdsSummary}) — separate site cables."
+                        : (sdn != null && sdn.IsBridgedAirGapBroken)
+                            ? $"Air-Gapped L2 cable network is bridged to {(string.IsNullOrEmpty(sdn.OffendingFirewallDisplayName) ? "a WAN/Wireless Firewall" : sdn.OffendingFirewallDisplayName)} — isolate Data cables or disable Wireless."
+                            : "Air-Gapped L2 cable network is bridged to a WAN Uplink or unsecured wireless Firewall — isolate Data cables.";
+
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = MsrBottleneckSeverity.Critical,
+                        Category = MsrBottleneckCategory.NetworkFabric,
+                        SortScore = 96f,
+                        SiteNetworkId = siteId,
+                        BadgeText = conflict ? "BRIDGED SDN" : "AIR-GAP",
+                        BadgeColor = MsrImGuiStyle.StatusErr,
+                        TargetLabel = PrefixSite(multiSite, siteId, snap.SecurityNetworkId),
+                        Diagnosis = diag,
+                        LocateRackRefId = sdn != null ? sdn.OffendingFirewallRackRefId : 0L,
+                        LocateUnitRefId = sdn != null ? sdn.OffendingFirewallRefId : 0L,
+                        LocateLabel = sdn != null ? sdn.OffendingFirewallDisplayName : string.Empty,
+                        JumpKind = MsrBottleneckJumpKind.OpenSecurity,
+                        JumpSiteScopeId = scopeId,
+                        PrimaryActionLabel = "Site Security"
+                    });
+                }
+
+                float siteLiveWan = ComputeSiteLiveWanGbps(snap, contracts);
+                if (snap.TotalWanBandwidthGbps > 0.01f && siteLiveWan >= snap.TotalWanBandwidthGbps * 0.92f)
+                {
+                    float wanPct = (siteLiveWan / snap.TotalWanBandwidthGbps) * 100f;
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = MsrBottleneckSeverity.Warning,
+                        Category = MsrBottleneckCategory.NetworkFabric,
+                        SortScore = 60f + wanPct * 0.2f,
+                        SiteNetworkId = siteId,
+                        BadgeText = "WAN SAT",
+                        BadgeColor = MsrImGuiStyle.StatusWarn,
+                        TargetLabel = snap.NetworkName,
+                        Diagnosis = $"WAN uplink at {wanPct:F0}% ({siteLiveWan:F1}/{snap.TotalWanBandwidthGbps:F1} Gbps) — transfers & Interactive traffic throttled.",
+                        LocateRackRefId = primaryWanNetRack != null ? primaryWanNetRack.ReferenceId : 0L,
+                        LocateUnitRefId = primaryWanNet != null ? primaryWanNet.ReferenceId : 0L,
+                        LocateLabel = primaryWanNet != null && primaryWanNetRack != null ? $"{primaryWanNet.DisplayName} ({primaryWanNetRack.DisplayName})" : string.Empty,
+                        JumpKind = primaryWanNet != null ? MsrBottleneckJumpKind.InspectHost : MsrBottleneckJumpKind.None,
+                        JumpRackRefId = primaryWanNetRack != null ? primaryWanNetRack.ReferenceId : 0L,
+                        JumpUnitRefId = primaryWanNet != null ? primaryWanNet.ReferenceId : 0L,
+                        PrimaryActionLabel = primaryWanNet != null ? "Inspect" : "Configure"
+                    });
+                }
+            }
+            CapSanIoGBps = totalCapSanIo;
+
+            // Rule 8 (Milestone D): Blocked / Invalidated / Down WAN Site Tunnels
+            if (ctx != null && ctx.Snapshot != null)
+            {
+                for (int i = 0; i < ctx.LinkedSites.Count; i++)
+                {
+                    MsrLinkedSiteSnapshot ls = ctx.LinkedSites[i];
+                    if (ls.TunnelStatus != MsrTunnelStatus.BlockedSecurityMismatch &&
+                        ls.TunnelStatus != MsrTunnelStatus.InvalidatedAuthEpoch &&
+                        ls.TunnelStatus != MsrTunnelStatus.PausedFirewallOrWanDown)
+                        continue;
+
+                    bool crit = ls.TunnelStatus == MsrTunnelStatus.BlockedSecurityMismatch ||
+                                ls.TunnelStatus == MsrTunnelStatus.InvalidatedAuthEpoch;
+                    string badge = ls.TunnelStatus == MsrTunnelStatus.InvalidatedAuthEpoch ? "AUTH REVOKED"
+                                 : ls.TunnelStatus == MsrTunnelStatus.BlockedSecurityMismatch ? "TUNNEL BLOCK"
+                                 : "TUNNEL DOWN";
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = crit ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                        Category = MsrBottleneckCategory.NetworkFabric,
+                        SortScore = crit ? 91f : 62f,
+                        SiteNetworkId = ctx.Snapshot.NetworkName ?? string.Empty,
+                        BadgeText = badge,
+                        BadgeColor = crit ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                        TargetLabel = $"Tunnel -> '{ls.SiteName}'",
+                        Diagnosis = string.IsNullOrEmpty(ls.TunnelReason)
+                            ? $"Site tunnel to '{ls.SiteName}' is {ls.TunnelStatus}."
+                            : ls.TunnelReason,
+                        JumpKind = MsrBottleneckJumpKind.OpenSecurity,
+                        JumpSiteScopeId = ctx.Snapshot.ScopeId,
+                        JumpFocusTunnels = true,
+                        PrimaryActionLabel = "Tunnels"
+                    });
+                }
+            }
+
+            _items.Sort(ItemComparer);
+        }
+
+        private void AddItem(in MsrBottleneckItem item)
+        {
+            _items.Add(item);
+            if (item.Severity == MsrBottleneckSeverity.Critical) CriticalCount++;
+            else if (item.Severity == MsrBottleneckSeverity.Warning) WarningCount++;
+            else AdvisoryCount++;
+        }
+
+        private void EvaluateRackThermalAndPower(MsrRackSnapshot rack, string siteId, bool multiSite)
+        {
+            if (rack == null) return;
+            string targetLbl = PrefixSite(multiSite, siteId, rack.DisplayName);
+            if (rack.IsOnline && !rack.IsInSealedRoom)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Critical,
+                    Category = MsrBottleneckCategory.ThermalAndPower,
+                    SortScore = 100f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "NO ROOM",
+                    BadgeColor = MsrImGuiStyle.StatusErr,
+                    TargetLabel = targetLbl,
+                    Diagnosis = $"Rack '{rack.DisplayName}' is outside a sealed pressurized room — all servers halted.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateLabel = rack.DisplayName,
+                    JumpKind = MsrBottleneckJumpKind.InspectRack,
+                    JumpRackRefId = rack.ReferenceId,
+                    PrimaryActionLabel = "Inspect Rack"
+                });
+            }
+            else if (rack.IsOnline && rack.IsLowPressureShutdown)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Critical,
+                    Category = MsrBottleneckCategory.ThermalAndPower,
+                    SortScore = 98f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "LOW AIR",
+                    BadgeColor = MsrImGuiStyle.StatusErr,
+                    TargetLabel = targetLbl,
+                    Diagnosis = $"Rack '{rack.DisplayName}' halted at {rack.AmbientPressureKpa:F0} kPa (requires >= 20 kPa for convective cooling).",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateLabel = rack.DisplayName,
+                    JumpKind = MsrBottleneckJumpKind.InspectRack,
+                    JumpRackRefId = rack.ReferenceId,
+                    PrimaryActionLabel = "Inspect Rack"
+                });
+            }
+            else if (rack.IsThermalShutdown)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Critical,
+                    Category = MsrBottleneckCategory.ThermalAndPower,
+                    SortScore = 99f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "OVERHEAT",
+                    BadgeColor = MsrImGuiStyle.StatusErr,
+                    TargetLabel = targetLbl,
+                    Diagnosis = $"Rack '{rack.DisplayName}' hit thermal shutdown ({rack.ChassisTempC:F1}°C > {MsrRackThermalState.ShutdownTempC:F0}°C).",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateLabel = rack.DisplayName,
+                    JumpKind = MsrBottleneckJumpKind.InspectRack,
+                    JumpRackRefId = rack.ReferenceId,
+                    PrimaryActionLabel = "Inspect Rack"
+                });
+            }
+            else if (rack.HasPowerFault)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Critical,
+                    Category = MsrBottleneckCategory.ThermalAndPower,
+                    SortScore = 96f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "NO PWR",
+                    BadgeColor = MsrImGuiStyle.StatusErr,
+                    TargetLabel = targetLbl,
+                    Diagnosis = $"Rack '{rack.DisplayName}' is switched ON without sufficient grid power.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateLabel = rack.DisplayName,
+                    JumpKind = MsrBottleneckJumpKind.InspectRack,
+                    JumpRackRefId = rack.ReferenceId,
+                    PrimaryActionLabel = "Inspect Rack"
+                });
+            }
+            else if (rack.IsOnline && rack.ThermalStatus == MsrThermalStatus.Throttling)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Warning,
+                    Category = MsrBottleneckCategory.ThermalAndPower,
+                    SortScore = 65f + rack.ChassisTempC,
+                    SiteNetworkId = siteId,
+                    BadgeText = "THROTTLE",
+                    BadgeColor = MsrImGuiStyle.StatusWarn,
+                    TargetLabel = targetLbl,
+                    Diagnosis = $"{rack.ChassisTempC:F1}°C — silicon clocks throttled to {rack.PerformanceScale * 100f:F0}%; improve room cooling.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateLabel = rack.DisplayName,
+                    JumpKind = MsrBottleneckJumpKind.InspectRack,
+                    JumpRackRefId = rack.ReferenceId,
+                    PrimaryActionLabel = "Inspect Rack"
+                });
+            }
+            else if (rack.IsOnline && rack.ChassisTempC >= 53f)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Advisory,
+                    Category = MsrBottleneckCategory.ThermalAndPower,
+                    SortScore = rack.ChassisTempC,
+                    SiteNetworkId = siteId,
+                    BadgeText = "WARM RACK",
+                    BadgeColor = MsrImGuiStyle.AccentOrange,
+                    TargetLabel = targetLbl,
+                    Diagnosis = $"Pre-throttle warning ({rack.ChassisTempC:F1}°C / {MsrRackThermalState.ThrottleTempC:F0}°C limit) — check AC return flow.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateLabel = rack.DisplayName,
+                    JumpKind = MsrBottleneckJumpKind.InspectRack,
+                    JumpRackRefId = rack.ReferenceId,
+                    PrimaryActionLabel = "Inspect Rack"
+                });
+            }
+        }
+
+        private void EvaluateComputeHost(
+            MsrNetworkSnapshot snap,
+            long scopeId,
+            string siteId,
+            MsrRackSnapshot rack,
+            MsrUnitSnapshot unit,
+            bool multiSite)
+        {
+            MsrHostVmStats hs = MsrConsoleFormatters.GetHostVmStats(unit.ReferenceId);
+            float hDelay = Math.Max(hs.HostCpuDelayMs, hs.HostGpuDelayMs);
+            if (hDelay >= MaxHostDelayMs)
+            {
+                MaxHostDelayMs = hDelay;
+                WorstHostName = unit.DisplayName;
+                WorstHostRefId = unit.ReferenceId;
+                WorstHostGroupName = unit.GroupName ?? string.Empty;
+            }
+
+            if (hs.VmCount == 0 || hs.HostedVms == null || hs.HostedVms.Count == 0)
+                return;
+
+            string unitTarget = PrefixSite(multiSite, siteId, FormatUnitTargetLabel(rack, unit));
+            string posStr = MsrConsoleFormatters.FormatUnitURange(unit);
+            string locLabel = $"{unit.DisplayName} ({posStr} on {rack.DisplayName})";
+
+            bool hasBatchOrHot = hs.UnitLoad >= 0.85f;
+            MsrVmInstance worstVictim = null;
+            MsrWorkloadArchetype worstVictimArch = MsrWorkloadArchetype.InteractiveBurst;
+            float worstVictimDelay = 0f;
+
+            int cappedCount = 0;
+            bool critCap = false;
+            int maxTargetTier = 1;
+            float maxTargetGhz = 0f;
+
+            for (int vi = 0; vi < hs.HostedVms.Count; vi++)
+            {
+                MsrVmInstance vm = hs.HostedVms[vi];
+                if (vm == null || vm.VmId <= 0) continue;
+
+                _vmIdToContract.TryGetValue(vm.VmId, out MsrActiveContract hCon);
+                MsrWorkloadArchetype arch = hCon != null ? hCon.Archetype : MsrWorkloadArchetype.InteractiveBurst;
+                if (arch == MsrWorkloadArchetype.ThroughputBatch)
+                    hasBatchOrHot = true;
+
+                if (vm.Status == MsrVmStatus.Running)
+                {
+                    bool victimMatch = (arch == MsrWorkloadArchetype.LatencyCritical && vm.EffectiveDelayMs > 12f) ||
+                                       (arch == MsrWorkloadArchetype.InteractiveBurst && vm.EffectiveDelayMs > 22f);
+                    if (victimMatch && vm.EffectiveDelayMs > worstVictimDelay)
+                    {
+                        worstVictim = vm;
+                        worstVictimArch = arch;
+                        worstVictimDelay = vm.EffectiveDelayMs;
+                    }
+
+                    if (vm.IsCpuClockCapped || vm.IsGpuClockCapped)
+                    {
+                        cappedCount++;
+                        int tier = hCon != null ? hCon.Tier : 1;
+                        if (tier > maxTargetTier) maxTargetTier = tier;
+                        float reqGhz = vm.IsGpuClockCapped
+                            ? MsrComputePhysics.GetRefGpuClockGhz(tier)
+                            : MsrComputePhysics.GetRefCpuClockGhz(tier);
+                        if (reqGhz > maxTargetGhz) maxTargetGhz = reqGhz;
+                        if (hCon != null && (hCon.StrictZeroThrottle || hCon.Mode == MsrWorkloadMode.BatchJob))
+                            critCap = true;
+                    }
+                }
+            }
+
+            if (hasBatchOrHot && worstVictim != null)
+            {
+                bool crit = (worstVictimArch == MsrWorkloadArchetype.LatencyCritical && worstVictimDelay > 15f) ||
+                            worstVictimDelay > 35f;
+                string archTag = MsrComputePhysics.GetArchetypeShortTag(worstVictimArch);
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = crit ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                    Category = MsrBottleneckCategory.NoisyNeighborDelay,
+                    SortScore = 70f + worstVictimDelay,
+                    SiteNetworkId = siteId,
+                    BadgeText = "NOISY HOST",
+                    BadgeColor = crit ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                    TargetLabel = unitTarget,
+                    Diagnosis = $"'{worstVictim.Name}' ({archTag}, {worstVictimDelay:F0} ms delay) shares host with Batch/heavy load ({hDelay:F0} ms queue) — right-click VM host to Move & Pin.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.FilterHostVms,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    JumpGroupName = unit.GroupName ?? string.Empty,
+                    JumpVmFilter = MsrVmTriageFilter.All,
+                    PrimaryActionLabel = "Filter VMs"
+                });
+            }
+            else if (hDelay >= 15f || worstVictim != null)
+            {
+                bool crit = hDelay >= 30f || (worstVictim != null && worstVictimDelay > 25f);
+                int ovc = !string.IsNullOrEmpty(unit.GroupName)
+                    ? MsrHypervisorEngine.GetGroupOvercommitRatio(scopeId, unit.GroupName)
+                    : MsrHypervisorEngine.DefaultOvercommitRatio;
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = crit ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                    Category = MsrBottleneckCategory.NoisyNeighborDelay,
+                    SortScore = 50f + Math.Max(hDelay, worstVictimDelay),
+                    SiteNetworkId = siteId,
+                    BadgeText = "HOST DELAY",
+                    BadgeColor = crit ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                    TargetLabel = unitTarget,
+                    Diagnosis = $"Host CPU/GPU ready queue at {hDelay:F0} ms ({hs.AllocVcpu}v on {unit.Specs.CpuCores}pCPU @ {ovc}:1) — add Compute hosts or lower Cluster overcommit.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.FilterHostVms,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    JumpGroupName = unit.GroupName ?? string.Empty,
+                    JumpVmFilter = MsrVmTriageFilter.HighDelay,
+                    PrimaryActionLabel = "Filter VMs"
+                });
+            }
+
+            if (cappedCount > 0)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = critCap ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                    Category = MsrBottleneckCategory.SiliconClockCap,
+                    SortScore = 40f + cappedCount * 3f + (maxTargetTier * 5f),
+                    SiteNetworkId = siteId,
+                    BadgeText = "CLOCK CAP",
+                    BadgeColor = critCap ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                    TargetLabel = unitTarget,
+                    Diagnosis = $"{cappedCount} VM(s) clock-capped on {unit.Specs.AvgCpuClockGhz:F2} GHz silicon (requires {maxTargetGhz:F2} GHz T{maxTargetTier} ref) — upgrade silicon tier or Move & Pin.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.FilterHostVms,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    JumpGroupName = unit.GroupName ?? string.Empty,
+                    JumpVmFilter = MsrVmTriageFilter.ClockCapped,
+                    PrimaryActionLabel = "Filter VMs"
+                });
+            }
+        }
+
+        private void EvaluateBatchDeadline(MsrNetworkSnapshot snap, string siteId, MsrActiveContract con, bool multiSite)
+        {
+            bool hasFaultNote = !string.IsNullOrEmpty(con.HealthNote) &&
+                                (con.HealthNote.Contains("Rolled back") || con.HealthNote.Contains("stalled") || con.HealthNote.Contains("SAN FULL"));
+
+            float estEtaSec = 0f;
+            if (con.Phase == MsrContractPhase.Running &&
+                !string.IsNullOrEmpty(con.GroupName) &&
+                _groupByName.TryGetValue(con.GroupName, out MsrGroupSnapshot grp))
+            {
+                estEtaSec = MsrComputePhysics.EstimateBatchEtaOnCluster(
+                    con.Tier,
+                    con.TransferTotalGb,
+                    con.TransferDoneGb,
+                    con.BatchTotalUnits,
+                    con.BatchProgressUnits,
+                    con.UploadResultGb,
+                    0f,
+                    con.Phase,
+                    grp.OnlineCpuCores,
+                    grp.OnlineGpuCores,
+                    grp.AvgCpuClockGhz,
+                    grp.AvgGpuClockGhz,
+                    con.LiveBatchSpeedRatio,
+                    snap.TotalWanBandwidthGbps,
+                    snap.TotalLanFabricGbps,
+                    grp.OnlineStorageThroughputGbps);
+            }
+
+            bool etaOver = con.Phase == MsrContractPhase.Running && estEtaSec > con.BatchDeadlineRemainingSec;
+            bool tightOrSlow = con.Phase == MsrContractPhase.Running &&
+                               (con.LiveBatchSpeedRatio < 0.85f || estEtaSec > con.BatchDeadlineRemainingSec * 0.88f);
+
+            if (!hasFaultNote && !etaOver && !tightOrSlow) return;
+
+            float chkPct = con.BatchTotalUnits > 0.01f ? (con.BatchLastCheckpointUnits / con.BatchTotalUnits) * 100f : 0f;
+            string etaStr = estEtaSec > 0.5f ? MsrConsoleFormatters.FormatTimeShort(estEtaSec) : "—";
+            string remStr = MsrConsoleFormatters.FormatTimeShort(con.BatchDeadlineRemainingSec);
+            bool isCrit = hasFaultNote || etaOver;
+
+            AddItem(new MsrBottleneckItem
+            {
+                Severity = isCrit ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                Category = MsrBottleneckCategory.BatchDeadline,
+                SortScore = isCrit ? 90f : 52f,
+                SiteNetworkId = siteId,
+                BadgeText = hasFaultNote ? "BATCH FAULT" : "BATCH ETA",
+                BadgeColor = isCrit ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                TargetLabel = PrefixSite(multiSite, siteId, con.Title),
+                Diagnosis = hasFaultNote
+                    ? $"{con.HealthNote} (Deadline {remStr} left · chk {chkPct:F0}%)."
+                    : $"Batch '{con.Title}' running at {con.LiveBatchSpeedRatio:F2}x speed (projected ETA {etaStr} vs {remStr} deadline; checkpoint {chkPct:F0}%).",
+                JumpKind = MsrBottleneckJumpKind.OpenContract,
+                JumpContractId = con.ContractId,
+                PrimaryActionLabel = "Contract"
+            });
+        }
+
+        private void EvaluateGroupSan(MsrNetworkSnapshot snap, long scopeId, string siteId, MsrGroupSnapshot grp, bool multiSite)
+        {
+            if (grp == null || string.IsNullOrEmpty(grp.GroupName)) return;
+            MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName);
+            float sanDelay = Math.Max(alloc.GroupSanIoDelayMs, MsrHypervisorEngine.GetGroupSanIoDelayMs(scopeId, grp.GroupName));
+            if (sanDelay > WorstGroupSanDelayMs) WorstGroupSanDelayMs = sanDelay;
+            if (alloc.IsSanFull) AnySanFull = true;
+            if (alloc.IsSanHigh) AnySanHigh = true;
+
+            MsrRackSnapshot primStorRack = null;
+            MsrUnitSnapshot primStorUnit = null;
+            for (int mi = 0; mi < grp.Members.Count; mi++)
+            {
+                MsrGroupMemberSnapshot gm = grp.Members[mi];
+                if (gm.Unit == null || gm.Unit.Kind != MsrUnitKind.Storage2U) continue;
+                if (primStorUnit == null || gm.Unit.Specs.StorageTb > primStorUnit.Specs.StorageTb)
+                {
+                    primStorUnit = gm.Unit;
+                    primStorRack = gm.Rack;
+                }
+            }
+
+            string locLbl = primStorUnit != null && primStorRack != null
+                ? $"{primStorUnit.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(primStorUnit)} on {primStorRack.DisplayName})"
+                : string.Empty;
+            string clusTarget = PrefixSite(multiSite, siteId, $"Cluster '{grp.GroupName}'");
+
+            if (alloc.IsSanFull)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Critical,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 93f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "SAN FULL",
+                    BadgeColor = MsrImGuiStyle.StatusErr,
+                    TargetLabel = clusTarget,
+                    Diagnosis = $"Physical SAN at 100% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}) — checkpoints & downloads stalled!",
+                    LocateRackRefId = primStorRack != null ? primStorRack.ReferenceId : 0L,
+                    LocateUnitRefId = primStorUnit != null ? primStorUnit.ReferenceId : 0L,
+                    LocateLabel = locLbl,
+                    JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                    JumpSiteScopeId = scopeId,
+                    JumpGroupName = grp.GroupName,
+                    JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                    PrimaryActionLabel = "Cluster"
+                });
+            }
+            else if (sanDelay >= 10f)
+            {
+                bool crit = sanDelay > 25f;
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = crit ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 45f + sanDelay,
+                    SiteNetworkId = siteId,
+                    BadgeText = "SAN I/O WAIT",
+                    BadgeColor = crit ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                    TargetLabel = clusTarget,
+                    Diagnosis = $"SAN Disk I/O queue at {sanDelay:F0} ms ({alloc.LiveStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s) — add NVMe SSDs or 2U Storage servers.",
+                    LocateRackRefId = primStorRack != null ? primStorRack.ReferenceId : 0L,
+                    LocateUnitRefId = primStorUnit != null ? primStorUnit.ReferenceId : 0L,
+                    LocateLabel = locLbl,
+                    JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                    JumpSiteScopeId = scopeId,
+                    JumpGroupName = grp.GroupName,
+                    JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                    PrimaryActionLabel = "Cluster"
+                });
+            }
+            else if (alloc.IsSanHigh)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Warning,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 42f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "SAN HIGH",
+                    BadgeColor = MsrImGuiStyle.StatusWarn,
+                    TargetLabel = clusTarget,
+                    Diagnosis = $"Physical SAN fill >= 85% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}; {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} virt reserved).",
+                    LocateRackRefId = primStorRack != null ? primStorRack.ReferenceId : 0L,
+                    LocateUnitRefId = primStorUnit != null ? primStorUnit.ReferenceId : 0L,
+                    LocateLabel = locLbl,
+                    JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                    JumpSiteScopeId = scopeId,
+                    JumpGroupName = grp.GroupName,
+                    JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                    PrimaryActionLabel = "Cluster"
+                });
+            }
+        }
+
+        public static void ExecuteJump(MsrConsoleContext ctx, in MsrBottleneckItem item)
+        {
+            if (ctx == null) return;
+            switch (item.JumpKind)
+            {
+                case MsrBottleneckJumpKind.InspectRack:
+                    ctx.InspectRack(item.JumpRackRefId, 0L);
+                    break;
+                case MsrBottleneckJumpKind.InspectHost:
+                    if (item.JumpUnitRefId != 0L) ctx.InspectRack(item.JumpRackRefId, item.JumpUnitRefId);
+                    else ctx.InspectHostByRefId(item.JumpRackRefId);
+                    break;
+                case MsrBottleneckJumpKind.FilterHostVms:
+                    ctx.OpenMonitoringForHost(item.JumpUnitRefId, item.JumpGroupName, item.JumpVmFilter);
+                    break;
+                case MsrBottleneckJumpKind.FilterVms:
+                    ctx.OpenMonitoringVms(item.JumpVmFilter, item.JumpGroupName);
+                    break;
+                case MsrBottleneckJumpKind.OpenContract:
+                    ctx.OpenContract(item.JumpContractId);
+                    break;
+                case MsrBottleneckJumpKind.OpenGroup:
+                    MsrVeNodeKind kind = item.JumpVeKind == MsrVeNodeKind.DatacenterRoot
+                        ? MsrVeNodeKind.ClusterRoot
+                        : item.JumpVeKind;
+                    ctx.OpenCluster(item.JumpGroupName, kind, item.JumpSiteScopeId);
+                    break;
+                case MsrBottleneckJumpKind.OpenSecurity:
+                    ctx.OpenSiteSecurity(item.JumpSiteScopeId, item.JumpFocusTunnels);
+                    break;
+            }
+        }
+
+        private static string PrefixSite(bool multiSite, string siteId, string label) =>
+            multiSite && !string.IsNullOrEmpty(siteId) ? $"[{siteId}] {label}" : label;
+
+        private static MsrNetworkSnapshot FindOwningSnapshot(IReadOnlyList<MsrNetworkSnapshot> snaps, MsrActiveContract con)
+        {
+            if (snaps == null || snaps.Count == 0) return null;
+            if (con != null && con.AnchorRackRefId != 0L)
+            {
+                for (int s = 0; s < snaps.Count; s++)
+                {
+                    MsrNetworkSnapshot sn = snaps[s];
+                    if (sn == null) continue;
+                    for (int r = 0; r < sn.Racks.Count; r++)
+                    {
+                        if (sn.Racks[r].ReferenceId == con.AnchorRackRefId) return sn;
+                    }
+                }
+            }
+            return snaps[0];
+        }
+
+        private static float ComputeSiteLiveWanGbps(MsrNetworkSnapshot snap, List<MsrActiveContract> contracts)
+        {
+            if (snap == null || contracts == null) return 0f;
+            float sum = 0f;
+            for (int ci = 0; ci < contracts.Count; ci++)
+            {
+                MsrActiveContract c = contracts[ci];
+                if (c == null) continue;
+                bool owned = c.AnchorRackRefId == 0L;
+                if (!owned)
+                {
+                    for (int ri = 0; ri < snap.Racks.Count; ri++)
+                    {
+                        if (snap.Racks[ri].ReferenceId == c.AnchorRackRefId) { owned = true; break; }
+                    }
+                }
+                if (!owned) continue;
+                sum += c.TotalLiveWanGbps;
+                if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading ||
+                    (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice))
+                    sum += Math.Max(0f, c.LastTransferRateGBps) * 8f;
+            }
+            return sum;
+        }
+
+        public static bool IsVmDelayBreaching(MsrWorkloadArchetype archetype, float effectiveDelayMs)
+        {
+            switch (archetype)
+            {
+                case MsrWorkloadArchetype.LatencyCritical: return effectiveDelayMs > 12f;
+                case MsrWorkloadArchetype.InteractiveBurst: return effectiveDelayMs > 22f;
+                case MsrWorkloadArchetype.StorageArchival: return effectiveDelayMs > 25f;
+                default: return false;
+            }
+        }
+
+        private static string FormatUnitTargetLabel(MsrRackSnapshot rack, MsrUnitSnapshot unit)
+        {
+            string pos = MsrConsoleFormatters.FormatUnitURange(unit, "-");
+            return $"{unit.DisplayName} ({rack.DisplayName} · {pos})";
+        }
+
+        private static MsrRackSnapshot FindRackForUnitLinear(MsrNetworkSnapshot snap, long unitRefId, out MsrUnitSnapshot unit)
+        {
+            unit = null;
+            if (snap == null || unitRefId == 0L) return null;
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                MsrRackSnapshot rk = snap.Racks[r];
+                MsrUnitSnapshot u = MsrConsoleContext.FindUnit(rk, unitRefId);
+                if (u != null)
+                {
+                    unit = u;
+                    return rk;
+                }
+            }
+            return null;
+        }
+    }
+}

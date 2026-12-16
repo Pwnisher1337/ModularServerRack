@@ -89,9 +89,18 @@ namespace ModularServerRack.UI
             }
             else if (canStart)
             {
-                badgeText = $"TIER {node.TargetTier} READY";
-                compactTag = $"T{node.TargetTier} READY";
-                accentColor = MsrImGuiStyle.GetTierVec(node.TargetTier);
+                if (node.IsSoftwareNode)
+                {
+                    badgeText = $"T{node.TargetTier} SOFTWARE";
+                    compactTag = $"T{node.TargetTier} SOFTWARE";
+                    accentColor = MsrImGuiStyle.AccentCyan;
+                }
+                else
+                {
+                    badgeText = $"TIER {node.TargetTier} READY";
+                    compactTag = $"T{node.TargetTier} READY";
+                    accentColor = MsrImGuiStyle.GetTierVec(node.TargetTier);
+                }
             }
             else
             {

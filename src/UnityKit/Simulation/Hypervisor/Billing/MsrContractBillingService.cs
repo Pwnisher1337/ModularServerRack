@@ -20,13 +20,26 @@ namespace ModularServerRack.Simulation
                 : 0f;
 
             c.CycleTimerSeconds += dt;
+            if (!inNotice)
+            {
+                c.StatementElapsedSec += dt;
+                if (slaPayoutOk && c.SlaHealth >= 95f)
+                    c.StatementHealthySec += dt;
+            }
             if (tickSlaFactor > 0f)
             {
                 c.CyclePayableSeconds += dt * tickSlaFactor;
                 c.CycleUsageIntegral += clampedTickUsage * dt * tickSlaFactor;
             }
             if (c.CycleTimerSeconds < MsrHypervisorEngine.SlaCycleSeconds)
+            {
+                if (!inNotice && c.ContractTermSeconds > 1f &&
+                    c.StatementElapsedSec >= MsrCalendarAndMarketMath.GetCadenceDurationSeconds(c.BillingCadence) + 1f)
+                {
+                    SettleStatementPeriod(c, isProRataMaturity: false);
+                }
                 return;
+            }
 
             float elapsedWindow = Math.Max(MsrHypervisorEngine.SlaCycleSeconds, c.CycleTimerSeconds);
             float payableSec = Mathf.Clamp(c.CyclePayableSeconds, 0f, elapsedWindow);
@@ -47,38 +60,204 @@ namespace ModularServerRack.Simulation
                 c.CycleUsageIntegral = 0f;
             }
 
-            if (avgSlaPayFactor <= 0.0001f)
-                return;
+            if (avgSlaPayFactor > 0.0001f)
+            {
+                // Live/Settled rate is Cr/hour; accrue smoothly every 60 s with fractional carry
+                float effMarket = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
+                float settledRateCrHr = MsrMeteredBilling.EvaluateSettledRateCrHr(
+                    c, avgUsageIndex, MsrConfig.ContractPayoutMultiplier, effMarket, avgSlaPayFactor);
+                double exactTickCr = settledRateCrHr / 60.0;
+                double totalWithCarry = exactTickCr + c.FractionalCreditRemainder;
+                int payout = (int)Math.Floor(totalWithCarry);
+                c.FractionalCreditRemainder = (float)(totalWithCarry - payout);
+                if (payout > 0)
+                {
+                    MsrHypervisorContext.AccountCredits += payout;
+                    c.TotalEarnedCredits += payout;
+                    if (!inNotice)
+                        c.StatementAccruedCr += payout;
+                }
+                if (avgSlaPayFactor >= minSlaFactor * 0.80f)
+                {
+                    c.CyclesPaid++;
+                    // Steady Reputation growth every 3 paid healthy cycles (paused once serving termination notice)
+                    if (!inNotice && c.SlaHealth >= 90f && (c.CyclesPaid % 3) == 0)
+                        AwardReputation(c.Path, Math.Max(4, c.ReputationReward / 4), countCompletion: false);
+                }
+            }
 
-            // Live/Settled rate is Cr/hour; accrue smoothly every 60 s with fractional carry
-            float settledRateCrHr = MsrMeteredBilling.EvaluateSettledRateCrHr(
-                c, avgUsageIndex, MsrConfig.ContractPayoutMultiplier, MsrHypervisorContext.MarketRateMultiplier, avgSlaPayFactor);
-            double exactTickCr = settledRateCrHr / 60.0;
-            double totalWithCarry = exactTickCr + c.FractionalCreditRemainder;
-            int payout = (int)Math.Floor(totalWithCarry);
-            c.FractionalCreditRemainder = (float)(totalWithCarry - payout);
-            if (payout > 0)
+            if (!inNotice && c.ContractTermSeconds > 1f &&
+                c.StatementElapsedSec >= MsrCalendarAndMarketMath.GetCadenceDurationSeconds(c.BillingCadence))
             {
-                MsrHypervisorContext.AccountCredits += payout;
-                c.TotalEarnedCredits += payout;
+                SettleStatementPeriod(c, isProRataMaturity: false);
             }
-            if (avgSlaPayFactor >= minSlaFactor * 0.80f)
+        }
+
+        public static void SettleStatementPeriod(MsrActiveContract c, bool isProRataMaturity)
+        {
+            if (c == null || c.Mode != MsrWorkloadMode.SlaContinuous) return;
+            float elapsed = c.StatementElapsedSec;
+            if (elapsed > 1f && c.StatementAccruedCr > 0L)
             {
-                c.CyclesPaid++;
-                // Steady Reputation growth every 3 paid healthy cycles (paused once serving termination notice)
-                if (!inNotice && c.SlaHealth >= 90f && (c.CyclesPaid % 3) == 0)
-                    AwardReputation(c.Path, Math.Max(4, c.ReputationReward / 4), countCompletion: false);
+                float ratio = c.StatementHealthySec / elapsed;
+                if (ratio >= 0.95f)
+                {
+                    int divCr = MsrCalendarAndMarketMath.ComputeCleanStatementDividend(c.StatementAccruedCr, c.BillingCadence, out int bonusXp);
+                    if (isProRataMaturity)
+                    {
+                        float fullCadence = MsrCalendarAndMarketMath.GetCadenceDurationSeconds(c.BillingCadence);
+                        bonusXp = Math.Max(1, Mathf.RoundToInt(bonusXp * Mathf.Clamp01(elapsed / Math.Max(1f, fullCadence))));
+                    }
+                    if (divCr > 0)
+                    {
+                        MsrHypervisorContext.AccountCredits += divCr;
+                        c.TotalEarnedCredits += divCr;
+                    }
+                    if (bonusXp > 0)
+                        AwardReputation(c.Path, bonusXp, countCompletion: false);
+                }
             }
+            c.StatementElapsedSec = 0f;
+            c.StatementHealthySec = 0f;
+            c.StatementAccruedCr = 0L;
+        }
+
+        public static int ComputeTermCompletionBonus(MsrActiveContract c)
+        {
+            if (c == null || c.Mode != MsrWorkloadMode.SlaContinuous || c.TermDays <= 0) return 0;
+            float repYield = MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(c.Path);
+            return MsrCalendarAndMarketMath.ComputeTermCompletionBonus(
+                c.CurrentPayoutPerCycle, c.TermDays, c.LockedMarketRateMultiplier,
+                repYield, MsrConfig.ContractPayoutMultiplier, c.SlaHealth);
+        }
+
+        public static void CompleteMaturedTermOrRenew(MsrActiveContract c, List<MsrActiveContract> toRemove)
+        {
+            if (c == null) return;
+            if (c.StatementElapsedSec >= 600f)
+                SettleStatementPeriod(c, isProRataMaturity: true);
+
+            int completionBonusCr = ComputeTermCompletionBonus(c);
+            if (completionBonusCr > 0)
+            {
+                MsrHypervisorContext.AccountCredits += completionBonusCr;
+                c.TotalEarnedCredits += completionBonusCr;
+            }
+            AwardReputation(c.Path, c.ReputationReward, countCompletion: true);
+
+            if (c.RenewalState == MsrRenewalState.WillRenew && !c.EarlyBreakPenaltyApplied)
+            {
+                int oldTermIdx = c.RenewalsCompleted + 1;
+                int nextDays = MsrCalendarAndMarketMath.ClampTermDays(c.RenewalProposedTermDays > 0 ? c.RenewalProposedTermDays : c.TermDays);
+                float nextMkt = c.RenewalProposedMarketMult > 0.01f
+                    ? c.RenewalProposedMarketMult
+                    : MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
+
+                RecordHistory(
+                    c,
+                    succeeded: true,
+                    repDelta: c.ReputationReward,
+                    $"RENEWED: Term #{oldTermIdx} completed (+{completionBonusCr:N0} Cr bonus) — rolled {nextDays}d @ {nextMkt:F2}x");
+
+                c.RenewalsCompleted++;
+                c.TermDays = nextDays;
+                c.ContractTermSeconds = nextDays * MsrCalendarAndMarketMath.ContractDaySeconds;
+                c.TermElapsedSeconds = 0f;
+                c.LockedMarketRateMultiplier = nextMkt;
+                c.BillingCadence = MsrCalendarAndMarketMath.ResolveBillingCadence(nextDays);
+                c.RenewalState = MsrRenewalState.None;
+                c.RenewalProposedTermDays = 0;
+                c.RenewalProposedMarketMult = 1.0f;
+                c.StatementElapsedSec = 0f;
+                c.StatementHealthySec = 0f;
+                c.StatementAccruedCr = 0L;
+                c.HealthNote = $"Renewed Term #{c.RenewalsCompleted + 1} ({nextDays}d @ {nextMkt:F2}x)";
+                MsrHypervisorContext.StateRevision++;
+                MsrHypervisorContext.RequestImmediateNetworkSync();
+                return;
+            }
+
+            c.Phase = MsrContractPhase.Completed;
+            RecordHistory(
+                c,
+                succeeded: true,
+                repDelta: c.ReputationReward,
+                $"MATURED: Term completed ({c.TermDays}d · +{completionBonusCr:N0} Cr completion bonus)");
+            toRemove.Add(c);
+            MsrHypervisorContext.StateRevision++;
+            MsrHypervisorContext.RequestImmediateNetworkSync();
+        }
+
+        public static void ComputeEarlyTerminationPenalty(MsrActiveContract c, out int buyoutCr, out int repLoss)
+        {
+            if (c == null || c.Mode != MsrWorkloadMode.SlaContinuous)
+            {
+                buyoutCr = 0;
+                repLoss = 0;
+                return;
+            }
+            float termSec = c.ContractTermSeconds > 1f
+                ? c.ContractTermSeconds
+                : Math.Max(1, MsrCalendarAndMarketMath.InferLegacyActiveTermDays(c.Tier, c.IsDedicatedGroup)) * MsrCalendarAndMarketMath.ContractDaySeconds;
+            float remSec = c.ContractTermSeconds > 1f ? c.TermRemainingSeconds : termSec;
+            MsrCalendarAndMarketMath.ComputeEarlyTerminationPenalty(
+                c.CurrentPayoutPerCycle, c.ReputationReward,
+                termSec, remSec,
+                c.LockedMarketRateMultiplier, MsrConfig.ContractPayoutMultiplier,
+                c.IsDedicatedGroup, c.StrictZeroThrottle, c.RequiresBlackBoxL2,
+                out buyoutCr, out repLoss);
+        }
+
+        public static void ApplyEarlyTerminationBuyout(
+            MsrActiveContract c,
+            out int buyoutCr,
+            out int repLost,
+            out int oldRank,
+            out int newRank)
+        {
+            ComputeEarlyTerminationPenalty(c, out buyoutCr, out repLost);
+            MsrHypervisorContext.AccountCredits -= buyoutCr;
+            c.TotalEarnedCredits -= buyoutCr;
+
+            oldRank = 1;
+            newRank = 1;
+            int idx = (int)c.Path;
+            if (idx >= 0 && idx < MsrHypervisorContext.Reputations.Length)
+            {
+                oldRank = MsrHypervisorContext.Reputations[idx].Rank;
+                MsrHypervisorContext.Reputations[idx].Xp = Math.Max(0, MsrHypervisorContext.Reputations[idx].Xp - repLost);
+                newRank = MsrHypervisorContext.Reputations[idx].Rank;
+                if (newRank < oldRank)
+                    DemoteOverRankOffersForPath(c.Path, newRank);
+            }
+
+            c.EarlyBreakPenaltyApplied = true;
+            c.RenewalState = MsrRenewalState.None;
+            string remDaysStr = MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds);
+            string rankTag = newRank < oldRank ? $" · Rank {oldRank}->{newRank}!" : string.Empty;
+            RecordHistory(
+                c,
+                succeeded: false,
+                repDelta: -repLost,
+                $"EARLY BREAK: Buyout -{buyoutCr:N0} Cr · -{repLost} Rep ({remDaysStr} left){rankTag}");
         }
 
         public static void CompleteBatchContract(MsrActiveContract c, List<MsrActiveContract> toRemove)
         {
             c.Phase = MsrContractPhase.Completed;
-            int payout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrConfig.ContractPayoutMultiplier));
-            MsrHypervisorContext.AccountCredits += payout;
-            c.TotalEarnedCredits += payout;
+            float effMarket = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
+            int basePayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * effMarket * MsrConfig.ContractPayoutMultiplier));
+            bool expressBonus = c.BatchInitialDeadlineSeconds > 1f &&
+                                c.BatchDeadlineRemainingSec >= c.BatchInitialDeadlineSeconds * 0.20f;
+            int bonusCr = expressBonus ? Math.Max(1, Mathf.RoundToInt(basePayout * 0.20f)) : 0;
+            int totalPayout = basePayout + bonusCr;
+            MsrHypervisorContext.AccountCredits += totalPayout;
+            c.TotalEarnedCredits += totalPayout;
             AwardReputation(c.Path, c.ReputationReward, countCompletion: true);
-            RecordHistory(c, succeeded: true, repDelta: c.ReputationReward, $"Batch completed (+{payout:N0} Cr)");
+            string msg = expressBonus
+                ? $"Batch completed (+{basePayout:N0} Cr + {bonusCr:N0} Cr Express Bonus)"
+                : $"Batch completed (+{totalPayout:N0} Cr)";
+            RecordHistory(c, succeeded: true, repDelta: c.ReputationReward, msg);
             toRemove.Add(c);
         }
 
@@ -189,11 +368,12 @@ namespace ModularServerRack.Simulation
                 if (o.Path == path && o.Tier > newRank)
                 {
                     int repTier = Math.Min(newRank, MsrContractGenerator.PickTierForRank(newRank, path, MsrHypervisorContext.Rng, preferEntry: true));
-                    MsrContractSize repSize = o.IsDedicatedGroup
+                    MsrContractSize repSize = (o.IsDedicatedGroup && newRank >= 2)
                         ? MsrContractSize.DedicatedGroup
                         : MsrContractGenerator.PickSharedSizeForRank(newRank, MsrHypervisorContext.Rng, preferCompact: true);
+                    int finalRepTier = repSize == MsrContractSize.DedicatedGroup ? Mathf.Clamp(repTier, 2, 4) : Math.Max(1, repTier);
                     MsrContractOffer replacement = MsrContractGenerator.CreateOffer(
-                        path, Math.Max(1, repTier), MsrHypervisorContext.NextOfferId++, MsrHypervisorContext.Rng, excluded, repSize);
+                        path, finalRepTier, MsrHypervisorContext.NextOfferId++, MsrHypervisorContext.Rng, excluded, repSize);
                     MsrHypervisorContext.AvailableOffers[i] = replacement;
                     excluded.Add(replacement.Title);
                 }

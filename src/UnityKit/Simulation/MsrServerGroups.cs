@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
+using ModularServerRack.UI;
 
 namespace ModularServerRack.Simulation
 {
@@ -59,6 +61,38 @@ namespace ModularServerRack.Simulation
             return unit is IMsrComputeHost || unit is IMsrStorageHost;
         }
 
+        public static string SuggestNextClusterName(ICollection<string> existingNames)
+        {
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (existingNames != null)
+            {
+                foreach (string raw in existingNames)
+                {
+                    string clean = SanitizeGroupName(raw);
+                    if (!string.IsNullOrEmpty(clean))
+                        used.Add(clean);
+                }
+            }
+            for (int n = 1; n <= 999; n++)
+            {
+                string candidate = "msr-" + n.ToString("D2", CultureInfo.InvariantCulture);
+                if (!used.Contains(candidate))
+                    return candidate;
+            }
+            return "msr-cluster";
+        }
+
+        internal static string SuggestNextClusterName(MsrNetworkSnapshot snap)
+        {
+            var names = new List<string>();
+            if (snap?.Groups != null)
+            {
+                for (int i = 0; i < snap.Groups.Count; i++)
+                    names.Add(snap.Groups[i].GroupName);
+            }
+            return SuggestNextClusterName((ICollection<string>)names);
+        }
+
         public static string SanitizeGroupName(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
@@ -76,7 +110,7 @@ namespace ModularServerRack.Simulation
         public static List<MsrHostingPathReadiness> EvaluateHostingPaths(
             int cpuCores,
             int ramGb,
-            float gpuTflops,
+            int gpuCores,
             int gpuVramGb,
             float storageTb,
             float storageThroughputGbps,
@@ -95,17 +129,17 @@ namespace ModularServerRack.Simulation
             bool hasOnlineFirewall = securityLevel >= MsrSecurityLevel.EncryptedPerimeter;
             bool finHwOk = cpuCores >= 16 && bestWanTier >= 2 && hasLan && hasOnlineFirewall;
             string finFwMissing = hasOnlineFirewall
-                ? "Security tab: enable PIN on Firewall"
-                : "Firewall Module (then enable PIN in Security tab)";
+                ? "MSR-VE -> Firewall & SDN: enable PIN on Firewall"
+                : "Firewall Module (then enable PIN in MSR-VE -> Firewall & SDN)";
 
             bool bbHwOk = hasBaseCompute && storageTb >= 8f && hasLan && hasWan && hasOnlineFirewall;
             string bbFwMissing = !hasOnlineFirewall
-                ? "Firewall Module (then set PIN ON + Wireless OFF in Security tab)"
+                ? "Firewall Module (then set PIN ON + Wireless OFF in MSR-VE -> Firewall & SDN)"
                 : isBridgedAirGapBroken
-                    ? "Security tab: harden bridged wireless/open Firewall"
+                    ? "MSR-VE -> Firewall & SDN: harden bridged wireless/open Firewall"
                     : hasOnlinePinFirewall
-                        ? "Security tab: turn Wireless OFF on Firewall"
-                        : "Security tab: enable PIN + turn Wireless OFF on Firewall";
+                        ? "MSR-VE -> Firewall & SDN: turn Wireless OFF on Firewall"
+                        : "MSR-VE -> Firewall & SDN: enable PIN + turn Wireless OFF on Firewall";
 
             var list = new List<MsrHostingPathReadiness>(8)
             {
@@ -137,9 +171,9 @@ namespace ModularServerRack.Simulation
                     MsrHostingPathKind.AiTrainingHosting,
                     "4. AI Training & Hosting",
                     "Batch + SLA",
-                    gpuTflops >= 40f && gpuVramGb >= 24 && ramGb >= 64 && storageTb >= 64f && storageThroughputGbps >= 4f && hasLan,
-                    "Extreme GPU (TF + VRAM) + High RAM + Heavy SAN & Cooling",
-                    BuildMissing(gpuTflops >= 40f && gpuVramGb >= 24, "40+ TF & 24+ GB VRAM", ramGb >= 64, "64+ GB RAM", storageTb >= 64f && storageThroughputGbps >= 4f, "64+ TB & 4+ GB/s SAN", hasLan, "LAN")),
+                    gpuCores >= 16 && gpuVramGb >= 24 && ramGb >= 64 && storageTb >= 64f && storageThroughputGbps >= 4f && hasLan,
+                    "Extreme GPU (pGPU + VRAM) + High RAM + Heavy SAN & Cooling",
+                    BuildMissing(gpuCores >= 16 && gpuVramGb >= 24, "16+ pGPU & 24+ GB VRAM", ramGb >= 64, "64+ GB RAM", storageTb >= 64f && storageThroughputGbps >= 4f, "64+ TB & 4+ GB/s SAN", hasLan, "LAN")),
 
                 new MsrHostingPathReadiness(
                     MsrHostingPathKind.FinancialTrading,
@@ -162,9 +196,9 @@ namespace ModularServerRack.Simulation
                     MsrHostingPathKind.CadRendering,
                     "7. CAD & Blueprint Rendering Farms",
                     "Batch Jobs",
-                    gpuTflops >= 15f && cpuCores >= 8 && storageTb >= 4f && hasLan,
-                    "GPU TFLOPS + CPU Hybrid (T1/T2 GPUs shine here!)",
-                    BuildMissing(gpuTflops >= 15f, "15+ TF GPU", cpuCores >= 8, "8+ vCPU", storageTb >= 4f, "4+ TB SSD", hasLan, "LAN")),
+                    gpuCores >= 8 && cpuCores >= 8 && storageTb >= 4f && hasLan,
+                    "GPU Cores + CPU Hybrid (T1/T2 GPUs shine here!)",
+                    BuildMissing(gpuCores >= 8, "8+ pGPU", cpuCores >= 8, "8+ vCPU", storageTb >= 4f, "4+ TB SSD", hasLan, "LAN")),
 
                 new MsrHostingPathReadiness(
                     MsrHostingPathKind.BlackBoxDefense,

@@ -398,15 +398,26 @@ Inside a wired {THING:StructureComputer}, the motherboard controls every {THING:
     </RecordThing>
 
     <RecordThing>
+      <Key>ItemMsrDiagnosticCartridge</Key>
+      <Value>Server Diagnostic Cartridge</Value>
+      <Description>Precision first-person aisle-diagnostic cartridge engineered for a handheld {THING:ItemTablet}, dual-slot {THING:ItemAdvancedTablet}, or docked {THING:ApplianceTabletDock}. Aim directly at any {THING:StructureMsrRack12U}, {THING:StructureMsrComputeServer1U}, {THING:StructureMsrComputeServer2U}, {THING:StructureMsrStorageServer2U}, {THING:StructureMsrNetworkChassis1U}, individual seated {THING:StructureMsrBladeChassis4U} bay (B1–B8 blades), open Workbench server/blade, or packed portable kit to inspect live telemetry on the move. Printed in the {THING:StructureElectronicsPrinter}.
+
+{HEADER:HANDHELD CONTROLS &amp; 3-PAGE DISPLAY}
+{LIST}- Scroll Mouse Wheel (Up / Down): Cycle between Page 1 (Vitals &amp; Faults), Page 2 (Workloads, VMs &amp; SAN/Fabric), and Page 3 (Hardware Bays Manifest). Moving between targets of the same type keeps your selected page open for rapid aisle sweeps!
+- Sticky Target Hold (4.5 s): Glancing away keeps the last inspected server or blade pinned for 4.5 s ([HOLD]) so you can read tables comfortably.
+- UID Locate Rangefinder: When no server is aimed, the standby scanner displays distance in meters to any active Console [Locate] beacon plus nearby 35 m wireless Firewall networks.{/LIST}</Description>
+    </RecordThing>
+
+    <RecordThing>
       <Key>ItemMsrFirewallModule</Key>
       <Value>Hot-Swap Firewall &amp; Mgmt Module</Value>
       <Description>Enterprise security and wireless management line card (8 W idle / 18 W load) that plugs into any universal bay of a {THING:StructureMsrNetworkChassis1U}. Printed in the {THING:StructureElectronicsPrinter}.
 
-{HEADER:SECURITY LEVELS &amp; WIRELESS ROAMING}
-Configure from the Security tab of any wired {THING:StructureComputer} running {THING:ItemMsrRackControlMotherboard}: assign a Network ID, set a 4–8 character Access PIN, toggle 35 m wireless {THING:ItemLaptop} access, enable Stealth mode, or revoke saved Laptop tokens instantly.
+{HEADER:SECURITY LEVELS, WIRELESS ROAMING &amp; MULTI-SITE TUNNELS}
+Configure from the MSR-VE → Site Firewall &amp; SDN view of any wired {THING:StructureComputer} running {THING:ItemMsrRackControlMotherboard}: assign a Network ID, set a 4–8 character Access PIN, toggle 35 m wireless {THING:ItemLaptop} access, enable Stealth mode, revoke saved Laptop tokens, or peer Firewalls across separate server rooms via encrypted Multi-Site WAN Tunnels (L1↔L1 standard or Hardened L2↔L2 Black-Box tunnels).
 - L0 Unprotected: No online Firewall Module (air-gapped wired &amp; direct crash-cart tap only).
 - L1 Encrypted: Online Firewall Module installed.
-- L2 Hardened Black Box: Online Firewall with PIN Lock ON and Wireless OFF — required for Classified Black Box Defense contracts.</Description>
+- L2 Hardened Black Box: Online Firewall with PIN Lock ON and Wireless OFF — required for Classified Black Box Defense contracts and Hardened L2↔L2 vault tunnels.</Description>
     </RecordThing>
 
     <!-- ================================================================ -->
@@ -469,25 +480,25 @@ Configure from the Security tab of any wired {THING:StructureComputer} running {
     <RecordThing>
       <Key>ItemMsrGpuT1</Key>
       <Value>Compute GPU Accelerator (Tier 1)</Value>
-      <Description>Entry-grade Tier 1 enterprise blower-shroud PCIe accelerator (Black trim) for the 4 GPU bays inside a {THING:StructureMsrComputeServer2U}. Specs: 15 TFLOPS · 12 GB VRAM · 10 W idle / 45 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
+      <Description>Entry-grade Tier 1 enterprise blower-shroud PCIe accelerator (Black trim) for {THING:StructureMsrComputeServer2U} (4 bays) and {THING:ItemMsrBladeGpu} (1 bay). Specs: 8 GPU cores @ 1.5 GHz (12.0 GHz pool) · 12 GB 1:1 VRAM · 10 W idle / 45 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>ItemMsrGpuT2</Key>
       <Value>Compute GPU Accelerator (Tier 2)</Value>
-      <Description>Mid-grade Tier 2 enterprise datacenter GPU accelerator (Gray trim) for CAD rendering and AI workloads inside a {THING:StructureMsrComputeServer2U}. Specs: 40 TFLOPS · 24 GB VRAM · 15 W idle / 70 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Compute Architecture R&amp;D. Stacks up to 8.</Description>
+      <Description>Mid-grade Tier 2 enterprise datacenter GPU accelerator (Gray trim) for CAD rendering and AI workloads inside {THING:StructureMsrComputeServer2U} or {THING:ItemMsrBladeGpu}. Specs: 16 GPU cores @ 2.2 GHz (35.2 GHz pool) · 24 GB 1:1 VRAM · 15 W idle / 70 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Compute Architecture R&amp;D. Stacks up to 8.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>ItemMsrGpuT3</Key>
       <Value>Compute GPU Accelerator (Tier 3)</Value>
-      <Description>High-density Tier 3 enterprise GPU accelerator (Bronze/Copper trim) built for heavy parallel simulation and AI clusters inside a {THING:StructureMsrComputeServer2U}. Specs: 100 TFLOPS · 48 GB VRAM · 22 W idle / 105 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Enterprise Compute R&amp;D. Stacks up to 8.</Description>
+      <Description>High-density Tier 3 enterprise GPU accelerator (Bronze/Copper trim) built for heavy parallel simulation and AI clusters inside {THING:StructureMsrComputeServer2U} or {THING:ItemMsrBladeGpu}. Specs: 32 GPU cores @ 3.0 GHz (96.0 GHz pool) · 48 GB 1:1 VRAM · 22 W idle / 105 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Enterprise Compute R&amp;D. Stacks up to 8.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>ItemMsrGpuT4</Key>
       <Value>Compute GPU Accelerator (Tier 4)</Value>
-      <Description>Flagship Tier 4 datacenter GPU accelerator (Gold trim) offering peak parallel compute acceleration inside a {THING:StructureMsrComputeServer2U}. Specs: 240 TFLOPS · 96 GB VRAM · 30 W idle / 150 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Flagship Compute R&amp;D. Stacks up to 8.</Description>
+      <Description>Flagship Tier 4 datacenter GPU accelerator (Gold trim) offering peak parallel compute acceleration inside {THING:StructureMsrComputeServer2U} or {THING:ItemMsrBladeGpu}. Specs: 64 GPU cores @ 3.8 GHz (243.2 GHz pool) · 96 GB 1:1 VRAM · 30 W idle / 150 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Flagship Compute R&amp;D. Stacks up to 8.</Description>
     </RecordThing>
 
     <!-- ================================================================ -->
@@ -591,25 +602,26 @@ Configure from the Security tab of any wired {THING:StructureComputer} running {
 - 4U Twin-Node Blade Ecosystem (Tier 2 &amp; Tier 3 Compute R&amp;D): Mount up to 3 {THING:StructureMsrBladeChassis4U} enclosures per rack (24 independent compute nodes per 12U rack!) using {THING:ItemMsrKitBladeChassis4U}. Each populated 4U enclosure draws 40 W shared midplane idle (0 W when empty) and aggregates all 8 blades behind just 4 LAN Switch ports!
 - Assemble hot-swap {THING:ItemMsrBladeStandard} (S1: 1C / 8R, horizontal louvers), {THING:ItemMsrBladeGpu} (G1: 1C / 4R / 1G flat 90° PCIe riser, GPU turbo tunnel), and Tier 3 {THING:ItemMsrBladeHeavy} (H2: 2C / 16R tandem dual-socket, split-core ballistic spine) on the 19-slot {THING:StructureMsrBladeWorkbench}. Use any {THING:ItemScrewdriver} to close &amp; pack blades off the workbench, snap the hologram freely into any empty bay (B1–B8) of a 4U Blade Enclosure, and hold a {THING:ItemScrewdriver} (0.65 s) on any seated blade to unlatch and eject it safely into your off-hand (or aim a {THING:ItemLabeller} directly at a blade to rename it in place).{/LIST}
 
-{HEADER:3. STORAGE, NETWORKING, FIREWALL &amp; LAPTOP NOC}
+{HEADER:3. STORAGE, NETWORKING, CONSOLE &amp; HANDHELD DIAGNOSTICS}
 {LIST}- Use {THING:ItemMsrKitServers} to mount rack-direct units straight onto a {THING:StructureMsrRack12U}: {THING:StructureMsrStorageServer2U} (8 vertical hot-swap SSD bays), {THING:StructureMsrNetworkChassis1U} (4 universal bays mixing LAN Switch, WAN Uplink, and {THING:ItemMsrFirewallModule} cards), and {THING:StructureMsrBlankingPlate1U}.
-- Install {THING:ItemMsrRackControlMotherboard} in a wired {THING:StructureComputer} to open the Datacenter Console for all racks on that Data Cable network (separate cable networks operate as independent datacenter zones).
-- Install {THING:ItemMsrRackControlMotherboard} in a {THING:ItemLaptop} for mobile floor ops: Right-Click or press O to power on, Left-Click any rack or server for a Direct Crash-Cart Tap, or Left-Click in open air to connect wirelessly within 35 m of any Firewall-enabled network.
-- Security Levels: Install a {THING:ItemMsrFirewallModule} for L1 Encrypted perimeter security, or enable PIN Lock + disable Wireless for an air-gapped L2 Hardened Black Box enclave (all online Firewalls on bridged networks must enforce PIN ON + Wireless OFF).{/LIST}
+- 6-Tab Datacenter Console: Install {THING:ItemMsrRackControlMotherboard} in a wired {THING:StructureComputer} (or handheld {THING:ItemLaptop} for Direct Crash-Cart Tap / 35 m wireless roaming) to manage your facility across Overview (with the 5-step Commissioning Checklist), Hardware, MSR-VE, Monitoring (Health Triage, Host Heatmap, virtualized All VMs &amp; 6-chart Telemetry), Contracts, and Research.
+- Handheld Floor Diagnostics: Print {THING:ItemMsrDiagnosticCartridge} and slot it into any {THING:ItemTablet} or {THING:ItemAdvancedTablet} to aim at racks, servers, or individual seated 4U Blades (B1–B8) for 3-page live vitals, hosted VMs, hardware bays, and a standby UID Locate rangefinder.
+- Security &amp; Multi-Site WAN Tunnels: Configure {THING:ItemMsrFirewallModule} in MSR-VE → Site Firewall &amp; SDN for L1 Encrypted perimeter security or L2 Hardened Black Box (PIN ON + Wireless OFF). Peer Firewalls across separate server rooms via encrypted Multi-Site WAN Tunnels (L1↔L1 standard or Hardened L2↔L2 Black-Box tunnels) to manage multiple sites in one Console and live-migrate contracts across rooms.{/LIST}
 
-{HEADER:4. SERVER GROUPS, LIVING VMs, DIURNAL CYCLES &amp; POLICIES}
-{LIST}- Open the Groups tab to organize 1U/2U Compute Servers, seated Compute Blades (supports bulk "Assign All Blades to Group"), and 2U Storage Servers into pooled clusters (1U Network Chassis remain shared across the cable network). Putting 2+ Compute or 2+ Storage hosts in a Group grants N+1 redundancy.
-- 5 Living Virtual Devices &amp; Day/Night Cycles: Every VM simulates live vCPU MHz, dynamic vRAM (above a Guest OS floor under strict 1:1 reservation), optional vGPU duty (Light / Medium / Heavy), growing &amp; compacting vDisk storage, and live vNIC LAN/WAN traffic — modulated by Stationeers' planetary day/night cycle (DAY, NIGHT, and 24/7 profiles) with real per-component Power = Heat.
-- Safe Defaults &amp; Advanced Hypervisor Policies: New groups default to 2:1 vCPU Overcommit, Balanced DRS, and 1:1 Thick SAN. Expand Advanced Hypervisor Policies to push 4:1–6:1 Overcommit, Consolidated DRS + Rebalance, or SAN Thin Provisioning (1.5:1–3:1) — watch for SAN HIGH (85%) and avoid SAN FULL (100%) exhaustion penalties!{/LIST}
+{HEADER:4. MSR-VE CLUSTERS, VLANs, 3-NODE HA &amp; WORKLOAD PHYSICS}
+{LIST}- Open MSR-VE to organize 1U/2U Compute Servers, seated 4U Blades, and 2U Storage Servers into clusters with per-cluster VLANs (Public WAN, Firewall PIN, Air-Gap Enclave, or Internal SAN-Only; Shared or Single-Client Isolated tenancy; plus per-VLAN WAN QoS caps).
+- 3-Node Quorum HA, Auto-DRS &amp; Maintenance Mode: 3+ online compute hosts unlock automatic Quorum HA failover; Tier 2 R&amp;D unlocks latency-aware Auto-DRS alongside per-VM Host Pinning. Always enter Graceful Maintenance Mode (amber LED) to drain/evacuate VMs before pulling a live server or blade, and avoid hot-pulling SSDs while a SAN pool is full.
+- Living VMs, Clock Physics &amp; 4 Archetypes: Every VM simulates 5 living virtual devices (vCPU, vRAM, vGPU, growing/compacting vDisk, vNIC) under strict 1:1 RAM/VRAM and shareable CPU/GPU Cores × GHz. Running higher-tier VMs on slow lower-tier silicon triggers single-core clock stretching and Clock Bottlenecks; noisy neighbors spike Host Scheduling Delay (ms), impacting [LAT] Latency-Critical and [INT] Interactive workloads while [BAT] Throughput/Batch and [ARC] Storage/Archival follow their own physics. Triage bottlenecks live in Monitoring → Health &amp; Triage.
+- Policies &amp; SAN Thin Provisioning: New clusters start at safe 2:1 Overcommit and 1:1 Thick SAN; expand Advanced Policies for higher overcommit or SAN Thin Provisioning (1.5:1–3:1) while guarding against SAN HIGH (85%) and SAN FULL (100%).{/LIST}
 
-{HEADER:5. HOSTING PATHS, CONTRACT SIZES, METERED BILLING &amp; PAYOUTS}
-{LIST}- 8 Hosting Paths &amp; 4 Contract Sizes: Cloud VMs, Scientific &amp; Terraforming Sims, Cold Storage, AI Training &amp; Hosting, Financial Trading (T2+ low-latency WAN + PIN Firewall + zero throttle), Media/VR CDN, CAD Rendering Farms, and Black Box Defense (L2 Air-Gapped Firewall) — across Low (3–8 VMs), Medium (8–16 VMs), High (16–28 VMs), and exclusive Dedicated Group private-cloud leases with live minimum hardware floors.
-- Hybrid Metered SLA Billing &amp; Risk: Continuous SLA and Dedicated contracts settle every 60 s using 20% Reserved + 80% Live Usage across compute, GPU, SAN, and network (Batch Jobs pay fixed completion rewards). Mild trouble on Standard SLAs settles toward an 85% floor with partial pay; Severe faults pause pay (0 Cr/hr) and drain SLA toward 0% with financial breach fines (which can create SLA Debt payable from Credit Cards) and Reputation loss. Ending an active SLA contract requires serving a Notice Period.
-- Live Migration &amp; Credit Cards: Migrate contracts or evacuate entire Groups seamlessly over LAN + SAN. Carry one or more {THING:ItemCreditCard}s and use the Contracts payout strip to withdraw Credits (100,000 Cr/card spillover supported) or clear SLA Debt.{/LIST}
+{HEADER:5. FIXED-TERM CONTRACTS, BATCH CAMPAIGNS &amp; GLOBAL MARKET}
+{LIST}- 8 Hosting Paths &amp; Fixed-Term Leases (3–50 Days): Serve Cloud VMs, Scientific Sims, Cold Storage, AI Training &amp; Hosting, Financial Trading, Media/VR CDN, CAD Rendering, and Black Box Defense across Low, Medium, High, and 25–50 Day Dedicated Leases using the cross-site Deployment Matrix. SLA contracts lock their Global Market rate at signing, settle metered 20% Reserved + 80% Live Usage payouts, award +5% clean-statement dividends (Daily/Weekly/Monthly at ≥95% uptime) and a +15% maturity bonus, offer zero-downtime Renewals near expiry, and carry prorated early-break buyouts.
+- High-Stakes Batch Campaigns: Tight WAN-calibrated deadlines (with transparent Ingest · Compute · Upload ETA breakdowns), sustained heat soak, 20% SAN checkpoint recovery (or STRICT NO-INT zero-interrupt rules), and a +20% Express early-completion bonus.
+- Global Market, Standing Yield &amp; Credit Cards: Solar-System demand waves and macro market events shift per-path rates over the 20-minute Contract Day calendar, while Reputation XP boosts Standing Yield (1.00×–1.20×). Carry one or more {THING:ItemCreditCard}s to withdraw Credits (100,000 Cr/card spillover) or pay off SLA Debt.{/LIST}
 
-{HEADER:6. 4-PHASE SERVER R&amp;D TECH TREE (TIER 1 → TIER 4)}
-{LIST}- You begin with Tier 1 hardware blueprints unlocked in the {THING:StructureElectronicsPrinter}. Tier 2, Tier 3, and Tier 4 components — plus the Tier 2 4U Blade Enclosure, Blade Workbench, Blades S1/G1, and Tier 3 Blade H2 — unlock live as you complete nodes across 3 independent branches: Compute Architecture, All-Flash SAN, and Optical Networking (Tier 3–4 items also require the Tier 2 Electronics Printer upgrade).
-- Enable R&amp;D: ON on any eligible Server Group (Black-Box Dedicated groups lock out R&amp;D). Preemptible R&amp;D Workers absorb spare physical GHz &amp; GPU headroom while yielding immediately to commercial Contracts.
+{HEADER:6. 10-NODE 4-PHASE SERVER R&amp;D TECH TREE (TIER 1 → TIER 4)}
+{LIST}- You begin with Tier 1 blueprints unlocked in the {THING:StructureElectronicsPrinter}. Tier 2, Tier 3, and Tier 4 components — plus Tier 2 Auto-DRS cluster balancing, the 4U Blade Enclosure, Blade Workbench, Blades S1/G1, and Tier 3 Blade H2 — unlock live across 3 independent branches: Compute Architecture, All-Flash SAN, and Optical Networking (Tier 3–4 items also require the Tier 2 Electronics Printer upgrade).
+- Enable R&amp;D: ON on any eligible MSR-VE cluster (Black-Box Dedicated clusters lock out R&amp;D). Preemptible R&amp;D Workers absorb spare physical GHz &amp; GPU headroom while yielding immediately to commercial Contracts.
 - 4-Phase Research Pipeline: (1) Downloading seed schematics over WAN to R&amp;D SAN → (2) Computing exponential RP while accumulating telemetry datasets across R&amp;D Storage Racks → (3) Uploading distilled telemetry to the Orbital Verification Lab (frees local SAN immediately) → (4) Independent Orbital Lab Verification, unlocking the new tier blueprints live in every {THING:StructureElectronicsPrinter}!{/LIST}
 
 {HEADER:7. HARDWARE TIER COLOR CODE &amp; DIRECTORY}
@@ -640,6 +652,7 @@ Kits, Blades &amp; Control:
 - {THING:ItemMsrPortableComputeServer}
 - {THING:ItemMsrBladeStandard}, {THING:ItemMsrBladeGpu}, {THING:ItemMsrBladeHeavy}
 - {THING:ItemMsrRackControlMotherboard}
+- {THING:ItemMsrDiagnosticCartridge}
 - {THING:ItemMsrFirewallModule}{/LIST}
 
 Compute Components:

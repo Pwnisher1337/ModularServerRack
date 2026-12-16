@@ -26,14 +26,22 @@ namespace ModularServerRack.Simulation
         public static readonly List<MsrActiveContract> ActiveContracts = new List<MsrActiveContract>();
         public static readonly List<MsrCompletedLogEntry> RecentHistory = new List<MsrCompletedLogEntry>();
 
-        // Per-Group vCPU:pCPU Overcommit policy (1, 2, 4, or 6; default 2:1 Conservative in V3+)
-        public static readonly Dictionary<string, int> GroupOvercommitCap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // Authoritative per-cluster MSR-VE policy store keyed by MakeScopedGroupKey(scopeId, clusterName)
+        // (unifies vCPU overcommit, placement policy, SAN thin provisioning, HA Quorum, Auto-DRS, and VLANs)
+        public static readonly Dictionary<string, MsrVeClusterConfig> ClusterConfigs = new Dictionary<string, MsrVeClusterConfig>(StringComparer.OrdinalIgnoreCase);
 
-        // Per-Group VM Placement Policy (Balanced = spread load across hosts; Consolidated = pack fewest hosts)
-        public static readonly Dictionary<string, MsrPlacementPolicy> GroupPlacementPolicy = new Dictionary<string, MsrPlacementPolicy>(StringComparer.OrdinalIgnoreCase);
+        // Federated Firewall-to-Firewall inter-site tunnels ordered by CreatedOrder
+        public static readonly List<MsrSiteTunnelRecord> SiteTunnels = new List<MsrSiteTunnelRecord>();
+        public static int NextTunnelCreatedOrder = 1;
 
-        // Per-Group SAN Thin Provisioning policy (1.0f Thick, 1.5f, 2.0f, or 3.0f Thin; default 1.0f)
-        public static readonly Dictionary<string, float> GroupSanThinRatio = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        // Graceful Host Maintenance state keyed by compute host ReferenceId
+        public static readonly Dictionary<long, MsrHostMaintenanceRecord> MaintenanceHosts = new Dictionary<long, MsrHostMaintenanceRecord>();
+
+        // Live hosted customer (non-R&D) VM counts per compute host ReferenceId (populated every SimStep, zero alloc)
+        public static readonly Dictionary<long, int> HostedLiveCustVmsByRefId = new Dictionary<long, int>();
+
+        // 2.0 s unplanned dead-host HA Quorum failover debounce timer keyed by VmId
+        public static readonly Dictionary<int, float> HaDebounceByVmId = new Dictionary<int, float>();
 
         // Runtime SAN FULL hysteresis tracker keyed by MakeScopedGroupKey(scopeId, groupName)
         public static readonly HashSet<string> GroupSanFullActive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -42,11 +50,19 @@ namespace ModularServerRack.Simulation
         public static readonly Dictionary<long, float> UnitLoadByRefId = new Dictionary<long, float>();
         public static readonly Dictionary<long, float> HostLiveCpuMhzByRefId = new Dictionary<long, float>();
         public static readonly Dictionary<long, int> HostAllocatedVcpuByRefId = new Dictionary<long, int>();
+        public static readonly Dictionary<long, float> HostLiveGpuMhzByRefId = new Dictionary<long, float>();
+        public static readonly Dictionary<long, int> HostAllocatedVgpuByRefId = new Dictionary<long, int>();
+        public static readonly Dictionary<long, float> HostCpuDelayMsByRefId = new Dictionary<long, float>();
+        public static readonly Dictionary<long, float> HostGpuDelayMsByRefId = new Dictionary<long, float>();
+        public static readonly Dictionary<string, float> GroupSanIoDelayMsByKey = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         public static readonly Dictionary<long, List<MsrVmInstance>> VmsByHostRefId = new Dictionary<long, List<MsrVmInstance>>();
         public static readonly Dictionary<long, float> RackWorstSlaByRefId = new Dictionary<long, float>();
         public static readonly HashSet<long> RackHasSlaIssueByRefId = new HashSet<long>();
         public static double SimClockSeconds;
         public static float MarketRateMultiplier = 1.0f;
+
+        private static readonly Stack<List<MsrVmInstance>> _vmHostListPool = new Stack<List<MsrVmInstance>>(64);
+        private static readonly Stack<List<MsrHypervisorEngine.MsrRdVmEntry>> _rdGroupListPool = new Stack<List<MsrHypervisorEngine.MsrRdVmEntry>>(16);
 
         // Live ephemeral R&D Worker VMs spawned across participating Compute Servers during active Research
         public static readonly Dictionary<long, MsrHypervisorEngine.MsrRdVmEntry> RdWorkerByHostRefId = new Dictionary<long, MsrHypervisorEngine.MsrRdVmEntry>();
@@ -67,10 +83,12 @@ namespace ModularServerRack.Simulation
         public static float TickAccumulator;
         public static float OfferRefreshTimer;
         public static float NetworkSyncAccumulator;
+        public static float WorldLoadGraceRemainingSec;
         public static bool NetworkSyncImmediateRequested;
         public static bool WasRunning;
         public static int StateRevision;
         public static bool HasImportedWorldSimThisLoad;
+        public static bool OnboardingDismissed;
 
         // Armed when loading a V1/V2 world save so pre-existing rack-mounted groups without an explicit GOVC line keep 4:1
         public static bool PendingLegacyV2GroupOvercommitMigration;
@@ -89,6 +107,7 @@ namespace ModularServerRack.Simulation
         public static void BeginWorldLoad()
         {
             HasImportedWorldSimThisLoad = false;
+            WorldLoadGraceRemainingSec = 3.0f;
             MsrRackAudioSystem.OnWorldReset();
         }
 
@@ -103,20 +122,56 @@ namespace ModularServerRack.Simulation
             UnitLedFlagsByRefId = swapLed;
         }
 
+        internal static List<MsrVmInstance> RentVmHostList()
+        {
+            return _vmHostListPool.Count > 0 ? _vmHostListPool.Pop() : new List<MsrVmInstance>(8);
+        }
+
+        private static void ReturnPooledTickLists()
+        {
+            foreach (var kv in VmsByHostRefId)
+            {
+                if (kv.Value != null)
+                {
+                    kv.Value.Clear();
+                    _vmHostListPool.Push(kv.Value);
+                }
+            }
+            VmsByHostRefId.Clear();
+
+            foreach (var kv in RdVmsByGroup)
+            {
+                if (kv.Value != null)
+                {
+                    kv.Value.Clear();
+                    _rdGroupListPool.Push(kv.Value);
+                }
+            }
+            RdVmsByGroup.Clear();
+        }
+
         public static void BeginSimTick(float dt)
         {
             SimClockSeconds += dt;
+            MsrGlobalMarketEngine.Tick(dt);
+            if (WorldLoadGraceRemainingSec > 0f)
+                WorldLoadGraceRemainingSec = Math.Max(0f, WorldLoadGraceRemainingSec - dt);
             UpdateOrbitalClockStall(dt);
             SwapUnitLedBuffers();
             UnitLedFlagsByRefId.Clear();
             UnitLoadByRefId.Clear();
             HostLiveCpuMhzByRefId.Clear();
             HostAllocatedVcpuByRefId.Clear();
-            VmsByHostRefId.Clear();
+            HostLiveGpuMhzByRefId.Clear();
+            HostAllocatedVgpuByRefId.Clear();
+            HostCpuDelayMsByRefId.Clear();
+            HostGpuDelayMsByRefId.Clear();
+            HostedLiveCustVmsByRefId.Clear();
+            GroupSanIoDelayMsByKey.Clear();
+            ReturnPooledTickLists();
             RackWorstSlaByRefId.Clear();
             RackHasSlaIssueByRefId.Clear();
             ActiveRdVms.Clear();
-            RdVmsByGroup.Clear();
             foreach (var kv in RdWorkerByHostRefId)
                 kv.Value.DesiredThisTick = false;
             MsrResearchEngine.BeginTickTelemetry();
@@ -183,9 +238,12 @@ namespace ModularServerRack.Simulation
             AvailableOffers.Clear();
             ActiveContracts.Clear();
             RecentHistory.Clear();
-            GroupOvercommitCap.Clear();
-            GroupPlacementPolicy.Clear();
-            GroupSanThinRatio.Clear();
+            ClusterConfigs.Clear();
+            SiteTunnels.Clear();
+            NextTunnelCreatedOrder = 1;
+            MaintenanceHosts.Clear();
+            HostedLiveCustVmsByRefId.Clear();
+            HaDebounceByVmId.Clear();
             GroupSanFullActive.Clear();
             PendingLegacyV2GroupOvercommitMigration = false;
             UnitLoadByRefId.Clear();
@@ -194,16 +252,22 @@ namespace ModularServerRack.Simulation
             {
                 PrevUnitLedFlagsByRefId.Clear();
                 MsrLocateBeacon.Stop();
+                MsrGlobalMarketEngine.Reset();
             }
             HostLiveCpuMhzByRefId.Clear();
             HostAllocatedVcpuByRefId.Clear();
-            VmsByHostRefId.Clear();
+            HostLiveGpuMhzByRefId.Clear();
+            HostAllocatedVgpuByRefId.Clear();
+            HostCpuDelayMsByRefId.Clear();
+            HostGpuDelayMsByRefId.Clear();
+            HostedLiveCustVmsByRefId.Clear();
+            GroupSanIoDelayMsByKey.Clear();
+            ReturnPooledTickLists();
             RackWorstSlaByRefId.Clear();
             RackHasSlaIssueByRefId.Clear();
             RdWorkerByHostRefId.Clear();
             RdDrainingEntries.Clear();
             ActiveRdVms.Clear();
-            RdVmsByGroup.Clear();
             SimClockSeconds = 0.0;
             MarketRateMultiplier = 1.0f;
             NextOfferId = 100;
@@ -215,7 +279,9 @@ namespace ModularServerRack.Simulation
             TickAccumulator = 0f;
             OfferRefreshTimer = 0f;
             NetworkSyncAccumulator = 0f;
+            WorldLoadGraceRemainingSec = 0f;
             NetworkSyncImmediateRequested = false;
+            OnboardingDismissed = false;
             _lastObservedOrbitalTod = -1f;
             _orbitalTodStallSeconds = 0f;
         }
@@ -313,11 +379,42 @@ namespace ModularServerRack.Simulation
             return HostAllocatedVcpuByRefId.TryGetValue(computeUnitRefId, out int v) ? v : 0;
         }
 
+        public static float GetHostLiveGpuMhz(long computeUnitRefId)
+        {
+            return HostLiveGpuMhzByRefId.TryGetValue(computeUnitRefId, out float v) ? v : 0f;
+        }
+
+        public static int GetHostAllocatedVgpu(long computeUnitRefId)
+        {
+            return HostAllocatedVgpuByRefId.TryGetValue(computeUnitRefId, out int v) ? v : 0;
+        }
+
+        public static float GetHostCpuDelayMs(long computeUnitRefId)
+        {
+            return HostCpuDelayMsByRefId.TryGetValue(computeUnitRefId, out float v) ? v : 0f;
+        }
+
+        public static float GetHostGpuDelayMs(long computeUnitRefId)
+        {
+            return HostGpuDelayMsByRefId.TryGetValue(computeUnitRefId, out float v) ? v : 0f;
+        }
+
+        public static float GetGroupSanIoDelayMs(long scopeId, string groupName)
+        {
+            string key = MakeScopedGroupKey(scopeId, groupName);
+            return !string.IsNullOrEmpty(key) && GroupSanIoDelayMsByKey.TryGetValue(key, out float v) ? v : 0f;
+        }
+
         public static List<MsrVmInstance> GetHostedVms(long computeUnitRefId)
         {
             if (VmsByHostRefId.TryGetValue(computeUnitRefId, out var list))
                 return list;
             return null;
+        }
+
+        public static int GetHostedLiveCustVms(long computeUnitRefId)
+        {
+            return HostedLiveCustVmsByRefId.TryGetValue(computeUnitRefId, out int count) ? count : 0;
         }
 
         public static List<MsrHypervisorEngine.MsrRdVmEntry> GetRdVmsForSnapshot(MsrNetworkSnapshot snap)
@@ -342,7 +439,7 @@ namespace ModularServerRack.Simulation
             {
                 if (!RdVmsByGroup.TryGetValue(grpKey, out var gList))
                 {
-                    gList = new List<MsrHypervisorEngine.MsrRdVmEntry>();
+                    gList = _rdGroupListPool.Count > 0 ? _rdGroupListPool.Pop() : new List<MsrHypervisorEngine.MsrRdVmEntry>(4);
                     RdVmsByGroup[grpKey] = gList;
                 }
                 gList.Add(entry);
@@ -352,7 +449,7 @@ namespace ModularServerRack.Simulation
             {
                 if (!VmsByHostRefId.TryGetValue(entry.Vm.HostComputeRefId, out var hostList))
                 {
-                    hostList = new List<MsrVmInstance>();
+                    hostList = RentVmHostList();
                     VmsByHostRefId[entry.Vm.HostComputeRefId] = hostList;
                 }
                 hostList.Add(entry.Vm);
@@ -551,43 +648,24 @@ namespace ModularServerRack.Simulation
 
             bool changed = false;
 
-            var ovcToMove = new List<(string oldKey, string newKey, int ratio)>();
-            foreach (var kv in GroupOvercommitCap)
+            var cfgToMove = new List<(string oldKey, string newKey, MsrVeClusterConfig cfg)>();
+            foreach (var kv in ClusterConfigs)
             {
                 if (TryParseScopedGroupKey(kv.Key, out long ks, out string grp) &&
                     ks > 0L && ks != resolvedScopeId && memberRackIds.Contains(ks))
                 {
                     string newKey = MakeScopedGroupKey(resolvedScopeId, grp);
                     if (!string.IsNullOrEmpty(newKey) && !string.Equals(kv.Key, newKey, StringComparison.OrdinalIgnoreCase))
-                        ovcToMove.Add((kv.Key, newKey, kv.Value));
+                        cfgToMove.Add((kv.Key, newKey, kv.Value));
                 }
             }
-            for (int i = 0; i < ovcToMove.Count; i++)
+            for (int i = 0; i < cfgToMove.Count; i++)
             {
-                GroupOvercommitCap.Remove(ovcToMove[i].oldKey);
-                if (GroupOvercommitCap.TryGetValue(ovcToMove[i].newKey, out int existing))
-                    GroupOvercommitCap[ovcToMove[i].newKey] = Math.Min(existing, ovcToMove[i].ratio);
+                ClusterConfigs.Remove(cfgToMove[i].oldKey);
+                if (ClusterConfigs.TryGetValue(cfgToMove[i].newKey, out MsrVeClusterConfig existingCfg))
+                    MergeClusterConfigsStrict(existingCfg, cfgToMove[i].cfg);
                 else
-                    GroupOvercommitCap[ovcToMove[i].newKey] = ovcToMove[i].ratio;
-                changed = true;
-            }
-
-            var polToMove = new List<(string oldKey, string newKey, MsrPlacementPolicy pol)>();
-            foreach (var kv in GroupPlacementPolicy)
-            {
-                if (TryParseScopedGroupKey(kv.Key, out long ks, out string grp) &&
-                    ks > 0L && ks != resolvedScopeId && memberRackIds.Contains(ks))
-                {
-                    string newKey = MakeScopedGroupKey(resolvedScopeId, grp);
-                    if (!string.IsNullOrEmpty(newKey) && !string.Equals(kv.Key, newKey, StringComparison.OrdinalIgnoreCase))
-                        polToMove.Add((kv.Key, newKey, kv.Value));
-                }
-            }
-            for (int i = 0; i < polToMove.Count; i++)
-            {
-                GroupPlacementPolicy.Remove(polToMove[i].oldKey);
-                if (!GroupPlacementPolicy.ContainsKey(polToMove[i].newKey))
-                    GroupPlacementPolicy[polToMove[i].newKey] = polToMove[i].pol;
+                    ClusterConfigs[cfgToMove[i].newKey] = cfgToMove[i].cfg;
                 changed = true;
             }
 
@@ -608,28 +686,44 @@ namespace ModularServerRack.Simulation
                 MsrResearchEngine.RdEnabledGroups.Add(rdToMove[i].newKey);
             }
 
-            var thinToMove = new List<(string oldKey, string newKey, float ratio)>();
-            foreach (var kv in GroupSanThinRatio)
-            {
-                if (TryParseScopedGroupKey(kv.Key, out long ks, out string grp) &&
-                    ks > 0L && ks != resolvedScopeId && memberRackIds.Contains(ks))
-                {
-                    string newKey = MakeScopedGroupKey(resolvedScopeId, grp);
-                    if (!string.IsNullOrEmpty(newKey) && !string.Equals(kv.Key, newKey, StringComparison.OrdinalIgnoreCase))
-                        thinToMove.Add((kv.Key, newKey, kv.Value));
-                }
-            }
-            for (int i = 0; i < thinToMove.Count; i++)
-            {
-                GroupSanThinRatio.Remove(thinToMove[i].oldKey);
-                if (GroupSanThinRatio.TryGetValue(thinToMove[i].newKey, out float existingThin))
-                    GroupSanThinRatio[thinToMove[i].newKey] = Math.Min(existingThin, thinToMove[i].ratio);
-                else
-                    GroupSanThinRatio[thinToMove[i].newKey] = thinToMove[i].ratio;
-                changed = true;
-            }
-
             if (changed) StateRevision++;
+        }
+
+        private static void MergeClusterConfigsStrict(MsrVeClusterConfig dst, MsrVeClusterConfig src)
+        {
+            if (dst == null || src == null) return;
+            dst.OvercommitRatio = Math.Min(NormalizeOvercommitRatio(dst.OvercommitRatio), NormalizeOvercommitRatio(src.OvercommitRatio));
+            dst.SanThinRatio = Math.Min(NormalizeSanThinRatio(dst.SanThinRatio), NormalizeSanThinRatio(src.SanThinRatio));
+            for (int i = 0; i < src.Vlans.Count; i++)
+            {
+                MsrVlanConfig sv = src.Vlans[i];
+                if (sv == null || sv.IsDefault) continue;
+                if (dst.FindVlan(sv.VlanId) == null)
+                    dst.UpsertVlan(sv.VlanId, sv.Name, sv.RoutingMode, sv.TenancyMode, sv.WanQosCapPct);
+            }
+        }
+
+        private static MsrVeClusterConfig CloneClusterConfig(MsrVeClusterConfig src)
+        {
+            var copy = new MsrVeClusterConfig
+            {
+                OvercommitRatio = NormalizeOvercommitRatio(src.OvercommitRatio),
+                PlacementPolicy = src.PlacementPolicy,
+                SanThinRatio = NormalizeSanThinRatio(src.SanThinRatio),
+                HaPolicy = src.HaPolicy,
+                DrsMode = src.DrsMode,
+                DrsCooldownRemainingSec = src.DrsCooldownRemainingSec
+            };
+            copy.Vlans.Clear();
+            for (int i = 0; i < src.Vlans.Count; i++)
+            {
+                MsrVlanConfig v = src.Vlans[i];
+                if (v == null) continue;
+                copy.UpsertVlan(v.VlanId, v.Name, v.RoutingMode, v.TenancyMode, v.WanQosCapPct);
+            }
+            if (copy.FindVlan(1) == null)
+                copy.Vlans.Insert(0, MsrVlanConfig.CreateDefault());
+            return copy;
         }
 
         public static void OnRackDestroying(MsrRack12U dyingRack)
@@ -663,39 +757,21 @@ namespace ModularServerRack.Simulation
                 }
             }
 
-            var ovcToMove = new List<(string oldKey, string newKey, int ratio)>();
-            foreach (var kv in GroupOvercommitCap)
+            var cfgToMove = new List<(string oldKey, string newKey, MsrVeClusterConfig cfg)>();
+            foreach (var kv in ClusterConfigs)
             {
                 if (TryParseScopedGroupKey(kv.Key, out long ks, out string grp) && ks == dyingRack.ReferenceId)
                 {
                     string newKey = MakeScopedGroupKey(nextScopeId, grp);
                     if (!string.IsNullOrEmpty(newKey) && !string.Equals(kv.Key, newKey, StringComparison.OrdinalIgnoreCase))
-                        ovcToMove.Add((kv.Key, newKey, kv.Value));
+                        cfgToMove.Add((kv.Key, newKey, kv.Value));
                 }
             }
-            for (int i = 0; i < ovcToMove.Count; i++)
+            for (int i = 0; i < cfgToMove.Count; i++)
             {
-                GroupOvercommitCap.Remove(ovcToMove[i].oldKey);
-                if (!GroupOvercommitCap.ContainsKey(ovcToMove[i].newKey))
-                    GroupOvercommitCap[ovcToMove[i].newKey] = ovcToMove[i].ratio;
-                changed = true;
-            }
-
-            var polToMove = new List<(string oldKey, string newKey, MsrPlacementPolicy pol)>();
-            foreach (var kv in GroupPlacementPolicy)
-            {
-                if (TryParseScopedGroupKey(kv.Key, out long ks, out string grp) && ks == dyingRack.ReferenceId)
-                {
-                    string newKey = MakeScopedGroupKey(nextScopeId, grp);
-                    if (!string.IsNullOrEmpty(newKey) && !string.Equals(kv.Key, newKey, StringComparison.OrdinalIgnoreCase))
-                        polToMove.Add((kv.Key, newKey, kv.Value));
-                }
-            }
-            for (int i = 0; i < polToMove.Count; i++)
-            {
-                GroupPlacementPolicy.Remove(polToMove[i].oldKey);
-                if (!GroupPlacementPolicy.ContainsKey(polToMove[i].newKey))
-                    GroupPlacementPolicy[polToMove[i].newKey] = polToMove[i].pol;
+                ClusterConfigs.Remove(cfgToMove[i].oldKey);
+                if (!ClusterConfigs.ContainsKey(cfgToMove[i].newKey))
+                    ClusterConfigs[cfgToMove[i].newKey] = cfgToMove[i].cfg;
                 changed = true;
             }
 
@@ -713,24 +789,6 @@ namespace ModularServerRack.Simulation
             {
                 MsrResearchEngine.RdEnabledGroups.Remove(rdToMove[i].oldKey);
                 MsrResearchEngine.RdEnabledGroups.Add(rdToMove[i].newKey);
-                changed = true;
-            }
-
-            var thinToMove = new List<(string oldKey, string newKey, float ratio)>();
-            foreach (var kv in GroupSanThinRatio)
-            {
-                if (TryParseScopedGroupKey(kv.Key, out long ks, out string grp) && ks == dyingRack.ReferenceId)
-                {
-                    string newKey = MakeScopedGroupKey(nextScopeId, grp);
-                    if (!string.IsNullOrEmpty(newKey) && !string.Equals(kv.Key, newKey, StringComparison.OrdinalIgnoreCase))
-                        thinToMove.Add((kv.Key, newKey, kv.Value));
-                }
-            }
-            for (int i = 0; i < thinToMove.Count; i++)
-            {
-                GroupSanThinRatio.Remove(thinToMove[i].oldKey);
-                if (!GroupSanThinRatio.ContainsKey(thinToMove[i].newKey))
-                    GroupSanThinRatio[thinToMove[i].newKey] = thinToMove[i].ratio;
                 changed = true;
             }
 
@@ -763,61 +821,23 @@ namespace ModularServerRack.Simulation
 
             string oldScoped = MakeScopedGroupKey(scopeId, cleanOld);
             string newScoped = MakeScopedGroupKey(scopeId, cleanNew);
-            if (GroupOvercommitCap.TryGetValue(oldScoped, out int ovc))
+            if (ClusterConfigs.TryGetValue(oldScoped, out MsrVeClusterConfig movedCfg))
             {
-                GroupOvercommitCap.Remove(oldScoped);
-                GroupOvercommitCap[newScoped] = ovc;
+                ClusterConfigs.Remove(oldScoped);
+                ClusterConfigs[newScoped] = movedCfg;
                 changed = true;
             }
             string legacyOld = MakeScopedGroupKey(0L, cleanOld);
-            if (scopeId > 0L && GroupOvercommitCap.TryGetValue(legacyOld, out int legacyOvc))
+            if (scopeId > 0L && ClusterConfigs.TryGetValue(legacyOld, out MsrVeClusterConfig legacyCfg))
             {
-                GroupOvercommitCap.Remove(legacyOld);
-                GroupOvercommitCap[newScoped] = legacyOvc;
+                ClusterConfigs.Remove(legacyOld);
+                ClusterConfigs[newScoped] = legacyCfg;
                 var otherScopes = CollectActiveNetworkScopeIdsWithGroup(scopeId, cleanOld);
                 for (int i = 0; i < otherScopes.Count; i++)
                 {
                     string ok = MakeScopedGroupKey(otherScopes[i], cleanOld);
-                    if (!GroupOvercommitCap.ContainsKey(ok))
-                        GroupOvercommitCap[ok] = legacyOvc;
-                }
-                changed = true;
-            }
-            if (GroupPlacementPolicy.TryGetValue(oldScoped, out MsrPlacementPolicy pol))
-            {
-                GroupPlacementPolicy.Remove(oldScoped);
-                GroupPlacementPolicy[newScoped] = pol;
-                changed = true;
-            }
-            if (scopeId > 0L && GroupPlacementPolicy.TryGetValue(legacyOld, out MsrPlacementPolicy legacyPol))
-            {
-                GroupPlacementPolicy.Remove(legacyOld);
-                GroupPlacementPolicy[newScoped] = legacyPol;
-                var otherScopes = CollectActiveNetworkScopeIdsWithGroup(scopeId, cleanOld);
-                for (int i = 0; i < otherScopes.Count; i++)
-                {
-                    string ok = MakeScopedGroupKey(otherScopes[i], cleanOld);
-                    if (!GroupPlacementPolicy.ContainsKey(ok))
-                        GroupPlacementPolicy[ok] = legacyPol;
-                }
-                changed = true;
-            }
-            if (GroupSanThinRatio.TryGetValue(oldScoped, out float sanThin))
-            {
-                GroupSanThinRatio.Remove(oldScoped);
-                GroupSanThinRatio[newScoped] = sanThin;
-                changed = true;
-            }
-            if (scopeId > 0L && GroupSanThinRatio.TryGetValue(legacyOld, out float legacySanThin))
-            {
-                GroupSanThinRatio.Remove(legacyOld);
-                GroupSanThinRatio[newScoped] = legacySanThin;
-                var otherScopes = CollectActiveNetworkScopeIdsWithGroup(scopeId, cleanOld);
-                for (int i = 0; i < otherScopes.Count; i++)
-                {
-                    string ok = MakeScopedGroupKey(otherScopes[i], cleanOld);
-                    if (!GroupSanThinRatio.ContainsKey(ok))
-                        GroupSanThinRatio[ok] = legacySanThin;
+                    if (!ClusterConfigs.ContainsKey(ok))
+                        ClusterConfigs[ok] = CloneClusterConfig(legacyCfg);
                 }
                 changed = true;
             }
@@ -833,63 +853,69 @@ namespace ModularServerRack.Simulation
             string clean = MsrServerGroups.SanitizeGroupName(groupName);
             if (string.IsNullOrEmpty(clean)) return;
             string scopedKey = MakeScopedGroupKey(scopeId, clean);
-            bool changed = GroupOvercommitCap.Remove(scopedKey);
-            changed |= GroupPlacementPolicy.Remove(scopedKey);
-            changed |= GroupSanThinRatio.Remove(scopedKey);
+            bool changed = ClusterConfigs.Remove(scopedKey);
             GroupSanFullActive.Remove(scopedKey);
             string legacy = MakeScopedGroupKey(0L, clean);
             GroupSanFullActive.Remove(legacy);
-            if (scopeId > 0L && GroupOvercommitCap.TryGetValue(legacy, out int legacyOvc))
+            if (scopeId > 0L && ClusterConfigs.TryGetValue(legacy, out MsrVeClusterConfig legacyCfg))
             {
-                GroupOvercommitCap.Remove(legacy);
+                ClusterConfigs.Remove(legacy);
                 var otherScopes = CollectActiveNetworkScopeIdsWithGroup(scopeId, clean);
                 for (int i = 0; i < otherScopes.Count; i++)
                 {
                     string ok = MakeScopedGroupKey(otherScopes[i], clean);
-                    if (!GroupOvercommitCap.ContainsKey(ok))
-                        GroupOvercommitCap[ok] = legacyOvc;
-                }
-                changed = true;
-            }
-            if (scopeId > 0L && GroupPlacementPolicy.TryGetValue(legacy, out MsrPlacementPolicy legacyPol))
-            {
-                GroupPlacementPolicy.Remove(legacy);
-                var otherScopes = CollectActiveNetworkScopeIdsWithGroup(scopeId, clean);
-                for (int i = 0; i < otherScopes.Count; i++)
-                {
-                    string ok = MakeScopedGroupKey(otherScopes[i], clean);
-                    if (!GroupPlacementPolicy.ContainsKey(ok))
-                        GroupPlacementPolicy[ok] = legacyPol;
-                }
-                changed = true;
-            }
-            if (scopeId > 0L && GroupSanThinRatio.TryGetValue(legacy, out float legacyThin))
-            {
-                GroupSanThinRatio.Remove(legacy);
-                var otherScopes = CollectActiveNetworkScopeIdsWithGroup(scopeId, clean);
-                for (int i = 0; i < otherScopes.Count; i++)
-                {
-                    string ok = MakeScopedGroupKey(otherScopes[i], clean);
-                    if (!GroupSanThinRatio.ContainsKey(ok))
-                        GroupSanThinRatio[ok] = legacyThin;
+                    if (!ClusterConfigs.ContainsKey(ok))
+                        ClusterConfigs[ok] = CloneClusterConfig(legacyCfg);
                 }
                 changed = true;
             }
             if (changed) StateRevision++;
         }
 
-        public static bool HasExplicitGroupOvercommit(long scopeId, string groupName)
+        internal static MsrVeClusterConfig FindClusterConfig(long scopeId, string groupName)
         {
             string scoped = MakeScopedGroupKey(scopeId, groupName);
-            if (!string.IsNullOrEmpty(scoped) && GroupOvercommitCap.ContainsKey(scoped))
-                return true;
+            if (!string.IsNullOrEmpty(scoped) && ClusterConfigs.TryGetValue(scoped, out MsrVeClusterConfig cfg))
+                return cfg;
             if (scopeId > 0L)
             {
                 string legacy = MakeScopedGroupKey(0L, groupName);
-                if (!string.IsNullOrEmpty(legacy) && GroupOvercommitCap.ContainsKey(legacy))
-                    return true;
+                if (!string.IsNullOrEmpty(legacy) && ClusterConfigs.TryGetValue(legacy, out cfg))
+                    return cfg;
             }
-            return false;
+            return null;
+        }
+
+        internal static MsrVeClusterConfig GetOrCreateClusterConfig(long scopeId, string groupName, bool allowAutoDrsDefault = true)
+        {
+            string scoped = MakeScopedGroupKey(scopeId, groupName);
+            if (string.IsNullOrEmpty(scoped))
+                return null;
+            if (ClusterConfigs.TryGetValue(scoped, out MsrVeClusterConfig cfg))
+                return cfg;
+            if (scopeId > 0L)
+            {
+                string legacy = MakeScopedGroupKey(0L, groupName);
+                if (!string.IsNullOrEmpty(legacy) && ClusterConfigs.TryGetValue(legacy, out MsrVeClusterConfig legacyCfg))
+                {
+                    cfg = CloneClusterConfig(legacyCfg);
+                    ClusterConfigs[scoped] = cfg;
+                    return cfg;
+                }
+            }
+            cfg = new MsrVeClusterConfig
+            {
+                DrsMode = allowAutoDrsDefault && MsrResearchEngine.IsUnlocked(MsrResearchNodeId.AutoDrs)
+                    ? MsrClusterDrsMode.AutoLatencyAware
+                    : MsrClusterDrsMode.Manual
+            };
+            ClusterConfigs[scoped] = cfg;
+            return cfg;
+        }
+
+        public static bool HasExplicitGroupOvercommit(long scopeId, string groupName)
+        {
+            return FindClusterConfig(scopeId, groupName) != null;
         }
 
         public static int NormalizeOvercommitRatio(int raw)
@@ -902,23 +928,15 @@ namespace ModularServerRack.Simulation
 
         public static int GetGroupOvercommitRatio(long scopeId, string groupName)
         {
-            string scoped = MakeScopedGroupKey(scopeId, groupName);
-            if (!string.IsNullOrEmpty(scoped) && GroupOvercommitCap.TryGetValue(scoped, out int r))
-                return NormalizeOvercommitRatio(r);
-            if (scopeId > 0L)
-            {
-                string legacy = MakeScopedGroupKey(0L, groupName);
-                if (!string.IsNullOrEmpty(legacy) && GroupOvercommitCap.TryGetValue(legacy, out r))
-                    return NormalizeOvercommitRatio(r);
-            }
-            return MsrHypervisorEngine.DefaultOvercommitRatio;
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
+            return cfg != null ? NormalizeOvercommitRatio(cfg.OvercommitRatio) : MsrHypervisorEngine.DefaultOvercommitRatio;
         }
 
         public static void SetGroupOvercommitRatio(long scopeId, string groupName, int ratio)
         {
-            string key = MakeScopedGroupKey(scopeId, groupName);
-            if (string.IsNullOrEmpty(key)) return;
-            GroupOvercommitCap[key] = NormalizeOvercommitRatio(ratio);
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, groupName);
+            if (cfg == null) return;
+            cfg.OvercommitRatio = NormalizeOvercommitRatio(ratio);
             StateRevision++;
         }
 
@@ -936,23 +954,15 @@ namespace ModularServerRack.Simulation
 
         public static MsrPlacementPolicy GetGroupPlacementPolicy(long scopeId, string groupName)
         {
-            string scoped = MakeScopedGroupKey(scopeId, groupName);
-            if (!string.IsNullOrEmpty(scoped) && GroupPlacementPolicy.TryGetValue(scoped, out MsrPlacementPolicy p))
-                return p;
-            if (scopeId > 0L)
-            {
-                string legacy = MakeScopedGroupKey(0L, groupName);
-                if (!string.IsNullOrEmpty(legacy) && GroupPlacementPolicy.TryGetValue(legacy, out p))
-                    return p;
-            }
-            return MsrHypervisorEngine.DefaultPlacementPolicy;
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
+            return cfg != null ? cfg.PlacementPolicy : MsrHypervisorEngine.DefaultPlacementPolicy;
         }
 
         public static void SetGroupPlacementPolicy(long scopeId, string groupName, MsrPlacementPolicy policy)
         {
-            string key = MakeScopedGroupKey(scopeId, groupName);
-            if (string.IsNullOrEmpty(key)) return;
-            GroupPlacementPolicy[key] = policy;
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, groupName);
+            if (cfg == null) return;
+            cfg.PlacementPolicy = policy;
             StateRevision++;
         }
 
@@ -974,24 +984,82 @@ namespace ModularServerRack.Simulation
 
         public static float GetGroupSanThinRatio(long scopeId, string groupName)
         {
-            string scoped = MakeScopedGroupKey(scopeId, groupName);
-            if (!string.IsNullOrEmpty(scoped) && GroupSanThinRatio.TryGetValue(scoped, out float r))
-                return NormalizeSanThinRatio(r);
-            if (scopeId > 0L)
-            {
-                string legacy = MakeScopedGroupKey(0L, groupName);
-                if (!string.IsNullOrEmpty(legacy) && GroupSanThinRatio.TryGetValue(legacy, out r))
-                    return NormalizeSanThinRatio(r);
-            }
-            return MsrHypervisorEngine.DefaultSanThinRatio;
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
+            return cfg != null ? NormalizeSanThinRatio(cfg.SanThinRatio) : MsrHypervisorEngine.DefaultSanThinRatio;
         }
 
         public static void SetGroupSanThinRatio(long scopeId, string groupName, float ratio)
         {
-            string key = MakeScopedGroupKey(scopeId, groupName);
-            if (string.IsNullOrEmpty(key)) return;
-            GroupSanThinRatio[key] = NormalizeSanThinRatio(ratio);
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, groupName);
+            if (cfg == null) return;
+            cfg.SanThinRatio = NormalizeSanThinRatio(ratio);
             StateRevision++;
+        }
+
+        public static MsrClusterHaPolicy GetClusterHaPolicy(long scopeId, string clusterName)
+        {
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, clusterName);
+            return cfg != null ? cfg.HaPolicy : MsrClusterHaPolicy.AutoQuorum;
+        }
+
+        public static void SetClusterHaPolicy(long scopeId, string clusterName, MsrClusterHaPolicy policy)
+        {
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, clusterName);
+            if (cfg == null) return;
+            cfg.HaPolicy = policy;
+            StateRevision++;
+        }
+
+        public static MsrClusterDrsMode GetClusterDrsMode(long scopeId, string clusterName)
+        {
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, clusterName);
+            return cfg != null ? cfg.DrsMode : MsrClusterDrsMode.Manual;
+        }
+
+        public static void SetClusterDrsMode(long scopeId, string clusterName, MsrClusterDrsMode mode)
+        {
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, clusterName);
+            if (cfg == null) return;
+            cfg.DrsMode = mode;
+            if (mode == MsrClusterDrsMode.Manual)
+                cfg.DrsCooldownRemainingSec = 0f;
+            StateRevision++;
+        }
+
+        public static MsrHostMaintenanceRecord GetHostMaintenanceRecord(long hostRefId)
+        {
+            return hostRefId != 0L && MaintenanceHosts.TryGetValue(hostRefId, out MsrHostMaintenanceRecord rec)
+                ? rec
+                : null;
+        }
+
+        public static MsrHostMaintenanceState GetHostMaintenanceState(long hostRefId)
+        {
+            MsrHostMaintenanceRecord rec = GetHostMaintenanceRecord(hostRefId);
+            return rec != null ? rec.State : MsrHostMaintenanceState.Active;
+        }
+    }
+
+    internal struct MsrVlanGroupKey : IEquatable<MsrVlanGroupKey>
+    {
+        public readonly string GroupName;
+        public readonly int VlanId;
+
+        public MsrVlanGroupKey(string groupName, int vlanId)
+        {
+            GroupName = groupName ?? string.Empty;
+            VlanId = vlanId <= 1 ? 1 : vlanId;
+        }
+
+        public bool Equals(MsrVlanGroupKey other) =>
+            VlanId == other.VlanId && string.Equals(GroupName, other.GroupName, StringComparison.OrdinalIgnoreCase);
+
+        public override bool Equals(object obj) => obj is MsrVlanGroupKey other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            int h = StringComparer.OrdinalIgnoreCase.GetHashCode(GroupName);
+            return (h * 397) ^ VlanId;
         }
     }
 }

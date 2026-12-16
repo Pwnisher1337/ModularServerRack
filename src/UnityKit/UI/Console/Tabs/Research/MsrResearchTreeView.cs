@@ -15,7 +15,7 @@ namespace ModularServerRack.UI
     {
         private static readonly MsrResearchNodeId[] ComputeNodes =
         {
-            MsrResearchNodeId.ComputeT2, MsrResearchNodeId.ComputeT3, MsrResearchNodeId.ComputeT4
+            MsrResearchNodeId.AutoDrs, MsrResearchNodeId.ComputeT2, MsrResearchNodeId.ComputeT3, MsrResearchNodeId.ComputeT4
         };
         private static readonly MsrResearchNodeId[] StorageNodes =
         {
@@ -275,11 +275,11 @@ namespace ModularServerRack.UI
                 padR =>
                 {
                     float availW = Mathf.Max(140f, ImGui.GetContentRegionAvail().x - padR);
-                    string tierTag = $"TIER {node.TargetTier}";
+                    string tierTag = node.IsSoftwareNode ? $"T{node.TargetTier} SOFTWARE" : $"TIER {node.TargetTier}";
                     float tierW = MsrImGuiWidgets.MeasureBadgeWidth(tierTag);
                     float stW = MsrImGuiWidgets.MeasureBadgeWidth(statusBadge);
 
-                    MsrImGuiWidgets.Badge(tierTag, MsrImGuiStyle.GetTierVec(node.TargetTier));
+                    MsrImGuiWidgets.Badge(tierTag, node.IsSoftwareNode ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.GetTierVec(node.TargetTier));
                     ImGui.SameLine();
                     MsrImGuiWidgets.TextEllipsis(
                         MsrImGuiStyle.TextPrimary,
@@ -294,8 +294,16 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.TextColored(branchCol, node.UnlocksSummary);
                     ImGui.PopTextWrapPos();
 
-                    string printerTxt = node.TargetTier >= 3 ? "Electronics Printer Tier Two Mod" : "Standard Electronics Printer";
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"Crafting Alloys: {node.AlloyHint}  ·  Printer: {printerTxt}");
+                    if (node.IsSoftwareNode)
+                    {
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
+                            "Software Upgrade — Unlocks Auto-DRS (15s scheduler) & latency-aware offer placement across all MSR-VE Consoles");
+                    }
+                    else
+                    {
+                        string printerTxt = node.TargetTier >= 3 ? "Electronics Printer Tier Two Mod" : "Standard Electronics Printer";
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"Crafting Alloys: {node.AlloyHint}  ·  Printer: {printerTxt}");
+                    }
 
                     if (!string.IsNullOrEmpty(node.PhaseStatusNote) && (isActive || isPaused || isVerifying))
                     {
@@ -311,7 +319,10 @@ namespace ModularServerRack.UI
                     {
                         MsrImGuiWidgets.Badge("CERTIFIED", MsrImGuiStyle.StatusOk);
                         ImGui.SameLine();
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusOk, "Blueprints unlocked and live in every Electronics Printer.");
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusOk,
+                            node.IsSoftwareNode
+                                ? "Software upgrade active immediately across all MSR-VE Consoles."
+                                : "Blueprints unlocked and live in every Electronics Printer.");
                     }
                     else if (isVerifying)
                     {
@@ -458,8 +469,8 @@ namespace ModularServerRack.UI
             string rpActual = node.Unlocked || node.Phase > MsrResearchPhase.Computing
                 ? "Completed"
                 : worldRpPerSec > 0.01f
-                    ? $"{worldRpPerSec:F1} RP/s ({MsrResearchEngine.ContributingGroupCount} grp) · ETA {MsrConsoleFormatters.FormatResearchEta(node.RemainingRp, worldRpPerSec)}"
-                    : "0 RP/s — Enable R&D on a Server Group";
+                    ? $"{worldRpPerSec:F1} RP/s ({MsrResearchEngine.ContributingGroupCount} cluster) · ETA {MsrConsoleFormatters.FormatResearchEta(node.RemainingRp, worldRpPerSec)}"
+                    : "0 RP/s — Enable R&D on an MSR-VE Cluster";
             _readinessRows.Add(MsrChecklistRow.Create(
                 rpOk,
                 node.Unlocked || node.Phase > MsrResearchPhase.Computing ? "DONE" : (rpOk ? "OK" : "0 RP/s"),
@@ -486,7 +497,7 @@ namespace ModularServerRack.UI
             // 5. Phase 3 Upload & Phase 4 Lab Verify
             float verifyScaled = speedMult > 0.01f ? node.VerificationSeconds / speedMult : node.VerificationSeconds;
             string ulVerActual = node.Unlocked
-                ? "Certified in Electronics Printers"
+                ? (node.IsSoftwareNode ? "Active across all MSR-VE Consoles" : "Certified in Electronics Printers")
                 : effXfer > 0.001f
                     ? $"Upload ~{MsrConsoleFormatters.FormatEta(node.UploadTelemetryGb - node.UploadDoneGb, effXfer)} · Lab {MsrConsoleFormatters.FormatTimeShort(verifyScaled)}"
                     : $"Needs WAN/SAN for Upload · Lab {MsrConsoleFormatters.FormatTimeShort(verifyScaled)}";
@@ -497,15 +508,28 @@ namespace ModularServerRack.UI
                 $"{node.UploadTelemetryGb:F0} GB · {MsrConsoleFormatters.FormatTimeShort(verifyScaled)}",
                 ulVerActual));
 
-            // 6. Crafting Alloys & Printer Tier
-            string prnBadge = node.TargetTier >= 3 ? "T2 MOD" : "T1 PRN";
-            _readinessRows.Add(new MsrChecklistRow(
-                prnBadge,
-                MsrImGuiStyle.GetTierVec(node.TargetTier),
-                "Printer & Alloys",
-                node.AlloyHint,
-                node.TargetTier >= 3 ? "Requires Electronics Printer Tier Two Mod" : "Prints in base Electronics Printer",
-                MsrImGuiStyle.TextSecondary));
+            // 6. Crafting Alloys & Printer Tier (or Software Deployment)
+            if (node.IsSoftwareNode)
+            {
+                _readinessRows.Add(new MsrChecklistRow(
+                    "SOFTWARE",
+                    MsrImGuiStyle.AccentCyan,
+                    "Deployment",
+                    "Hypervisor Firmware",
+                    "No hardware crafting — applies immediately on certification",
+                    MsrImGuiStyle.TextSecondary));
+            }
+            else
+            {
+                string prnBadge = node.TargetTier >= 3 ? "T2 MOD" : "T1 PRN";
+                _readinessRows.Add(new MsrChecklistRow(
+                    prnBadge,
+                    MsrImGuiStyle.GetTierVec(node.TargetTier),
+                    "Printer & Alloys",
+                    node.AlloyHint,
+                    node.TargetTier >= 3 ? "Requires Electronics Printer Tier Two Mod" : "Prints in base Electronics Printer",
+                    MsrImGuiStyle.TextSecondary));
+            }
 
             MsrImGuiWidgets.StatusChecklistTable(
                 "##RdReadinessTbl",

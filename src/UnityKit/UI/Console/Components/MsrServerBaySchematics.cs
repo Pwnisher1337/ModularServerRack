@@ -215,10 +215,10 @@ namespace ModularServerRack.UI
                 if (gpuOcc)
                 {
                     MsrGpuSpec gSpec = MsrHardwareSpecs.GetGpu(gpuSlot.InstalledTier);
-                    string longSpec = $"{gSpec.Tflops:F0} TF · {gSpec.VramGb} GB VRAM";
+                    string longSpec = $"{gSpec.Cores}p@{gSpec.ClockGhz:F1}G · {gSpec.VramGb}G VRAM";
                     gpuLine2 = ImGui.CalcTextSize(longSpec).x <= (gpuW - 18f)
                         ? longSpec
-                        : $"{gSpec.Tflops:F0}TF · {gSpec.VramGb}G";
+                        : $"{gSpec.Cores}p · {gSpec.VramGb}G";
                 }
                 dl.AddText(new Vector2(gLeft, gMin.y + 8f + lineH),
                     MsrImGuiStyle.ToU32(gpuOcc ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted),
@@ -356,7 +356,7 @@ namespace ModularServerRack.UI
                 bool occ = ss != null && ss.IsOccupied;
                 bool isFw = occ && ss.InstalledKind == MsrComponentKind.FirewallModule;
                 if (bayClicked && isFw)
-                    ctx.OpenSecurity();
+                    ctx.OpenSiteSecurity(snap != null ? snap.ScopeId : 0L);
 
                 MsrHardwareVisuals.GetNetworkBayVisual(ss, out Vector4 bayAccent, out Vector4 bayFill, out _, out _);
                 dl.AddRectFilled(bMin, bMax, MsrImGuiStyle.ToU32(hovered ? MsrImGuiStyle.CardHoverBg : (occ ? MsrImGuiStyle.CardBg : MsrImGuiStyle.ChildBg)), 4f);
@@ -374,7 +374,7 @@ namespace ModularServerRack.UI
                 float innerW = Mathf.Max(40f, innerRight - innerLeft);
 
                 string tagRight = isFw
-                    ? ((ss.FirewallRef != null && ss.FirewallRef == snap.PrimaryFirewall) ? "PRIMARY FW" : "FW")
+                    ? ((snap != null && ss.FirewallRef != null && ss.FirewallRef == snap.PrimaryFirewall) ? "PRIMARY FW" : "FW")
                     : (occ ? $"T{ss.InstalledTier}" : "EMPTY");
                 Vector4 tagCol = isFw ? MsrImGuiStyle.StatusErr : (occ ? bayFill : MsrImGuiStyle.TextMuted);
                 float tagW = ImGui.CalcTextSize(tagRight).x;
@@ -514,8 +514,8 @@ namespace ModularServerRack.UI
                         MsrImGuiStyle.ToU32(string.IsNullOrEmpty(blade.GroupName) ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.AccentOrange),
                         grpTag);
 
-                    string specLine = blade.Specs.GpuTflops > 0.01f
-                        ? $"{blade.Specs.CpuCores} pCPU · {MsrHardwareSpecs.FormatCapacityGb(blade.Specs.RamGb)} · {blade.Specs.GpuTflops:F0} TF ({blade.Specs.GpuVramGb}G)"
+                    string specLine = blade.Specs.GpuCores > 0
+                        ? $"{blade.Specs.CpuCores} pCPU · {MsrHardwareSpecs.FormatCapacityGb(blade.Specs.RamGb)} · {blade.Specs.GpuCores}p GPU ({blade.Specs.GpuVramGb}G)"
                         : $"{blade.Specs.CpuCores} pCPU ({MsrHardwareSpecs.FormatCpuFreqMhz(blade.Specs.CpuMhz)}) · {MsrHardwareSpecs.FormatCapacityGb(blade.Specs.RamGb)}";
                     dl.AddText(new Vector2(xL, bMin.y + 8f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary),
                         MsrImGuiWidgets.TruncateToWidth(specLine, innerW));

@@ -127,7 +127,7 @@ Every Construction Kit uses matte `StationHull` walls, `StationSlate` corner arm
 ### 5.0 Unified Single-DLL Modular Architecture (`Core/` + `Servers/` + Future `Logic/`)
 The mod ships as **one unified `ModularServerRack.dll`** organized into cleanly decoupled internal submodules so players install a single mod while toggling optional modules in the BepInEx / StationeersLaunchPad Mod Menu (`src/UnityKit/Core/MsrConfig.cs`):
 - **`src/Models/Core/` & `src/UnityKit/Core/`:** 12U Server Rack (`MsrRack12U`), `RackRailBoard`, base `MsrRackUnit`, `MsrBlankingPlate`, Construction Kits, `MsrConfig`, `MsrPrefabFactory.Core.cs`, shared mesh/label/LED/kitbash/save helpers. Never couple `Core/` directly to `Servers/` classes (use extension interfaces like `IMsrCustomMountBoard` and `IMsrCustomDisplayNameThing`).
-- **`src/Models/Servers/` & `src/UnityKit/Servers/`:** `MsrWorkbench`, `MsrBladeWorkbench`, `MsrServerUnitBase`, `MsrComputeServer1U`, `MsrComputeServer`, `MsrBladeChassis4U` + `BladeEnclosureBoard`, `MsrComputeBladeItem`, `MsrBladeAssemblyUnit`, `MsrStorageServer`, `MsrNetworkChassis`, `MsrComponentItem`, `MsrPortableComputeServer1U`, `MsrPortableComputeServer`, `MsrPrefabFactory.Servers.cs`, and `MsrSlotRules`. Controlled by `MsrConfig.EnableDatacenterServers` (disabling hides Electronics Printer recipes and `F1` Stationpedia entries while keeping prefabs registered so existing saves never break).
+- **`src/Models/Servers/` & `src/UnityKit/Servers/` + `UI/Tablet/`:** `MsrWorkbench`, `MsrBladeWorkbench`, `MsrServerUnitBase`, `MsrComputeServer1U`, `MsrComputeServer`, `MsrBladeChassis4U` + `BladeEnclosureBoard`, `MsrComputeBladeItem`, `MsrBladeAssemblyUnit`, `MsrStorageServer`, `MsrNetworkChassis`, `MsrComponentItem`, `MsrPortableComputeServer1U`, `MsrPortableComputeServer`, `DiagnosticCartridgeModel` / `MsrDiagnosticCartridge`, `MsrPrefabFactory.Servers.cs`, and `MsrSlotRules`. Controlled by `MsrConfig.EnableDatacenterServers` (disabling hides Electronics Printer recipes and `F1` Stationpedia entries while keeping prefabs registered so existing saves never break).
 - **Backlog / Archived PoC (`docs/poc_rack_logic/`):** 1U Rack Logic Chips visual proof-of-concept, renders, and technical notes are archived here for a future `Logic/` submodule without touching active runtime code.
 
 ### 5.1 Matte Paint Preservation & Runtime Mesh Swaps (`VanillaKitbash`)
@@ -192,6 +192,8 @@ Depth-tested `Standard` Cutout 3D text (zero wall bleed, zero bundled fonts):
 | **Construction Kits** | `ItemKitServerRack` / `ItemKitWorkbench` / `ItemKitServerUnits` | `916` / `884` / `860` | `src/Models/Core/KitModels.cs` |
 | **Hardware (T3 ref)** | CPU / RAM / GPU / SSD / LAN / WAN / Firewall | `380` / `312` / `648` / `286` / `610` / `734` / `590` | `src/Models/Servers/ComponentItemsModel.cs` |
 | **Showcases** | Diorama / Populated Rack / Workbench / Kits / All T1–T4 Lineups / Workshop Hero | `1,144`–`107,236` | `src/Models/ShowcaseModel.cs` |
+
+*(Plus `DiagnosticCartridgeModel.cs` in `src/Models/Servers/` — runtime procedural mesh for `ItemMsrDiagnosticCartridge`, `~0.11 × 0.14 × 0.024 m`.)*
 
 ---
 

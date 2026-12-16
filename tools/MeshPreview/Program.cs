@@ -149,6 +149,7 @@ namespace ModularServerRack.MeshPreview
                 (ComponentItemsModel.BuildLanModule(true, 3),    true,  false),
                 (ComponentItemsModel.BuildWanModule(true, 3),    true,  false),
                 (ComponentItemsModel.BuildFirewallModule(true),  true,  false),
+                (DiagnosticCartridgeModel.Build(),               true,  false),
             };
 
             var expectedGlbs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

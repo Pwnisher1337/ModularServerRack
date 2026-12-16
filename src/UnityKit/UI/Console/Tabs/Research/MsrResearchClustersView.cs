@@ -5,8 +5,8 @@ using UnityEngine;
 namespace ModularServerRack.UI
 {
     /// <summary>
-    /// Research Sub-Tab 2: Multi-Room World R&amp;D Pool summary and per-Server-Group R&amp;D allocation
-    /// table with clickable Group links, Black-Box Dedicated air-gap lock enforcement, and batch toggles.
+    /// Research Sub-Tab 2: Multi-Room World R&amp;D Pool summary and per-Cluster R&amp;D allocation
+    /// table with clickable Cluster links, Black-Box Dedicated air-gap lock enforcement, and batch toggles.
     /// </summary>
     internal sealed class MsrResearchClustersView
     {
@@ -54,13 +54,13 @@ namespace ModularServerRack.UI
                     ImGui.SameLine();
                     MsrImGuiWidgets.TextEllipsis(
                         MsrImGuiStyle.TextPrimary,
-                        $"{MsrResearchEngine.ContributingGroupCount} Group(s) Contributing · {worldRpPerSec:F1} RP/s · SAN {MsrHardwareSpecs.FormatStorageTb(totalRdStoredTb)} / {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)}",
+                        $"{MsrResearchEngine.ContributingGroupCount} Cluster(s) Contributing · {worldRpPerSec:F1} RP/s · SAN {MsrHardwareSpecs.FormatStorageTb(totalRdStoredTb)} / {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)}",
                         Mathf.Max(100f, availW - MsrImGuiWidgets.MeasureBadgeWidth("MULTI-ROOM R&D POOL") - 16f));
 
                     ImGui.Spacing();
                     ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + availW);
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                        "Preemptible R&D absorbs spare physical CPU/GPU GHz and free SAN headroom across every R&D-enabled Server Group (even across separate Datacenter rooms!), yielding automatically to live Client Contracts while pulling real Peak Watts & Heat.");
+                        "Preemptible R&D absorbs spare physical CPU/GPU GHz and free SAN headroom across every R&D-enabled MSR-VE Cluster (even across separate Datacenter rooms!), yielding automatically to live Client Contracts while pulling real Peak Watts & Heat.");
                     ImGui.PopTextWrapPos();
 
                     if (snap.Groups.Count > 0)
@@ -81,7 +81,7 @@ namespace ModularServerRack.UI
                                     ctx.Motherboard.SendSetGroupRd(anchor, gn, true);
                                 }
                             }
-                            localFeedback.Show($"Enabled R&D on all {eligibleCount} eligible Server Group(s) on this network.", 4.5f, MsrImGuiStyle.StatusOk);
+                            localFeedback.Show($"Enabled R&D on all {eligibleCount} eligible MSR-VE Cluster(s) on this network.", 4.5f, MsrImGuiStyle.StatusOk);
                         }
 
                         ImGui.SameLine();
@@ -94,14 +94,14 @@ namespace ModularServerRack.UI
                                 if (MsrResearchEngine.IsGroupRdEnabled(rdScopeId, gn))
                                     ctx.Motherboard.SendSetGroupRd(anchor, gn, false);
                             }
-                            localFeedback.Show("Disabled R&D on all Server Groups on this network.", 4.5f, MsrImGuiStyle.TextSecondary);
+                            localFeedback.Show("Disabled R&D on all MSR-VE Clusters on this network.", 4.5f, MsrImGuiStyle.TextSecondary);
                         }
 
                         if (airGapLockedCount > 0)
                         {
                             ImGui.SameLine();
                             MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn,
-                                $"{airGapLockedCount} Black-Box Dedicated group(s) locked out of R&D.");
+                                $"{airGapLockedCount} Black-Box Dedicated cluster(s) locked out of R&D.");
                         }
                     }
                 });
@@ -110,8 +110,8 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             MsrImGuiWidgets.SectionHeader(
-                $"SERVER GROUPS ON THIS NETWORK — R&D ALLOCATION ({snap.Groups.Count})",
-                "Click any Group name to inspect hardware & policy",
+                $"MSR-VE CLUSTERS ON THIS NETWORK — R&D ALLOCATION ({snap.Groups.Count})",
+                "Click any Cluster name to inspect hardware, HA & VLAN policy",
                 MsrImGuiStyle.AccentCyan);
             ImGui.Spacing();
 
@@ -119,14 +119,14 @@ namespace ModularServerRack.UI
             {
                 MsrImGuiWidgets.InfoBox(
                     "RdNoGroupsInfo",
-                    "Create a Server Group to assign servers to R&D",
-                    "Build a Compute + Storage cluster in the Groups tab and enable R&D. Free Compute/GPU/RAM/SAN headroom across all R&D-enabled Groups feeds directly into your active Research project.",
+                    "Create an MSR-VE Cluster to assign servers to R&D",
+                    "Build a Compute + Storage cluster in the MSR-VE tab and enable R&D. Free Compute/GPU/RAM/SAN headroom across all R&D-enabled Clusters feeds directly into your active Research project.",
                     MsrImGuiStyle.StatusWarn,
-                    badgeText: "NO GROUPS",
+                    badgeText: "NO CLUSTERS",
                     drawFooter: () =>
                     {
-                        if (MsrImGuiWidgets.Button("Go to Groups Tab##RdToGroups", MsrImGuiStyle.ToneOrange))
-                            ctx.SwitchTab(MsrConsoleTabId.Groups);
+                        if (MsrImGuiWidgets.Button("Go to MSR-VE Tab##RdToGroups", MsrImGuiStyle.ToneOrange))
+                            ctx.SwitchTab(MsrConsoleTabId.MsrVe);
                     });
                 return;
             }
@@ -143,7 +143,7 @@ namespace ModularServerRack.UI
 
             if (ImGui.BeginTable("##RdGroupsTable", 6, flags))
             {
-                ImGui.TableSetupColumn("Server Group", ImGuiTableColumnFlags.WidthStretch, 1.0f);
+                ImGui.TableSetupColumn("MSR-VE Cluster", ImGuiTableColumnFlags.WidthStretch, 1.0f);
                 ImGui.TableSetupColumn("R&D State", ImGuiTableColumnFlags.WidthFixed, stW);
                 ImGui.TableSetupColumn("Free Compute & SAN Pool", ImGuiTableColumnFlags.WidthStretch, 1.45f);
                 ImGui.TableSetupColumn("Output", ImGuiTableColumnFlags.WidthFixed, rpW);
@@ -177,10 +177,10 @@ namespace ModularServerRack.UI
                             new Vector2(min.x, max.y), new Vector2(max.x, max.y),
                             MsrImGuiStyle.WithAlpha(nameCol, 0.85f), 1f);
                         MsrImGuiWidgets.ShowTooltip(dedLease != null
-                            ? $"{grp.GroupName} (Dedicated Lease: {dedLease.Title})\nClick to inspect Server Group."
-                            : $"{grp.GroupName}\nClick to inspect Server Group.");
+                            ? $"{grp.GroupName} (Dedicated Lease: {dedLease.Title})\nClick to inspect MSR-VE Cluster."
+                            : $"{grp.GroupName}\nClick to inspect MSR-VE Cluster.");
                         if (ImGui.IsItemClicked())
-                            ctx.OpenGroup(grp.GroupName);
+                            ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterRoot, rdScopeId);
                     }
                     if (dedLease != null)
                     {
@@ -198,9 +198,9 @@ namespace ModularServerRack.UI
                     // Col 2: Free Compute & SAN Pool
                     ImGui.TableSetColumnIndex(2);
                     string freeStr = hasTel
-                        ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(tel.FreeCpuCores * MsrHardwareSpecs.ReferenceCoreClockMhz)} · {tel.FreeGpuTflops:F0} TF · SAN {tel.FreeStorageTb:F1} TB" +
+                        ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(tel.FreeCpuCores * MsrHardwareSpecs.ReferenceCoreClockMhz)} · {tel.FreeGpuCores} pGPU ({MsrHardwareSpecs.FormatCpuFreqMhz(tel.FreeGpuMhz)}) · SAN {tel.FreeStorageTb:F1} TB" +
                           (tel.ReservedRdStorageTb > 0.01f ? $" ({tel.ReservedRdStorageTb:F1} TB R&D)" : string.Empty)
-                        : $"{MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineCpuMhz)} · {grp.OnlineGpuTflops:F0} TF · SAN {grp.OnlineStorageTb:F1} TB";
+                        : $"{MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineCpuMhz)} · {grp.OnlineGpuCores} pGPU ({MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineGpuMhz)}) · SAN {grp.OnlineStorageTb:F1} TB";
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, freeStr);
 
                     // Col 3: Output RP/s
@@ -226,7 +226,7 @@ namespace ModularServerRack.UI
                     {
                         MsrImGuiWidgets.ControlButton("Air-Gap Locked##RdLockedBtn", MsrImGuiStyle.ToneDark, disabled: true, minWidth: btnW);
                         if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip("Air-gapped Black-Box Dedicated leases prohibit background R&D workloads on this Server Group.");
+                            MsrImGuiWidgets.ShowTooltip("Air-gapped Black-Box Dedicated leases prohibit background R&D workloads on this MSR-VE Cluster.");
                     }
                     else if (ctx.ControlButton(rdOn ? "Disable R&D" : "Enable R&D",
                             rdOn ? MsrImGuiStyle.ToneDark : MsrImGuiStyle.ToneOk, minWidth: btnW))

@@ -66,6 +66,7 @@ namespace ModularServerRack.UI
             string rackKey = $"rack:{rack.ReferenceId}";
             int confirmId = (int)(rack.ReferenceId & 0x7FFFFFFF);
 
+            MsrNetworkSnapshot snap = ctx.GetActiveHardwareSnapshot() ?? ctx.Snapshot;
             // Inspect whether powering this rack OFF would impact live VMs or a Dedicated Hardware Floor
             int rackHostedVms = 0;
             bool rackHasDedicatedFloor = false;
@@ -83,7 +84,7 @@ namespace ModularServerRack.UI
                         List<MsrVmInstance> hvms = MsrHypervisorEngine.GetHostedVms(bs.ReferenceId);
                         if (hvms != null) rackHostedVms += hvms.Count;
                         if (!string.IsNullOrEmpty(bs.GroupName) &&
-                            MsrHypervisorEngine.FindDedicatedContractForGroup(ctx.Snapshot, bs.GroupName) != null)
+                            MsrHypervisorEngine.FindDedicatedContractForGroup(snap, bs.GroupName) != null)
                         {
                             rackHasDedicatedFloor = true;
                         }
@@ -96,7 +97,7 @@ namespace ModularServerRack.UI
                     if (hvms != null) rackHostedVms += hvms.Count;
                 }
                 if (!string.IsNullOrEmpty(unit.GroupName) &&
-                    MsrHypervisorEngine.FindDedicatedContractForGroup(ctx.Snapshot, unit.GroupName) != null)
+                    MsrHypervisorEngine.FindDedicatedContractForGroup(snap, unit.GroupName) != null)
                 {
                     rackHasDedicatedFloor = true;
                 }
@@ -145,7 +146,7 @@ namespace ModularServerRack.UI
                 int groupableCount = MsrConsoleFormatters.CountGroupableServers(rack);
                 bool hasGroupable = groupableCount > 0;
                 string rackGrpState = hasGroupable ? MsrConsoleFormatters.DescribeRackGroupState(rack) : string.Empty;
-                bool canPickCluster = hasGroupable && !ctx.ViewOnly && ctx.Snapshot.Groups.Count > 0;
+                bool canPickCluster = hasGroupable && !ctx.ViewOnly && snap.Groups.Count > 0;
                 string clusterPreview = rackGrpState == "UNASSIGNED" ? "Cluster: Unassigned"
                                       : rackGrpState == "MIXED GROUPS" ? "Cluster: Mixed"
                                       : $"Cluster: {rackGrpState}";
@@ -168,7 +169,7 @@ namespace ModularServerRack.UI
 
                 if (clusterInline)
                 {
-                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, clusterPreview, clusterBadgeTxt, canPickCluster, clusterCtrlW);
+                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, clusterPreview, clusterBadgeTxt, canPickCluster, clusterCtrlW, snap);
                     ImGui.SameLine();
                 }
 
@@ -279,7 +280,7 @@ namespace ModularServerRack.UI
                 }
 
                 if (hasGroupable && !clusterInline)
-                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, clusterPreview, clusterBadgeTxt, canPickCluster, clusterCtrlW);
+                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, clusterPreview, clusterBadgeTxt, canPickCluster, clusterCtrlW, snap);
             });
         }
 
@@ -289,6 +290,7 @@ namespace ModularServerRack.UI
             MsrUnitSnapshot unit,
             MsrInlineRenameState renameState)
         {
+            MsrNetworkSnapshot snap = ctx.GetActiveHardwareSnapshot() ?? ctx.Snapshot;
             bool isBlade = unit.Kind == MsrUnitKind.BladeCompute;
             bool isEnclosure = unit.Kind == MsrUnitKind.BladeChassis4U;
             Vector4 accent = isBlade ? MsrImGuiStyle.GetBladeKindVec(unit.BladeKind) : MsrImGuiStyle.GetUnitVec(unit.Kind);
@@ -329,8 +331,8 @@ namespace ModularServerRack.UI
                     : $"{unit.SpanU}U · {posStr}";
                 float posBadgeW = MsrImGuiWidgets.MeasureBadgeWidth(posBadge);
 
-                bool showNetSecBtn = unit.Kind == MsrUnitKind.Network1U && (unit.FirewallCount > 0 || ctx.Snapshot.HasFirewall);
-                const string secBtnLbl = "Configure Security ->##NetUnitJumpSec";
+                bool showNetSecBtn = unit.Kind == MsrUnitKind.Network1U && (unit.FirewallCount > 0 || snap.HasFirewall);
+                const string secBtnLbl = "Firewall & SDN ->##NetUnitJumpSec";
                 float secBtnW = showNetSecBtn ? MsrImGuiWidgets.MeasureButtonWidth(secBtnLbl) : 0f;
 
                 float locBtnW = canRenameUnit ? MsrLocateButton.MeasureUnitButtonWidth(unit) : 0f;
@@ -372,7 +374,7 @@ namespace ModularServerRack.UI
                 if (groupInline)
                 {
                     ImGui.SameLine(0f, 14f);
-                    MsrGroupPicker.DrawUnitGroupControls(ctx, unit, hasGroup, comboPreview, comboOrBadgeW);
+                    MsrGroupPicker.DrawUnitGroupControls(ctx, unit, hasGroup, comboPreview, comboOrBadgeW, snap);
                 }
 
                 if (rightBtnsW > 0f)
@@ -383,7 +385,7 @@ namespace ModularServerRack.UI
                     if (showNetSecBtn)
                     {
                         if (MsrImGuiWidgets.Button(secBtnLbl, MsrImGuiStyle.TonePrimary))
-                            ctx.OpenSecurity();
+                            ctx.OpenSiteSecurity(snap != null ? snap.ScopeId : 0L);
                         drewRight = true;
                     }
                     if (canRenameUnit)
@@ -397,26 +399,26 @@ namespace ModularServerRack.UI
                 }
 
                 if (hasGroupControls && !groupInline)
-                    MsrGroupPicker.DrawUnitGroupControls(ctx, unit, hasGroup, comboPreview, comboOrBadgeW);
+                    MsrGroupPicker.DrawUnitGroupControls(ctx, unit, hasGroup, comboPreview, comboOrBadgeW, snap);
             });
 
             ImGui.Spacing();
 
             if (isEnclosure)
             {
-                DrawBladeEnclosureInspector(ctx, parentRack, unit);
+                DrawBladeEnclosureInspector(ctx, snap, parentRack, unit);
             }
             else if (unit.IsCompute)
             {
-                DrawComputeServerInspector(ctx, unit);
+                DrawComputeServerInspector(ctx, snap, parentRack, unit);
             }
             else if (unit.Kind == MsrUnitKind.Storage2U)
             {
-                DrawStorageServerInspector(ctx, parentRack, unit);
+                DrawStorageServerInspector(ctx, snap, parentRack, unit);
             }
             else if (unit.Kind == MsrUnitKind.Network1U)
             {
-                DrawNetworkChassisInspector(ctx, parentRack, unit);
+                DrawNetworkChassisInspector(ctx, snap, parentRack, unit);
             }
             else
             {
@@ -428,7 +430,7 @@ namespace ModularServerRack.UI
             }
         }
 
-        private void DrawBladeEnclosureInspector(MsrConsoleContext ctx, MsrRackSnapshot parentRack, MsrUnitSnapshot enclosure)
+        private void DrawBladeEnclosureInspector(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrRackSnapshot parentRack, MsrUnitSnapshot enclosure)
         {
             string encGrpState = MsrConsoleFormatters.DescribeEnclosureGroupState(enclosure);
             float encLoad = MsrHypervisorEngine.GetUnitLoad(enclosure.ReferenceId);
@@ -452,26 +454,28 @@ namespace ModularServerRack.UI
                 new MsrKpiItem("AGGREGATE CPU", $"{enclosure.Specs.CpuCores} pCPU",
                     MsrHardwareSpecs.FormatCpuFreqMhz(enclosure.Specs.CpuMhz), MsrImGuiStyle.UnitCompute),
                 new MsrKpiItem("MEMORY / GPU", MsrHardwareSpecs.FormatCapacityGb(enclosure.Specs.RamGb),
-                    enclosure.Specs.GpuTflops > 0.01f ? $"{enclosure.Specs.GpuTflops:F0} TF · {enclosure.Specs.GpuVramGb}G VRAM" : "No GPU Blades",
-                    enclosure.Specs.GpuTflops > 0.01f ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan),
+                    enclosure.Specs.GpuCores > 0
+                        ? MsrHardwareSpecs.FormatGpuCoresAndClock(enclosure.Specs.GpuCores, enclosure.Specs.GpuMhz, enclosure.Specs.GpuVramGb)
+                        : "No GPU Blades",
+                    enclosure.Specs.GpuCores > 0 ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan),
                 new MsrKpiItem("ENCLOSURE POWER", MsrHardwareSpecs.FormatPower(encCurrWatts),
                     $"Peak {MsrHardwareSpecs.FormatPower(enclosure.Specs.PeakLoadWatts)} · Load {encLoad * 100f:F0}%",
                     encLoad > 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk));
             ImGui.Spacing();
 
-            // Bulk-assign all seated blades in this 4U Enclosure to a single Server Group
-            if (enclosure.SeatedBladeCount > 0 && !ctx.ViewOnly && ctx.Snapshot.Groups.Count > 0)
+            // Bulk-assign all seated blades in this 4U Enclosure to a single Cluster
+            if (enclosure.SeatedBladeCount > 0 && !ctx.ViewOnly && snap.Groups.Count > 0)
             {
-                string preview = encGrpState == "UNASSIGNED" ? "Assign All Blades to Group..."
+                string preview = encGrpState == "UNASSIGNED" ? "Assign All Blades to Cluster..."
                                : encGrpState == "MIXED GROUPS" ? "Blades: Mixed (Assign All...)"
                                : $"All Blades: {encGrpState}";
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Bulk Cluster Assign:");
                 ImGui.SameLine();
                 if (MsrImGuiWidgets.BeginAutoCombo("##EncBulkGrpCombo", preview, minWidth: 215f, maxWidth: 360f))
                 {
-                    for (int g = 0; g < ctx.Snapshot.Groups.Count; g++)
+                    for (int g = 0; g < snap.Groups.Count; g++)
                     {
-                        string gName = ctx.Snapshot.Groups[g].GroupName;
+                        string gName = snap.Groups[g].GroupName;
                         bool isAll = string.Equals(encGrpState, gName, StringComparison.OrdinalIgnoreCase);
                         if (ImGui.Selectable($"{gName}##ebg_{g}", isAll))
                         {
@@ -493,7 +497,7 @@ namespace ModularServerRack.UI
             MsrServerBaySchematics.DrawBladeEnclosureBays(ctx, parentRack, enclosure);
         }
 
-        private void DrawComputeServerInspector(MsrConsoleContext ctx, MsrUnitSnapshot unit)
+        private void DrawComputeServerInspector(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrRackSnapshot parentRack, MsrUnitSnapshot unit)
         {
             MsrHostVmStats hs = MsrConsoleFormatters.GetHostVmStats(unit.ReferenceId);
             float hostRatio = unit.Specs.CpuCores > 0 ? (float)hs.AllocVcpu / unit.Specs.CpuCores : 0f;
@@ -518,18 +522,28 @@ namespace ModularServerRack.UI
             var cpuKpi = new MsrKpiItem("COMPUTE CPU", $"{unit.Specs.CpuCores} pCPU · {MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.CpuMhz)}",
                 cpuSub, MsrImGuiStyle.UnitCompute);
             var ramKpi = new MsrKpiItem("ECC MEMORY", ramVal, ramSub, MsrImGuiStyle.AccentCyan);
-            var loadKpi = new MsrKpiItem("LIVE LOAD", $"{hs.UnitLoad * 100f:F0}%",
-                $"{hs.VmCount} VM(s) · {MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveCpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.CpuMhz)}",
-                hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr : (hs.UnitLoad > 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk));
+            var loadKpi = new MsrKpiItem("LIVE LOAD & DELAY", $"{hs.UnitLoad * 100f:F0}% · {hs.HostCpuDelayMs:F0} ms",
+                hs.HostGpuDelayMs > 0.1f
+                    ? $"{hs.VmCount} VM(s) · CPU +{hs.HostCpuDelayMs:F0}ms · GPU +{hs.HostGpuDelayMs:F0}ms"
+                    : $"{hs.VmCount} VM(s) · {MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveCpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.CpuMhz)}",
+                hs.AnyDegradedVm || hs.HostCpuDelayMs > 25f || hs.HostGpuDelayMs > 25f
+                    ? MsrImGuiStyle.StatusErr
+                    : (hs.UnitLoad > 0.85f || hs.HostCpuDelayMs > 12f || hs.HostGpuDelayMs > 12f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk));
 
             if (maxGpu > 0)
             {
-                string gpuVal = hs.AllocGpuTflops > 0.01f
-                    ? $"{hs.AllocGpuTflops:F0} / {unit.Specs.GpuTflops:F0} TF"
-                    : $"{unit.Specs.GpuTflops:F0} TF";
-                string gpuSub = unit.Specs.GpuVramGb > 0 && hs.AllocGpuVramGb > 0
-                    ? $"Live {hs.LiveGpuTflops:F0} TF · {hs.AllocGpuVramGb}/{unit.Specs.GpuVramGb}G VRAM"
-                    : $"{unit.GpuCount}/{maxGpu} GPUs · {unit.Specs.GpuVramGb} GB VRAM";
+                int ovc = !string.IsNullOrEmpty(unit.GroupName)
+                    ? MsrHypervisorEngine.GetGroupOvercommitRatio(snap != null ? snap.ScopeId : 0L, unit.GroupName)
+                    : MsrHypervisorEngine.DefaultOvercommitRatio;
+                int maxHostVgpu = unit.Specs.GpuCores * ovc;
+                string gpuVal = hs.AllocVgpu > 0
+                    ? $"{hs.AllocVgpu} / {maxHostVgpu} vGPU"
+                    : (unit.Specs.GpuCores > 0
+                        ? $"{unit.Specs.GpuCores} pGPU · {MsrHardwareSpecs.FormatCpuFreqMhz(unit.Specs.GpuMhz)}"
+                        : "0 pGPU");
+                string gpuSub = unit.Specs.GpuCores > 0 && hs.AllocVgpu > 0
+                    ? $"Live {MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveGpuMhz)} · {hs.AllocGpuVramGb}/{unit.Specs.GpuVramGb}G VRAM"
+                    : $"{unit.GpuCount}/{maxGpu} GPUs · {unit.Specs.GpuCores} pGPU · {unit.Specs.GpuVramGb}G VRAM";
                 MsrImGuiWidgets.KpiStrip(cpuKpi, ramKpi, new MsrKpiItem("GPU ACCEL", gpuVal, gpuSub, MsrImGuiStyle.AccentOrange), loadKpi);
             }
             else
@@ -537,19 +551,24 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.KpiStrip(cpuKpi, ramKpi, loadKpi);
             }
             ImGui.Spacing();
+            DrawComputeMaintenanceCard(ctx, snap, parentRack, unit, hs.VmCount);
+            ImGui.Spacing();
 
             MsrServerBaySchematics.DrawComputeMotherboard(unit);
             ImGui.Spacing();
 
             if (hs.VmCount > 0)
             {
+                string delayStr = hs.HostGpuDelayMs > 0.1f
+                    ? $"Delay: CPU +{hs.HostCpuDelayMs:F0}ms / GPU +{hs.HostGpuDelayMs:F0}ms"
+                    : $"CPU Delay: +{hs.HostCpuDelayMs:F0}ms";
                 MsrImGuiWidgets.SectionHeader(
                     "LIVE HOST ALLOCATION",
-                    hs.AnyDegradedVm ? $"Load {hs.UnitLoad * 100f:F0}% · CONTENTION!" : $"Load {hs.UnitLoad * 100f:F0}% · Strict 1:1 RAM & GPU",
+                    hs.AnyDegradedVm ? $"Load {hs.UnitLoad * 100f:F0}% · CONTENTION! · {delayStr}" : $"Load {hs.UnitLoad * 100f:F0}% · Strict 1:1 RAM/VRAM · {delayStr}",
                     hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitCompute);
                 MsrResourcePoolBars.DrawComputeHostAllocationBars(
-                    "##UnitHostAllocBars", unit, hs.LiveCpuMhz, hs.AllocRamGb, hs.AllocGpuTflops, hs.AnyDegradedVm,
-                    hs.LiveRamGb, hs.LiveGpuTflops);
+                    "##UnitHostAllocBars", unit, hs.LiveCpuMhz, hs.AllocRamGb, hs.AllocVgpu, hs.AnyDegradedVm,
+                    hs.LiveRamGb, hs.LiveGpuMhz);
                 ImGui.Spacing();
             }
 
@@ -569,7 +588,109 @@ namespace ModularServerRack.UI
             }
         }
 
-        private static void DrawStorageServerInspector(MsrConsoleContext ctx, MsrRackSnapshot parentRack, MsrUnitSnapshot unit)
+        private static void DrawComputeMaintenanceCard(
+            MsrConsoleContext ctx,
+            MsrNetworkSnapshot snap,
+            MsrRackSnapshot parentRack,
+            MsrUnitSnapshot unit,
+            int liveVmCount)
+        {
+            MsrHostMaintenanceState state = unit.MaintenanceState;
+            Vector4 cardAccent = state == MsrHostMaintenanceState.InMaintenance ? MsrImGuiStyle.StatusWarn
+                               : state == MsrHostMaintenanceState.Draining ? MsrImGuiStyle.AccentCyan
+                               : MsrImGuiStyle.StatusOk;
+            string badgeTxt = state == MsrHostMaintenanceState.InMaintenance ? "IN MAINTENANCE"
+                            : state == MsrHostMaintenanceState.Draining ? "DRAINING"
+                            : "ACTIVE HOST";
+
+            MsrImGuiWidgets.FramedCard(
+                $"HostMaintCard_{unit.ReferenceId}",
+                MsrImGuiStyle.CardBg,
+                MsrImGuiStyle.BorderSubtle,
+                cardAccent,
+                4f,
+                padR =>
+                {
+                    float availW = Mathf.Max(140f, ImGui.GetContentRegionAvail().x - padR);
+                    MsrRack12U anchorRack = parentRack?.RackRef;
+
+                    if (state == MsrHostMaintenanceState.Active)
+                    {
+                        string btnLbl = "Enter Maintenance Mode##HostMaintEnter";
+                        float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
+                        MsrImGuiWidgets.Badge(badgeTxt, cardAccent);
+                        ImGui.SameLine();
+
+                        MsrGroupSnapshot grp = MsrConsoleContext.FindGroup(snap, unit.GroupName);
+                        string note = (grp != null && grp.OnlineActiveComputeHosts >= 2)
+                            ? "2+ active peers in cluster — Draining will live-vMotion VMs with ZERO downtime (3.0 s)."
+                            : unit.HostedLiveCustVms > 0
+                                ? "Single Compute host — Draining will gracefully park VMs onto SAN with ZERO crash penalty."
+                                : liveVmCount > 0
+                                    ? "Only preemptible R&D workers hosted — safe for instant Maintenance Mode."
+                                    : "Idle Compute host — safe for physical Wrench / Screwdriver maintenance.";
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.TextSecondary,
+                            note,
+                            Mathf.Max(90f, availW - MsrImGuiWidgets.MeasureBadgeWidth(badgeTxt) - btnW - 22f));
+
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 8f);
+                        if (ctx.ControlButton(btnLbl, MsrImGuiStyle.ToneOrange))
+                        {
+                            ctx.Motherboard.SendSetHostMaintenance(anchorRack, unit.ReferenceId, enter: true);
+                            ctx.RequestRefresh();
+                        }
+                    }
+                    else if (state == MsrHostMaintenanceState.Draining)
+                    {
+                        string btnLbl = "Cancel Drain##HostMaintCancel";
+                        float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
+                        MsrImGuiWidgets.Badge(badgeTxt, cardAccent);
+                        ImGui.SameLine();
+                        MsrGroupSnapshot grp = MsrConsoleContext.FindGroup(snap, unit.GroupName);
+                        string drainDesc = (grp != null && grp.OnlineActiveComputeHosts >= 1)
+                            ? $"Evacuating {unit.HostedLiveCustVms} VM(s) to peer hosts... {unit.MaintenanceDrainProgress01 * 100f:F0}%"
+                            : $"Gracefully parking {unit.HostedLiveCustVms} VM(s) to SAN... {unit.MaintenanceDrainProgress01 * 100f:F0}%";
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.AccentCyan,
+                            drainDesc,
+                            Mathf.Max(90f, availW - MsrImGuiWidgets.MeasureBadgeWidth(badgeTxt) - btnW - 22f));
+
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 8f);
+                        if (ctx.ControlButton(btnLbl, MsrImGuiStyle.ToneDark))
+                        {
+                            ctx.Motherboard.SendSetHostMaintenance(anchorRack, unit.ReferenceId, enter: false);
+                            ctx.RequestRefresh();
+                        }
+
+                        ImGui.Spacing();
+                        MsrImGuiWidgets.UsageBar(unit.MaintenanceDrainProgress01, drainDesc, MsrImGuiStyle.AccentCyan);
+                    }
+                    else
+                    {
+                        string btnLbl = "Exit Maintenance Mode##HostMaintExit";
+                        float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
+                        MsrImGuiWidgets.Badge(badgeTxt, cardAccent);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.StatusOk,
+                            "SAFE FOR WRENCH / SCREWDRIVER REMOVAL — Zero Crash Penalty",
+                            Mathf.Max(90f, availW - MsrImGuiWidgets.MeasureBadgeWidth(badgeTxt) - btnW - 22f));
+
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 8f);
+                        if (ctx.ControlButton(btnLbl, MsrImGuiStyle.ToneOk))
+                        {
+                            ctx.Motherboard.SendSetHostMaintenance(anchorRack, unit.ReferenceId, enter: false);
+                            ctx.RequestRefresh();
+                        }
+                    }
+                });
+        }
+
+        private static void DrawStorageServerInspector(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrRackSnapshot parentRack, MsrUnitSnapshot unit)
         {
             bool unitActive = parentRack != null && parentRack.IsOnline && !parentRack.IsHalted;
             float uLoad = unitActive ? MsrHypervisorEngine.GetUnitLoad(unit.ReferenceId) : 0f;
@@ -577,15 +698,15 @@ namespace ModularServerRack.UI
                 ? Mathf.Lerp(unit.Specs.IdleWatts, unit.Specs.PeakLoadWatts, Mathf.Clamp01(uLoad))
                 : (parentRack != null && parentRack.IsOnline ? unit.Specs.IdleWatts : 0f);
 
-            MsrGroupSnapshot grp = !string.IsNullOrEmpty(unit.GroupName) ? ctx.FindGroup(unit.GroupName) : null;
-            MsrGroupAllocation alloc = grp != null ? MsrHypervisorEngine.ComputeGroupAllocation(ctx.Snapshot, grp.GroupName) : default;
+            MsrGroupSnapshot grp = !string.IsNullOrEmpty(unit.GroupName) ? MsrConsoleContext.FindGroup(snap, unit.GroupName) : null;
+            MsrGroupAllocation alloc = grp != null ? MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName) : default;
 
             float customerTransferGBps = 0f;
             float rdTransferGBps = 0f;
             int grpContracts = 0;
             if (grp != null)
             {
-                List<MsrActiveContract> netContracts = MsrHypervisorEngine.GetContractsForSnapshot(ctx.Snapshot);
+                List<MsrActiveContract> netContracts = MsrHypervisorEngine.GetContractsForSnapshot(snap);
                 for (int i = 0; i < netContracts.Count; i++)
                 {
                     MsrActiveContract c = netContracts[i];
@@ -600,7 +721,7 @@ namespace ModularServerRack.UI
                         customerTransferGBps += Math.Max(0f, c.LastMigrationRateGBps);
                 }
 
-                List<MsrHypervisorEngine.MsrRdVmEntry> rdVms = MsrHypervisorEngine.GetRdVmsForSnapshot(ctx.Snapshot);
+                List<MsrHypervisorEngine.MsrRdVmEntry> rdVms = MsrHypervisorEngine.GetRdVmsForSnapshot(snap);
                 for (int i = 0; i < rdVms.Count; i++)
                 {
                     MsrHypervisorEngine.MsrRdVmEntry ent = rdVms[i];
@@ -688,9 +809,8 @@ namespace ModularServerRack.UI
             }
         }
 
-        private static void DrawNetworkChassisInspector(MsrConsoleContext ctx, MsrRackSnapshot parentRack, MsrUnitSnapshot unit)
+        private static void DrawNetworkChassisInspector(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrRackSnapshot parentRack, MsrUnitSnapshot unit)
         {
-            MsrNetworkSnapshot snap = ctx.Snapshot;
             bool unitActive = parentRack != null && parentRack.IsOnline && !parentRack.IsHalted;
             float uLoad = unitActive ? MsrHypervisorEngine.GetUnitLoad(unit.ReferenceId) : 0f;
             float liveWatts = unitActive

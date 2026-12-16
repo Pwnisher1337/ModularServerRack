@@ -88,7 +88,7 @@ namespace ModularServerRack.Simulation
         public readonly MsrVmClass Class;
         public readonly int CpuCores;
         public readonly int RamGb;
-        public readonly float GpuTflops;
+        public readonly int GpuCores;
         public readonly int GpuVramGb;
         public readonly float StorageTb;
         public readonly float StorageIoGbps;
@@ -96,14 +96,14 @@ namespace ModularServerRack.Simulation
 
         public MsrVmSpec(
             string role, MsrVmClass vmClass,
-            int cpuCores, int ramGb, float gpuTflops, int gpuVramGb,
+            int cpuCores, int ramGb, int gpuCores, int gpuVramGb,
             float storageTb, float storageIoGbps, float wanGbps)
         {
             Role = role ?? string.Empty;
             Class = vmClass;
             CpuCores = cpuCores;
             RamGb = ramGb;
-            GpuTflops = gpuTflops;
+            GpuCores = gpuCores;
             GpuVramGb = gpuVramGb;
             StorageTb = storageTb;
             StorageIoGbps = storageIoGbps;
@@ -115,19 +115,19 @@ namespace ModularServerRack.Simulation
     {
         public readonly int CpuCores;
         public readonly int RamGb;
-        public readonly float GpuTflops;
+        public readonly int GpuCores;
         public readonly int GpuVramGb;
         public readonly float StorageTb;
         public readonly float StorageIoGbps;
         public readonly float WanGbps;
 
         public MsrVmAggregateSpec(
-            int cpuCores, int ramGb, float gpuTflops, int gpuVramGb,
+            int cpuCores, int ramGb, int gpuCores, int gpuVramGb,
             float storageTb, float storageIoGbps, float wanGbps)
         {
             CpuCores = cpuCores;
             RamGb = ramGb;
-            GpuTflops = gpuTflops;
+            GpuCores = gpuCores;
             GpuVramGb = gpuVramGb;
             StorageTb = storageTb;
             StorageIoGbps = storageIoGbps;
@@ -147,7 +147,7 @@ namespace ModularServerRack.Simulation
 
         public int CpuCores;
         public int RamGb;
-        public float GpuTflops;
+        public int GpuCores;
         public int GpuVramGb;
         public float StorageTb;
         public float StorageIoGbps;
@@ -160,6 +160,7 @@ namespace ModularServerRack.Simulation
         public long HostComputeRefId;
         public string HostComputeName = string.Empty;
         public string HostRackName = string.Empty;
+        public bool IsHostPinned;
 
         // Per-VM download progress (used when a Scale-Up Change Order spawns additional VMs on a Running contract)
         public float DownloadTotalGb;
@@ -185,12 +186,30 @@ namespace ModularServerRack.Simulation
         // Live virtual device telemetry (vRAM, vGPU, vDisk I/O, vNIC — computed each 0.5 s tick)
         public float LiveRamGb;
         public MsrGpuLoadProfile GpuLoadProfile;
-        public float DemandGpuTflops;
-        public float LiveGpuTflops;
+        public float DemandGpuMhz;
+        public float LiveGpuMhz;
         public float LiveGpuDuty;
         public float LiveStorageIoGbps;
         public float LiveWanGbps;
         public float LiveLanGbps;
+
+        // Compute physics & per-VM latency telemetry (transient per tick)
+        public float HostRunnableCpuMhz;
+        public float HostRunnableGpuMhz;
+        public float EffectiveDelayMs;
+        public float CpuClockOverrunMs;
+        public float GpuClockOverrunMs;
+        public bool IsCpuClockCapped;
+        public bool IsGpuClockCapped;
+        public bool IsMaintenanceParked;
+        public float DirtyRecoveryRemainingSec;
+
+        // Transient role & workload-profile cache (populated on first tick per VM Name, zero allocations)
+        internal string _cachedRoleForName;
+        internal MsrVmClass _cachedBaseClass;
+        internal MsrContractGenerator.MsrVmRoleProfile _cachedRoleProfile;
+        internal MsrHostingPathKind _cachedProfilePath;
+        internal bool _hasCachedProfile;
 
         public bool IsDownloadingExpansion => Status == MsrVmStatus.Downloading && DownloadTotalGb > 0.01f && DownloadDoneGb < DownloadTotalGb;
         public float DownloadFraction => DownloadTotalGb > 0.01f ? Math.Min(1f, Math.Max(0f, DownloadDoneGb / DownloadTotalGb)) : 1f;
@@ -249,7 +268,7 @@ namespace ModularServerRack.Simulation
         public int MinGroupComputeHosts;
         public int MinGroupCpuCores;
         public int MinGroupRamGb;
-        public float MinGroupGpuTflops;
+        public int MinGroupGpuCores;
         public int MinGroupGpuVramGb;
         public float MinGroupStorageTb;
         public float MinGroupStorageIoGbps;
@@ -266,7 +285,7 @@ namespace ModularServerRack.Simulation
         // Per-VM hardware footprint
         public int VmCpuCores = 4;
         public int VmRamGb = 8;
-        public float VmGpuTflops;
+        public int VmGpuCores;
         public int VmGpuVramGb;
         public float VmStorageTb = 1f;
         public float VmStorageIoGbps = 0.5f;
@@ -278,20 +297,27 @@ namespace ModularServerRack.Simulation
         public bool RequiresBlackBoxL2;
         public bool StrictZeroThrottle;
 
-        // Snappy transfer & compute payloads (calibrated for 10-90 s on T1-T4 hardware)
+        // WAN-calibrated transfers & checkpointed Batch campaign metadata
         public float InitialDownloadGb = 4f;
         public float ExpansionVmDownloadGb = 1.5f;
         public float UploadResultGb;
         public float BatchComputeWorkUnits;
         public float BatchDeadlineSeconds;
+        public bool BatchForbidInterruptions;
+        public float BatchDeadlineMargin = 1.35f;
 
-        // Economy & Progression
+        // Economy, Fixed-Term & Progression
         public int PayoutPerCycle = 25; // SLA credit rate in Cr/hour (accrued every 60 s), or Batch completion reward
         public int ReputationReward = 25;
+        public int TermDays; // 0 for BatchJob; 3..50 Contract Days for SlaContinuous
+        public MsrBillingCadence BillingCadence = MsrBillingCadence.Daily;
 
+        public float TermSeconds => TermDays * MsrCalendarAndMarketMath.ContractDaySeconds;
+
+        public MsrWorkloadArchetype Archetype => MsrComputePhysics.ResolveWorkloadArchetype(Path, Mode, StrictZeroThrottle);
         public int StartCpuCores => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).CpuCores;
         public int StartRamGb => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).RamGb;
-        public float StartGpuTflops => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).GpuTflops;
+        public int StartGpuCores => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).GpuCores;
         public int StartGpuVramGb => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).GpuVramGb;
         public float StartTotalStorageTb => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).StorageTb + StartExtraStorageTb;
         public float StartStorageIoGbps => MsrContractGenerator.ComputeOfferAggregate(this, StartVms).StorageIoGbps;
@@ -299,7 +325,7 @@ namespace ModularServerRack.Simulation
 
         public int MaxCpuCores => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).CpuCores;
         public int MaxRamGb => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).RamGb;
-        public float MaxGpuTflops => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).GpuTflops;
+        public int MaxGpuCores => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).GpuCores;
         public int MaxGpuVramGb => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).GpuVramGb;
         public float MinTotalStorageTb => MsrContractGenerator.ComputeOfferAggregate(this, MinVms).StorageTb + MinExtraStorageTb;
         public float MaxTotalStorageTb => MsrContractGenerator.ComputeOfferAggregate(this, MaxVms).StorageTb + MaxExtraStorageTb;
@@ -326,7 +352,7 @@ namespace ModularServerRack.Simulation
         public int MinGroupComputeHosts;
         public int MinGroupCpuCores;
         public int MinGroupRamGb;
-        public float MinGroupGpuTflops;
+        public int MinGroupGpuCores;
         public int MinGroupGpuVramGb;
         public float MinGroupStorageTb;
         public float MinGroupStorageIoGbps;
@@ -355,7 +381,7 @@ namespace ModularServerRack.Simulation
         // Per-VM template (used when approving +VM scale-up Change Orders)
         public int VmCpuCores = 4;
         public int VmRamGb = 8;
-        public float VmGpuTflops;
+        public int VmGpuCores;
         public int VmGpuVramGb;
         public float VmStorageTb = 1f;
         public float VmStorageIoGbps = 0.5f;
@@ -384,10 +410,16 @@ namespace ModularServerRack.Simulation
         public float OffboardNoticeRemainingSec;
         public float OffboardNoticeTotalSec;
 
-        // Batch Job compute tracking
+        // Batch Job compute tracking & checkpointed campaign state
         public float BatchTotalUnits;
         public float BatchProgressUnits;
         public float BatchDeadlineRemainingSec;
+        public float BatchInitialDeadlineSeconds;
+        public float BatchLastCheckpointUnits;
+        public bool BatchForbidInterruptions;
+        public float BatchCheckpointBurstRemainingSec;
+        public float BatchFaultDebounceSec;
+        public bool BatchRolledBackThisOutage;
 
         // Contract-Level Live Migration (Source Group -> MigratingToGroup over LAN + Storage)
         public string MigratingToGroup = string.Empty;
@@ -405,7 +437,38 @@ namespace ModularServerRack.Simulation
         public float FractionalCreditRemainder;
         public float CycleUsageIntegral;  // Persisted V3 accrued (UsageIndex * slaFactor * dt) in current 60 s SLA cycle
         public float CyclePayableSeconds; // Persisted V3 accrued (slaFactor * dt) in current 60 s SLA cycle
-        public float ContractTermSeconds; // Persisted V3 term seam (0 = unlimited today; future 30d-1yr leases)
+        public float ContractTermSeconds; // Total contract term duration in seconds (TermDays * 1200 s)
+
+        // Milestone E: Fixed-Term, Calendar Statements, Market Lock-In & Renewal State
+        public int TermDays;
+        public float TermElapsedSeconds;
+        public MsrBillingCadence BillingCadence = MsrBillingCadence.Daily;
+        public float LockedMarketRateMultiplier = 1.0f;
+        public MsrRenewalState RenewalState = MsrRenewalState.None;
+        public int RenewalProposedTermDays;
+        public float RenewalProposedMarketMult = 1.0f;
+        public int RenewalsCompleted;
+        public bool EarlyBreakPenaltyApplied;
+        public float StatementElapsedSec;
+        public float StatementHealthySec;
+        public long StatementAccruedCr;
+
+        public float TermRemainingSeconds => Mode == MsrWorkloadMode.SlaContinuous && ContractTermSeconds > 1f
+            ? Math.Max(0f, ContractTermSeconds - TermElapsedSeconds)
+            : 0f;
+
+        public float TermFraction => Mode == MsrWorkloadMode.SlaContinuous && ContractTermSeconds > 1f
+            ? Math.Min(1f, Math.Max(0f, TermElapsedSeconds / ContractTermSeconds))
+            : 0f;
+
+        public bool IsInRenewalWindow => RenewalState != MsrRenewalState.None;
+
+        public float GetEffectiveRateMultiplier(float liveRepYieldMult)
+        {
+            float mkt = LockedMarketRateMultiplier > 0.01f ? LockedMarketRateMultiplier : 1.0f;
+            float rep = liveRepYieldMult >= 1.0f ? liveRepYieldMult : 1.0f;
+            return Math.Max(0.50f, mkt) * rep;
+        }
 
         // Live Status Summary & Metered Billing Telemetry
         public string HealthNote = string.Empty;
@@ -413,6 +476,15 @@ namespace ModularServerRack.Simulation
         public MsrSlaFaultSeverity SlaFaultSeverity;
         public float LiveUsageIndex = 1f;
         public float LiveRateCrHr;
+        public float WorstVmDelayMs;
+        public float GroupSanIoDelayMs;
+        public int VlanId = 1;
+        public long MigratingToScopeId;
+        public int MigratingToVlanId = 1;
+
+        public float LiveBatchSpeedRatio = 1f;
+
+        public MsrWorkloadArchetype Archetype => MsrComputePhysics.ResolveWorkloadArchetype(Path, Mode, StrictZeroThrottle);
 
         // Spawned VMs & Pending Customer Change Order
         public int NextVmSequence = 1;
@@ -441,12 +513,12 @@ namespace ModularServerRack.Simulation
             }
         }
 
-        public float TotalGpuTflops
+        public int TotalGpuCores
         {
             get
             {
-                float sum = 0f;
-                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].GpuTflops;
+                int sum = 0;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].GpuCores;
                 return sum;
             }
         }
@@ -532,12 +604,22 @@ namespace ModularServerRack.Simulation
             }
         }
 
-        public float TotalLiveGpuTflops
+        public float TotalLiveGpuMhz
         {
             get
             {
                 float sum = 0f;
-                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveGpuTflops;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveGpuMhz;
+                return sum;
+            }
+        }
+
+        public float TotalDemandGpuMhz
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].DemandGpuMhz;
                 return sum;
             }
         }
@@ -786,7 +868,7 @@ namespace ModularServerRack.Simulation
 
         public int CommittedCpuCores; // Allocated customer vCPUs
         public int CommittedRamGb;
-        public float CommittedGpuTflops;
+        public int CommittedGpuCores; // Allocated customer vGPUs
         public int CommittedGpuVramGb;
         public float CommittedStorageTb;
         public float RdStorageTb;
@@ -798,7 +880,13 @@ namespace ModularServerRack.Simulation
         public float CommittedStorageIoGbps;
         public float CommittedWanGbps;
         public float LiveRamGb;
-        public float LiveGpuTflops;
+        public float ContractDemandGpuMhz;       // Live customer demanded GPU MHz across Group
+        public float ContractLiveGpuMhz;         // Live customer delivered GPU MHz across Group
+        public float RdLiveGpuMhz;               // Live R&D Worker GPU MHz absorbing remaining free GPU GHz
+        public bool HasGpuContention;            // True when customer GPU demand > 100% of Group physical GPU MHz
+        public float GroupSanIoDelayMs;
+        public float WorstHostCpuDelayMs;
+        public float WorstHostGpuDelayMs;
         public float LiveStorageIoGbps;
         public float LiveWanGbps;
         public float LiveLanGbps;
@@ -815,14 +903,17 @@ namespace ModularServerRack.Simulation
         public int RdVmCount;
         public int RdCpuCores;
         public int RdRamGb;
-        public float RdGpuTflops;
+        public int RdGpuCores;
         public int RdGpuVramGb;
 
         public int TotalUsedCpuCores => CommittedCpuCores + RdCpuCores;
         public float TotalLiveCpuMhz => ContractLiveCpuMhz + RdLiveCpuMhz;
         public float TotalDemandCpuMhz => ContractDemandCpuMhz + RdLiveCpuMhz;
         public int TotalUsedRamGb => CommittedRamGb + RdRamGb;
-        public float TotalUsedGpuTflops => CommittedGpuTflops + RdGpuTflops;
+        public int TotalUsedGpuCores => CommittedGpuCores + RdGpuCores;
+        public float TotalLiveGpuMhz => ContractLiveGpuMhz + RdLiveGpuMhz;
+        public float TotalDemandGpuMhz => ContractDemandGpuMhz + RdLiveGpuMhz;
+        public float LiveGpuMhz => TotalLiveGpuMhz;
         public int TotalUsedGpuVramGb => CommittedGpuVramGb + RdGpuVramGb;
         public float LiveTotalStorageTb => LiveCustomerStorageTb + RdStorageTb;
     }

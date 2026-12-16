@@ -70,6 +70,16 @@ namespace ModularServerRack.UI
 
         // Live computed hardware specifications for this unit
         public MsrUnitCapacity Specs;
+
+        // Maintenance & live workload telemetry synced from simulation
+        public MsrHostMaintenanceState MaintenanceState = MsrHostMaintenanceState.Active;
+        public float MaintenanceDrainProgress01;
+        public int HostedLiveCustVms;
+        public bool IsDraining => MaintenanceState == MsrHostMaintenanceState.Draining;
+        public bool IsInMaintenance => MaintenanceState == MsrHostMaintenanceState.InMaintenance;
+
+        public float HostCpuDelayMs => MsrHypervisorEngine.GetHostCpuDelayMs(ReferenceId);
+        public float HostGpuDelayMs => MsrHypervisorEngine.GetHostGpuDelayMs(ReferenceId);
     }
 
     internal sealed class MsrGroupMemberSnapshot
@@ -91,6 +101,18 @@ namespace ModularServerRack.UI
 
         public int ComputeCount;
         public int OnlineComputeCount;
+        public int TotalRegisteredComputeHosts;
+        public int OnlineActiveComputeHosts;
+        public int PlannedMaintComputeHosts;
+        public int DistinctComputeRackCount;
+        public bool HasSingleRackQuorumRisk;
+        public int QuorumNeeded;
+        public bool HasQuorum;
+        public bool IsSplitQuorumFault;
+        public int SplitQuorumOfflineVms;
+        public MsrClusterHaPolicy HaPolicy = MsrClusterHaPolicy.AutoQuorum;
+        public MsrClusterDrsMode DrsMode = MsrClusterDrsMode.Manual;
+
         public int StorageCount;
         public int OnlineStorageCount;
 
@@ -103,10 +125,16 @@ namespace ModularServerRack.UI
         public int OnlineRamGb;
         public int TotalRamGb;
 
-        public float OnlineGpuTflops;
-        public float TotalGpuTflops;
+        public int OnlineGpuCores;    // Physical GPU cores (pGPU)
+        public int TotalGpuCores;
+        public float OnlineGpuMhz;    // Online physical GPU clock pool (MHz)
+        public float TotalGpuMhz;
+        public float MaxGpuClockGhz;
         public int OnlineGpuVramGb;
         public int TotalGpuVramGb;
+
+        public float AvgCpuClockGhz => OnlineCpuCores > 0 ? (OnlineCpuMhz / (OnlineCpuCores * 1000f)) : 0f;
+        public float AvgGpuClockGhz => OnlineGpuCores > 0 ? (OnlineGpuMhz / (OnlineGpuCores * 1000f)) : 0f;
 
         public float OnlineStorageTb;
         public float TotalStorageTb;
@@ -162,11 +190,33 @@ namespace ModularServerRack.UI
     ///   2. Laptop Direct Tap / Wireless Firewall (CableNetwork.DataDeviceList)
     ///   3. Laptop Unwired Crash-Cart Tap (single standalone MsrRack12U)
     /// </summary>
+    internal sealed class MsrSdnDiagnostics
+    {
+        public int OnlineFirewallCount;
+        public int HardenedOnlineFirewallCount;
+        public readonly List<MsrFirewallModuleItem> OnlineFirewalls = new List<MsrFirewallModuleItem>();
+        public readonly List<string> DistinctNetworkIds = new List<string>();
+        public bool HasConflictingNetworkIds;
+        public string ConflictingNetworkIdsSummary = string.Empty;
+        public bool IsBridgedAirGapBroken;
+        public long OffendingFirewallRefId;
+        public long OffendingFirewallRackRefId;
+        public string OffendingFirewallDisplayName = string.Empty;
+        public int ConnectedConsoleCount;
+
+        public bool HasMultipleOnlineFirewalls => OnlineFirewallCount > 1;
+        public bool HasBridgedFault =>
+            IsBridgedAirGapBroken || HasConflictingNetworkIds || HasMultipleOnlineFirewalls;
+    }
+
     internal sealed class MsrNetworkSnapshot
     {
         public string NetworkName = "DATACENTER NOC";
+        public long ScopeId;
+        internal CableNetwork SourceCableNetwork;
         public bool HasDataNetwork;
         public bool IsLocalSingleRack;
+        public readonly MsrSdnDiagnostics SdnDiagnostics = new MsrSdnDiagnostics();
 
         public readonly List<MsrRackSnapshot> Racks = new List<MsrRackSnapshot>();
 
@@ -209,8 +259,12 @@ namespace ModularServerRack.UI
         public float TotalCpuMhz;     // Online physical clock pool (MHz)
         public float MaxCpuClockGhz;
         public int TotalRamGb;
-        public float TotalGpuTflops;
+        public int TotalGpuCores;     // Physical GPU cores (pGPU)
+        public float TotalGpuMhz;     // Online physical GPU clock pool (MHz)
+        public float MaxGpuClockGhz;
         public int TotalGpuVramGb;
+        public float AvgCpuClockGhz => TotalCpuCores > 0 ? (TotalCpuMhz / (TotalCpuCores * 1000f)) : 0f;
+        public float AvgGpuClockGhz => TotalGpuCores > 0 ? (TotalGpuMhz / (TotalGpuCores * 1000f)) : 0f;
         public float TotalStorageTb;
         public float TotalStorageThroughputGbps;
         public int TotalLanMaxServers;
@@ -264,6 +318,9 @@ namespace ModularServerRack.UI
             return snap;
         }
 
+        private static readonly List<long> _scratchRackIds = new List<long>(8);
+        private static readonly List<int> _scratchRackCounts = new List<int>(8);
+
         public static MsrNetworkSnapshot Capture(IComputer computer, IEnumerable<string> extraDefinedGroups = null)
         {
             var snap = new MsrNetworkSnapshot();
@@ -277,6 +334,7 @@ namespace ModularServerRack.UI
             if (compThing != null && !string.IsNullOrWhiteSpace(compThing.DisplayName))
                 snap.NetworkName = compThing.DisplayName;
 
+            snap.SourceCableNetwork = computer.DataCableNetwork;
             snap.HasDataNetwork = computer.DataCableNetwork != null;
             List<ILogicable> devices = computer.DeviceList();
             if (devices != null && devices.Count > 0)
@@ -299,6 +357,7 @@ namespace ModularServerRack.UI
             var snap = new MsrNetworkSnapshot
             {
                 NetworkName = string.IsNullOrWhiteSpace(fallbackName) ? "DATACENTER NET" : fallbackName,
+                SourceCableNetwork = net,
                 HasDataNetwork = net != null
             };
 
@@ -324,6 +383,7 @@ namespace ModularServerRack.UI
         {
             var snap = new MsrNetworkSnapshot
             {
+                SourceCableNetwork = rack != null ? rack.DataCableNetwork : null,
                 HasDataNetwork = false,
                 IsLocalSingleRack = true
             };
@@ -369,7 +429,9 @@ namespace ModularServerRack.UI
                     snap.TotalCpuMhz += rs.Specs.CpuMhz;
                     if (rs.Specs.MaxCpuClockGhz > snap.MaxCpuClockGhz) snap.MaxCpuClockGhz = rs.Specs.MaxCpuClockGhz;
                     snap.TotalRamGb += rs.Specs.RamGb;
-                    snap.TotalGpuTflops += rs.Specs.GpuTflops;
+                    snap.TotalGpuCores += rs.Specs.GpuCores;
+                    snap.TotalGpuMhz += rs.Specs.GpuMhz;
+                    if (rs.Specs.MaxGpuClockGhz > snap.MaxGpuClockGhz) snap.MaxGpuClockGhz = rs.Specs.MaxGpuClockGhz;
                     snap.TotalGpuVramGb += rs.Specs.GpuVramGb;
                     snap.TotalStorageTb += rs.Specs.StorageTb;
                     snap.TotalStorageThroughputGbps += rs.Specs.StorageThroughputGbps;
@@ -396,8 +458,13 @@ namespace ModularServerRack.UI
             MsrRack12U bestOnlineRack = null;
             MsrFirewallModuleItem bestAny = null;
             MsrRack12U bestAnyRack = null;
+            MsrFirewallModuleItem offendingFw = null;
+            MsrRack12U offendingRack = null;
             int onlineFwCount = 0;
             int hardenedOnlineFwCount = 0;
+
+            snap.SdnDiagnostics.OnlineFirewalls.Clear();
+            snap.SdnDiagnostics.DistinctNetworkIds.Clear();
 
             for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
             {
@@ -407,8 +474,32 @@ namespace ModularServerRack.UI
                 if (online)
                 {
                     onlineFwCount++;
+                    snap.SdnDiagnostics.OnlineFirewalls.Add(fw);
+                    string netId = string.IsNullOrWhiteSpace(fw.MgmtNetworkId)
+                        ? MsrFirewallModuleItem.DefaultNetworkId
+                        : fw.MgmtNetworkId.Trim();
+                    bool seenNetId = false;
+                    for (int n = 0; n < snap.SdnDiagnostics.DistinctNetworkIds.Count; n++)
+                    {
+                        if (string.Equals(snap.SdnDiagnostics.DistinctNetworkIds[n], netId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            seenNetId = true;
+                            break;
+                        }
+                    }
+                    if (!seenNetId)
+                        snap.SdnDiagnostics.DistinctNetworkIds.Add(netId);
+
                     if (fw.HasPin && !fw.WirelessEnabled)
+                    {
                         hardenedOnlineFwCount++;
+                    }
+                    else if (offendingFw == null || fw.ReferenceId < offendingFw.ReferenceId)
+                    {
+                        offendingFw = fw;
+                        offendingRack = fwRack;
+                    }
+
                     if (bestOnline == null || fw.ReferenceId < bestOnline.ReferenceId)
                     {
                         bestOnline = fw;
@@ -444,6 +535,48 @@ namespace ModularServerRack.UI
                 onlineFwCount,
                 hardenedOnlineFwCount,
                 out snap.IsBridgedAirGapBroken);
+
+            MsrRack12U firstRack = snap.Racks.Count > 0 ? snap.Racks[0].RackRef : null;
+            snap.ScopeId = MsrHypervisorContext.GetNetworkScopeId(snap.SourceCableNetwork, firstRack);
+            if (snap.ScopeId == 0L)
+                snap.ScopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+
+            int consoleCount = 0;
+            foreach (MsrRackControlMotherboard mobo in MsrRackControlMotherboard.ActiveMotherboards)
+            {
+                if (mobo == null || mobo.IsBeingDestroyed || mobo.IsLaptopHost || mobo.ParentComputer == null)
+                    continue;
+                if (snap.SourceCableNetwork != null)
+                {
+                    if (mobo.ParentComputer.DataCableNetwork == snap.SourceCableNetwork)
+                        consoleCount++;
+                }
+                else if (firstRack != null)
+                {
+                    var devList = mobo.ParentComputer.DeviceList();
+                    if (devList != null && devList.Contains(firstRack))
+                        consoleCount++;
+                }
+            }
+
+            MsrSdnDiagnostics sdn = snap.SdnDiagnostics;
+            sdn.OnlineFirewallCount = onlineFwCount;
+            sdn.HardenedOnlineFirewallCount = hardenedOnlineFwCount;
+            sdn.HasConflictingNetworkIds = sdn.DistinctNetworkIds.Count > 1;
+            sdn.ConflictingNetworkIdsSummary = sdn.DistinctNetworkIds.Count > 1
+                ? string.Join(" / ", sdn.DistinctNetworkIds)
+                : string.Empty;
+            sdn.IsBridgedAirGapBroken = snap.IsBridgedAirGapBroken;
+            sdn.ConnectedConsoleCount = consoleCount;
+            if (offendingFw != null)
+            {
+                sdn.OffendingFirewallRefId = offendingFw.ReferenceId;
+                sdn.OffendingFirewallRackRefId = offendingRack != null ? offendingRack.ReferenceId : 0L;
+                sdn.OffendingFirewallDisplayName = string.IsNullOrWhiteSpace(offendingFw.MgmtNetworkId)
+                    ? offendingFw.DisplayName
+                    : $"{offendingFw.MgmtNetworkId} ({offendingFw.DisplayName})";
+            }
+
             BuildServerGroupSnapshots(snap, extraDefinedGroups);
             snap.ComputeFingerprint();
         }
@@ -490,6 +623,101 @@ namespace ModularServerRack.UI
             foreach (var kv in byName)
                 snap.Groups.Add(kv.Value);
             snap.Groups.Sort((a, b) => string.Compare(a.GroupName, b.GroupName, StringComparison.OrdinalIgnoreCase));
+
+            for (int i = 0; i < snap.Groups.Count; i++)
+            {
+                MsrGroupSnapshot grp = snap.Groups[i];
+                MsrVeClusterConfig cfg = snap.ScopeId != 0L
+                    ? MsrHypervisorContext.FindClusterConfig(snap.ScopeId, grp.GroupName)
+                    : null;
+                grp.HaPolicy = cfg != null ? cfg.HaPolicy : MsrClusterHaPolicy.AutoQuorum;
+                grp.DrsMode = cfg != null ? cfg.DrsMode : MsrClusterDrsMode.Manual;
+
+                _scratchRackIds.Clear();
+                _scratchRackCounts.Clear();
+                int maxInRack = 0;
+                for (int m = 0; m < grp.Members.Count; m++)
+                {
+                    MsrGroupMemberSnapshot mem = grp.Members[m];
+                    if (mem?.Unit == null || !mem.Unit.IsCompute || mem.Rack == null)
+                        continue;
+                    long rid = mem.Rack.ReferenceId;
+                    int foundIdx = -1;
+                    for (int k = 0; k < _scratchRackIds.Count; k++)
+                    {
+                        if (_scratchRackIds[k] == rid) { foundIdx = k; break; }
+                    }
+                    if (foundIdx >= 0)
+                    {
+                        int c = _scratchRackCounts[foundIdx] + 1;
+                        _scratchRackCounts[foundIdx] = c;
+                        if (c > maxInRack) maxInRack = c;
+                    }
+                    else
+                    {
+                        _scratchRackIds.Add(rid);
+                        _scratchRackCounts.Add(1);
+                        if (1 > maxInRack) maxInRack = 1;
+                    }
+                }
+
+                grp.DistinctComputeRackCount = _scratchRackIds.Count;
+                int quorumNeeded = grp.TotalRegisteredComputeHosts >= 3
+                    ? (grp.TotalRegisteredComputeHosts / 2) + 1
+                    : 0;
+                grp.QuorumNeeded = quorumNeeded;
+                grp.HasSingleRackQuorumRisk = grp.TotalRegisteredComputeHosts >= 3 &&
+                    (grp.DistinctComputeRackCount < 2 || maxInRack > grp.TotalRegisteredComputeHosts - quorumNeeded);
+                grp.HasQuorum = grp.TotalRegisteredComputeHosts >= 3 &&
+                                grp.HaPolicy == MsrClusterHaPolicy.AutoQuorum &&
+                                (grp.OnlineActiveComputeHosts + grp.PlannedMaintComputeHosts) >= quorumNeeded &&
+                                grp.OnlineActiveComputeHosts >= 2;
+
+                int offlineSplitVms = 0;
+                if (snap.ScopeId != 0L && grp.TotalRegisteredComputeHosts >= 2 && !grp.HasQuorum)
+                {
+                    var contracts = MsrHypervisorContext.ActiveContracts;
+                    for (int ci = 0; ci < contracts.Count; ci++)
+                    {
+                        MsrActiveContract c = contracts[ci];
+                        if (c == null) continue;
+                        if (c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
+                        if (!string.Equals(c.GroupName, grp.GroupName, StringComparison.OrdinalIgnoreCase)) continue;
+                        bool inSnap = c.AnchorRackRefId == 0L;
+                        if (!inSnap)
+                        {
+                            for (int r = 0; r < snap.Racks.Count; r++)
+                            {
+                                if (snap.Racks[r].ReferenceId == c.AnchorRackRefId) { inSnap = true; break; }
+                            }
+                        }
+                        if (!inSnap) continue;
+                        for (int vi = 0; vi < c.Vms.Count; vi++)
+                        {
+                            MsrVmInstance vm = c.Vms[vi];
+                            if (vm == null || vm.IsMaintenanceParked || vm.Status != MsrVmStatus.Offline || vm.HostComputeRefId == 0L)
+                                continue;
+                            bool hostOnlineActive = false;
+                            for (int m = 0; m < grp.Members.Count; m++)
+                            {
+                                MsrGroupMemberSnapshot mem = grp.Members[m];
+                                if (mem?.Unit != null && mem.Rack != null &&
+                                    mem.Unit.ReferenceId == vm.HostComputeRefId &&
+                                    mem.Rack.IsOnline && !mem.Rack.IsHalted &&
+                                    mem.Unit.MaintenanceState == MsrHostMaintenanceState.Active)
+                                {
+                                    hostOnlineActive = true;
+                                    break;
+                                }
+                            }
+                            if (!hostOnlineActive)
+                                offlineSplitVms++;
+                        }
+                    }
+                }
+                grp.SplitQuorumOfflineVms = offlineSplitVms;
+                grp.IsSplitQuorumFault = grp.TotalRegisteredComputeHosts >= 2 && !grp.HasQuorum && offlineSplitVms > 0;
+            }
         }
 
         private static void AddMemberToGroupSnapshot(
@@ -518,7 +746,14 @@ namespace ModularServerRack.UI
             if (unit.IsCompute)
             {
                 targetGroup.ComputeCount++;
-                if (rackActive) targetGroup.OnlineComputeCount++;
+                targetGroup.TotalRegisteredComputeHosts++;
+                if (unit.MaintenanceState != MsrHostMaintenanceState.Active)
+                    targetGroup.PlannedMaintComputeHosts++;
+                if (rackActive && unit.MaintenanceState == MsrHostMaintenanceState.Active)
+                {
+                    targetGroup.OnlineActiveComputeHosts++;
+                    targetGroup.OnlineComputeCount++;
+                }
             }
             else
             {
@@ -529,7 +764,8 @@ namespace ModularServerRack.UI
             targetGroup.TotalCpuCores += unit.Specs.CpuCores;
             targetGroup.TotalCpuMhz += unit.Specs.CpuMhz;
             targetGroup.TotalRamGb += unit.Specs.RamGb;
-            targetGroup.TotalGpuTflops += unit.Specs.GpuTflops;
+            targetGroup.TotalGpuCores += unit.Specs.GpuCores;
+            targetGroup.TotalGpuMhz += unit.Specs.GpuMhz;
             targetGroup.TotalGpuVramGb += unit.Specs.GpuVramGb;
             targetGroup.TotalStorageTb += unit.Specs.StorageTb;
             targetGroup.TotalStorageThroughputGbps += unit.Specs.StorageThroughputGbps;
@@ -543,16 +779,22 @@ namespace ModularServerRack.UI
 
             if (rackActive)
             {
-                targetGroup.OnlineCpuCores += unit.Specs.CpuCores;
-                targetGroup.OnlineCpuMhz += unit.Specs.CpuMhz;
-                if (unit.Specs.MaxCpuClockGhz > targetGroup.MaxCpuClockGhz)
-                    targetGroup.MaxCpuClockGhz = unit.Specs.MaxCpuClockGhz;
-                targetGroup.OnlineRamGb += unit.Specs.RamGb;
-                targetGroup.OnlineGpuTflops += unit.Specs.GpuTflops;
-                targetGroup.OnlineGpuVramGb += unit.Specs.GpuVramGb;
-                targetGroup.OnlineStorageTb += unit.Specs.StorageTb;
-                targetGroup.OnlineStorageThroughputGbps += unit.Specs.StorageThroughputGbps;
                 targetGroup.ActiveWatts += unit.Specs.IdleWatts;
+                if (!unit.IsCompute || unit.MaintenanceState == MsrHostMaintenanceState.Active)
+                {
+                    targetGroup.OnlineCpuCores += unit.Specs.CpuCores;
+                    targetGroup.OnlineCpuMhz += unit.Specs.CpuMhz;
+                    if (unit.Specs.MaxCpuClockGhz > targetGroup.MaxCpuClockGhz)
+                        targetGroup.MaxCpuClockGhz = unit.Specs.MaxCpuClockGhz;
+                    targetGroup.OnlineRamGb += unit.Specs.RamGb;
+                    targetGroup.OnlineGpuCores += unit.Specs.GpuCores;
+                    targetGroup.OnlineGpuMhz += unit.Specs.GpuMhz;
+                    if (unit.Specs.MaxGpuClockGhz > targetGroup.MaxGpuClockGhz)
+                        targetGroup.MaxGpuClockGhz = unit.Specs.MaxGpuClockGhz;
+                    targetGroup.OnlineGpuVramGb += unit.Specs.GpuVramGb;
+                    targetGroup.OnlineStorageTb += unit.Specs.StorageTb;
+                    targetGroup.OnlineStorageThroughputGbps += unit.Specs.StorageThroughputGbps;
+                }
             }
         }
 
@@ -561,13 +803,20 @@ namespace ModularServerRack.UI
             unchecked
             {
                 int h = 17;
+                h = h * 31 + ScopeId.GetHashCode();
                 h = h * 31 + (NetworkName != null ? StringComparer.Ordinal.GetHashCode(NetworkName) : 0);
                 h = h * 31 + (HasDataNetwork ? 1 : 0);
                 h = h * 31 + (IsLocalSingleRack ? 2 : 0);
                 h = h * 31 + Racks.Count;
                 h = h * 31 + Groups.Count;
+                h = h * 31 + SdnDiagnostics.ConnectedConsoleCount * 16 + SdnDiagnostics.DistinctNetworkIds.Count;
                 for (int g = 0; g < Groups.Count; g++)
-                    h = h * 31 + (Groups[g].GroupName != null ? StringComparer.Ordinal.GetHashCode(Groups[g].GroupName) : 0);
+                {
+                    MsrGroupSnapshot gs = Groups[g];
+                    h = h * 31 + (gs.GroupName != null ? StringComparer.Ordinal.GetHashCode(gs.GroupName) : 0);
+                    h = h * 31 + ((int)gs.HaPolicy * 8 + (int)gs.DrsMode * 4 + (gs.HasQuorum ? 2 : 0) + (gs.IsSplitQuorumFault ? 1 : 0));
+                    h = h * 31 + (gs.HasSingleRackQuorumRisk ? 64 : 0) + gs.PlannedMaintComputeHosts;
+                }
                 for (int i = 0; i < InstalledFirewalls.Count; i++)
                 {
                     MsrFirewallModuleItem fw = InstalledFirewalls[i];
@@ -598,6 +847,7 @@ namespace ModularServerRack.UI
                         h = h * 31 + (us.DisplayName != null ? StringComparer.Ordinal.GetHashCode(us.DisplayName) : 0);
                         h = h * 31 + (us.GroupName != null ? StringComparer.Ordinal.GetHashCode(us.GroupName) : 0);
                         h = h * 31 + ((int)us.Kind * 32 + us.BottomU * 4 + us.SpanU);
+                        h = h * 31 + ((int)us.MaintenanceState * 16 + (us.HostedLiveCustVms > 0 ? 1 : 0));
                         for (int s = 0; s < us.Slots.Count; s++)
                         {
                             MsrSlotSnapshot ss = us.Slots[s];
@@ -613,6 +863,7 @@ namespace ModularServerRack.UI
                                 h = h * 31 + (bs.DisplayName != null ? StringComparer.Ordinal.GetHashCode(bs.DisplayName) : 0);
                                 h = h * 31 + (bs.GroupName != null ? StringComparer.Ordinal.GetHashCode(bs.GroupName) : 0);
                                 h = h * 31 + ((int)bs.BladeKind * 16 + bs.PopulatedSlots);
+                                h = h * 31 + ((int)bs.MaintenanceState * 16 + (bs.HostedLiveCustVms > 0 ? 1 : 0));
                             }
                         }
                     }
@@ -702,6 +953,10 @@ namespace ModularServerRack.UI
                 us.CpuSlotCount = compute.CpuSlotCount;
                 us.RamSlotCount = compute.RamSlotCount;
                 us.GpuSlotCount = compute.GpuSlotCount;
+                MsrHostMaintenanceRecord mRec = MsrHypervisorEngine.GetHostMaintenanceRecord(compute.ReferenceId);
+                us.MaintenanceState = mRec != null ? mRec.State : MsrHostMaintenanceState.Active;
+                us.MaintenanceDrainProgress01 = mRec != null ? mRec.DrainFraction : 0f;
+                us.HostedLiveCustVms = MsrHypervisorEngine.GetHostedLiveCustVms(compute.ReferenceId);
                 CaptureComputeSlots(compute, us, agg);
             }
             else if (unit is MsrBladeChassis4U enclosure)
@@ -746,6 +1001,7 @@ namespace ModularServerRack.UI
                 MsrComputeBladeItem blade = enclosure.GetBladeInBay(bay);
                 if (blade == null || blade.IsBeingDestroyed) continue;
 
+                MsrHostMaintenanceRecord bladeMaint = MsrHypervisorEngine.GetHostMaintenanceRecord(blade.ReferenceId);
                 var bs = new MsrUnitSnapshot
                 {
                     ReferenceId = blade.ReferenceId,
@@ -763,7 +1019,10 @@ namespace ModularServerRack.UI
                     RamSlotCount = blade.RamSlotCount,
                     GpuSlotCount = blade.GpuSlotCount,
                     GroupName = MsrServerGroups.SanitizeGroupName(blade.GroupName),
-                    Specs = MsrHardwareSpecs.ComputeBladeCapacity(blade)
+                    Specs = MsrHardwareSpecs.ComputeBladeCapacity(blade),
+                    MaintenanceState = bladeMaint != null ? bladeMaint.State : MsrHostMaintenanceState.Active,
+                    MaintenanceDrainProgress01 = bladeMaint != null ? bladeMaint.DrainFraction : 0f,
+                    HostedLiveCustVms = MsrHypervisorEngine.GetHostedLiveCustVms(blade.ReferenceId)
                 };
 
                 int[] hashes = blade.NormalizeHashes(blade.InstalledComponentHashes);

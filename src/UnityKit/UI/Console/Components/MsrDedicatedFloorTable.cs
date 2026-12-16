@@ -35,7 +35,7 @@ namespace ModularServerRack.UI
             int hosts = grp != null ? grp.OnlineComputeCount : 0;
             int pCpu = grp != null ? grp.OnlineCpuCores : 0;
             int ram = grp != null ? grp.OnlineRamGb : 0;
-            float gpuTf = grp != null ? grp.OnlineGpuTflops : 0f;
+            int pGpu = grp != null ? grp.OnlineGpuCores : 0;
             int gpuVram = grp != null ? grp.OnlineGpuVramGb : 0;
             float sanTb = grp != null ? grp.OnlineStorageTb : 0f;
             float sanIo = grp != null ? grp.OnlineStorageThroughputGbps : 0f;
@@ -51,8 +51,8 @@ namespace ModularServerRack.UI
                 AddRow("Physical CPU", $"{contract.MinGroupCpuCores} pCPU", $"{pCpu} pCPU", pCpu >= contract.MinGroupCpuCores);
             if (contract.MinGroupRamGb > 0)
                 AddRow("ECC Memory", MsrHardwareSpecs.FormatCapacityGb(contract.MinGroupRamGb), MsrHardwareSpecs.FormatCapacityGb(ram), ram >= contract.MinGroupRamGb);
-            if (contract.MinGroupGpuTflops > 0.01f)
-                AddRow("GPU Compute", $"{contract.MinGroupGpuTflops:F0} TF", $"{gpuTf:F0} TF", gpuTf >= contract.MinGroupGpuTflops - 0.05f);
+            if (contract.MinGroupGpuCores > 0)
+                AddRow("GPU Cores", $"{contract.MinGroupGpuCores} pGPU", $"{pGpu} pGPU", pGpu >= contract.MinGroupGpuCores);
             if (contract.MinGroupGpuVramGb > 0)
                 AddRow("GPU VRAM", $"{contract.MinGroupGpuVramGb} GB", $"{gpuVram} GB", gpuVram >= contract.MinGroupGpuVramGb);
             if (contract.MinGroupStorageTb > 0.01f)

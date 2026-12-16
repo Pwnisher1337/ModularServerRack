@@ -766,6 +766,23 @@ namespace ModularServerRack
             if (!emissive) VanillaKitbash.ApplyMatteHullToThing(this);
         }
 
+        internal bool TryGetMountedRack(out MsrRack12U rack)
+        {
+            if (Board is RackRailBoard rb && rb.Origin != null)
+            {
+                rack = rb.Origin.GetComponentInParent<MsrRack12U>();
+                return rack != null && !rack.IsBeingDestroyed;
+            }
+            rack = null;
+            return false;
+        }
+
+        internal bool IsHostedRackOnline()
+        {
+            return TryGetMountedRack(out MsrRack12U rack) &&
+                   rack.IsStructureCompleted && rack.OnOff && rack.Powered && !rack.Thermal.IsHalted;
+        }
+
         public virtual void SetPowerVisual(bool lit)
         {
             SetStatusVisuals(powerLit: lit, busyLit: false, warnLit: false);
@@ -819,7 +836,8 @@ namespace ModularServerRack
             {
                 byte flags = MsrHypervisorEngine.GetUnitLedFlags(ReferenceId);
                 bool busy = (flags & MsrHypervisorEngine.LedFlagBusy) != 0;
-                bool warn = (flags & MsrHypervisorEngine.LedFlagWarn) != 0 || rackThermalWarn;
+                bool maint = (flags & MsrHypervisorEngine.LedFlagMaint) != 0;
+                bool warn = (flags & MsrHypervisorEngine.LedFlagWarn) != 0 || maint || rackThermalWarn;
                 SetStatusVisuals(powerLit: true, busyLit: busy, warnLit: warn);
             }
         }

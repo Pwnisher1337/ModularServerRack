@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Assets.Scripts;
+using Assets.Scripts.Networks;
 using Assets.Scripts.Objects;
 using Assets.Scripts.Objects.Items;
 using ModularServerRack.UI;
@@ -78,6 +79,19 @@ namespace ModularServerRack.Simulation
 
         public static bool AcceptOffer(MsrNetworkSnapshot snap, int offerId, string groupName, out string feedback)
         {
+            return AcceptOffer(snap, offerId, groupName, vlanId: 1, autoCreateIsolatedVlan: false, initialVmHosts: null, initialVmPins: null, out feedback);
+        }
+
+        public static bool AcceptOffer(
+            MsrNetworkSnapshot snap,
+            int offerId,
+            string groupName,
+            int vlanId,
+            bool autoCreateIsolatedVlan,
+            Dictionary<int, long> initialVmHosts,
+            Dictionary<int, bool> initialVmPins,
+            out string feedback)
+        {
             EnsureOffersPopulated();
             MsrContractOffer offer = null;
             int offerIdx = -1;
@@ -97,16 +111,42 @@ namespace ModularServerRack.Simulation
             }
 
             string cleanGroup = MsrServerGroups.SanitizeGroupName(groupName);
-            if (!MsrGroupAdmissionService.CanAcceptOffer(snap, offer, cleanGroup, out string reason))
+            if (!MsrGroupAdmissionService.CanAcceptOffer(snap, offer, cleanGroup, vlanId, autoCreateIsolatedVlan, out string reason))
             {
                 feedback = reason;
                 return false;
+            }
+
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            int boundVlanId = MsrVlanConfig.ClampVlanId(vlanId);
+            if (autoCreateIsolatedVlan)
+            {
+                MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(scopeId, cleanGroup);
+                int newVid = cfg.SuggestNextVlanId();
+                MsrVlanRoutingMode route = offer.RequiresBlackBoxL2
+                    ? MsrVlanRoutingMode.AirGapEnclave
+                    : (offer.RequiresPinFirewall ? MsrVlanRoutingMode.FirewallPin : MsrVlanRoutingMode.PublicWan);
+                if (cfg.UpsertVlan(newVid, offer.ClientName, route, MsrVlanTenancyMode.SingleClientIsolated, 100) != null)
+                    boundVlanId = newVid;
             }
 
             long anchorRackId = FindGroupAnchorRackId(snap, cleanGroup);
             int contractId = MsrHypervisorContext.NextContractId++;
             var usedPrefixes = MsrHypervisorContext.CollectActiveDeploymentPrefixes();
             string deployPrefix = MsrContractGenerator.BuildDeploymentPrefix(offer.ClientName, offer.Title, contractId, usedPrefixes);
+
+            int termDays = offer.Mode == MsrWorkloadMode.SlaContinuous
+                ? MsrCalendarAndMarketMath.ClampTermDays(
+                    offer.TermDays > 0
+                        ? offer.TermDays
+                        : MsrCalendarAndMarketMath.InferLegacyTermDays(offer.Tier, offer.Size, offer.OfferId))
+                : 0;
+            float termSec = termDays * MsrCalendarAndMarketMath.ContractDaySeconds;
+            MsrBillingCadence cadence = offer.Mode == MsrWorkloadMode.SlaContinuous
+                ? MsrCalendarAndMarketMath.ResolveBillingCadence(termDays)
+                : MsrBillingCadence.Daily;
+            float lockedMktMult = MsrGlobalMarketEngine.GetPathMarketMultiplier(offer.Path);
+
             var active = new MsrActiveContract
             {
                 ContractId = contractId,
@@ -121,7 +161,7 @@ namespace ModularServerRack.Simulation
                 MinGroupComputeHosts = offer.MinGroupComputeHosts,
                 MinGroupCpuCores = offer.MinGroupCpuCores,
                 MinGroupRamGb = offer.MinGroupRamGb,
-                MinGroupGpuTflops = offer.MinGroupGpuTflops,
+                MinGroupGpuCores = offer.MinGroupGpuCores,
                 MinGroupGpuVramGb = offer.MinGroupGpuVramGb,
                 MinGroupStorageTb = offer.MinGroupStorageTb,
                 MinGroupStorageIoGbps = offer.MinGroupStorageIoGbps,
@@ -130,6 +170,9 @@ namespace ModularServerRack.Simulation
                 DynamicTargetLoadFrac = MsrLivingVmSim.EvaluateDedicatedTargetLoadFrac(
                     offer.DiurnalProfile, contractId, MsrHypervisorContext.GetNormalizedTimeOfDay01(), 0f),
                 GroupName = cleanGroup,
+                VlanId = boundVlanId,
+                MigratingToScopeId = 0L,
+                MigratingToVlanId = 1,
                 AnchorRackRefId = anchorRackId,
                 AutoApproveScaling = false,
                 MinVms = offer.MinVms,
@@ -139,7 +182,7 @@ namespace ModularServerRack.Simulation
                 CurrentExtraStorageTb = offer.StartExtraStorageTb,
                 VmCpuCores = offer.VmCpuCores,
                 VmRamGb = offer.VmRamGb,
-                VmGpuTflops = offer.VmGpuTflops,
+                VmGpuCores = offer.VmGpuCores,
                 VmGpuVramGb = offer.VmGpuVramGb,
                 VmStorageTb = offer.VmStorageTb,
                 VmStorageIoGbps = offer.VmStorageIoGbps,
@@ -157,37 +200,71 @@ namespace ModularServerRack.Simulation
                 BatchTotalUnits = offer.BatchComputeWorkUnits,
                 BatchProgressUnits = 0f,
                 BatchDeadlineRemainingSec = offer.BatchDeadlineSeconds,
+                BatchInitialDeadlineSeconds = offer.BatchDeadlineSeconds,
+                BatchLastCheckpointUnits = 0f,
+                BatchForbidInterruptions = offer.BatchForbidInterruptions,
+                BatchCheckpointBurstRemainingSec = 0f,
+                BatchFaultDebounceSec = 0f,
+                BatchRolledBackThisOutage = false,
+                LiveBatchSpeedRatio = 1f,
                 BasePayoutPerCycle = offer.PayoutPerCycle,
                 CurrentPayoutPerCycle = offer.PayoutPerCycle,
                 ReputationReward = offer.ReputationReward,
+                TermDays = termDays,
+                ContractTermSeconds = termSec,
+                TermElapsedSeconds = 0f,
+                BillingCadence = cadence,
+                LockedMarketRateMultiplier = lockedMktMult,
+                RenewalState = MsrRenewalState.None,
                 NextScalingTimerSec = 360f + MsrHypervisorContext.Rng.Next(240),
                 HealthNote = "Downloading initial VM images over WAN..."
             };
 
             for (int v = 0; v < offer.StartVms; v++)
             {
-                active.Vms.Add(CreateVmFromTemplate(active, MsrVmStatus.Downloading, downloadGb: 0f));
+                MsrVmInstance spawned = CreateVmFromTemplate(active, MsrVmStatus.Downloading, downloadGb: 0f);
+                if (initialVmHosts != null && initialVmHosts.TryGetValue(v, out long initHostId) && initHostId != 0L)
+                {
+                    spawned.HostComputeRefId = initHostId;
+                    spawned.IsHostPinned = initialVmPins != null && initialVmPins.TryGetValue(v, out bool initPin) && initPin;
+                }
+                active.Vms.Add(spawned);
             }
 
             MsrHypervisorContext.ActiveContracts.Add(active);
             MsrHypervisorContext.AvailableOffers.RemoveAt(offerIdx);
 
-            // Immediately replenish one fresh non-duplicate offer (preserving Dedicated vs Shared slot!)
+            // Immediately replenish one fresh non-duplicate offer (preserving Dedicated vs Shared & bridge vs long-term slot!)
             int rank = MsrHypervisorContext.GetReputationRank(offer.Path);
             int nextTier = MsrContractGenerator.PickTierForRank(rank, offer.Path, MsrHypervisorContext.Rng, preferEntry: false);
             MsrContractSize nextSize = offer.IsDedicatedGroup
                 ? MsrContractSize.DedicatedGroup
                 : MsrContractGenerator.PickSharedSizeForRank(rank, MsrHypervisorContext.Rng, preferCompact: false);
+            if (nextSize == MsrContractSize.DedicatedGroup)
+                nextTier = Mathf.Clamp(Math.Max(2, nextTier), 2, 4);
+            bool preferLong = offer.IsDedicatedGroup || offer.TermDays >= 10;
             MsrHypervisorContext.AvailableOffers.Add(MsrContractGenerator.CreateOffer(
                 offer.Path, nextTier, MsrHypervisorContext.NextOfferId++, MsrHypervisorContext.Rng,
-                MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: true), nextSize));
+                MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: true), nextSize, preferLong));
 
             MsrHypervisorContext.StateRevision++;
-            feedback = $"Accepted '{active.Title}' onto '{cleanGroup}' — downloading {active.TransferTotalGb:F1} GB...";
+            feedback = $"Accepted '{active.Title}' onto '{cleanGroup}' (VLAN {boundVlanId}) — downloading {active.TransferTotalGb:F1} GB...";
             return true;
         }
 
         public static bool StartContractMigration(MsrNetworkSnapshot snap, int contractId, string destGroup, out string feedback)
+        {
+            return StartContractMigration(snap, snap, contractId, destGroup, destVlanId: 1, autoCreateIsolatedVlan: false, out feedback);
+        }
+
+        public static bool StartContractMigration(
+            MsrNetworkSnapshot srcSnap,
+            MsrNetworkSnapshot dstSnap,
+            int contractId,
+            string destGroup,
+            int destVlanId,
+            bool autoCreateIsolatedVlan,
+            out string feedback)
         {
             MsrActiveContract c = MsrHypervisorContext.FindActiveContract(contractId);
             if (c == null)
@@ -196,26 +273,310 @@ namespace ModularServerRack.Simulation
                 return false;
             }
             string cleanDest = MsrServerGroups.SanitizeGroupName(destGroup);
-            if (!MsrGroupAdmissionService.CanMigrateContractTo(snap, c, cleanDest, out string reason))
+            if (!MsrGroupAdmissionService.CanMigrateContractTo(srcSnap, dstSnap, c, cleanDest, destVlanId, autoCreateIsolatedVlan, out string reason))
             {
                 feedback = reason;
                 return false;
             }
 
+            long srcScope = MsrHypervisorContext.GetNetworkScopeId(srcSnap);
+            long dstScope = MsrHypervisorContext.GetNetworkScopeId(dstSnap);
+            bool crossSite = srcScope != 0L && dstScope != 0L && srcScope != dstScope;
+
+            int targetVlan = MsrVlanConfig.ClampVlanId(destVlanId);
+            if (autoCreateIsolatedVlan)
+            {
+                MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(dstScope, cleanDest);
+                int newVid = cfg.SuggestNextVlanId();
+                MsrVlanRoutingMode route = c.RequiresBlackBoxL2
+                    ? MsrVlanRoutingMode.AirGapEnclave
+                    : (c.RequiresPinFirewall ? MsrVlanRoutingMode.FirewallPin : MsrVlanRoutingMode.PublicWan);
+                if (cfg.UpsertVlan(newVid, c.ClientName, route, MsrVlanTenancyMode.SingleClientIsolated, 100) != null)
+                    targetVlan = newVid;
+            }
+
             c.Phase = MsrContractPhase.Migrating;
             c.MigratingToGroup = cleanDest;
+            c.MigratingToScopeId = crossSite ? dstScope : 0L;
+            c.MigratingToVlanId = targetVlan;
             c.MigrationTotalGb = c.ComputeMigrationPayloadGb();
             c.MigrationDoneGb = 0f;
             c.LastMigrationRateGBps = 0f;
             c.MigrationBottleneck = "Initializing...";
-            c.HealthNote = $"Live migrating to '{cleanDest}'";
+            c.HealthNote = crossSite ? $"Tunnel migrating to '{cleanDest}' (VLAN {targetVlan})" : $"Live migrating to '{cleanDest}' (VLAN {targetVlan})";
             for (int i = 0; i < c.Vms.Count; i++)
                 if (c.Vms[i].Status == MsrVmStatus.Running)
                     c.Vms[i].Status = MsrVmStatus.Migrating;
 
             MsrHypervisorContext.StateRevision++;
-            feedback = $"Live migrating '{c.Title}' ({c.MigrationTotalGb:F0} GB) -> '{cleanDest}'.";
+            feedback = $"Live migrating '{c.Title}' ({c.MigrationTotalGb:F0} GB) -> '{cleanDest}' (VLAN {targetVlan}).";
             return true;
+        }
+
+        public static bool CancelContractMigration(int contractId, out string feedback)
+        {
+            MsrActiveContract c = MsrHypervisorContext.FindActiveContract(contractId);
+            if (c == null || c.Phase != MsrContractPhase.Migrating)
+            {
+                feedback = "Contract is not currently migrating.";
+                return false;
+            }
+            c.Phase = MsrContractPhase.Running;
+            c.MigratingToGroup = string.Empty;
+            c.MigratingToScopeId = 0L;
+            c.MigratingToVlanId = 1;
+            c.MigrationTotalGb = 0f;
+            c.MigrationDoneGb = 0f;
+            c.LastMigrationRateGBps = 0f;
+            c.MigrationBottleneck = string.Empty;
+            for (int i = 0; i < c.Vms.Count; i++)
+                if (c.Vms[i].Status == MsrVmStatus.Migrating)
+                    c.Vms[i].Status = MsrVmStatus.Running;
+            MsrHypervisorContext.StateRevision++;
+            feedback = $"Cancelled live migration of '{c.Title}'.";
+            return true;
+        }
+
+        public static int ForceRecoverSplitQuorum(MsrNetworkSnapshot snap, string clusterName, out string feedback)
+        {
+            string clean = MsrServerGroups.SanitizeGroupName(clusterName);
+            if (snap == null || string.IsNullOrEmpty(clean))
+            {
+                feedback = "Cluster not found.";
+                return 0;
+            }
+
+            var activeHostIds = new HashSet<long>();
+            for (int g = 0; g < snap.Groups.Count; g++)
+            {
+                if (!string.Equals(snap.Groups[g].GroupName, clean, StringComparison.OrdinalIgnoreCase)) continue;
+                for (int m = 0; m < snap.Groups[g].Members.Count; m++)
+                {
+                    MsrGroupMemberSnapshot mem = snap.Groups[g].Members[m];
+                    if (mem.Unit.IsCompute && mem.Rack != null && mem.Rack.IsOnline && !mem.Rack.IsHalted &&
+                        MsrHypervisorContext.GetHostMaintenanceState(mem.Unit.ReferenceId) == MsrHostMaintenanceState.Active)
+                    {
+                        activeHostIds.Add(mem.Unit.ReferenceId);
+                    }
+                }
+            }
+            if (activeHostIds.Count == 0)
+            {
+                feedback = $"No active Compute host in '{clean}' to recover VMs onto.";
+                return 0;
+            }
+
+            int recovered = 0;
+            List<MsrActiveContract> list = MsrHypervisorContext.GetContractsForSnapshot(snap);
+            for (int i = 0; i < list.Count; i++)
+            {
+                MsrActiveContract c = list[i];
+                if (!string.Equals(c.GroupName, clean, StringComparison.OrdinalIgnoreCase)) continue;
+                for (int v = 0; v < c.Vms.Count; v++)
+                {
+                    MsrVmInstance vm = c.Vms[v];
+                    if (vm.Status == MsrVmStatus.Offline && !vm.IsMaintenanceParked &&
+                        (vm.HostComputeRefId == 0L || !activeHostIds.Contains(vm.HostComputeRefId)))
+                    {
+                        MsrHypervisorContext.HaDebounceByVmId.Remove(vm.VmId);
+                        vm.HostComputeRefId = 0L;
+                        vm.IsHostPinned = false;
+                        vm.Status = MsrVmStatus.Provisioning;
+                        vm.LifecycleProgress = 0f;
+                        vm.LifecycleDurationSec = vm.DirtyRecoveryRemainingSec > 0.1f ? vm.DirtyRecoveryRemainingSec : 5.0f;
+                        vm.StatusNote = vm.DirtyRecoveryRemainingSec > 0.1f ? "fsck dirty-disk recovery..." : "[PIN: HA Failover] rebooting...";
+                        vm.DirtyRecoveryRemainingSec = 0f;
+                        recovered++;
+                    }
+                }
+            }
+
+            if (recovered > 0)
+            {
+                MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
+                MsrHypervisorContext.StateRevision++;
+                MsrHypervisorContext.RequestImmediateNetworkSync();
+                feedback = $"Recovered {recovered} offline VM(s) onto active '{clean}' hosts.";
+            }
+            else
+            {
+                feedback = $"No stranded offline VMs on '{clean}'.";
+            }
+            return recovered;
+        }
+
+        public static bool SetHostMaintenance(long hostRefId, bool enter, string clusterNameHint, out string feedback)
+        {
+            if (hostRefId == 0L)
+            {
+                feedback = "Invalid host.";
+                return false;
+            }
+
+            if (enter)
+            {
+                int liveCustCount = 0;
+                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                    for (int v = 0; v < c.Vms.Count; v++)
+                    {
+                        MsrVmInstance vm = c.Vms[v];
+                        if (vm.HostComputeRefId == hostRefId && vm.Status != MsrVmStatus.ShuttingDown && !vm.IsMaintenanceParked)
+                            liveCustCount++;
+                    }
+                }
+
+                if (liveCustCount == 0)
+                {
+                    MsrHypervisorContext.MaintenanceHosts[hostRefId] = new MsrHostMaintenanceRecord
+                    {
+                        HostRefId = hostRefId,
+                        State = MsrHostMaintenanceState.InMaintenance,
+                        DrainElapsedSec = MsrHostMaintenanceRecord.DefaultDrainDurationSec,
+                        DrainDurationSec = MsrHostMaintenanceRecord.DefaultDrainDurationSec
+                    };
+                    feedback = "Host entered Maintenance Mode (safe for Wrench/Screwdriver removal).";
+                }
+                else
+                {
+                    MsrHypervisorContext.MaintenanceHosts[hostRefId] = new MsrHostMaintenanceRecord
+                    {
+                        HostRefId = hostRefId,
+                        State = MsrHostMaintenanceState.Draining,
+                        DrainElapsedSec = 0f,
+                        DrainDurationSec = MsrHostMaintenanceRecord.DefaultDrainDurationSec
+                    };
+                    feedback = $"Draining {liveCustCount} live customer VM(s) over 3.0 s before entering Maintenance...";
+                }
+            }
+            else
+            {
+                MsrHypervisorContext.MaintenanceHosts.Remove(hostRefId);
+                string cleanHint = MsrServerGroups.SanitizeGroupName(clusterNameHint);
+                int woken = 0;
+                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                    if (!string.IsNullOrEmpty(cleanHint) && !string.Equals(c.GroupName, cleanHint, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    for (int v = 0; v < c.Vms.Count; v++)
+                    {
+                        MsrVmInstance vm = c.Vms[v];
+                        if (!vm.IsMaintenanceParked) continue;
+                        vm.IsMaintenanceParked = false;
+                        vm.Status = MsrVmStatus.Provisioning;
+                        vm.LifecycleProgress = 0f;
+                        vm.LifecycleDurationSec = 3.0f;
+                        vm.StatusNote = "Exited Maintenance - booting...";
+                        woken++;
+                    }
+                }
+                feedback = woken > 0
+                    ? $"Host exited Maintenance Mode and resumed {woken} parked VM(s)."
+                    : "Host exited Maintenance Mode and rejoined active cluster pool.";
+            }
+
+            MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
+            MsrHypervisorContext.StateRevision++;
+            MsrHypervisorContext.RequestImmediateNetworkSync();
+            return true;
+        }
+
+        public static bool TryGetLivePullHazard(long unitRefId, out int liveCustomerVms, out bool isDraining)
+        {
+            liveCustomerVms = 0;
+            isDraining = false;
+            if (unitRefId == 0L) return false;
+            MsrHostMaintenanceState mState = MsrHypervisorContext.GetHostMaintenanceState(unitRefId);
+            if (mState == MsrHostMaintenanceState.InMaintenance) return false;
+            isDraining = (mState == MsrHostMaintenanceState.Draining);
+            liveCustomerVms = MsrHypervisorContext.GetHostedLiveCustVms(unitRefId);
+            return liveCustomerVms > 0;
+        }
+
+        public static void NotifyRecklessHostPull(long pulledHostRefId, string hostName)
+        {
+            if (pulledHostRefId == 0L) return;
+            MsrHostMaintenanceState prevMaint = MsrHypervisorContext.GetHostMaintenanceState(pulledHostRefId);
+            MsrHypervisorContext.MaintenanceHosts.Remove(pulledHostRefId);
+            MsrHypervisorContext.HostedLiveCustVmsByRefId.Remove(pulledHostRefId);
+
+            if (!GameManager.RunSimulation || MsrHypervisorContext.WorldLoadGraceRemainingSec > 0f)
+                return;
+            if (prevMaint == MsrHostMaintenanceState.InMaintenance)
+                return;
+
+            string cleanHost = string.IsNullOrWhiteSpace(hostName) ? $"Host #{pulledHostRefId}" : hostName;
+            bool anyAffected = false;
+            for (int ci = MsrHypervisorContext.ActiveContracts.Count - 1; ci >= 0; ci--)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                int hitCount = 0;
+                for (int vi = 0; vi < c.Vms.Count; vi++)
+                {
+                    MsrVmInstance vm = c.Vms[vi];
+                    if (vm.HostComputeRefId == pulledHostRefId &&
+                        !vm.IsMaintenanceParked &&
+                        (vm.Status == MsrVmStatus.Running ||
+                         vm.Status == MsrVmStatus.Migrating ||
+                         vm.Status == MsrVmStatus.Degraded ||
+                         vm.Status == MsrVmStatus.Provisioning))
+                    {
+                        vm.HostComputeRefId = 0L;
+                        vm.HostComputeName = string.Empty;
+                        vm.HostRackName = string.Empty;
+                        vm.DirtyRecoveryRemainingSec = 14f;
+                        vm.Status = MsrVmStatus.Offline;
+                        vm.StatusNote = "Dirty crash - awaiting fsck recovery";
+                        MsrLivingVmSim.ZeroVmLiveTelemetry(vm);
+                        hitCount++;
+                    }
+                }
+                if (hitCount == 0) continue;
+                anyAffected = true;
+
+                int fine = Mathf.Clamp(Mathf.RoundToInt(c.BasePayoutPerCycle * 0.25f), 150, 2500 * c.Tier);
+                int repLoss = 4 * c.Tier;
+                MsrHypervisorContext.AccountCredits -= fine;
+                c.TotalEarnedCredits -= fine;
+
+                int pIdx = (int)c.Path;
+                if (pIdx >= 0 && pIdx < MsrHypervisorContext.Reputations.Length)
+                    MsrHypervisorContext.Reputations[pIdx].Xp = Math.Max(0, MsrHypervisorContext.Reputations[pIdx].Xp - repLoss);
+
+                string alertMsg = $"LIVE PULL: '{cleanHost}' yanked with {hitCount} live VM(s) (-{fine:N0} Cr, -{repLoss} Rep)";
+                MsrContractBillingService.RecordHistory(c, succeeded: false, repDelta: -repLoss, alertMsg);
+
+                if (c.Mode == MsrWorkloadMode.SlaContinuous)
+                {
+                    float shock = c.StrictZeroThrottle ? 20f : 12f;
+                    c.SlaHealth = Math.Max(0f, c.SlaHealth - shock);
+                    c.HealthNote = alertMsg;
+                }
+                else if (c.Mode == MsrWorkloadMode.BatchJob)
+                {
+                    if (c.BatchForbidInterruptions)
+                    {
+                        MsrContractBillingService.ApplyContractBreachPenalty(
+                            c, 1.0f, $"Corrupted by reckless live-pull of '{cleanHost}'", out _, out _, out _, out _);
+                        MsrHypervisorContext.ActiveContracts.RemoveAt(ci);
+                    }
+                    else
+                    {
+                        c.BatchProgressUnits = c.BatchLastCheckpointUnits;
+                        c.BatchRolledBackThisOutage = true;
+                        c.HealthNote = alertMsg;
+                    }
+                }
+            }
+
+            if (anyAffected)
+            {
+                MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
+                MsrHypervisorContext.StateRevision++;
+                MsrHypervisorContext.RequestImmediateNetworkSync();
+            }
         }
 
         public static int EvacuateGroup(MsrNetworkSnapshot snap, string srcGroup, string destGroup, out string feedback)
@@ -310,6 +671,84 @@ namespace ModularServerRack.Simulation
             MsrHypervisorContext.StateRevision++;
         }
 
+        public static bool SetVmHostPin(int contractId, int vmId, long targetHostRefId, bool pinned, out string feedback)
+        {
+            feedback = string.Empty;
+            MsrActiveContract c = MsrHypervisorContext.FindActiveContract(contractId);
+            if (c == null)
+            {
+                feedback = "Contract not found.";
+                return false;
+            }
+
+            MsrVmInstance targetVm = null;
+            for (int i = 0; i < c.Vms.Count; i++)
+            {
+                if (c.Vms[i].VmId == vmId)
+                {
+                    targetVm = c.Vms[i];
+                    break;
+                }
+            }
+            if (targetVm == null)
+            {
+                feedback = "VM not found.";
+                return false;
+            }
+
+            if (!pinned && targetHostRefId == 0L)
+            {
+                targetVm.IsHostPinned = false;
+                feedback = $"Unpinned {targetVm.Name} (auto-placement enabled).";
+            }
+            else if (targetHostRefId != 0L)
+            {
+                targetVm.HostComputeRefId = targetHostRefId;
+                targetVm.IsHostPinned = pinned;
+                feedback = pinned
+                    ? $"Pinned {targetVm.Name} to host #{targetHostRefId}."
+                    : $"Assigned {targetVm.Name} to host #{targetHostRefId}.";
+            }
+            else
+            {
+                feedback = "No target host specified.";
+                return false;
+            }
+
+            MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
+            MsrHypervisorContext.StateRevision++;
+            MsrHypervisorContext.RequestImmediateNetworkSync();
+            return true;
+        }
+
+        public static bool ResolveContractRenewal(int contractId, bool renew, out string feedback)
+        {
+            MsrActiveContract c = MsrHypervisorContext.FindActiveContract(contractId);
+            if (c == null || c.Mode != MsrWorkloadMode.SlaContinuous)
+            {
+                feedback = "Contract not found.";
+                return false;
+            }
+            if (c.Phase == MsrContractPhase.Terminating)
+            {
+                feedback = "Contract is already offboarding.";
+                return false;
+            }
+            if (c.RenewalState == MsrRenewalState.None)
+            {
+                feedback = "Contract is not yet in its final renewal window.";
+                return false;
+            }
+
+            c.RenewalState = renew ? MsrRenewalState.WillRenew : MsrRenewalState.WillExpire;
+            MsrHypervisorContext.StateRevision++;
+            MsrHypervisorContext.RequestImmediateNetworkSync();
+            feedback = renew
+                ? $"'{c.Title}' will roll seamlessly into a new {c.RenewalProposedTermDays}d term @ {c.RenewalProposedMarketMult:F2}x at maturity."
+                : $"'{c.Title}' will mature cleanly at 0.0d with 0 penalty and release cluster/VLAN resources.";
+            return true;
+        }
+
         public static bool CancelContract(int contractId, out string feedback, bool forceImmediate = false)
         {
             for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
@@ -318,19 +757,29 @@ namespace ModularServerRack.Simulation
                 {
                     MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
 
-                    // Long-term SLA hosting contracts enter a two-stage Termination:
-                    // Stage 1: Mandatory Notice Period (5-12 min by Tier) — VMs keep running & SLA still counts!
-                    // Stage 2: WAN Data Export + staggered VM shutdown once Notice Period finishes.
+                    // Breaking an active fixed-term SLA contract early applies a scaled buyout fee upfront
+                    // then enters the 2-stage Notice Period -> WAN Export offboard workflow.
                     bool needsOffboard = !forceImmediate &&
                                          c.Mode == MsrWorkloadMode.SlaContinuous &&
                                          (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Migrating);
                     if (needsOffboard)
                     {
+                        string buyoutNote = string.Empty;
+                        if (!c.EarlyBreakPenaltyApplied && c.ContractTermSeconds > 1f)
+                        {
+                            MsrContractBillingService.ApplyEarlyTerminationBuyout(
+                                c, out int buyoutCr, out int repLost, out int oldRank, out int newRank);
+                            string rankTag = newRank < oldRank ? $" (Rank {oldRank}->{newRank})" : string.Empty;
+                            buyoutNote = $" Early break fee: -{buyoutCr:N0} Cr, -{repLost} Rep{rankTag}.";
+                        }
+
                         float offboardGb = c.ComputeOffboardPayloadGb();
                         float noticeSec = MsrHypervisorContext.ComputeOffboardNoticeSeconds(c.Tier);
                         c.Phase = MsrContractPhase.Terminating;
                         c.PendingOrder = null;
                         c.MigratingToGroup = string.Empty;
+                        c.MigratingToScopeId = 0L;
+                        c.MigratingToVlanId = 1;
                         c.MigrationTotalGb = 0f;
                         c.MigrationDoneGb = 0f;
                         c.OffboardNoticeTotalSec = noticeSec;
@@ -344,15 +793,12 @@ namespace ModularServerRack.Simulation
                         int noticeMin = Mathf.RoundToInt(noticeSec / 60f);
                         c.HealthNote = $"Notice period ({noticeMin}m) — VMs remain live & SLA active until WAN export begins";
                         MsrHypervisorContext.StateRevision++;
-                        feedback = $"Served {noticeMin}m termination notice for '{c.Title}' — keep SLA >= 80% during notice for 0 Cr exit.";
+                        feedback = $"Served {noticeMin}m notice on '{c.Title}'.{buyoutNote} Keep SLA >= 80% during export.";
                         return true;
                     }
 
                     MsrHypervisorContext.ActiveContracts.RemoveAt(i);
 
-                    // Determine penalty tier:
-                    // - Force-cut during offboarding or active SLA, or abandoning an active Batch job -> FULL breach penalty
-                    // - Cancelling during initial WAN Download -> free within 20 s grace window, 25% fee after
                     bool forcedActiveSla = c.Phase == MsrContractPhase.Terminating ||
                                            (forceImmediate && c.Mode == MsrWorkloadMode.SlaContinuous &&
                                             (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Migrating));
@@ -363,11 +809,12 @@ namespace ModularServerRack.Simulation
 
                     if (forcedActiveSla || abandonedBatch)
                     {
+                        float scale = (forcedActiveSla && c.EarlyBreakPenaltyApplied) ? 0.50f : 1.0f;
                         string reason = forcedActiveSla
-                            ? "Force-cut before customer offboard completed"
+                            ? (c.EarlyBreakPenaltyApplied ? "Force-cut during early-break offboard" : "Force-cut before customer offboard completed")
                             : "Batch job abandoned by operator";
                         MsrContractBillingService.ApplyContractBreachPenalty(
-                            c, 1.0f, reason, out int fine, out int repLost, out int oldRank, out int newRank);
+                            c, scale, reason, out int fine, out int repLost, out int oldRank, out int newRank);
                         MsrHypervisorContext.StateRevision++;
                         string rankTag = newRank < oldRank ? $" · Rank {oldRank}->{newRank}!" : string.Empty;
                         feedback = $"{(forcedActiveSla ? "Force-cut" : "Abandoned")} '{c.Title}' — Fine -{fine:N0} Cr, -{repLost} Rep{rankTag}";
@@ -585,7 +1032,7 @@ namespace ModularServerRack.Simulation
                     if (vm.Status == MsrVmStatus.ShuttingDown) continue;
 
                     string role = MsrContractGenerator.ExtractRoleFromVmName(vm.Name);
-                    MsrVmClass cls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
+                    MsrVmClass cls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores);
                     if (pass == 0 && !scaleRoleSet.Contains(role)) continue;
                     if (pass == 1 && cls == MsrVmClass.Control) continue;
 
@@ -628,7 +1075,7 @@ namespace ModularServerRack.Simulation
                 Name = vmName,
                 CpuCores = spec.CpuCores,
                 RamGb = spec.RamGb,
-                GpuTflops = spec.GpuTflops,
+                GpuCores = spec.GpuCores,
                 GpuVramGb = spec.GpuVramGb,
                 StorageTb = spec.StorageTb,
                 StorageIoGbps = spec.StorageIoGbps,
@@ -641,6 +1088,68 @@ namespace ModularServerRack.Simulation
             if (initialStatus != MsrVmStatus.Downloading)
                 MsrLivingVmSim.InitSpawnedVmStorage(c, vm);
             return vm;
+        }
+
+        public static bool TryCheckSsdHotPullSanFull(MsrRack12U rack, string clusterName, int ssdTier)
+        {
+            string cleanCluster = MsrServerGroups.SanitizeGroupName(clusterName);
+            if (rack == null || string.IsNullOrEmpty(cleanCluster) || ssdTier <= 0) return false;
+            float removeTb = MsrHardwareSpecs.GetDrive(ssdTier).CapacityTb;
+            if (removeTb <= 0.01f) return false;
+
+            CableNetwork net = rack.DataCableNetwork;
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(net, rack);
+            float onlineSanTb = 0f;
+            foreach (MsrRack12U r in MsrRack12U.ActiveRacks)
+            {
+                if (r == null || r.IsBeingDestroyed || r.IsCursor) continue;
+                bool sameNet = net != null ? r.DataCableNetwork == net : r.ReferenceId == rack.ReferenceId;
+                if (!sameNet) continue;
+                if (!r.IsStructureCompleted || !r.OnOff || !r.Powered || r.Thermal.IsHalted) continue;
+                var structs = r.RailBoard?.Structures;
+                if (structs == null) continue;
+                for (int i = 0; i < structs.Count; i++)
+                {
+                    if (structs[i] is IMsrStorageHost sh &&
+                        string.Equals(MsrServerGroups.SanitizeGroupName(sh.HostGroupName), cleanCluster, StringComparison.OrdinalIgnoreCase))
+                    {
+                        onlineSanTb += sh.ComputeHostCapacity().StorageTb;
+                    }
+                }
+            }
+
+            float liveUsedTb = MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, cleanCluster);
+            for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice) continue;
+                if (c.AnchorRackRefId != 0L && net != null)
+                {
+                    bool netMatch = false;
+                    foreach (MsrRack12U r in MsrRack12U.ActiveRacks)
+                    {
+                        if (r != null && !r.IsBeingDestroyed && r.DataCableNetwork == net && r.ReferenceId == c.AnchorRackRefId)
+                        {
+                            netMatch = true;
+                            break;
+                        }
+                    }
+                    if (!netMatch) continue;
+                }
+                else if (c.AnchorRackRefId != 0L && c.AnchorRackRefId != rack.ReferenceId)
+                {
+                    continue;
+                }
+
+                if (string.Equals(c.GroupName, cleanCluster, StringComparison.OrdinalIgnoreCase))
+                    liveUsedTb += c.TotalLiveStorageTb;
+                if (c.Phase == MsrContractPhase.Migrating &&
+                    string.Equals(c.MigratingToGroup, cleanCluster, StringComparison.OrdinalIgnoreCase) &&
+                    (c.MigratingToScopeId == 0L || c.MigratingToScopeId == scopeId))
+                    liveUsedTb += c.TotalLiveStorageTb * c.MigrationFraction;
+            }
+
+            return liveUsedTb > 0.01f && (onlineSanTb - removeTb) < (liveUsedTb - 0.01f);
         }
 
         private static long FindGroupAnchorRackId(MsrNetworkSnapshot snap, string groupName)

@@ -104,9 +104,9 @@ namespace ModularServerRack.Simulation
         }
 
         public static MsrGpuLoadProfile ResolveGpuLoadProfile(
-            string vmName, MsrHostingPathKind path, MsrWorkloadMode mode, float gpuTflops)
+            string vmName, MsrHostingPathKind path, MsrWorkloadMode mode, int gpuCores)
         {
-            if (gpuTflops <= 0.01f)
+            if (gpuCores <= 0)
                 return MsrGpuLoadProfile.None;
 
             if (mode == MsrWorkloadMode.BatchJob)
@@ -151,14 +151,15 @@ namespace ModularServerRack.Simulation
             out float liveGpuDuty,
             out MsrGpuLoadProfile profile)
         {
-            if (c == null || vm == null || vm.GpuTflops <= 0.01f)
+            if (c == null || vm == null || vm.GpuCores <= 0)
             {
                 profile = MsrGpuLoadProfile.None;
                 liveGpuDuty = 0f;
                 return 0f;
             }
 
-            profile = ResolveGpuLoadProfile(vm.Name, c.Path, c.Mode, vm.GpuTflops);
+            float tierGpuMhz = vm.GpuCores * MsrComputePhysics.GetRefGpuClockMhz(c.Tier);
+            profile = ResolveGpuLoadProfile(vm.Name, c.Path, c.Mode, vm.GpuCores);
             if (vm.Status == MsrVmStatus.Downloading || vm.Status == MsrVmStatus.Offline)
             {
                 liveGpuDuty = 0f;
@@ -168,13 +169,23 @@ namespace ModularServerRack.Simulation
             if (vm.Status == MsrVmStatus.Provisioning)
             {
                 liveGpuDuty = vm.LifecycleProgress <= 0.001f ? 0f : (vm.LifecycleProgress < 0.75f ? 0.05f : 0.18f);
-                return vm.GpuTflops * liveGpuDuty;
+                return tierGpuMhz * liveGpuDuty;
             }
 
             if (vm.Status == MsrVmStatus.ShuttingDown)
             {
                 liveGpuDuty = Lerp(0.18f, 0f, Clamp01(vm.LifecycleProgress));
-                return vm.GpuTflops * liveGpuDuty;
+                return tierGpuMhz * liveGpuDuty;
+            }
+
+            float cPhase = (c.ContractId * 1.6180339f) % 6.283185f;
+            float vPhase = (vm.VmId * 2.3999632f) % 6.283185f;
+
+            if (c.Mode == MsrWorkloadMode.BatchJob)
+            {
+                float workerWave = Sin((float)((simTimeSec / 110f) * 6.283185f + vPhase));
+                liveGpuDuty = Clamp(0.965f + 0.025f * workerWave, 0.95f, 0.99f);
+                return tierGpuMhz * liveGpuDuty;
             }
 
             float baseDuty, waveAmp, burstAmp, wavePeriod, burstPeriod;
@@ -203,8 +214,6 @@ namespace ModularServerRack.Simulation
                     break;
             }
 
-            float cPhase = (c.ContractId * 1.6180339f) % 6.283185f;
-            float vPhase = (vm.VmId * 2.3999632f) % 6.283185f;
             float slowWave = Sin((float)((simTimeSec / wavePeriod) * 6.283185f + cPhase));
             float fastRipple = Sin((float)((simTimeSec / (wavePeriod * 0.41f)) * 6.283185f + vPhase)) * 0.30f;
             float burstWave = Sin((float)((simTimeSec / burstPeriod) * 6.283185f + cPhase * 1.4f + vPhase * 0.6f));
@@ -212,7 +221,7 @@ namespace ModularServerRack.Simulation
 
             float rawDuty = Clamp(baseDuty + slowWave * waveAmp + fastRipple * waveAmp * 0.35f + burst, 0.04f, 0.99f);
             liveGpuDuty = Clamp(rawDuty * diurnalMult, 0.04f, 0.99f);
-            return vm.GpuTflops * liveGpuDuty;
+            return tierGpuMhz * liveGpuDuty;
         }
 
         public static float EvaluateLiveRamGb(
@@ -393,7 +402,7 @@ namespace ModularServerRack.Simulation
 
                     if (vm.Status == MsrVmStatus.Running || vm.Status == MsrVmStatus.Degraded || vm.Status == MsrVmStatus.Migrating)
                     {
-                        MsrVmClass vmClass = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
+                        MsrVmClass vmClass = MsrContractGenerator.GetEffectiveVmClass(vm);
                         float growthRate = GetDiskGrowthRatePerMin(vmClass);
                         StepVolumeGrowthAndCompaction(
                             vm.StorageTb,
@@ -509,7 +518,7 @@ namespace ModularServerRack.Simulation
             if (vm.Status == MsrVmStatus.ShuttingDown)
                 return Clamp(vm.StorageIoGbps * 0.25f * (1f - Clamp01(vm.LifecycleProgress)), 0f, vm.StorageIoGbps);
 
-            MsrVmClass vmClass = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
+            MsrVmClass vmClass = MsrContractGenerator.GetEffectiveVmClass(vm);
             float minFrac, maxFrac;
             switch (vmClass)
             {
@@ -633,9 +642,16 @@ namespace ModularServerRack.Simulation
             vm.LiveCpuDuty = 0f;
             vm.ContentionPct = 0f;
             vm.LiveRamGb = 0f;
-            vm.DemandGpuTflops = 0f;
-            vm.LiveGpuTflops = 0f;
+            vm.DemandGpuMhz = 0f;
+            vm.LiveGpuMhz = 0f;
             vm.LiveGpuDuty = 0f;
+            vm.HostRunnableCpuMhz = 0f;
+            vm.HostRunnableGpuMhz = 0f;
+            vm.EffectiveDelayMs = 0f;
+            vm.CpuClockOverrunMs = 0f;
+            vm.GpuClockOverrunMs = 0f;
+            vm.IsCpuClockCapped = false;
+            vm.IsGpuClockCapped = false;
             vm.LiveStorageIoGbps = 0f;
             vm.LiveWanGbps = 0f;
             vm.LiveLanGbps = 0f;

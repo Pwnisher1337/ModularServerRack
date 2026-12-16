@@ -30,7 +30,8 @@ namespace ModularServerRack.Simulation
         StorageT4  = 5,
         NetworkT2  = 6,
         NetworkT3  = 7,
-        NetworkT4  = 8
+        NetworkT4  = 8,
+        AutoDrs    = 9
     }
 
     public enum MsrResearchPhase
@@ -48,6 +49,7 @@ namespace ModularServerRack.Simulation
         public MsrResearchNodeId Id;
         public MsrResearchBranch Branch;
         public int TargetTier; // 2, 3, 4
+        public bool IsSoftwareNode;
         public MsrResearchNodeId Prerequisite;
         public string Title = string.Empty;
         public string UnlocksSummary = string.Empty;
@@ -118,7 +120,8 @@ namespace ModularServerRack.Simulation
         public float Efficiency; // 0..1
         public int FreeCpuCores;
         public int FreeRamGb;
-        public float FreeGpuTflops;
+        public int FreeGpuCores;
+        public float FreeGpuMhz;
         public float FreeStorageTb;
         public float PhysicalStorageTb;
         public float FreeStorageIoGbps;
@@ -188,7 +191,7 @@ namespace ModularServerRack.Simulation
                     Id = MsrResearchNodeId.ComputeT4, Branch = MsrResearchBranch.Compute, TargetTier = 4,
                     Prerequisite = MsrResearchNodeId.ComputeT3,
                     Title = "Tier 4 Flagship Compute",
-                    UnlocksSummary = "CPU T4 (64 pCPU @ 4.4 GHz) · RAM T4 (128 GB) · GPU T4 (240 TF / 96 GB)",
+                    UnlocksSummary = "CPU T4 (64 pCPU @ 4.4 GHz) · RAM T4 (128 GB) · GPU T4 (64 pGPU @ 3.8 GHz / 96 GB)",
                     AlloyHint = "Astroloy, Stellite & Waspaloy",
                     DownloadDatasetGb = 120f,
                     RequiredRp = 1_600_000_000.0,
@@ -277,6 +280,20 @@ namespace ModularServerRack.Simulation
                     RequiredStorageTb = 2400f,
                     UploadTelemetryGb = 110f,
                     VerificationSeconds = 600f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.AutoDrs, Branch = MsrResearchBranch.Compute, TargetTier = 2,
+                    IsSoftwareNode = true,
+                    Prerequisite = MsrResearchNodeId.None,
+                    Title = "MSR-VE Auto-DRS & Latency Scheduler",
+                    UnlocksSummary = "Software: Auto-DRS rebalancing (15s cooldown) + latency-aware offer placement",
+                    AlloyHint = "No Blueprints - Pure Hypervisor Firmware",
+                    DownloadDatasetGb = 2.5f,
+                    RequiredRp = 180_000.0,
+                    RequiredStorageTb = 8.0f,
+                    UploadTelemetryGb = 2.0f,
+                    VerificationSeconds = 60f
                 }
             };
         }
@@ -335,7 +352,9 @@ namespace ModularServerRack.Simulation
             {
                 if ((gained & (1 << i)) != 0)
                 {
-                    LastUnlockBanner = $"LAB VERIFIED: {Nodes[i].Title} unlocked in all Electronics Printers!";
+                    LastUnlockBanner = Nodes[i].IsSoftwareNode
+                        ? $"LAB VERIFIED: {Nodes[i].Title} activated across all MSR-VE clusters!"
+                        : $"LAB VERIFIED: {Nodes[i].Title} unlocked in all Electronics Printers!";
                     LastUnlockBannerExpireTime = Time.unscaledTime + 12f;
                     break;
                 }
@@ -481,7 +500,7 @@ namespace ModularServerRack.Simulation
         {
             int highest = 1;
             for (int i = 0; i < Nodes.Length; i++)
-                if (Nodes[i].Branch == branch && Nodes[i].Unlocked && Nodes[i].TargetTier > highest)
+                if (Nodes[i].Branch == branch && !Nodes[i].IsSoftwareNode && Nodes[i].Unlocked && Nodes[i].TargetTier > highest)
                     highest = Nodes[i].TargetTier;
             return highest;
         }
@@ -706,7 +725,8 @@ namespace ModularServerRack.Simulation
                 tel.RpPerSec += prev.RpPerSec;
                 tel.FreeCpuCores += prev.FreeCpuCores;
                 tel.FreeRamGb += prev.FreeRamGb;
-                tel.FreeGpuTflops += prev.FreeGpuTflops;
+                tel.FreeGpuCores += prev.FreeGpuCores;
+                tel.FreeGpuMhz += prev.FreeGpuMhz;
                 tel.FreeStorageTb += prev.FreeStorageTb;
                 tel.PhysicalStorageTb += prev.PhysicalStorageTb;
                 tel.FreeStorageIoGbps += prev.FreeStorageIoGbps;
@@ -755,9 +775,13 @@ namespace ModularServerRack.Simulation
                     n.Unlocked = true;
                     n.AccumulatedStorageTb = 0f;
                     n.IsStorageStalled = false;
-                    n.PhaseStatusNote = "Certified & unlocked in Electronics Printer";
+                    n.PhaseStatusNote = n.IsSoftwareNode
+                        ? "Certified & active across all MSR-VE clusters"
+                        : "Certified & unlocked in Electronics Printer";
                     if (ActiveNodeId == n.Id) ActiveNodeId = MsrResearchNodeId.None;
-                    LastUnlockBanner = $"LAB VERIFIED: {n.Title} unlocked in all Electronics Printers!";
+                    LastUnlockBanner = n.IsSoftwareNode
+                        ? $"LAB VERIFIED: {n.Title} activated across all MSR-VE clusters!"
+                        : $"LAB VERIFIED: {n.Title} unlocked in all Electronics Printers!";
                     LastUnlockBannerExpireTime = Time.unscaledTime + 12f;
                     anyUnlockedNow = true;
                     Debug.Log($"[ModularServerRack] Research verified & unlocked: {n.Title}");
@@ -1034,11 +1058,11 @@ namespace ModularServerRack.Simulation
             foreach (var kv in GroupTelemetry)
             {
                 MsrGroupRdTelemetry t = kv.Value;
-                sb.AppendLine(string.Format(inv, "RGTEL|{0}|{1}|{2}|{3:R}|{4:R}|{5}|{6}|{7:R}|{8:R}|{9:R}|{10:R}|{11}",
+                sb.AppendLine(string.Format(inv, "RGTEL|{0}|{1}|{2}|{3:R}|{4:R}|{5}|{6}|{7}|{8:R}|{9:R}|{10:R}|{11}|{12:R}",
                     MsrHypervisorEngine.Esc(kv.Key), MsrHypervisorEngine.Esc(t.GroupName), t.RdEnabled ? 1 : 0,
-                    t.RpPerSec, t.Efficiency, t.FreeCpuCores, t.FreeRamGb, t.FreeGpuTflops,
+                    t.RpPerSec, t.Efficiency, t.FreeCpuCores, t.FreeRamGb, t.FreeGpuCores,
                     t.FreeStorageTb, t.FreeStorageIoGbps, t.ReservedRdStorageTb,
-                    MsrHypervisorEngine.Esc(t.StatusNote)));
+                    MsrHypervisorEngine.Esc(t.StatusNote), t.FreeGpuMhz));
             }
         }
 
@@ -1079,7 +1103,9 @@ namespace ModularServerRack.Simulation
                         float.TryParse(p[5], NumberStyles.Float, inv, out float eff);
                         int.TryParse(p[6], NumberStyles.Integer, inv, out int fCpu);
                         int.TryParse(p[7], NumberStyles.Integer, inv, out int fRam);
-                        float.TryParse(p[8], NumberStyles.Float, inv, out float fGpu);
+                        float.TryParse(p[8], NumberStyles.Float, inv, out float fGpuRaw);
+                        int fGpuCores = Math.Max(0, Mathf.RoundToInt(fGpuRaw));
+                        float fGpuMhz = p.Length >= 14 && float.TryParse(p[13], NumberStyles.Float, inv, out float gm) ? gm : 0f;
                         float.TryParse(p[9], NumberStyles.Float, inv, out float fTb);
                         float.TryParse(p[10], NumberStyles.Float, inv, out float fIo);
                         float.TryParse(p[11], NumberStyles.Float, inv, out float rTb);
@@ -1093,7 +1119,8 @@ namespace ModularServerRack.Simulation
                             Efficiency = eff,
                             FreeCpuCores = fCpu,
                             FreeRamGb = fRam,
-                            FreeGpuTflops = fGpu,
+                            FreeGpuCores = fGpuCores,
+                            FreeGpuMhz = fGpuMhz,
                             FreeStorageTb = fTb,
                             FreeStorageIoGbps = fIo,
                             ReservedRdStorageTb = rTb,

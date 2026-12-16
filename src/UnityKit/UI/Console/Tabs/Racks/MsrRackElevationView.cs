@@ -44,7 +44,8 @@ namespace ModularServerRack.UI
                     }
 
                     bool isSel = selUnit != null && selUnit.ReferenceId == unit.ReferenceId;
-                    if (DrawElevationUnitBlock(ctx.Snapshot, selRack, unit, railW, blockH, lineH, isSel))
+                    MsrNetworkSnapshot hwSnap = ctx.GetActiveHardwareSnapshot() ?? ctx.Snapshot;
+                    if (DrawElevationUnitBlock(hwSnap, selRack, unit, railW, blockH, lineH, isSel))
                     {
                         ctx.SelectedUnitId = unit.ReferenceId;
                         selUnit = unit;
@@ -260,8 +261,8 @@ namespace ModularServerRack.UI
                         float midRightBudget = textRightEdge - (px + 8f);
                         if (midRightBudget >= 36f)
                         {
-                            string midRight = unit.Specs.GpuTflops > 0.01f
-                                ? $"{unit.Specs.CpuCores}c · {MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb)} · {unit.Specs.GpuTflops:F0}TF"
+                            string midRight = unit.Specs.GpuCores > 0
+                                ? $"{unit.Specs.CpuCores}c · {MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb)} · {unit.Specs.GpuCores}p"
                                 : $"{unit.Specs.CpuCores}c · {MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb)}";
                             string midFit = MsrImGuiWidgets.TruncateToWidth(midRight, midRightBudget);
                             float midFitW = ImGui.CalcTextSize(midFit).x;
@@ -330,7 +331,17 @@ namespace ModularServerRack.UI
                     Vector4 r3RightCol = MsrImGuiStyle.TextMuted;
                     if (unit.Kind == MsrUnitKind.Compute2U)
                     {
-                        if (rackOnline)
+                        if (unit.IsDraining)
+                        {
+                            r3Right = $"DRAINING {unit.MaintenanceDrainProgress01 * 100f:F0}%";
+                            r3RightCol = MsrImGuiStyle.AccentCyan;
+                        }
+                        else if (unit.IsInMaintenance)
+                        {
+                            r3Right = "MAINT (SAFE)";
+                            r3RightCol = MsrImGuiStyle.StatusWarn;
+                        }
+                        else if (rackOnline)
                         {
                             int vmCnt = hostStats.VmCount;
                             if (vmCnt > 0)
@@ -378,10 +389,25 @@ namespace ModularServerRack.UI
                     float y2 = row1Y + lineH + 4f;
                     dl.AddText(new Vector2(textLeft, row1Y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
                         MsrImGuiWidgets.TruncateToWidth(unit.DisplayName, titleBudget));
-                    string r2Right = !string.IsNullOrEmpty(unit.GroupName)
-                        ? $"[{unit.GroupName}]"
-                        : $"{unit.PopulatedSlots}/{unit.TotalSlots}";
-                    Vector4 r2RightCol = !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.AccentOrange : accent;
+                    string r2Right;
+                    Vector4 r2RightCol;
+                    if (unit.Kind == MsrUnitKind.Compute2U && unit.IsDraining)
+                    {
+                        r2Right = $"DRAIN {unit.MaintenanceDrainProgress01 * 100f:F0}%";
+                        r2RightCol = MsrImGuiStyle.AccentCyan;
+                    }
+                    else if (unit.Kind == MsrUnitKind.Compute2U && unit.IsInMaintenance)
+                    {
+                        r2Right = "MAINT";
+                        r2RightCol = MsrImGuiStyle.StatusWarn;
+                    }
+                    else
+                    {
+                        r2Right = !string.IsNullOrEmpty(unit.GroupName)
+                            ? $"[{unit.GroupName}]"
+                            : $"{unit.PopulatedSlots}/{unit.TotalSlots}";
+                        r2RightCol = !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.AccentOrange : accent;
+                    }
                     string r2RightFit = MsrImGuiWidgets.TruncateToWidth(r2Right, Mathf.Max(40f, rowContentW * 0.48f));
                     float r2RightW = ImGui.CalcTextSize(r2RightFit).x;
                     float r2LeftBudget = Mathf.Max(40f, rowContentW - r2RightW - 10f);
@@ -501,12 +527,16 @@ namespace ModularServerRack.UI
                     previewMin = new Vector2(textLeft, pipY);
                     previewMax = new Vector2(px - 2f, pipY + pipH);
 
-                    string r2Right = rackOnline
-                        ? (hostStats.VmCount > 0
-                            ? (anyDegradedVm ? $"!{hostStats.VmCount} VM · {uLoad * 100f:F0}%" : $"{hostStats.VmCount} VM · {uLoad * 100f:F0}%")
-                            : "Idle")
-                        : (rackHalted ? "Halted" : "Offline");
-                    Vector4 r2RightCol = !rackOnline ? (rackHalted ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextMuted)
+                    string r2Right = unit.IsDraining ? $"DRAIN {unit.MaintenanceDrainProgress01 * 100f:F0}%"
+                                   : unit.IsInMaintenance ? "MAINT"
+                                   : rackOnline
+                                       ? (hostStats.VmCount > 0
+                                           ? (anyDegradedVm ? $"!{hostStats.VmCount} VM · {uLoad * 100f:F0}%" : $"{hostStats.VmCount} VM · {uLoad * 100f:F0}%")
+                                           : "Idle")
+                                       : (rackHalted ? "Halted" : "Offline");
+                    Vector4 r2RightCol = unit.IsDraining ? MsrImGuiStyle.AccentCyan
+                                       : unit.IsInMaintenance ? MsrImGuiStyle.StatusWarn
+                                       : !rackOnline ? (rackHalted ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextMuted)
                                        : hostStats.VmCount == 0 ? MsrImGuiStyle.TextMuted
                                        : anyDegradedVm ? MsrImGuiStyle.StatusErr
                                        : uLoad > 0.85f ? MsrImGuiStyle.StatusWarn
@@ -532,8 +562,14 @@ namespace ModularServerRack.UI
                     float nameBudgetWithPips = pipsRightX - miniBlockW - 8f - textLeft;
                     if (nameBudgetWithPips >= 64f)
                     {
-                        dl.AddText(new Vector2(textLeft, row1Y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
-                            MsrImGuiWidgets.TruncateToWidth(unit.DisplayName, nameBudgetWithPips));
+                        string c1uLbl = unit.IsDraining ? $"[DRAIN] {unit.DisplayName}"
+                                      : unit.IsInMaintenance ? $"[MAINT] {unit.DisplayName}"
+                                      : unit.DisplayName;
+                        Vector4 c1uCol = unit.IsDraining ? MsrImGuiStyle.AccentCyan
+                                       : unit.IsInMaintenance ? MsrImGuiStyle.StatusWarn
+                                       : MsrImGuiStyle.TextPrimary;
+                        dl.AddText(new Vector2(textLeft, row1Y), MsrImGuiStyle.ToU32(c1uCol),
+                            MsrImGuiWidgets.TruncateToWidth(c1uLbl, nameBudgetWithPips));
 
                         float px = pipsRightX - miniBlockW;
                         float py = boxMin.y + Mathf.Floor((blockH - 10f) * 0.5f);
@@ -841,10 +877,12 @@ namespace ModularServerRack.UI
                     dl.AddRectFilled(tMin + new Vector2(1f, 2f), new Vector2(tMin.x + 4f, tMax.y - 2f), MsrImGuiStyle.ToU32(bCol), 1f);
 
                     // Live blade LED dot on right edge
-                    byte bFlags = rackOnline ? MsrHypervisorEngine.GetUnitLedFlags(blade.ReferenceId) : (byte)0;
-                    bool bBusy = (bFlags & MsrHypervisorEngine.LedFlagBusy) != 0;
-                    bool bWarn = (bFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || hs.AnyDegradedVm;
-                    Vector4 dotCol = !rackOnline || rackHalted ? MsrImGuiStyle.StatusOff
+                    byte bFlags = MsrHypervisorEngine.GetUnitLedFlags(blade.ReferenceId);
+                    bool bMaint = (bFlags & MsrHypervisorEngine.LedFlagMaint) != 0 || blade.IsDraining || blade.IsInMaintenance;
+                    bool bBusy = !bMaint && (bFlags & MsrHypervisorEngine.LedFlagBusy) != 0;
+                    bool bWarn = bMaint || (bFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || hs.AnyDegradedVm;
+                    Vector4 dotCol = bMaint ? MsrImGuiStyle.StatusWarn
+                                   : !rackOnline || rackHalted ? MsrImGuiStyle.StatusOff
                                    : bWarn ? MsrImGuiStyle.StatusWarn
                                    : bBusy ? MsrImGuiStyle.AccentCyan
                                    : MsrImGuiStyle.StatusOk;
@@ -852,7 +890,9 @@ namespace ModularServerRack.UI
                     string tag = MsrConsoleFormatters.FormatBladeTypeCode(blade.BladeKind);
                     string lbl = tileW >= 96f ? $"{tag} {blade.DisplayName}" : $"B{b + 1} {tag}";
 
-                    Vector4 vmCol = !rackOnline ? (rackHalted ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextMuted)
+                    Vector4 vmCol = blade.IsDraining ? MsrImGuiStyle.AccentCyan
+                                  : blade.IsInMaintenance ? MsrImGuiStyle.StatusWarn
+                                  : !rackOnline ? (rackHalted ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextMuted)
                                   : hs.VmCount == 0 ? MsrImGuiStyle.TextMuted
                                   : hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr
                                   : hs.UnitLoad > 0.85f ? MsrImGuiStyle.StatusWarn
@@ -866,11 +906,13 @@ namespace ModularServerRack.UI
                         dl.AddText(new Vector2(tMin.x + 7f, r1Y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
                             MsrImGuiWidgets.TruncateToWidth(lbl, Mathf.Max(14f, tileW - 18f)));
 
-                        string vmTxt = !rackOnline ? (rackHalted ? "Halted" : "Offline")
+                        string vmTxt = blade.IsDraining ? $"DRAIN {blade.MaintenanceDrainProgress01 * 100f:F0}%"
+                                     : blade.IsInMaintenance ? "MAINT"
+                                     : !rackOnline ? (rackHalted ? "Halted" : "Offline")
                                      : hs.VmCount > 0 ? (hs.AnyDegradedVm ? $"!{hs.VmCount} VM · {hs.UnitLoad * 100f:F0}%" : $"{hs.VmCount} VM · {hs.UnitLoad * 100f:F0}%")
                                      : "0 VM";
                         float vmW = ImGui.CalcTextSize(vmTxt).x;
-                        if (vmW > tileW - 16f && hs.VmCount > 0)
+                        if (vmW > tileW - 16f && hs.VmCount > 0 && !blade.IsDraining && !blade.IsInMaintenance)
                         {
                             vmTxt = hs.AnyDegradedVm ? $"!{hs.VmCount} VM" : $"{hs.VmCount} VM";
                             vmW = ImGui.CalcTextSize(vmTxt).x;
@@ -892,7 +934,9 @@ namespace ModularServerRack.UI
                         float ty = tMin.y + Mathf.Floor((tileH - lineH) * 0.5f);
                         dl.AddCircleFilled(new Vector2(tMax.x - 6f, tMin.y + tileH * 0.5f), 2.3f, MsrImGuiStyle.ToU32(dotCol), 8);
 
-                        string vmTxt = !rackOnline ? (rackHalted ? "Halt" : "Off")
+                        string vmTxt = blade.IsDraining ? "DRAIN"
+                                     : blade.IsInMaintenance ? "MAINT"
+                                     : !rackOnline ? (rackHalted ? "Halt" : "Off")
                                      : hs.VmCount > 0 ? (hs.AnyDegradedVm ? $"!{hs.VmCount} VM" : $"{hs.VmCount} VM")
                                      : "0 VM";
                         float vmW = ImGui.CalcTextSize(vmTxt).x;

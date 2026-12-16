@@ -15,13 +15,24 @@ namespace ModularServerRack.SimBench
         private sealed class BenchHost
         {
             public long RefId;
+            public int CapCpuCores;
             public float CapCpuMhz;
+            public float AvgCpuClockGhz;
             public int CapRamGb;
-            public float CapGpuTf;
+            public int CapGpuCores;
+            public float CapGpuMhz;
+            public float AvgGpuClockGhz;
+            public int AllocatedVcpu;
+            public int AllocatedVgpu;
             public float DemandCpuMhz;
+            public float RunnableCpuMhz;
             public float DeliveredCpuMhz;
+            public float DemandGpuMhz;
+            public float RunnableGpuMhz;
+            public float DeliveredGpuMhz;
+            public float HostCpuDelayMs;
+            public float HostGpuDelayMs;
             public float LiveRamGb;
-            public float LiveGpuTf;
             public float PerfScale = 1f;
             public float CurrentWatts;
             public readonly List<MsrVmInstance> HostedVms = new List<MsrVmInstance>(16);
@@ -97,23 +108,32 @@ namespace ModularServerRack.SimBench
                 reps[p] = new MsrPathReputation { Path = (MsrHostingPathKind)p, Xp = 850, CompletedContracts = 18 };
             }
 
-            // Build synthetic compute hosts (~4 Compute Servers per rack, T2-T4 mix)
+            // Build synthetic compute hosts (~4 Compute Servers per rack, T2-T4 mix with GHz clocks & pGPU cores)
             int hostCount = Math.Max(4, sc.Racks * 4);
             var hosts = new List<BenchHost>(hostCount);
+            var hostByRefId = new Dictionary<long, BenchHost>(hostCount);
             for (int h = 0; h < hostCount; h++)
             {
                 int tier = 2 + (h % 3); // T2, T3, T4
-                float cpuMhz = tier == 4 ? 563_200f : tier == 3 ? 230_400f : 96_000f;
+                int cpuCores = tier == 4 ? 128 : tier == 3 ? 64 : 32;
+                float avgCpuGhz = MsrComputePhysics.GetRefCpuClockGhz(tier);
                 int ramGb = tier == 4 ? 1024 : tier == 3 ? 512 : 256;
-                float gpuTf = tier == 4 ? 960f : tier == 3 ? 400f : 160f;
-                hosts.Add(new BenchHost
+                int gpuCores = tier == 4 ? 128 : tier == 3 ? 64 : 32;
+                float avgGpuGhz = MsrComputePhysics.GetRefGpuClockGhz(tier);
+                var bh = new BenchHost
                 {
                     RefId = 10000L + h,
-                    CapCpuMhz = cpuMhz,
+                    CapCpuCores = cpuCores,
+                    CapCpuMhz = cpuCores * avgCpuGhz * 1000f,
+                    AvgCpuClockGhz = avgCpuGhz,
                     CapRamGb = ramGb,
-                    CapGpuTf = gpuTf,
+                    CapGpuCores = gpuCores,
+                    CapGpuMhz = gpuCores * avgGpuGhz * 1000f,
+                    AvgGpuClockGhz = avgGpuGhz,
                     PerfScale = (h % 17 == 0) ? 0.85f : 1.0f // ~6% hosts mildly warm/throttled
-                });
+                };
+                hosts.Add(bh);
+                hostByRefId[bh.RefId] = bh;
             }
 
             // Generate real contracts via MsrContractGenerator until reaching TargetVms
@@ -137,6 +157,8 @@ namespace ModularServerRack.SimBench
                         VmPrefix = o.VmPrefix,
                         Path = o.Path,
                         Mode = o.Mode,
+                        StrictZeroThrottle = o.StrictZeroThrottle,
+                        RequiresBlackBoxL2 = o.RequiresBlackBoxL2,
                         Size = o.Size,
                         Tier = o.Tier,
                         GroupName = $"Pool-{(nextContractId % Math.Max(1, sc.Racks / 3)) + 1}",
@@ -145,7 +167,7 @@ namespace ModularServerRack.SimBench
                         MaxVms = o.MaxVms,
                         VmCpuCores = o.VmCpuCores,
                         VmRamGb = o.VmRamGb,
-                        VmGpuTflops = o.VmGpuTflops,
+                        VmGpuCores = o.VmGpuCores,
                         VmGpuVramGb = o.VmGpuVramGb,
                         VmStorageTb = o.VmStorageTb,
                         VmStorageIoGbps = o.VmStorageIoGbps,
@@ -153,6 +175,9 @@ namespace ModularServerRack.SimBench
                         MinExtraStorageTb = o.MinExtraStorageTb,
                         MaxExtraStorageTb = o.MaxExtraStorageTb,
                         CurrentExtraStorageTb = o.StartExtraStorageTb,
+                        BatchTotalUnits = o.BatchComputeWorkUnits,
+                        BatchInitialDeadlineSeconds = o.BatchDeadlineSeconds,
+                        BatchDeadlineRemainingSec = o.BatchDeadlineSeconds,
                         BasePayoutPerCycle = o.PayoutPerCycle,
                         CurrentPayoutPerCycle = o.PayoutPerCycle,
                         Phase = MsrContractPhase.Running,
@@ -170,16 +195,19 @@ namespace ModularServerRack.SimBench
                             Name = $"{c.VmPrefix}-{spec.Role}-{v + 1:D2}",
                             CpuCores = spec.CpuCores,
                             RamGb = spec.RamGb,
-                            GpuTflops = spec.GpuTflops,
+                            GpuCores = spec.GpuCores,
                             GpuVramGb = spec.GpuVramGb,
                             StorageTb = spec.StorageTb,
                             StorageIoGbps = spec.StorageIoGbps,
                             WanGbps = spec.WanGbps,
                             Status = MsrVmStatus.Running,
-                            HostComputeRefId = host.RefId
+                            HostComputeRefId = host.RefId,
+                            IsHostPinned = (v % 5 == 0)
                         };
                         c.Vms.Add(vm);
                         host.HostedVms.Add(vm);
+                        host.AllocatedVcpu += vm.CpuCores;
+                        host.AllocatedVgpu += vm.GpuCores;
                     }
 
                     MsrLivingVmSim.InitContractPostDownloadStorage(c);
@@ -188,10 +216,11 @@ namespace ModularServerRack.SimBench
                 }
             }
 
-            // Warm up JIT & caches
+            // Warm up JIT & TieredPGO caches cleanly before measuring
+            var vmHosts = new BenchHost[totalVms];
             double simTime = 1200.0;
-            for (int w = 0; w < 30; w++)
-                StepBenchTick(hosts, contracts, 0.5f, ref simTime);
+            for (int w = 0; w < 120; w++)
+                StepBenchTick(hosts, hostByRefId, vmHosts, contracts, 0.5f, ref simTime);
 
             GC.Collect();
             GC.WaitForPendingFinalizers();
@@ -206,7 +235,7 @@ namespace ModularServerRack.SimBench
             for (int t = 0; t < measureTicks; t++)
             {
                 long t0 = Stopwatch.GetTimestamp();
-                StepBenchTick(hosts, contracts, 0.5f, ref simTime);
+                StepBenchTick(hosts, hostByRefId, vmHosts, contracts, 0.5f, ref simTime);
                 float ms = (float)((Stopwatch.GetTimestamp() - t0) * ticksToMs);
                 samples[t] = ms;
                 sumMs += ms;
@@ -227,7 +256,13 @@ namespace ModularServerRack.SimBench
             Console.WriteLine($"{sc.Name,-20} {sc.Racks,5} {hostCount,6} {contracts.Count,5} {totalVms,6} | {avgMs,8:F3} {p95Ms,8:F3} {maxMs,8:F3} | {allocStr,11} | {verdict,-6}");
         }
 
-        private static float StepBenchTick(List<BenchHost> hosts, List<MsrActiveContract> contracts, float dt, ref double simTime)
+        private static float StepBenchTick(
+            List<BenchHost> hosts,
+            Dictionary<long, BenchHost> hostByRefId,
+            BenchHost[] vmHosts,
+            List<MsrActiveContract> contracts,
+            float dt,
+            ref double simTime)
         {
             simTime += dt;
             float timeOfDay01 = (float)((simTime / 1200.0) % 1.0); // 20-minute station day
@@ -236,16 +271,24 @@ namespace ModularServerRack.SimBench
             {
                 BenchHost bh = hosts[h];
                 bh.DemandCpuMhz = 0f;
+                bh.RunnableCpuMhz = 0f;
                 bh.DeliveredCpuMhz = 0f;
+                bh.DemandGpuMhz = 0f;
+                bh.RunnableGpuMhz = 0f;
+                bh.DeliveredGpuMhz = 0f;
+                bh.HostCpuDelayMs = 0f;
+                bh.HostGpuDelayMs = 0f;
                 bh.LiveRamGb = 0f;
-                bh.LiveGpuTf = 0f;
             }
 
-            // Pass 1: Living VM demand + storage growth/compaction + host accumulation
+            // Pass 1: Living VM demand + MsrComputePhysics clock scaling + O(1) host lookup + storage
+            int flatVmIdx = 0;
             for (int ci = 0; ci < contracts.Count; ci++)
             {
                 MsrActiveContract c = contracts[ci];
                 float diurnal = MsrLivingVmSim.EvaluateDiurnalMultiplier(c.DiurnalProfile, c.ContractId, timeOfDay01);
+                if (c.Mode == MsrWorkloadMode.SlaContinuous)
+                    diurnal *= MsrCalendarAndMarketMath.EvaluateCalendarLoadMultiplier(c.Path, simTime);
 
                 MsrLivingVmSim.StepContractAndVmStorage(
                     c, dt, simTime, diurnal,
@@ -256,13 +299,14 @@ namespace ModularServerRack.SimBench
                 for (int vi = 0; vi < c.Vms.Count; vi++)
                 {
                     MsrVmInstance vm = c.Vms[vi];
-                    MsrVmClass vmClass = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
+                    MsrVmClass vmClass = MsrContractGenerator.GetEffectiveVmClass(vm);
 
                     float demMhz = MsrContractGenerator.EvaluateVmDemandMhz(c, vm, simTime, out float cpuDuty, diurnal);
                     vm.DemandCpuMhz = demMhz;
                     vm.LiveCpuDuty = cpuDuty;
 
-                    float demGpu = MsrLivingVmSim.EvaluateVmGpuDemand(c, vm, simTime, diurnal, out float gpuDuty, out MsrGpuLoadProfile gpuProf);
+                    float demGpuMhz = MsrLivingVmSim.EvaluateVmGpuDemand(c, vm, simTime, diurnal, out float gpuDuty, out MsrGpuLoadProfile gpuProf);
+                    vm.DemandGpuMhz = demGpuMhz;
                     vm.GpuLoadProfile = gpuProf;
                     vm.LiveGpuDuty = gpuDuty;
 
@@ -270,55 +314,139 @@ namespace ModularServerRack.SimBench
                     vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, vmClass, simTime, actDuty, diurnal);
                     MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, vmClass, simTime, actDuty, wanAvailScale: 1f, diurnal);
 
-                    int hIdx = (int)(vm.HostComputeRefId - 10000L);
-                    if (hIdx >= 0 && hIdx < hosts.Count)
+                    if (hostByRefId.TryGetValue(vm.HostComputeRefId, out BenchHost host))
                     {
-                        BenchHost host = hosts[hIdx];
+                        vmHosts[flatVmIdx] = host;
+                        float runCpuMhz;
+                        float runGpuMhz;
+                        if (c.Mode == MsrWorkloadMode.BatchJob)
+                        {
+                            MsrBatchClockEval be = MsrComputePhysics.EvaluateBatchVmRunnable(
+                                c.Tier, vm.CpuCores, vm.GpuCores, true, cpuDuty, gpuDuty,
+                                host.AvgCpuClockGhz, host.AvgGpuClockGhz, host.PerfScale);
+                            runCpuMhz = be.HostRunnableCpuMhz;
+                            runGpuMhz = be.HostRunnableGpuMhz;
+                            vm.CpuClockOverrunMs = 0f;
+                            vm.GpuClockOverrunMs = 0f;
+                            vm.IsCpuClockCapped = false;
+                            vm.IsGpuClockCapped = false;
+                        }
+                        else
+                        {
+                            MsrSlaClockEval se = MsrComputePhysics.EvaluateSlaVmClockScaling(
+                                c.Tier, vm.CpuCores, vm.GpuCores, cpuDuty, gpuDuty,
+                                host.AvgCpuClockGhz, host.AvgGpuClockGhz, host.PerfScale);
+                            runCpuMhz = se.HostRunnableCpuMhz;
+                            runGpuMhz = se.HostRunnableGpuMhz;
+                            vm.CpuClockOverrunMs = se.CpuClockOverrunMs;
+                            vm.GpuClockOverrunMs = se.GpuClockOverrunMs;
+                            vm.IsCpuClockCapped = se.IsCpuClockCapped;
+                            vm.IsGpuClockCapped = se.IsGpuClockCapped;
+                        }
+
+                        vm.HostRunnableCpuMhz = runCpuMhz;
+                        vm.HostRunnableGpuMhz = runGpuMhz;
                         host.DemandCpuMhz += demMhz;
+                        host.RunnableCpuMhz += runCpuMhz;
+                        host.DemandGpuMhz += demGpuMhz;
+                        host.RunnableGpuMhz += runGpuMhz;
                         host.LiveRamGb += vm.LiveRamGb;
-                        float delGpu = demGpu * host.PerfScale;
-                        vm.LiveGpuTflops = delGpu;
-                        host.LiveGpuTf += delGpu;
                     }
+                    flatVmIdx++;
                 }
             }
 
-            // Pass 2: Host CPU fair-sharing + single-application thermal clock scaling + component watts
+            // Pass 2: Host CPU + GPU fair-sharing, O(H) scheduling delays, and component watts
             float sinkWatts = 0f;
             for (int h = 0; h < hosts.Count; h++)
             {
                 BenchHost host = hosts[h];
-                float share = host.DemandCpuMhz > host.CapCpuMhz && host.DemandCpuMhz > 1f
-                    ? (host.CapCpuMhz / host.DemandCpuMhz)
+                float effCpuCap = host.CapCpuMhz * host.PerfScale;
+                float effGpuCap = host.CapGpuMhz * host.PerfScale;
+                float cpuShare = host.RunnableCpuMhz > effCpuCap && host.RunnableCpuMhz > 1f
+                    ? (effCpuCap / host.RunnableCpuMhz)
+                    : 1f;
+                float gpuShare = host.RunnableGpuMhz > effGpuCap && host.RunnableGpuMhz > 1f
+                    ? (effGpuCap / host.RunnableGpuMhz)
                     : 1f;
 
-                float delivered = 0f;
+                host.HostCpuDelayMs = MsrComputePhysics.EvaluateHostSchedulingDelayMs(
+                    host.AllocatedVcpu, host.CapCpuCores, host.RunnableCpuMhz, effCpuCap);
+                host.HostGpuDelayMs = host.CapGpuCores > 0
+                    ? MsrComputePhysics.EvaluateHostSchedulingDelayMs(
+                        host.AllocatedVgpu, host.CapGpuCores, host.RunnableGpuMhz, effGpuCap)
+                    : 0f;
+
+                float deliveredCpu = 0f;
+                float deliveredGpu = 0f;
                 for (int vi = 0; vi < host.HostedVms.Count; vi++)
                 {
                     MsrVmInstance vm = host.HostedVms[vi];
-                    float del = vm.DemandCpuMhz * share * host.PerfScale;
-                    vm.LiveCpuMhz = del;
-                    vm.ContentionPct = (1f - share) * 100f;
-                    delivered += del;
+                    float delCpu = vm.HostRunnableCpuMhz * cpuShare;
+                    float delGpu = vm.HostRunnableGpuMhz * gpuShare;
+                    vm.LiveCpuMhz = delCpu;
+                    vm.LiveGpuMhz = delGpu;
+                    vm.ContentionPct = (1f - Math.Min(cpuShare, gpuShare)) * 100f;
+                    deliveredCpu += delCpu;
+                    deliveredGpu += delGpu;
                 }
-                host.DeliveredCpuMhz = delivered;
+                host.DeliveredCpuMhz = deliveredCpu;
+                host.DeliveredGpuMhz = deliveredGpu;
 
-                float cpuR = host.CapCpuMhz > 1f ? Math.Clamp(delivered / host.CapCpuMhz, 0f, 1f) : 0f;
+                float cpuR = host.CapCpuMhz > 1f ? Math.Clamp(deliveredCpu / host.CapCpuMhz, 0f, 1f) : 0f;
                 float ramR = host.CapRamGb > 0 ? Math.Clamp(host.LiveRamGb / host.CapRamGb, 0f, 1f) : 0f;
-                float gpuR = host.CapGpuTf > 0.01f ? Math.Clamp(host.LiveGpuTf / host.CapGpuTf, 0f, 1f) : 0f;
+                float gpuR = host.CapGpuMhz > 1f ? Math.Clamp(deliveredGpu / host.CapGpuMhz, 0f, 1f) : 0f;
                 host.CurrentWatts = 35f + (90f + 160f * cpuR) + (16f + 40f * ramR) + (88f + 332f * gpuR);
                 sinkWatts += host.CurrentWatts;
             }
 
-            // Pass 3: Hybrid Metered Billing breakdown for every SLA contract
+            // Pass 3: O(G) SAN wait delay + Archetype classification + Metered Billing + Batch soak speed
+            float sanDelayMs = MsrComputePhysics.EvaluateGroupSanIoDelayMs(8f, 24f, isSanFull: false);
             float sinkIncome = 0f;
+            flatVmIdx = 0;
             for (int ci = 0; ci < contracts.Count; ci++)
             {
                 MsrActiveContract c = contracts[ci];
+                MsrWorkloadArchetype arch = c.Archetype;
+                float refCpuMhz = MsrComputePhysics.GetRefCpuClockMhz(c.Tier);
+                float refGpuMhz = MsrComputePhysics.GetRefGpuClockMhz(c.Tier);
+                float worstDelay = 0f;
+                float liveCpuSum = 0f;
+                float expCpuSum = 0f;
+                float liveGpuSum = 0f;
+                float expGpuSum = 0f;
+                for (int vi = 0; vi < c.Vms.Count; vi++)
+                {
+                    MsrVmInstance vm = c.Vms[vi];
+                    BenchHost host = vmHosts[flatVmIdx++];
+                    if (host != null)
+                    {
+                        float effDelay = MsrComputePhysics.EvaluateVmEffectiveDelayMs(
+                            arch, host.HostCpuDelayMs, host.HostGpuDelayMs,
+                            vm.CpuClockOverrunMs, vm.GpuClockOverrunMs, vm.GpuCores, sanDelayMs);
+                        vm.EffectiveDelayMs = effDelay;
+                        if (effDelay > worstDelay) worstDelay = effDelay;
+                        liveCpuSum += vm.LiveCpuMhz;
+                        expCpuSum += vm.CpuCores * refCpuMhz;
+                        liveGpuSum += vm.LiveGpuMhz;
+                        expGpuSum += vm.GpuCores * refGpuMhz;
+                    }
+                }
+                c.WorstVmDelayMs = worstDelay;
+
                 if (c.Mode == MsrWorkloadMode.SlaContinuous)
                 {
-                    MsrMeteredBillBreakdown bill = MsrMeteredBilling.EvaluateLiveBreakdown(c, payoutMult: 1f, marketMult: 1f);
+                    float mkt = MsrCalendarAndMarketMath.EvaluateBaseMarketWave(c.Path, simTime, 42421) *
+                                MsrCalendarAndMarketMath.EvaluateReputationYieldMultiplier(850);
+                    MsrMeteredBillBreakdown bill = MsrMeteredBilling.EvaluateLiveBreakdown(c, payoutMult: 1f, marketMult: mkt);
                     sinkIncome += bill.LiveRateCrHr;
+                }
+                else
+                {
+                    float totLive = liveCpuSum + liveGpuSum;
+                    float totExp = Math.Max(1f, expCpuSum + expGpuSum);
+                    c.LiveBatchSpeedRatio = totLive / totExp;
+                    c.BatchProgressUnits += dt * c.LiveBatchSpeedRatio;
                 }
             }
 

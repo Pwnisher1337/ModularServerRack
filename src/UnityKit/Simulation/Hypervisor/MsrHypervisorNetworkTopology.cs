@@ -65,19 +65,59 @@ namespace ModularServerRack.Simulation
         public MsrRack12U Rack;
         public MsrUnitCapacity Cap;
         public float PerformanceScale; // Single-application thermal clock multiplier [0..1]
-        public int MaxVcpu;         // Physical cores * Group Overcommit Cap
-        public int FreeCpu;         // Remaining allocatable vCPU slots
-        public float TotalCpuMhz;   // Unthrottled physical MHz pool (Thermal PerformanceScale applied at delivery)
-        public float UsedCpuMhz;    // Live customer demanded MHz on this host
-        public float DeliveredCpuMhz; // Physically delivered MHz (contracts + R&D) after contention & thermal scaling
-        public float LiveRamGb;       // Sum of live active RAM used by hosted VMs + R&D workers
-        public float DeliveredGpuTflops; // Sum of live delivered GPU TFLOPS (contracts + R&D) after thermal scaling
-        public int FreeRam;         // Strict 1:1 ECC RAM
-        public float FreeGpuTf;     // Strict 1:1 GPU TFLOPS
-        public int FreeGpuVram;     // Strict 1:1 GPU VRAM
-        public int AssignedVmCount; // Strictly hosted VMs on this physical server
+        public int MaxVcpu;            // Physical CPU cores * Group Overcommit Cap
+        public int FreeCpu;            // Remaining allocatable vCPU slots
+        public float TotalCpuMhz;      // Unthrottled physical CPU MHz pool (Thermal PerformanceScale applied at delivery)
+        public float UsedCpuMhz;       // Live customer runnable CPU MHz on this host
+        public float DeliveredCpuMhz;  // Physically delivered CPU MHz (contracts + R&D) after contention & thermal scaling
+        public float LiveRamGb;        // Sum of live active RAM used by hosted VMs + R&D workers
+        public int MaxVgpu;            // Physical GPU cores * Group Overcommit Cap
+        public int FreeGpuCores;       // Remaining allocatable vGPU core slots
+        public float TotalGpuMhz;      // Unthrottled physical GPU MHz pool
+        public float UsedGpuMhz;       // Live customer runnable GPU MHz on this host
+        public float DeliveredGpuMhz;  // Physically delivered GPU MHz (contracts + R&D) after contention & thermal scaling
+        public int FreeRam;            // Strict 1:1 ECC RAM
+        public int FreeGpuVram;        // Strict 1:1 GPU VRAM
+        public int AssignedVmCount;    // Strictly hosted VMs on this physical server
+        public int AllocatedCustomerVcpu;
+        public int AllocatedCustomerVgpu;
+        public float HostCpuDelayMs;
+        public float HostGpuDelayMs;
+        public float CpuFairShare = 1f;
+        public float GpuFairShare = 1f;
+        public bool IsDraining;
 
         public float FreeCpuMhz => Math.Max(0f, TotalCpuMhz - UsedCpuMhz);
+        public float FreeGpuMhz => Math.Max(0f, TotalGpuMhz - UsedGpuMhz);
+
+        public void Reset()
+        {
+            Host = null;
+            Rack = null;
+            Cap = default;
+            PerformanceScale = 0f;
+            MaxVcpu = 0;
+            FreeCpu = 0;
+            TotalCpuMhz = 0f;
+            UsedCpuMhz = 0f;
+            DeliveredCpuMhz = 0f;
+            LiveRamGb = 0f;
+            MaxVgpu = 0;
+            FreeGpuCores = 0;
+            TotalGpuMhz = 0f;
+            UsedGpuMhz = 0f;
+            DeliveredGpuMhz = 0f;
+            FreeRam = 0;
+            FreeGpuVram = 0;
+            AssignedVmCount = 0;
+            AllocatedCustomerVcpu = 0;
+            AllocatedCustomerVgpu = 0;
+            HostCpuDelayMs = 0f;
+            HostGpuDelayMs = 0f;
+            CpuFairShare = 1f;
+            GpuFairShare = 1f;
+            IsDraining = false;
+        }
     }
 
     internal sealed class MsrNetworkBucket
@@ -97,6 +137,14 @@ namespace ModularServerRack.Simulation
         public readonly HashSet<string> RdTransferGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> SanFullGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // MSR-VE 3-Node Quorum & Failure-Domain topology counters (zero per-tick alloc)
+        public readonly Dictionary<string, int> TotalRegisteredComputeByGroup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, int> OnlineActiveComputeByGroup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, int> PlannedMaintComputeByGroup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, int> DistinctComputeRackCountByGroup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, int> MaxComputeHostsInSingleRackByGroup = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, bool> HasSingleRackQuorumRiskByGroup = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
         public int ManagedServers;
         public int TotalLanMaxServers;
         public float TotalLanFabricGbps;
@@ -114,6 +162,68 @@ namespace ModularServerRack.Simulation
         public float ActiveWanTrafficGBps;
         public float ActiveLanTrafficGBps;
         public bool LanShortfall => ManagedServers > 0 && ManagedServers > TotalLanMaxServers;
+
+        public void Reset(Stack<MsrComputeHostSlot> slotPool, Stack<List<MsrComputeHostSlot>> slotListPool, Stack<List<IMsrStorageHost>> storListPool)
+        {
+            ScopeId = 0L;
+            Racks.Clear();
+            RackIds.Clear();
+            foreach (var kv in ComputeByGroup)
+            {
+                List<MsrComputeHostSlot> list = kv.Value;
+                if (list != null)
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (list[i] != null)
+                        {
+                            list[i].Reset();
+                            slotPool.Push(list[i]);
+                        }
+                    }
+                    list.Clear();
+                    slotListPool.Push(list);
+                }
+            }
+            ComputeByGroup.Clear();
+            foreach (var kv in StorageByGroup)
+            {
+                List<IMsrStorageHost> list = kv.Value;
+                if (list != null)
+                {
+                    list.Clear();
+                    storListPool.Push(list);
+                }
+            }
+            StorageByGroup.Clear();
+            StorageTbByGroup.Clear();
+            StorageIoByGroup.Clear();
+            StorageUsedTbByGroup.Clear();
+            StorageLiveTbByGroup.Clear();
+            StorageActiveIoByGroup.Clear();
+            AllGroupNames.Clear();
+            RdActiveGroups.Clear();
+            RdTransferGroups.Clear();
+            SanFullGroups.Clear();
+            TotalRegisteredComputeByGroup.Clear();
+            OnlineActiveComputeByGroup.Clear();
+            PlannedMaintComputeByGroup.Clear();
+            DistinctComputeRackCountByGroup.Clear();
+            MaxComputeHostsInSingleRackByGroup.Clear();
+            HasSingleRackQuorumRiskByGroup.Clear();
+            ManagedServers = 0;
+            TotalLanMaxServers = 0;
+            TotalLanFabricGbps = 0f;
+            WanFabric = default;
+            PrimaryFirewall = null;
+            PrimaryFirewallOnline = false;
+            OnlineFirewallCount = 0;
+            HardenedOnlineFirewallCount = 0;
+            IsBridgedAirGapBroken = false;
+            SecurityLevel = MsrSecurityLevel.AirGappedUnprotected;
+            ActiveWanTrafficGBps = 0f;
+            ActiveLanTrafficGBps = 0f;
+        }
     }
 
     /// <summary>
@@ -122,10 +232,38 @@ namespace ModularServerRack.Simulation
     /// </summary>
     internal static class MsrHypervisorNetworkTopology
     {
+        private static readonly Stack<MsrNetworkBucket> _bucketPool = new Stack<MsrNetworkBucket>(8);
+        private static readonly Stack<MsrComputeHostSlot> _slotPool = new Stack<MsrComputeHostSlot>(256);
+        private static readonly Stack<List<MsrComputeHostSlot>> _slotListPool = new Stack<List<MsrComputeHostSlot>>(32);
+        private static readonly Stack<List<IMsrStorageHost>> _storListPool = new Stack<List<IMsrStorageHost>>(32);
+        private static readonly Dictionary<CableNetwork, MsrNetworkBucket> _byCable = new Dictionary<CableNetwork, MsrNetworkBucket>(8);
+        private static readonly List<MsrNetworkBucket> _allBuckets = new List<MsrNetworkBucket>(8);
+        private static readonly List<IMsrComputeHost> _bladeScratch = new List<IMsrComputeHost>(8);
+
+        private struct RackHostCount
+        {
+            public string Group;
+            public long RackId;
+            public int Count;
+        }
+        private static readonly List<RackHostCount> _rackHostCountsScratch = new List<RackHostCount>(32);
+
         public static List<MsrNetworkBucket> BuildNetworkBuckets()
         {
-            var byCable = new Dictionary<CableNetwork, MsrNetworkBucket>();
-            var all = new List<MsrNetworkBucket>();
+            for (int i = 0; i < _allBuckets.Count; i++)
+            {
+                MsrNetworkBucket prev = _allBuckets[i];
+                if (prev != null)
+                {
+                    prev.Reset(_slotPool, _slotListPool, _storListPool);
+                    _bucketPool.Push(prev);
+                }
+            }
+            _allBuckets.Clear();
+            _byCable.Clear();
+
+            var byCable = _byCable;
+            var all = _allBuckets;
 
             // Pass 1: Partition racks by Data Cable Network and compute deterministic minimum ReferenceId ScopeId
             foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
@@ -137,14 +275,14 @@ namespace ModularServerRack.Simulation
                 {
                     if (!byCable.TryGetValue(rack.DataCableNetwork, out bucket))
                     {
-                        bucket = new MsrNetworkBucket();
+                        bucket = _bucketPool.Count > 0 ? _bucketPool.Pop() : new MsrNetworkBucket();
                         byCable[rack.DataCableNetwork] = bucket;
                         all.Add(bucket);
                     }
                 }
                 else
                 {
-                    bucket = new MsrNetworkBucket();
+                    bucket = _bucketPool.Count > 0 ? _bucketPool.Pop() : new MsrNetworkBucket();
                     all.Add(bucket);
                 }
 
@@ -185,7 +323,7 @@ namespace ModularServerRack.Simulation
 
                 bool HasAnyExplicitOvercommitForGroupName(string cleanGrp)
                 {
-                    foreach (string k in MsrHypervisorContext.GroupOvercommitCap.Keys)
+                    foreach (string k in MsrHypervisorContext.ClusterConfigs.Keys)
                     {
                         if (MsrHypervisorContext.TryParseScopedGroupKey(k, out _, out string kg) &&
                             string.Equals(kg, cleanGrp, StringComparison.OrdinalIgnoreCase))
@@ -216,11 +354,11 @@ namespace ModularServerRack.Simulation
                             if (!(structs[si] is MsrRackUnit u) || u.IsBeingDestroyed) continue;
                             if (u is IMsrComputeHostContainer container)
                             {
-                                var blades = new List<IMsrComputeHost>(8);
-                                container.CollectComputeHosts(blades);
-                                for (int b = 0; b < blades.Count; b++)
+                                _bladeScratch.Clear();
+                                container.CollectComputeHosts(_bladeScratch);
+                                for (int b = 0; b < _bladeScratch.Count; b++)
                                 {
-                                    string bg = MsrServerGroups.SanitizeGroupName(blades[b].HostGroupName);
+                                    string bg = MsrServerGroups.SanitizeGroupName(_bladeScratch[b].HostGroupName);
                                     if (!string.IsNullOrEmpty(bg) && !MsrHypervisorContext.HasExplicitGroupOvercommit(bucket.ScopeId, bg))
                                         MsrHypervisorContext.SetGroupOvercommitRatio(bucket.ScopeId, bg, 4);
                                 }
@@ -242,10 +380,10 @@ namespace ModularServerRack.Simulation
                     SeedLegacy4To1AfterRebind(c.AnchorRackRefId, c.MigratingToGroup);
                 }
 
-                var polKeys = new List<string>(MsrHypervisorContext.GroupPlacementPolicy.Keys);
-                for (int i = 0; i < polKeys.Count; i++)
+                var cfgKeys = new List<string>(MsrHypervisorContext.ClusterConfigs.Keys);
+                for (int i = 0; i < cfgKeys.Count; i++)
                 {
-                    if (MsrHypervisorContext.TryParseScopedGroupKey(polKeys[i], out long ks, out string grp))
+                    if (MsrHypervisorContext.TryParseScopedGroupKey(cfgKeys[i], out long ks, out string grp))
                         SeedLegacy4To1AfterRebind(ks, grp);
                 }
 
@@ -262,6 +400,7 @@ namespace ModularServerRack.Simulation
             for (int bi = 0; bi < all.Count; bi++)
             {
                 MsrNetworkBucket bucket = all[bi];
+                _rackHostCountsScratch.Clear();
                 float rawWanGbps = 0f;
                 int bestWanTier = 0;
 
@@ -287,11 +426,11 @@ namespace ModularServerRack.Simulation
                             int lanDemand = container.LanPortDemand;
                             if (lanDemand > 0)
                                 bucket.ManagedServers += lanDemand;
-                            var blades = new List<IMsrComputeHost>(8);
-                            container.CollectComputeHosts(blades);
-                            for (int b = 0; b < blades.Count; b++)
+                            _bladeScratch.Clear();
+                            container.CollectComputeHosts(_bladeScratch);
+                            for (int b = 0; b < _bladeScratch.Count; b++)
                             {
-                                IMsrComputeHost blade = blades[b];
+                                IMsrComputeHost blade = _bladeScratch[b];
                                 MsrUnitCapacity cap = blade.ComputeHostCapacity();
                                 RegisterComputeHostInBucket(bucket, rack, rackActive, blade, cap);
                             }
@@ -308,7 +447,7 @@ namespace ModularServerRack.Simulation
                                 {
                                     if (!bucket.StorageByGroup.TryGetValue(g, out var slist))
                                     {
-                                        slist = new List<IMsrStorageHost>();
+                                        slist = _storListPool.Count > 0 ? _storListPool.Pop() : new List<IMsrStorageHost>(4);
                                         bucket.StorageByGroup[g] = slist;
                                     }
                                     slist.Add(storHost);
@@ -373,9 +512,35 @@ namespace ModularServerRack.Simulation
                     bucket.OnlineFirewallCount,
                     bucket.HardenedOnlineFirewallCount,
                     out bucket.IsBridgedAirGapBroken);
+
+                FinalizeBucketQuorumRackDistribution(bucket);
             }
 
             return all;
+        }
+
+        private static void FinalizeBucketQuorumRackDistribution(MsrNetworkBucket bucket)
+        {
+            foreach (var kv in bucket.TotalRegisteredComputeByGroup)
+            {
+                string grp = kv.Key;
+                int total = kv.Value;
+                int distinctRacks = 0;
+                int maxInOneRack = 0;
+                for (int i = 0; i < _rackHostCountsScratch.Count; i++)
+                {
+                    RackHostCount rh = _rackHostCountsScratch[i];
+                    if (string.Equals(rh.Group, grp, StringComparison.OrdinalIgnoreCase))
+                    {
+                        distinctRacks++;
+                        if (rh.Count > maxInOneRack) maxInOneRack = rh.Count;
+                    }
+                }
+                bucket.DistinctComputeRackCountByGroup[grp] = distinctRacks;
+                bucket.MaxComputeHostsInSingleRackByGroup[grp] = maxInOneRack;
+                int quorumNeeded = (total / 2) + 1;
+                bucket.HasSingleRackQuorumRiskByGroup[grp] = total >= 3 && (distinctRacks < 2 || maxInOneRack > (total - quorumNeeded));
+            }
         }
 
         private static void RegisterComputeHostInBucket(
@@ -385,29 +550,68 @@ namespace ModularServerRack.Simulation
             if (string.IsNullOrEmpty(g)) return;
 
             bucket.AllGroupNames.Add(g);
-            if (!rackActive) return;
+            bucket.TotalRegisteredComputeByGroup[g] = (bucket.TotalRegisteredComputeByGroup.TryGetValue(g, out int reg) ? reg : 0) + 1;
+
+            bool foundRackEntry = false;
+            for (int i = 0; i < _rackHostCountsScratch.Count; i++)
+            {
+                if (_rackHostCountsScratch[i].RackId == rack.ReferenceId &&
+                    string.Equals(_rackHostCountsScratch[i].Group, g, StringComparison.OrdinalIgnoreCase))
+                {
+                    RackHostCount upd = _rackHostCountsScratch[i];
+                    upd.Count++;
+                    _rackHostCountsScratch[i] = upd;
+                    foundRackEntry = true;
+                    break;
+                }
+            }
+            if (!foundRackEntry)
+                _rackHostCountsScratch.Add(new RackHostCount { Group = g, RackId = rack.ReferenceId, Count = 1 });
+
+            MsrHostMaintenanceState maintState = MsrHypervisorContext.GetHostMaintenanceState(compHost.HostRefId);
+            if (maintState != MsrHostMaintenanceState.Active)
+                bucket.PlannedMaintComputeByGroup[g] = (bucket.PlannedMaintComputeByGroup.TryGetValue(g, out int pm) ? pm : 0) + 1;
+
+            if (maintState == MsrHostMaintenanceState.InMaintenance || !rackActive)
+                return;
+
+            if (maintState == MsrHostMaintenanceState.Active)
+                bucket.OnlineActiveComputeByGroup[g] = (bucket.OnlineActiveComputeByGroup.TryGetValue(g, out int oa) ? oa : 0) + 1;
 
             if (!bucket.ComputeByGroup.TryGetValue(g, out var list))
             {
-                list = new List<MsrComputeHostSlot>();
+                list = _slotListPool.Count > 0 ? _slotListPool.Pop() : new List<MsrComputeHostSlot>(8);
                 bucket.ComputeByGroup[g] = list;
             }
             int ovcCap = MsrHypervisorContext.GetGroupOvercommitRatio(bucket.ScopeId, g);
             float hostPerf = Mathf.Clamp01(rack.Thermal.PerformanceScale);
-            list.Add(new MsrComputeHostSlot
-            {
-                Host = compHost,
-                Rack = rack,
-                Cap = cap,
-                PerformanceScale = hostPerf,
-                MaxVcpu = cap.CpuCores * ovcCap,
-                FreeCpu = cap.CpuCores * ovcCap,
-                TotalCpuMhz = cap.CpuMhz,
-                UsedCpuMhz = 0f,
-                FreeRam = cap.RamGb,
-                FreeGpuTf = cap.GpuTflops,
-                FreeGpuVram = cap.GpuVramGb
-            });
+            MsrComputeHostSlot slot = _slotPool.Count > 0 ? _slotPool.Pop() : new MsrComputeHostSlot();
+            slot.Host = compHost;
+            slot.Rack = rack;
+            slot.Cap = cap;
+            slot.PerformanceScale = hostPerf;
+            slot.MaxVcpu = cap.CpuCores * ovcCap;
+            slot.FreeCpu = cap.CpuCores * ovcCap;
+            slot.TotalCpuMhz = cap.CpuMhz;
+            slot.UsedCpuMhz = 0f;
+            slot.DeliveredCpuMhz = 0f;
+            slot.LiveRamGb = 0f;
+            slot.MaxVgpu = cap.GpuCores * ovcCap;
+            slot.FreeGpuCores = cap.GpuCores * ovcCap;
+            slot.TotalGpuMhz = cap.GpuMhz;
+            slot.UsedGpuMhz = 0f;
+            slot.DeliveredGpuMhz = 0f;
+            slot.FreeRam = cap.RamGb;
+            slot.FreeGpuVram = cap.GpuVramGb;
+            slot.AssignedVmCount = 0;
+            slot.AllocatedCustomerVcpu = 0;
+            slot.AllocatedCustomerVgpu = 0;
+            slot.HostCpuDelayMs = 0f;
+            slot.HostGpuDelayMs = 0f;
+            slot.CpuFairShare = 1f;
+            slot.GpuFairShare = 1f;
+            slot.IsDraining = (maintState == MsrHostMaintenanceState.Draining);
+            list.Add(slot);
         }
 
         public static MsrNetworkBucket FindBucketForContract(List<MsrNetworkBucket> buckets, MsrActiveContract c)

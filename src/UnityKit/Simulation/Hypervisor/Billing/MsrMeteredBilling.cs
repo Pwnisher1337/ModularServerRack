@@ -11,6 +11,8 @@ namespace ModularServerRack.Simulation
         public float NominalCrHr;
         public float DisplayNominalCrHr;
         public float MarketRateMultiplier;
+        public float LockedMarketMultiplier;
+        public float ReputationYieldMultiplier;
         public float PayoutMultiplier;
         public float SlaFactor;
         public float CommonMultiplier;
@@ -43,8 +45,8 @@ namespace ModularServerRack.Simulation
         public float ExpectedRamGb;
         public float RamRatio;
 
-        public float ActualGpuTflops;
-        public float ExpectedGpuTflops;
+        public float ActualGpuMhz;
+        public float ExpectedGpuMhz;
         public float GpuRatio;
 
         public float ActualSanTb;
@@ -182,11 +184,25 @@ namespace ModularServerRack.Simulation
             float payoutMult,
             float marketMult = DefaultMarketRateMultiplier)
         {
+            return EvaluateLiveBreakdown(c, payoutMult, marketMult, repYieldMult: 1.0f);
+        }
+
+        public static MsrMeteredBillBreakdown EvaluateLiveBreakdown(
+            MsrActiveContract c,
+            float payoutMult,
+            float lockedMarketMult,
+            float repYieldMult)
+        {
+            float effLocked = lockedMarketMult > 0.01f ? lockedMarketMult : DefaultMarketRateMultiplier;
+            float effRep = repYieldMult >= 1.0f ? repYieldMult : 1.0f;
+            float combinedMarket = effLocked * effRep;
             var b = new MsrMeteredBillBreakdown
             {
                 UsageIndex = 1f,
                 RawUsageIndex = 1f,
-                MarketRateMultiplier = marketMult > 0.01f ? marketMult : DefaultMarketRateMultiplier,
+                LockedMarketMultiplier = effLocked,
+                ReputationYieldMultiplier = effRep,
+                MarketRateMultiplier = combinedMarket,
                 PayoutMultiplier = payoutMult >= 0f ? payoutMult : 1f
             };
             if (c == null) return b;
@@ -199,7 +215,7 @@ namespace ModularServerRack.Simulation
             // 1. Live actual telemetry
             b.ActualCpuMhz = Math.Max(0f, c.TotalLiveCpuMhz);
             b.ActualRamGb = Math.Max(0f, c.TotalLiveRamGb);
-            b.ActualGpuTflops = Math.Max(0f, c.TotalLiveGpuTflops);
+            b.ActualGpuMhz = Math.Max(0f, c.TotalLiveGpuMhz);
             b.ActualSanTb = Math.Max(0f, c.TotalLiveStorageTb);
             b.ActualSanIoGbps = Math.Max(0f, c.TotalLiveStorageIoGbps);
             b.ActualWanGbps = Math.Max(0f, c.TotalLiveWanGbps);
@@ -209,7 +225,7 @@ namespace ModularServerRack.Simulation
                 c,
                 out b.ExpectedCpuMhz,
                 out b.ExpectedRamGb,
-                out b.ExpectedGpuTflops,
+                out b.ExpectedGpuMhz,
                 out b.ExpectedSanTb,
                 out b.ExpectedSanIoGbps,
                 out b.ExpectedWanGbps);
@@ -217,18 +233,18 @@ namespace ModularServerRack.Simulation
             // 3. Per-resource dimensionless ratios (never adding MHz to TB!)
             b.CpuRatio = b.ExpectedCpuMhz > 0.01f ? Clamp(b.ActualCpuMhz / b.ExpectedCpuMhz, 0f, 3f) : 0f;
             b.RamRatio = b.ExpectedRamGb > 0.01f ? Clamp(b.ActualRamGb / b.ExpectedRamGb, 0f, 3f) : 0f;
-            b.GpuRatio = b.ExpectedGpuTflops > 0.001f ? Clamp(b.ActualGpuTflops / b.ExpectedGpuTflops, 0f, 3f) : 0f;
+            b.GpuRatio = b.ExpectedGpuMhz > 0.01f ? Clamp(b.ActualGpuMhz / b.ExpectedGpuMhz, 0f, 3f) : 0f;
             b.SanRatio = ComputeInternalSanRatio(b.ActualSanTb, b.ExpectedSanTb, b.ActualSanIoGbps, b.ExpectedSanIoGbps);
             b.WanRatio = b.ExpectedWanGbps > 0.001f ? Clamp(b.ActualWanGbps / b.ExpectedWanGbps, 0f, 3f) : 0f;
 
             // 4. All-8-path active weight normalization (omit Expected_k == 0 and re-normalize to 1.0)
             GetBasePathWeights(c.Path, out float wCpu, out float wRam, out float wGpu, out float wSan, out float wWan);
-            if (b.ExpectedGpuTflops > 0.001f && wGpu <= 0.0001f)
+            if (b.ExpectedGpuMhz > 0.01f && wGpu <= 0.0001f)
                 wGpu = 0.15f; // Preserve GPU visibility on CloudVms GPU blueprints (e.g. Digital-Twin SaaS)
 
             if (b.ExpectedCpuMhz <= 0.01f) wCpu = 0f;
             if (b.ExpectedRamGb <= 0.01f) wRam = 0f;
-            if (b.ExpectedGpuTflops <= 0.001f) wGpu = 0f;
+            if (b.ExpectedGpuMhz <= 0.01f) wGpu = 0f;
             if (b.ExpectedSanTb <= 0.001f && b.ExpectedSanIoGbps <= 0.001f) wSan = 0f;
             if (b.ExpectedWanGbps <= 0.001f) wWan = 0f;
 
@@ -244,7 +260,7 @@ namespace ModularServerRack.Simulation
             b.NormGpuWeight = wGpu / weightSum;
             b.NormSanWeight = wSan / weightSum;
             b.NormWanWeight = wWan / weightSum;
-            b.HasGpu = b.NormGpuWeight > 0.0001f || b.ActualGpuTflops > 0.01f;
+            b.HasGpu = b.NormGpuWeight > 0.0001f || b.ActualGpuMhz > 0.01f;
 
             // 5. Weighted dimensionless UsageIndex & 5-line exact identity
             float cpuTerm = b.NormCpuWeight * b.CpuRatio;
@@ -350,21 +366,21 @@ namespace ModularServerRack.Simulation
             MsrActiveContract c,
             out float expCpuMhz,
             out float expRamGb,
-            out float expGpuTf,
+            out float expGpuMhz,
             out float expSanTb,
             out float expSanIo,
             out float expWanGbps)
         {
             expCpuMhz = 0f;
             expRamGb = 0f;
-            expGpuTf = 0f;
+            expGpuMhz = 0f;
             expSanTb = 0f;
             expSanIo = 0f;
             expWanGbps = 0f;
 
             float diurnalMean = MsrLivingVmSim.GetDiurnalMeanMultiplier(c.DiurnalProfile);
-            int clampedTier = c.Tier < 1 ? 1 : (c.Tier > 4 ? 4 : c.Tier);
-            float tierClockMhz = MsrHardwareSpecs.ReferenceCoreClockMhz * (1.0f + (clampedTier - 1) * 0.16f);
+            float tierClockMhz = MsrComputePhysics.GetRefCpuClockMhz(c.Tier);
+            float tierGpuClockMhz = MsrComputePhysics.GetRefGpuClockMhz(c.Tier);
             float diskStorageTb = 0f;
 
             if (c.IsDedicatedGroup)
@@ -386,16 +402,17 @@ namespace ModularServerRack.Simulation
                         spec.Class,
                         spec.CpuCores,
                         spec.RamGb,
-                        spec.GpuTflops,
+                        spec.GpuCores,
                         spec.StorageTb,
                         spec.StorageIoGbps,
                         spec.WanGbps,
                         diurnalMean,
                         tierClockMhz,
+                        tierGpuClockMhz,
                         slotWeight,
                         ref expCpuMhz,
                         ref expRamGb,
-                        ref expGpuTf,
+                        ref expGpuMhz,
                         ref diskStorageTb,
                         ref expSanIo,
                         ref expWanGbps);
@@ -423,23 +440,24 @@ namespace ModularServerRack.Simulation
                     MsrVmInstance vm = c.Vms[i];
                     if (anyNonStopping && vm.Status == MsrVmStatus.ShuttingDown) continue;
 
-                    MsrVmClass vmCls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops);
+                    MsrVmClass vmCls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores);
                     AccumulateVmExpected(
                         c,
                         vm.Name,
                         vmCls,
                         vm.CpuCores,
                         vm.RamGb,
-                        vm.GpuTflops,
+                        vm.GpuCores,
                         vm.StorageTb,
                         vm.StorageIoGbps,
                         vm.WanGbps,
                         diurnalMean,
                         tierClockMhz,
+                        tierGpuClockMhz,
                         1f,
                         ref expCpuMhz,
                         ref expRamGb,
-                        ref expGpuTf,
+                        ref expGpuMhz,
                         ref diskStorageTb,
                         ref expSanIo,
                         ref expWanGbps);
@@ -464,16 +482,17 @@ namespace ModularServerRack.Simulation
             MsrVmClass vmClass,
             int cpuCores,
             int ramGb,
-            float gpuTflops,
+            int gpuCores,
             float storageTb,
             float storageIoGbps,
             float wanGbps,
             float diurnalMean,
             float tierClockMhz,
+            float tierGpuClockMhz,
             float weight,
             ref float expCpuMhz,
             ref float expRamGb,
-            ref float expGpuTf,
+            ref float expGpuMhz,
             ref float diskStorageTb,
             ref float expSanIo,
             ref float expWanGbps)
@@ -488,9 +507,9 @@ namespace ModularServerRack.Simulation
             }
 
             float expGpuDuty = 0f;
-            if (gpuTflops > 0.01f)
+            if (gpuCores > 0)
             {
-                MsrGpuLoadProfile gProf = MsrLivingVmSim.ResolveGpuLoadProfile(roleOrName, c.Path, c.Mode, gpuTflops);
+                MsrGpuLoadProfile gProf = MsrLivingVmSim.ResolveGpuLoadProfile(roleOrName, c.Path, c.Mode, gpuCores);
                 float baseGpu, burstGpu;
                 switch (gProf)
                 {
@@ -500,7 +519,7 @@ namespace ModularServerRack.Simulation
                 }
                 float rawGpuDuty = Clamp(baseGpu + QuadraticBurstMeanFactor * burstGpu, 0.04f, 0.99f);
                 expGpuDuty = Clamp(rawGpuDuty * diurnalMean, 0.04f, 0.99f);
-                expGpuTf += gpuTflops * expGpuDuty * weight;
+                expGpuMhz += gpuCores * tierGpuClockMhz * expGpuDuty * weight;
             }
 
             float actDuty = Math.Max(expCpuDuty, expGpuDuty);

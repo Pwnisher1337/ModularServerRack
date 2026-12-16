@@ -2,7 +2,7 @@
 
 ![Modular Server Rack Hero Preview](docs/images/hero_preview.png)
 
-**Early Alpha (`v0.4.0`)** — A datacenter engineering & cloud-hosting mod for **Stationeers**.
+**Early Alpha (`v0.5.0`)** — A datacenter engineering & cloud-hosting mod for **Stationeers**.
 
 Design, assemble, cool, wire, and operate full-scale off-world datacenters inside Stationeers. Start with a single Server Assembly Workbench and a starter rack, then scale into glowing aisles of 12U cabinets serving off-world clients across 8 hosting specialties — from cold-storage archival vaults to power-hungry AI inference and training clusters.
 
@@ -38,19 +38,27 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
     - **4U Blade Enclosure** (`3×` per `12U` rack = up to **`24` compute nodes/rack**!) with 8 universal front hot-swap bays (`B1–B8`), `40 W` shared midplane idle (`0 W` & silent when empty), and an integrated **`4`-port LAN fabric switch**.
     - **Blade Assembly Workbench** with a 19-slot typed ESD organizer (`2× CPU`, `1× GPU`, `16× RAM`) for hands-on manual blade assembly.
     - **3 Stealth Grayscale Hot-Swap Compute Blades:** **Blade S1** (`1C / 8R`, horizontal louvers), **Blade G1** (`1C / 4R / 1G` on a flat 90° PCIe riser, asymmetric GPU turbo tunnel), and **Blade H2** (`2C / 16R` Tier 3 tandem dual-socket, split-core ballistic spine). Close & pack off the Blade Workbench with a **Screwdriver**, snap freely into any bay via hologram placement, and unlatch safely with a **Screwdriver (`0.65 s`)** hold (with per-blade wireframe targeting & in-place Labeller naming).
-  - **2U Storage Servers** with 8 front hot-swap Enterprise SSDs, **1U Modular Network Chassis** (LAN Switches, WAN Uplinks, and Firewalls), and **1U Blanking Plates**.
+  - **2U Storage Servers** with 8 front hot-swap Enterprise SSDs (`SAN-FULL` SSD hot-pull guards), **1U Modular Network Chassis** (LAN Switches, WAN Uplinks, and Firewalls), **1U Blanking Plates**, and the **Server Diagnostic Tablet Cartridge (`ItemMsrDiagnosticCartridge`, Tier 1 Printer)** for first-person handheld telemetry.
 - **Real Datacenter Engineering & Spatial Soundstage:**
   - Sealed-room atmosphere & pressure thermal physics (≥ 20 kPa interlock, low-pressure cooling curve, thermal throttling, and overheat protection) with **per-component `Power = Heat`** (CPUs, RAM, GPUs, SSD I/O, LAN/WAN, and Firewalls each draw real `Idle -> Load` wattage from live utilization).
   - 4-pillar procedural 3D server room soundstage: stereo coprime room ambience & load wash, 8 uncorrelated proximity-clustered rack voice variants, three-tier wall/pillar/rack-cabinet occlusion, pure aerodynamic POST fan spin-up, thermal detail one-shots (`PWM STEP`, `CHASSIS`, `BMC WARN`), directional UID Locate pings, and an optional live **Spatial Audio Debug Visualizer**.
-- **Living VMs, Diurnal Cycles & Hybrid Metered Hosting:**
-  - Every VM simulates **5 living virtual devices**: `vCPU`, `vRAM` (with Min. Guest OS floor), optional `vGPU` (`Light / Medium / Heavy` load tiers), growing/compacting `vDisk` (+ contract shared SAN), and `vNIC` (live LAN/WAN throughput), modulated by Stationeers' **day/night clock** (`DAY` / `NIGHT` / `24/7` profiles).
-  - Group racks into clusters with safe starter defaults (`2:1 Balanced`, `1:1 Thick`) and expandable Advanced Policies: CPU overcommit (`1:1`–`6:1`), **Balanced / Consolidated** DRS & Rebalance, strict single-host RAM/GPU bin-packing, and **SAN Thin Provisioning (`1:1 Thick` – `3:1 Thin`)** with `SAN HIGH` alerts and `SAN FULL` exhaustion penalties.
-  - **116 contracts across 48 off-world clients** spanning 8 specialties and **4 Contract Sizes** (`Low`, `Medium`, `High`, plus exclusive **Dedicated Group** private-cloud leases with live minimum hardware floors).
-  - **Hybrid Metered SLA Billing (`20% Reserved + 80% Live Usage`)** with a 5-line live bill breakdown, three-tier SLA fault severity (bi-directional `85%` mild-trouble floor vs. hard faults), breach fines, Account Debt (payable directly from Credit Cards), and notice-period offboarding.
+- **Living VMs, Unified Compute Physics & Batch Campaigns:**
+  - **Unified CPU & GPU Clock Physics:** Strict `1:1` **ECC RAM** & **GPU VRAM** ceilings paired with shareable **CPU & GPU Cores × Clock** (`GPU T1–T4: 8 @ 1.5 GHz / 12 GB` -> `64 @ 3.8 GHz / 96 GB`), single-core clock scaling/capping, closed-form **Host Scheduling Delay** (`HostCpuDelayMs`, `HostGpuDelayMs`) + `GroupSanIoDelayMs`, per-VM **Host Pinning**, and **4 workload archetypes** (`Latency-Critical`, `Interactive`, `Throughput Batch`, `Storage Archival`).
+  - **5 Living Virtual Devices per VM:** `vCPU`, `vRAM` (with Min. Guest OS floor), `vGPU` (`Light / Medium / Heavy`), growing/compacting `vDisk` (+ contract shared SAN), and `vNIC` traffic modulated by Stationeers' **day/night clock** (`DAY` / `NIGHT` / `24/7` profiles) and weekly/monthly calendar waves.
+  - **High-Stakes Batch Campaigns:** WAN-calibrated deadlines with full pre-accept ETA breakdown, sustained `95–100%` thermal heat soak, `20%` SAN checkpoints vs. `STRICT NO-INT` rules, and `+20%` Express early-completion bonuses.
+- **`MSR-VE` Clusters, VLANs, 3-Node Quorum HA & Multi-Site WAN Tunnels:**
+  - Configure **`MSR-VE` Clusters** with starter policies (`2:1 Balanced`, `1:1 Thick`) and expandable Advanced Policies: CPU overcommit (`1:1`–`6:1`), **Balanced / Consolidated / Latency-Aware Auto-DRS**, strict single-host RAM/VRAM bin-packing, and **SAN Thin Provisioning (`1:1 Thick` – `3:1 Thin`)** with `SAN HIGH` alerts and `SAN FULL` exhaustion penalties.
+  - **Per-Cluster VLANs:** Configure routing mode (`PublicWan`, `FirewallPin`, `AirGapEnclave`, `InternalSanOnly`), tenancy isolation (`SharedMultiTenant` vs. `SingleClientIsolated`), and per-VLAN WAN QoS bandwidth caps.
+  - **3-Node Quorum HA & Maintenance Mode:** Automatic `AutoQuorum` failover on 3+ host clusters, Graceful **Host Maintenance Mode** (`Active` / `Draining` / `InMaintenance` with amber chassis LEDs), and live-pull warnings/penalties against reckless Wrench/Screwdriver pulls.
+  - **Encrypted Multi-Site WAN Tunnels:** Link separate Data Cable datacenter wings via Firewall `Network ID + PIN` (`L1↔L1` and `L2↔L2` hardening with automatic `AuthEpoch` revocation) and live-migrate workloads across sites.
+- **Fixed-Term Contracts, Solar-System Calendar & Global Market:**
+  - **116 contracts across 48 off-world clients** spanning 8 specialties, **4 Contract Sizes** (`Low`, `Medium`, `High`, plus exclusive **Dedicated Group** private-cloud leases with live minimum hardware floors), a **Solar-System Calendar** (`20`-min Contract Days with coupled weekly & `28`-day monthly load waves), and a `12`-event **Global Market** with continuous Reputation **Standing Yield (`1.00×–1.20×`)**.
+  - **Fixed-Term Leases & Renewals:** `3–50 Day` fixed-term contracts (`25–50d` Dedicated Leases) locking market rates at signing, `+5%` clean-statement dividends (`Daily/Weekly/Monthly` at `>= 95%` uptime), `+15%` term maturity bonuses, zero-downtime renewal offers, prorated early-break buyouts, and Hybrid Metered SLA billing (`20% Reserved + 80% Live Usage`, three-tier SLA fault severity, Account Debt, and notice-period offboarding).
 - **4-Phase R&D Tech Tree:**
-  - Start at Tier 1 and put your own compute, SAN storage, and WAN uplink capacity to work unlocking Tier 2–4 hardware in the Electronics Printer (with Tier 3–4 requiring the Tier 2 Electronics Printer upgrade).
-- **Control Room, Floor Troubleshooting & Diagnostics:**
-  - Full modular ImGui Datacenter Console (Fullscreen toggle, live NOC dashboard, visual motherboard/drive/network bay schematics, dual-layer `Live + Reserved` pool bars, rolling performance charts, and detachable **Telemetry Monitor** & **Perf Diagnostics** windows) via wired Desktop Computers or handheld **Laptops** (direct crash-cart tap or 35 m wireless Firewall access with PIN security & weakest-link bridged air-gap enforcement), plus blinking Enterprise UID Locate beacons.
+  - Start at Tier 1 and put your own compute, SAN storage, and WAN uplink capacity to work across the **10-node Tech Tree** — unlocking Tier 2–4 hardware live in the Electronics Printer (Tier 3–4 requiring the Tier 2 Printer upgrade) plus the Tier 2 **`MSR-VE Auto-DRS & Latency Scheduler`** software upgrade.
+- **Control Room, Monitoring, Floor Troubleshooting & Diagnostics:**
+  - Streamlined **6-tab modular ImGui Datacenter Console** (`Overview` with 5-Step Commissioning Checklist & `"What's Missing?"` guidance, `Hardware`, `MSR-VE` Explorer Tree, `Monitoring` with Bottleneck Detector / Host Heatmap / virtualized `All VMs` / Telemetry, `Contracts` with Deployment Matrix & Market Trends, and `Research`) plus Fullscreen toggle and detachable **Telemetry Monitor** (6 category-filtered charts) & **Perf Diagnostics** windows.
+  - Access via wired Desktop Computers, handheld **Laptops** (direct crash-cart tap or 35 m wireless Firewall access with PIN security & weakest-link bridged SDN diagnostics), blinking **UID Locate** beacons, or the **Server Diagnostic Tablet Cartridge** (`4.5 s` aim-to-inspect hold across `12U` Racks, `1U/2U` Compute, individual `4U` Blades `B1–B8`, Storage, and Network units, with scroll-wheel 3-page view and Standby Locate rangefinder).
 
 ---
 
@@ -128,17 +136,17 @@ dotnet run -c Release --project tools/MeshPreview/MeshPreview.csproj -- --store-
 # Export procedural rack audio previews (.wav) to preview_out/audio/
 dotnet run -c Release --project tools/MeshPreview/MeshPreview.csproj -- --audio-only
 
-# Run offline Living VM / Diurnal / Metered Billing stress benchmark (5 to 150 racks, ms/tick & alloc/tick)
+# Run offline Compute Physics / Living VM / Market & Metered Billing stress benchmark (5 to 150 racks, ms/tick & alloc/tick)
 dotnet run -c Release --project tools/SimBench/SimBench.csproj
 ```
 
 ### Repository Structure
 
 - `src/ProcMeshKit/` — Pure-C# procedural mesh builder, industrial primitives, and DSP rack audio synthesizer
-- `src/Models/` — Procedural 3D models for 12U racks, server & blade workbenches, 1U/2U compute servers, 4U blade enclosures & S1/G1/H2 blades, storage/network chassis, kits, and Tier 1–4 hardware components
-- `src/UnityKit/` — BepInEx plugin, Harmony patches, prefab factory, modular `Simulation/Hypervisor/` engine, 4-pillar spatial audio pool, `MsrPerfProfiler`, `MsrAudioDebugOverlay`, and modular `UI/Console/` ImGui console
+- `src/Models/` — Procedural 3D models for 12U racks, server & blade workbenches, 1U/2U compute servers, 4U blade enclosures & S1/G1/H2 blades, storage/network chassis, diagnostic tablet cartridge (`DiagnosticCartridgeModel`), kits, and Tier 1–4 hardware components
+- `src/UnityKit/` — BepInEx plugin, Harmony patches, prefab factory, modular `Simulation/Hypervisor/` engine (`MSR-VE` clusters/VLANs/tunnels/HA, compute physics, calendar & Global Market), 4-pillar spatial audio pool, `MsrPerfProfiler`, `MsrAudioDebugOverlay`, `UI/Tablet/` diagnostic view, and 6-tab `UI/Console/` ImGui console
 - `mod/` — Mod metadata (`About/About.xml`), Electronics Printer recipes (`GameData/electronics.xml`), and localization (`GameData/Language/english.xml`)
-- `tools/MeshPreview/` — Standalone mesh validator (45 GLBs), assembly fit & coplanar overlap checker, software renderer, and WAV preview generator
+- `tools/MeshPreview/` — Standalone mesh validator (46 GLBs), assembly fit & coplanar overlap checker, software renderer, and WAV preview generator
 - `tools/SimBench/` — Standalone offline simulation stress benchmark (latency & GC allocations from 5 to 150 racks)
 - `docs/` — Architecture & hardware specifications ([HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md)) and [planned feature roadmap](docs/ROADMAP.md)
 

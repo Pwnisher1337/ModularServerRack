@@ -13,12 +13,14 @@ namespace ModularServerRack.UI
     {
         private string _rackFilter = string.Empty;
         private bool _faultsOnly;
+        private bool _inlineNetworkMode;
         private MsrInlineConfirmState _confirmAllOff;
 
         public void Reset()
         {
             _rackFilter = string.Empty;
             _faultsOnly = false;
+            _inlineNetworkMode = false;
             _confirmAllOff.Clear();
         }
 
@@ -60,7 +62,7 @@ namespace ModularServerRack.UI
                 $"{snap.OnlineRacks}/{snap.TotalRacks} online · {snap.UsedU}/{snap.TotalU} U populated · Max {snap.MaxRackTempC:F1}°C",
                 faultRacks > 0 ? $"{faultRacks} FAULT{(faultRacks == 1 ? "" : "S")}" : "FLEET OK",
                 faultRacks > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOk,
-                "Click Inspect to open any rack in Racks & Servers, or Locate to pulse its physical UID beacon.",
+                "Click Inspect to open any rack in Hardware, or Locate to pulse its physical UID beacon.",
                 MsrImGuiStyle.AccentOrange);
             ImGui.Spacing();
 
@@ -170,9 +172,23 @@ namespace ModularServerRack.UI
             }
         }
 
-        private static void DrawInlineTelemetryStrip(MsrNetworkSnapshot snap, MsrTelemetrySampler sampler)
+        private void DrawInlineTelemetryStrip(MsrNetworkSnapshot snap, MsrTelemetrySampler sampler)
         {
             if (sampler == null) return;
+
+            float sp = ImGui.GetStyle().ItemSpacing.x;
+            const string mode0Lbl = "Load & Thermal##OvTelMode0";
+            const string mode1Lbl = "Network & Cr/hr##OvTelMode1";
+            float toggleW = MsrImGuiWidgets.MeasureButtonWidth(mode0Lbl) + sp + MsrImGuiWidgets.MeasureButtonWidth(mode1Lbl) + 4f;
+
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "LIVE TELEMETRY (60s)");
+            ImGui.SameLine();
+            MsrImGuiWidgets.AlignRight(toggleW, minGap: 8f);
+            if (MsrImGuiWidgets.Button(mode0Lbl, !_inlineNetworkMode ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                _inlineNetworkMode = false;
+            ImGui.SameLine();
+            if (MsrImGuiWidgets.Button(mode1Lbl, _inlineNetworkMode ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                _inlineNetworkMode = true;
 
             const float plotH = 86f;
             ImGuiTableFlags chartTblFlags = ImGuiTableFlags.SizingStretchSame;
@@ -180,42 +196,87 @@ namespace ModularServerRack.UI
             {
                 ImGui.TableNextRow();
 
-                ImGui.TableSetColumnIndex(0);
-                MsrImGuiCharts.TimeSeriesPlot(
-                    "OvPlotUtil",
-                    "Load",
-                    plotH,
-                    0f,
-                    100f,
-                    "%",
-                    warnThreshold: 90f,
-                    new MsrChartSeriesSpec("CPU", sampler.CpuUtilPct, MsrImGuiStyle.UnitCompute),
-                    new MsrChartSeriesSpec("RAM", sampler.RamUtilPct, MsrImGuiStyle.AccentCyan));
+                if (!_inlineNetworkMode)
+                {
+                    ImGui.TableSetColumnIndex(0);
+                    MsrImGuiCharts.TimeSeriesPlot(
+                        "OvPlotUtil",
+                        "Load",
+                        plotH,
+                        0f,
+                        100f,
+                        "%",
+                        warnThreshold: 90f,
+                        new MsrChartSeriesSpec("CPU", sampler.CpuUtilPct, MsrImGuiStyle.UnitCompute),
+                        new MsrChartSeriesSpec("RAM", sampler.RamUtilPct, MsrImGuiStyle.AccentCyan));
 
-                ImGui.TableSetColumnIndex(1);
-                float peakKw = Mathf.Max(1f, snap.TotalPeakWatts / 1000f);
-                MsrImGuiCharts.TimeSeriesPlot(
-                    "OvPlotPower",
-                    "Power",
-                    plotH,
-                    0f,
-                    Mathf.Max(peakKw * 1.10f, sampler.PowerKw.Max * 1.15f),
-                    " kW",
-                    warnThreshold: float.NaN,
-                    new MsrChartSeriesSpec("Draw", sampler.PowerKw, MsrImGuiStyle.AccentOrange));
+                    ImGui.TableSetColumnIndex(1);
+                    float peakKw = Mathf.Max(1f, snap.TotalPeakWatts / 1000f);
+                    MsrImGuiCharts.TimeSeriesPlot(
+                        "OvPlotPower",
+                        "Power",
+                        plotH,
+                        0f,
+                        Mathf.Max(peakKw * 1.10f, sampler.PowerKw.Max * 1.15f),
+                        " kW",
+                        warnThreshold: float.NaN,
+                        new MsrChartSeriesSpec("Draw", sampler.PowerKw, MsrImGuiStyle.AccentOrange));
 
-                ImGui.TableSetColumnIndex(2);
-                float tempHi = Mathf.Max(MsrRackThermalState.ShutdownTempC + 5f, sampler.MaxRackTempC.Max + 5f);
-                MsrImGuiCharts.TimeSeriesPlot(
-                    "OvPlotTemp",
-                    "Peak Temp",
-                    plotH,
-                    0f,
-                    tempHi,
-                    "°C",
-                    warnThreshold: MsrRackThermalState.ThrottleTempC,
-                    new MsrChartSeriesSpec("Max", sampler.MaxRackTempC,
-                        snap.MaxRackTempC >= MsrRackThermalState.ThrottleTempC ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOk));
+                    ImGui.TableSetColumnIndex(2);
+                    float tempHi = Mathf.Max(MsrRackThermalState.ShutdownTempC + 5f, sampler.MaxRackTempC.Max + 5f);
+                    MsrImGuiCharts.TimeSeriesPlot(
+                        "OvPlotTemp",
+                        "Peak Temp",
+                        plotH,
+                        0f,
+                        tempHi,
+                        "°C",
+                        warnThreshold: MsrRackThermalState.ThrottleTempC,
+                        new MsrChartSeriesSpec("Max", sampler.MaxRackTempC,
+                            snap.MaxRackTempC >= MsrRackThermalState.ThrottleTempC ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOk));
+                }
+                else
+                {
+                    ImGui.TableSetColumnIndex(0);
+                    float netMax = Mathf.Max(1f, Mathf.Max(snap.TotalWanBandwidthGbps, Mathf.Max(sampler.WanGbps.Max, sampler.LanGbps.Max)) * 1.15f);
+                    float wanWarn = snap.TotalWanBandwidthGbps > 0.01f ? snap.TotalWanBandwidthGbps : float.NaN;
+                    MsrImGuiCharts.TimeSeriesPlot(
+                        "OvPlotNet",
+                        "Network",
+                        plotH,
+                        0f,
+                        netMax,
+                        " Gbps",
+                        warnThreshold: wanWarn,
+                        new MsrChartSeriesSpec("WAN", sampler.WanGbps, MsrImGuiStyle.AccentCyan),
+                        new MsrChartSeriesSpec("LAN", sampler.LanGbps, MsrImGuiStyle.UnitNetwork));
+
+                    ImGui.TableSetColumnIndex(1);
+                    float sanMax = Mathf.Max(1f, Mathf.Max(snap.TotalStorageThroughputGbps, sampler.SanIoGBps.Max) * 1.15f);
+                    float sanWarn = snap.TotalStorageThroughputGbps > 0.01f ? snap.TotalStorageThroughputGbps * 0.90f : float.NaN;
+                    MsrImGuiCharts.TimeSeriesPlot(
+                        "OvPlotSanIo",
+                        "SAN I/O",
+                        plotH,
+                        0f,
+                        sanMax,
+                        " GB/s",
+                        warnThreshold: sanWarn,
+                        new MsrChartSeriesSpec("Disk I/O", sampler.SanIoGBps, MsrImGuiStyle.UnitStorage));
+
+                    ImGui.TableSetColumnIndex(2);
+                    float revMax = Mathf.Max(100f, sampler.SlaIncomePerHr.Max * 1.15f);
+                    MsrImGuiCharts.TimeSeriesPlot(
+                        "OvPlotRev",
+                        "Revenue",
+                        plotH,
+                        0f,
+                        revMax,
+                        " Cr/hr",
+                        warnThreshold: float.NaN,
+                        valueFormat: "N0",
+                        new MsrChartSeriesSpec("SLA", sampler.SlaIncomePerHr, MsrImGuiStyle.AccentOrange));
+                }
 
                 ImGui.EndTable();
             }

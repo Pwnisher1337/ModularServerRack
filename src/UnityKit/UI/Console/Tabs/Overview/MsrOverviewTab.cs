@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using ImGuiNET;
 using ModularServerRack.Simulation;
@@ -12,37 +13,27 @@ namespace ModularServerRack.UI
     /// </summary>
     internal sealed class MsrOverviewTab : IMsrConsoleTab
     {
-        private readonly MsrTelemetrySampler _telemetry = new MsrTelemetrySampler();
-        private readonly MsrTelemetryPopupWindow _telemetryPopup;
+        private readonly MsrOverviewCommissioningView _commissioningView = new MsrOverviewCommissioningView();
         private readonly MsrOverviewIncidentsView _incidentsView = new MsrOverviewIncidentsView();
         private readonly MsrOverviewFleetView _fleetView = new MsrOverviewFleetView();
         private readonly MsrOverviewSidebarView _sidebarView = new MsrOverviewSidebarView();
-        private bool _popupRegistered;
-
-        public MsrOverviewTab()
-        {
-            _telemetryPopup = new MsrTelemetryPopupWindow(_telemetry);
-        }
+        private bool _forceShowGuideLocal;
 
         public MsrConsoleTabId Id => MsrConsoleTabId.Overview;
+
+        public bool IsVisible(MsrConsoleContext ctx) => true;
 
         public string GetTabLabel(MsrConsoleContext ctx) => "Overview";
 
         public void OnComputerChanged(MsrConsoleContext ctx)
         {
-            _telemetry.Clear();
-            _telemetryPopup.Close();
+            _forceShowGuideLocal = false;
             _incidentsView.Reset();
             _fleetView.Reset();
         }
 
         public void OnSnapshotRefreshed(MsrConsoleContext ctx)
         {
-            if (ctx != null && ctx.Snapshot != null)
-            {
-                EnsurePopupRegistered();
-                _telemetry.RecordSample(ctx.Snapshot);
-            }
         }
 
         public void OnViewOnlyEnforced(MsrConsoleContext ctx)
@@ -57,7 +48,6 @@ namespace ModularServerRack.UI
 
         public void OnClose(MsrConsoleContext ctx)
         {
-            _telemetryPopup.Close();
             _fleetView.ClearConfirmations();
         }
 
@@ -66,12 +56,10 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap = ctx.Snapshot;
             if (snap == null) return;
 
-            EnsurePopupRegistered();
-
             List<MsrActiveContract> netContracts = MsrHypervisorEngine.GetContractsForSnapshot(snap);
             List<MsrHypervisorEngine.MsrRdVmEntry> netRdVms = MsrHypervisorEngine.GetRdVmsForSnapshot(snap);
-            MsrNetworkLiveSummary live = _telemetry.SampleCount > 0
-                ? _telemetry.Latest
+            MsrNetworkLiveSummary live = ctx.Telemetry.SampleCount > 0
+                ? ctx.Telemetry.Latest
                 : MsrTelemetrySampler.ComputeSummary(snap, netContracts, netRdVms);
 
             _incidentsView.Collect(snap, netContracts);
@@ -83,9 +71,20 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             // =================================================================
+            // 1B. FIRST-BOOT COMMISSIONING CHECKLIST (AUTO-RETIRES ON VETERAN SAVES)
+            // =================================================================
+            bool showGuide = MsrOnboardingAdvisor.ShouldShowCommissioningGuide(snap, _forceShowGuideLocal);
+            if (showGuide)
+            {
+                _commissioningView.Draw(ctx, live, ref _forceShowGuideLocal);
+                ImGui.Spacing();
+            }
+
+            // =================================================================
             // 2. PRIORITIZED INCIDENT FEED / NOMINAL STRIP + TELEMETRY POP-OUT
             // =================================================================
-            _incidentsView.Draw(ctx, _telemetryPopup);
+            bool showGuideBtn = !showGuide || _forceShowGuideLocal;
+            _incidentsView.Draw(ctx, ctx.TelemetryPopup, showGuideBtn, _forceShowGuideLocal, () => _forceShowGuideLocal = !_forceShowGuideLocal);
             ImGui.Spacing();
 
             // =================================================================
@@ -96,7 +95,7 @@ namespace ModularServerRack.UI
 
             if (ImGui.BeginChild("##OverviewLeftCol", new Vector2(leftW, 0f), false))
             {
-                _fleetView.Draw(ctx, _telemetry);
+                _fleetView.Draw(ctx, ctx.Telemetry);
             }
             ImGui.EndChild();
 
@@ -139,7 +138,7 @@ namespace ModularServerRack.UI
             string compVal = snap.TotalCpuCores > 0
                 ? $"CPU {live.CpuUtilPct:F0}% · RAM {live.RamUtilPct:F0}%"
                 : "0 Compute";
-            string gpuSub = snap.TotalGpuTflops > 0.01f ? $" · GPU {live.GpuUtilPct:F0}%" : string.Empty;
+            string gpuSub = snap.TotalGpuCores > 0 ? $" · GPU {live.GpuUtilPct:F0}%" : string.Empty;
             int allVms = live.TotalVms + live.RdVmCount;
             string compSub = $"{live.RunningVms}/{allVms} VMs{gpuSub} · {snap.TotalCpuCores} pCPU";
             Vector4 compAcc = live.CpuContention ? MsrImGuiStyle.StatusErr
@@ -183,13 +182,6 @@ namespace ModularServerRack.UI
                 new MsrKpiItem("COMPUTE & GPU", compVal, compSub, compAcc),
                 new MsrKpiItem("SAN & FABRIC", sanVal, sanSub, sanAcc),
                 new MsrKpiItem("ACTIVE POWER", MsrHardwareSpecs.FormatPower(snap.TotalWatts), pwrSub, pwrAcc));
-        }
-
-        private void EnsurePopupRegistered()
-        {
-            if (_popupRegistered) return;
-            _popupRegistered = true;
-            MsrDatacenterConsole.RegisterPopupWindow(_telemetryPopup);
         }
     }
 }

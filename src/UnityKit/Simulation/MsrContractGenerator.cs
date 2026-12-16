@@ -59,14 +59,14 @@ namespace ModularServerRack.Simulation
         }
 
         public static string FormatDedicatedFloorSummary(
-            int minHosts, int minCpu, int minRam, float minGpuTf, int minGpuVram,
+            int minHosts, int minCpu, int minRam, int minGpuCores, int minGpuVram,
             float minStorTb, float minStorIo, int maxOvc)
         {
             var parts = new List<string>(8);
             if (minHosts > 0) parts.Add($">={minHosts} Hosts");
             if (minCpu > 0) parts.Add($">={minCpu} pCPU");
             if (minRam > 0) parts.Add($">={MsrHardwareSpecs.FormatCapacityGb(minRam)} RAM");
-            if (minGpuTf > 0.01f) parts.Add($">={minGpuTf:F0} TF ({minGpuVram}G)");
+            if (minGpuCores > 0) parts.Add($">={minGpuCores} pGPU ({minGpuVram}G)");
             if (minStorTb > 0.01f) parts.Add($">={MsrHardwareSpecs.FormatStorageTb(minStorTb)} SAN");
             if (minStorIo > 0.01f) parts.Add($">={minStorIo:F0} GB/s");
             if (maxOvc > 0) parts.Add($"Cap <={maxOvc}:1");
@@ -113,13 +113,13 @@ namespace ModularServerRack.Simulation
 
                 int tierA = PickTierForRank(rank, path, rng, preferEntry: false);
                 MsrContractSize sizeA = PickSharedSizeForRank(rank, rng, preferCompact: false);
-                MsrContractOffer offerA = CreateOffer(path, tierA, nextOfferId++, rng, exclude, sizeA);
+                MsrContractOffer offerA = CreateOffer(path, tierA, nextOfferId++, rng, exclude, sizeA, preferLongTerm: false);
                 list.Add(offerA);
                 exclude.Add(offerA.Title);
 
                 int tierB = PickSecondaryTierForRank(rank, tierA, path, rng);
                 MsrContractSize sizeB = PickSharedSizeForRank(rank, rng, preferCompact: sizeA != MsrContractSize.Low);
-                MsrContractOffer offerB = CreateOffer(path, tierB, nextOfferId++, rng, exclude, sizeB);
+                MsrContractOffer offerB = CreateOffer(path, tierB, nextOfferId++, rng, exclude, sizeB, preferLongTerm: true);
                 if (offerA.Mode == MsrWorkloadMode.SlaContinuous &&
                     offerB.Mode == MsrWorkloadMode.SlaContinuous &&
                     offerB.DiurnalProfile == offerA.DiurnalProfile &&
@@ -133,20 +133,20 @@ namespace ModularServerRack.Simulation
                 exclude.Add(offerB.Title);
             }
 
-            // 2. 4 Dedicated Group Private Cloud leases across 4 varied Hosting Paths
+            // 2. 4 Dedicated Group Private Cloud leases (Tier 2-4, 25-50 Days) across 4 varied Hosting Paths
             var pathOrder = new List<int> { 0, 1, 2, 3, 4, 5, 6, 7 };
             for (int i = pathOrder.Count - 1; i > 0; i--)
             {
                 int j = rng.Next(i + 1);
                 int tmp = pathOrder[i]; pathOrder[i] = pathOrder[j]; pathOrder[j] = tmp;
             }
-            // Prefer CloudVms or AiTrainingHosting among the 4 slots so players always see familiar flagship leases
             for (int d = 0; d < 4; d++)
             {
                 var dPath = (MsrHostingPathKind)pathOrder[d];
                 int dRank = GetRank(reps, dPath);
                 int dTier = PickTierForRank(dRank, dPath, rng, preferEntry: false);
-                MsrContractOffer dedOffer = CreateOffer(dPath, dTier, nextOfferId++, rng, exclude, MsrContractSize.DedicatedGroup);
+                dTier = Mathf.Clamp(Math.Max(2, dTier), 2, 4);
+                MsrContractOffer dedOffer = CreateOffer(dPath, dTier, nextOfferId++, rng, exclude, MsrContractSize.DedicatedGroup, preferLongTerm: true);
                 list.Add(dedOffer);
                 exclude.Add(dedOffer.Title);
             }
@@ -200,16 +200,17 @@ namespace ModularServerRack.Simulation
             int offerId,
             System.Random rng,
             HashSet<string> excludeTitles = null,
-            MsrContractSize? forcedSize = null)
+            MsrContractSize? forcedSize = null,
+            bool? preferLongTerm = null)
         {
             if (rng == null) rng = new System.Random();
-            tier = Mathf.Clamp(tier, 1, 4);
+            MsrContractSize size = forcedSize ?? PickSharedSizeForRank(tier, rng, preferCompact: false);
+            tier = size == MsrContractSize.DedicatedGroup ? Mathf.Clamp(Math.Max(2, tier), 2, 4) : Mathf.Clamp(tier, 1, 4);
 
             MsrContractBlueprint bp = MsrContractCatalog.PickBlueprint(path, tier, rng, excludeTitles);
             string client = MsrContractCatalog.PickClientForPath(path, rng);
-            MsrContractSize size = forcedSize ?? PickSharedSizeForRank(tier, rng, preferCompact: false);
 
-            return BuildOfferFromBlueprint(bp, client, tier, offerId, rng, size);
+            return BuildOfferFromBlueprint(bp, client, tier, offerId, rng, size, preferLongTerm);
         }
 
         private static MsrContractOffer BuildOfferFromBlueprint(
@@ -218,7 +219,8 @@ namespace ModularServerRack.Simulation
             int tier,
             int offerId,
             System.Random rng,
-            MsrContractSize size)
+            MsrContractSize size,
+            bool? preferLongTerm)
         {
             MsrHostingPathKind path = bp.Path;
             bool isDedicated = size == MsrContractSize.DedicatedGroup;
@@ -229,14 +231,14 @@ namespace ModularServerRack.Simulation
             // 1. Compute balanced Path+Tier baseline parameters
             int baseMinVms, baseStartVms, baseMaxVms;
             int baseCpu, baseRam;
-            float baseGpuTf = 0f;
+            int baseGpuCores = 0;
             int baseGpuVram = 0;
             float baseVmStor, baseExtraMin = 0f, baseExtraStart = 0f, baseExtraMax = 0f;
             float baseIo, baseWan;
             int baseMinWanTier;
             bool basePin = false, baseBlackBox = false, baseZeroThrottle = false;
             float baseInitDl, baseExpDl, baseUpload = 0f;
-            float baseWorkUnits = 0f, baseDeadlineMult = 2.8f, baseDeadlinePad = 140f;
+            float baseWorkUnits = 0f;
             float basePayout;
             int baseRep;
             bool pathDefaultBatch = false;
@@ -274,11 +276,11 @@ namespace ModularServerRack.Simulation
                     baseVmStor = tier == 1 ? 1.5f : (tier == 2 ? 3f : (tier == 3 ? 6f : 12f));
                     baseIo = tier == 1 ? 1.0f : (tier == 2 ? 2.0f : (tier == 3 ? 4.0f : 8.0f));
                     baseWan = 0.25f * tier;
-                    baseMinWanTier = 0;
-                    baseInitDl = tier == 1 ? 5.0f : (tier == 2 ? 16f : (tier == 3 ? 50f : 140f));
+                    baseMinWanTier = tier >= 3 ? 2 : 1;
+                    baseInitDl = tier == 1 ? 24f : (tier == 2 ? 95f : (tier == 3 ? 340f : 1100f));
                     baseExpDl = tier == 1 ? 2.0f : (tier == 2 ? 6f : (tier == 3 ? 16f : 40f));
-                    baseUpload = tier == 1 ? 2.5f : (tier == 2 ? 8f : (tier == 3 ? 24f : 70f));
-                    baseWorkUnits = tier == 1 ? 110f : (tier == 2 ? 150f : (tier == 3 ? 200f : 260f));
+                    baseUpload = tier == 1 ? 14f : (tier == 2 ? 55f : (tier == 3 ? 195f : 640f));
+                    baseWorkUnits = tier == 1 ? 680f : (tier == 2 ? 1320f : (tier == 3 ? 2600f : 4000f));
                     basePayout = tier == 1 ? 10f : (tier == 2 ? 26f : (tier == 3 ? 65f : 160f));
                     baseRep = 35 * tier;
                     fallbackPrefix = "sim-node";
@@ -309,7 +311,7 @@ namespace ModularServerRack.Simulation
                     baseMinVms = tier <= 2 ? 2 : (tier == 3 ? 3 : 4);
                     baseStartVms = baseMinVms;
                     baseMaxVms = isBatch ? baseStartVms : baseStartVms + (tier <= 2 ? 2 : 4);
-                    baseGpuTf = tier == 1 ? 20f : (tier == 2 ? 40f : (tier == 3 ? 100f : 240f));
+                    baseGpuCores = tier == 1 ? 8 : (tier == 2 ? 16 : (tier == 3 ? 32 : 64));
                     baseGpuVram = tier == 1 ? 12 : (tier == 2 ? 24 : (tier == 3 ? 48 : 96));
                     baseCpu = tier == 1 ? 8 : (tier == 2 ? 12 : (tier == 3 ? 16 : 32));
                     baseRam = tier == 1 ? 32 : (tier == 2 ? 48 : (tier == 3 ? 96 : 192));
@@ -326,11 +328,12 @@ namespace ModularServerRack.Simulation
                     baseIo = tier == 1 ? 2.0f : (tier == 2 ? 3.5f : (tier == 3 ? 8.0f : 16.0f));
                     baseWan = isBatch ? 0.5f * tier : 1.0f * tier;
                     baseMinWanTier = tier >= 3 ? 2 : 1;
-                    baseInitDl = tier == 1 ? 10f : (tier == 2 ? 34f : (tier == 3 ? 110f : 300f));
+                    baseInitDl = isBatch
+                        ? (tier == 1 ? 28f : (tier == 2 ? 105f : (tier == 3 ? 380f : 1250f)))
+                        : (tier == 1 ? 10f : (tier == 2 ? 34f : (tier == 3 ? 110f : 300f)));
                     baseExpDl = tier == 1 ? 3f : (tier == 2 ? 10f : (tier == 3 ? 30f : 80f));
-                    baseUpload = isBatch ? (tier == 1 ? 5f : (tier == 2 ? 16f : (tier == 3 ? 50f : 140f))) : 0f;
-                    baseWorkUnits = isBatch ? (tier == 1 ? 140f : (tier == 2 ? 185f : (tier == 3 ? 230f : 280f))) : 0f;
-                    baseDeadlinePad = 160f;
+                    baseUpload = isBatch ? (tier == 1 ? 16f : (tier == 2 ? 60f : (tier == 3 ? 215f : 720f))) : 0f;
+                    baseWorkUnits = isBatch ? (tier == 1 ? 720f : (tier == 2 ? 1400f : (tier == 3 ? 2750f : 4200f))) : 0f;
                     basePayout = isBatch
                         ? (tier == 1 ? 18f : tier == 2 ? 45f : tier == 3 ? 115f : 300f)
                         : (tier == 1 ? 44f : tier == 2 ? 110f : tier == 3 ? 280f : 720f);
@@ -387,18 +390,16 @@ namespace ModularServerRack.Simulation
                     baseMaxVms = baseMinVms;
                     baseCpu = tier == 1 ? 4 : (tier == 2 ? 8 : (tier == 3 ? 12 : 16));
                     baseRam = tier == 1 ? 8 : (tier == 2 ? 16 : (tier == 3 ? 32 : 64));
-                    baseGpuTf = tier == 1 ? 7.5f : (tier == 2 ? 20f : (tier == 3 ? 50f : 120f));
+                    baseGpuCores = tier == 1 ? 4 : (tier == 2 ? 8 : (tier == 3 ? 16 : 32));
                     baseGpuVram = tier == 1 ? 6 : (tier == 2 ? 12 : (tier == 3 ? 24 : 48));
                     baseVmStor = 1.5f * tier;
                     baseIo = 0.8f * tier;
                     baseWan = 0.35f * tier;
                     baseMinWanTier = 1;
-                    baseInitDl = tier == 1 ? 4.5f : (tier == 2 ? 14f : (tier == 3 ? 42f : 120f));
+                    baseInitDl = tier == 1 ? 20f : (tier == 2 ? 78f : (tier == 3 ? 285f : 920f));
                     baseExpDl = tier == 1 ? 2.0f : (tier == 2 ? 5f : (tier == 3 ? 14f : 35f));
-                    baseUpload = tier == 1 ? 3.0f : (tier == 2 ? 9f : (tier == 3 ? 28f : 75f));
-                    baseWorkUnits = tier == 1 ? 95f : (tier == 2 ? 135f : (tier == 3 ? 175f : 220f));
-                    baseDeadlineMult = 2.6f;
-                    baseDeadlinePad = 130f;
+                    baseUpload = tier == 1 ? 12f : (tier == 2 ? 46f : (tier == 3 ? 165f : 530f));
+                    baseWorkUnits = tier == 1 ? 600f : (tier == 2 ? 1180f : (tier == 3 ? 2350f : 3650f));
                     basePayout = tier == 1 ? 12f : (tier == 2 ? 30f : (tier == 3 ? 75f : 185f));
                     baseRep = 35 * tier;
                     fallbackPrefix = "render-vm";
@@ -414,7 +415,7 @@ namespace ModularServerRack.Simulation
                     baseExtraMax = tier * 14f;
                     baseCpu = tier == 1 ? 6 : (tier == 2 ? 12 : (tier == 3 ? 24 : 32));
                     baseRam = tier == 1 ? 16 : (tier == 2 ? 32 : (tier == 3 ? 64 : 128));
-                    baseGpuTf = tier >= 3 ? (tier == 3 ? 40f : 100f) : 0f;
+                    baseGpuCores = tier >= 3 ? (tier == 3 ? 16 : 32) : 0;
                     baseGpuVram = tier >= 3 ? (tier == 3 ? 24 : 48) : 0;
                     baseVmStor = 2f * tier;
                     baseIo = 1.2f * tier;
@@ -450,17 +451,17 @@ namespace ModularServerRack.Simulation
             int vCpu = RoundEven(baseCpu * bp.CpuMul, minVal: 2);
             int vRam = RoundMultiple(baseRam * bp.RamMul, step: 4, minVal: 4);
 
-            float vGpuTf = baseGpuTf > 0.01f
-                ? RoundHalf(baseGpuTf * bp.GpuMul)
-                : (bp.AddGpuBaseTflops > 0.01f ? RoundHalf(bp.AddGpuBaseTflops) : 0f);
+            int vGpuCores = baseGpuCores > 0
+                ? RoundEven(baseGpuCores * bp.GpuMul, 2)
+                : (bp.AddGpuBaseCores > 0 ? RoundEven(bp.AddGpuBaseCores, 2) : 0);
 
             int vGpuVram = 0;
-            if (vGpuTf > 0.01f)
+            if (vGpuCores > 0)
             {
-                if (baseGpuVram > 0 && baseGpuTf > 0.01f)
+                if (baseGpuVram > 0 && baseGpuCores > 0)
                     vGpuVram = RoundMultiple(baseGpuVram * bp.GpuMul, step: 4, minVal: 4);
                 else
-                    vGpuVram = Math.Min(96, RoundMultiple(vGpuTf * 0.50f, step: 4, minVal: 4));
+                    vGpuVram = Math.Min(96, RoundMultiple(vGpuCores * 1.5f, step: 4, minVal: 4));
             }
 
             float vStor = RoundStorage(baseVmStor * bp.StorageMul, minVal: 0.5f);
@@ -493,30 +494,42 @@ namespace ModularServerRack.Simulation
             bool reqPin = basePin || bp.RequirePin || reqBlackBox;
             bool zeroThrottle = baseZeroThrottle || bp.RequireZeroThrottle;
 
-            // Mode conversion when a specialty contract flips Batch <-> SLA relative to path default
-            // (SLA basePayout is in Cr/hour; Batch basePayout is per completed job ~16% of hourly SLA rate)
+            // Mode conversion when a specialty contract flips Batch <-> SLA relative to path default,
+            // and keep equivalent hourly SLA Cr/hr so long Batch campaigns scale payout cleanly by campaign hours.
             float adjustedPayout = basePayout;
+            float equivHourlySla = basePayout;
             if (isBatch && !pathDefaultBatch)
             {
-                adjustedPayout *= 0.16f;
-                baseWorkUnits = tier == 1 ? 115f : (tier == 2 ? 155f : (tier == 3 ? 200f : 250f));
-                baseUpload = Math.Max(2f, baseInitDl * 0.45f);
+                baseWorkUnits = tier == 1 ? 620f : (tier == 2 ? 1240f : (tier == 3 ? 2450f : 3800f));
+                baseUpload = tier == 1 ? 14f : (tier == 2 ? 52f : (tier == 3 ? 185f : 590f));
+                baseInitDl = tier == 1 ? 22f : (tier == 2 ? 88f : (tier == 3 ? 310f : 980f));
+            }
+            else if (isBatch && pathDefaultBatch)
+            {
+                equivHourlySla = path == MsrHostingPathKind.AiTrainingHosting
+                    ? (tier == 1 ? 44f : tier == 2 ? 110f : tier == 3 ? 280f : 720f)
+                    : basePayout * 6.0f;
             }
             else if (!isBatch && pathDefaultBatch)
             {
                 adjustedPayout *= 6.0f;
+                equivHourlySla = adjustedPayout;
             }
 
             // Adjust Cloud payout cleanly when vmCountMul altered rawStartVms
             if (path == MsrHostingPathKind.CloudVms && baseStartVms > 0)
-                adjustedPayout *= (float)rawStartVms / baseStartVms;
+            {
+                float ratio = (float)rawStartVms / baseStartVms;
+                adjustedPayout *= ratio;
+                equivHourlySla *= ratio;
+            }
 
             // 3. Apply Contract Size (Low: 3-8 VMs | Medium: 8-16 VMs | High: 16-28 VMs | Dedicated Group: Exclusive Cluster)
             int minVms = rawMinVms;
             int startVms = rawStartVms;
             int maxVms = rawMaxVms;
-            int minGrpHosts = 0, minGrpCpu = 0, minGrpRam = 0, minGrpGpuVram = 0, maxGrpOvc = 0;
-            float minGrpGpuTf = 0f, minGrpStorTb = 0f, minGrpStorIo = 0f;
+            int minGrpHosts = 0, minGrpCpu = 0, minGrpRam = 0, minGrpGpuCores = 0, minGrpGpuVram = 0, maxGrpOvc = 0;
+            float minGrpStorTb = 0f, minGrpStorIo = 0f;
             string finalTitle = bp.Title;
             float sizePayoutMul = 1.0f;
             float sizeRepMul = 1.0f;
@@ -594,11 +607,11 @@ namespace ModularServerRack.Simulation
                 int baseGrpRam = tier == 1 ? 256 : (tier == 2 ? 768 : (tier == 3 ? 1920 : 4608));
                 minGrpRam = RoundMultiple(lightRam ? baseGrpRam * 0.75f : baseGrpRam, 64, 128);
 
-                if (vGpuTf > 0.01f)
+                if (vGpuCores > 0)
                 {
-                    float baseGrpTf = tier == 1 ? 90f : (tier == 2 ? 320f : (tier == 3 ? 1000f : 2880f));
+                    int baseGrpGpuCores = tier == 1 ? 48 : (tier == 2 ? 128 : (tier == 3 ? 320 : 768));
                     int baseGrpVr = tier == 1 ? 72 : (tier == 2 ? 192 : (tier == 3 ? 480 : 1152));
-                    minGrpGpuTf = Math.Max(baseGrpTf, RoundHalf(vGpuTf * 3.0f));
+                    minGrpGpuCores = Math.Max(baseGrpGpuCores, RoundEven(vGpuCores * 3.0f, 4));
                     minGrpGpuVram = Math.Max(baseGrpVr, RoundMultiple(vGpuVram * 3.0f, 12, 36));
                 }
 
@@ -619,19 +632,19 @@ namespace ModularServerRack.Simulation
                 int avgHostVcpu = Math.Max(8, (minGrpCpu * maxGrpOvc) / minGrpHosts);
                 vRam = Math.Min(vRam, RoundMultiple(avgHostRam * 0.48f, 4, 8));
                 vCpu = Math.Min(vCpu, RoundEven(avgHostVcpu * 0.45f, 2));
-                if (vGpuTf > 0.01f)
+                if (vGpuCores > 0)
                 {
-                    float avgHostTf = minGrpGpuTf / minGrpHosts;
+                    int avgHostGpu = minGrpGpuCores / minGrpHosts;
                     int avgHostVr = minGrpGpuVram / minGrpHosts;
-                    vGpuTf = Math.Min(vGpuTf, Math.Max(10f, RoundHalf(avgHostTf * 0.65f)));
+                    vGpuCores = Math.Min(vGpuCores, Math.Max(4, RoundEven(avgHostGpu * 0.65f, 2)));
                     vGpuVram = Math.Min(vGpuVram, Math.Max(8, RoundMultiple(avgHostVr * 0.65f, 4, 8)));
                 }
 
                 // Autonomous VM count envelope calibrated safely inside ~78% of the minimum hardware floor
                 int maxByRam = Math.Max(8, Mathf.FloorToInt((minGrpRam * 0.78f) / Math.Max(8, vRam * 0.90f)));
                 int maxByCpu = Math.Max(8, Mathf.FloorToInt((minGrpCpu * maxGrpOvc * 0.78f) / Math.Max(2, vCpu * 0.85f)));
-                int maxByGpu = vGpuTf > 0.01f
-                    ? Math.Max(6, Mathf.FloorToInt((minGrpGpuTf * 0.82f) / Math.Max(5f, vGpuTf)) * 2) // ~half of roles are GPU workers
+                int maxByGpu = vGpuCores > 0
+                    ? Math.Max(6, Mathf.FloorToInt((minGrpGpuCores * 0.82f) / Math.Max(4, vGpuCores)) * 2) // ~half of roles are GPU workers
                     : 40;
                 int safeCap = Math.Min(30, Math.Min(maxByRam, Math.Min(maxByCpu, maxByGpu)));
 
@@ -664,14 +677,59 @@ namespace ModularServerRack.Simulation
                     vWan = Math.Max(0.10f, Mathf.Round((sharedWanBudget / Math.Max(1, startVms)) * 20f) * 0.05f);
             }
 
-            float workUnits = isBatch ? Mathf.Round(baseWorkUnits * bp.BatchDurationMul * (size == MsrContractSize.High ? 1.35f : size == MsrContractSize.Medium ? 1.15f : 1.0f)) : 0f;
-            float deadline = isBatch ? Mathf.Round(workUnits * baseDeadlineMult + baseDeadlinePad) : 0f;
-            float uploadGb = isBatch ? Math.Max(1.5f, Mathf.Round(baseUpload * Math.Max(0.75f, Math.Min(1.5f, bp.StorageMul)) * sizeDlMul * 2f) * 0.5f) : 0f;
-            float initDlGb = Math.Max(2.0f, Mathf.Round(baseInitDl * (0.7f + 0.3f * Math.Min(2.0f, bp.StorageMul)) * sizeDlMul * 2f) * 0.5f);
+            float workUnits = 0f, deadline = 0f, deadlineMargin = 1.35f, uploadGb = 0f, initDlGb;
+            bool forbidInterruptions = false;
+            if (isBatch)
+            {
+                float minWork = tier == 1 ? 540f : (tier == 2 ? 1080f : (tier == 3 ? 2100f : 3300f));
+                float maxWork = tier == 1 ? 900f : (tier == 2 ? 1740f : (tier == 3 ? 3480f : 5400f));
+                float sizeWorkMul = size == MsrContractSize.High ? 1.25f : (size == MsrContractSize.Medium ? 1.12f : 1.0f);
+                workUnits = Mathf.Clamp(Mathf.Round(baseWorkUnits * bp.BatchDurationMul * sizeWorkMul), minWork, maxWork);
+
+                float batchSizeDl = size == MsrContractSize.High ? 1.45f : (size == MsrContractSize.Medium ? 1.22f : 1.0f);
+                float minIngest = tier == 1 ? 18f : (tier == 2 ? 70f : (tier == 3 ? 260f : 850f));
+                float maxIngest = tier == 1 ? 42f : (tier == 2 ? 165f : (tier == 3 ? 600f : 2000f));
+                float minUpload = tier == 1 ? 10f : (tier == 2 ? 40f : (tier == 3 ? 150f : 480f));
+                float maxUpload = tier == 1 ? 24f : (tier == 2 ? 95f : (tier == 3 ? 340f : 1150f));
+
+                initDlGb = Mathf.Clamp(Mathf.Round(baseInitDl * (0.75f + 0.25f * Math.Min(2.0f, bp.StorageMul)) * batchSizeDl * 2f) * 0.5f, minIngest, maxIngest);
+                uploadGb = Mathf.Clamp(Mathf.Round(baseUpload * (0.75f + 0.25f * Math.Min(2.0f, bp.StorageMul)) * batchSizeDl * 2f) * 0.5f, minUpload, maxUpload);
+
+                float roll = (float)rng.NextDouble();
+                deadlineMargin = tier == 1 ? 1.36f + roll * 0.04f
+                               : (tier == 2 ? 1.32f + roll * 0.06f
+                               : (tier == 3 ? 1.28f + roll * 0.07f
+                               : 1.25f + roll * 0.05f));
+
+                forbidInterruptions = tier >= 2 && (zeroThrottle || reqBlackBox ||
+                    (tier == 2 && rng.NextDouble() < 0.25) ||
+                    (tier == 3 && rng.NextDouble() < 0.40) ||
+                    (tier == 4 && rng.NextDouble() < 0.60));
+
+                float estStartIo = Math.Max(1.0f, startVms * vIo * 0.90f);
+                MsrBatchDeadlineBreakdown bd = MsrComputePhysics.ComputeBatchDeadlineBreakdown(
+                    tier, minWanTier, initDlGb, workUnits, uploadGb, estStartIo, deadlineMargin);
+                deadline = bd.CalibratedDeadlineSec;
+                int finalPayoutBatch = Math.Max(25, Mathf.RoundToInt(
+                    equivHourlySla * bp.PayoutMul * sizePayoutMul * (bd.IdealTotalSec / 3600f) * 1.35f * (forbidInterruptions ? 1.15f : 1.0f)));
+                adjustedPayout = finalPayoutBatch;
+            }
+            else
+            {
+                initDlGb = Math.Max(2.0f, Mathf.Round(baseInitDl * (0.7f + 0.3f * Math.Min(2.0f, bp.StorageMul)) * sizeDlMul * 2f) * 0.5f);
+            }
             float expDlGb = (isBatch || isDedicated) ? 0f : Math.Max(1.0f, Mathf.Round(baseExpDl * 2f) * 0.5f);
 
-            int finalPayout = Math.Max(5, Mathf.RoundToInt(adjustedPayout * bp.PayoutMul * sizePayoutMul));
+            int finalPayout = isBatch
+                ? Math.Max(25, Mathf.RoundToInt(adjustedPayout))
+                : Math.Max(5, Mathf.RoundToInt(adjustedPayout * bp.PayoutMul * sizePayoutMul));
             int finalRep = Math.Max(15, Mathf.RoundToInt(baseRep * (0.75f + 0.25f * bp.PayoutMul) * sizeRepMul));
+            int termDays = isBatch
+                ? 0
+                : MsrCalendarAndMarketMath.RollTermDays(tier, isDedicated, preferLongTerm ?? (rng.Next(2) == 1), rng);
+            MsrBillingCadence cadence = isBatch
+                ? MsrBillingCadence.Daily
+                : MsrCalendarAndMarketMath.ResolveBillingCadence(termDays);
 
             return new MsrContractOffer
             {
@@ -687,7 +745,7 @@ namespace ModularServerRack.Simulation
                 MinGroupComputeHosts = minGrpHosts,
                 MinGroupCpuCores = minGrpCpu,
                 MinGroupRamGb = minGrpRam,
-                MinGroupGpuTflops = minGrpGpuTf,
+                MinGroupGpuCores = minGrpGpuCores,
                 MinGroupGpuVramGb = minGrpGpuVram,
                 MinGroupStorageTb = minGrpStorTb,
                 MinGroupStorageIoGbps = minGrpStorIo,
@@ -700,7 +758,7 @@ namespace ModularServerRack.Simulation
                 MaxExtraStorageTb = extraMax,
                 VmCpuCores = vCpu,
                 VmRamGb = vRam,
-                VmGpuTflops = vGpuTf,
+                VmGpuCores = vGpuCores,
                 VmGpuVramGb = vGpuVram,
                 VmStorageTb = vStor,
                 VmStorageIoGbps = vIo,
@@ -714,8 +772,12 @@ namespace ModularServerRack.Simulation
                 UploadResultGb = uploadGb,
                 BatchComputeWorkUnits = workUnits,
                 BatchDeadlineSeconds = deadline,
+                BatchForbidInterruptions = forbidInterruptions,
+                BatchDeadlineMargin = deadlineMargin,
                 PayoutPerCycle = finalPayout,
-                ReputationReward = finalRep
+                ReputationReward = finalRep,
+                TermDays = termDays,
+                BillingCadence = cadence
             };
         }
 
@@ -1152,12 +1214,29 @@ namespace ModularServerRack.Simulation
         /// Effective display VM Class for any live VM (derived cleanly from VM name + live GPU demand,
         /// so zero new save fields are required and GPU badges only show when GPU is actually used).
         /// </summary>
-        public static MsrVmClass GetEffectiveVmClass(string vmName, float vmGpuTflops)
+        public static MsrVmClass GetEffectiveVmClass(string vmName, int vmGpuCores)
         {
-            if (vmGpuTflops > 0.01f)
+            if (vmGpuCores > 0)
                 return MsrVmClass.Accelerator;
             MsrVmClass baseCls = GetBaseVmClassForRole(ExtractRoleFromVmName(vmName));
             return baseCls == MsrVmClass.Accelerator ? MsrVmClass.Compute : baseCls;
+        }
+
+        /// <summary>
+        /// Zero-lock, zero-switch fast path using a transient cache stored directly on <see cref="MsrVmInstance"/>.
+        /// </summary>
+        public static MsrVmClass GetEffectiveVmClass(MsrVmInstance vm)
+        {
+            if (vm == null) return MsrVmClass.App;
+            if (vm.GpuCores > 0) return MsrVmClass.Accelerator;
+            if (!ReferenceEquals(vm._cachedRoleForName, vm.Name))
+            {
+                MsrVmClass baseCls = GetBaseVmClassForRole(ExtractRoleFromVmName(vm.Name));
+                vm._cachedBaseClass = baseCls == MsrVmClass.Accelerator ? MsrVmClass.Compute : baseCls;
+                vm._cachedRoleForName = vm.Name;
+                vm._hasCachedProfile = false;
+            }
+            return vm._cachedBaseClass;
         }
 
         public static string GetRoleForSlot(MsrHostingPathKind path, string title, int slotIndex)
@@ -1178,7 +1257,7 @@ namespace ModularServerRack.Simulation
             string role,
             int baseCpu,
             int baseRam,
-            float baseGpuTf,
+            int baseGpuCores,
             int baseGpuVram,
             float baseStorTb,
             float baseIoGbps,
@@ -1186,7 +1265,7 @@ namespace ModularServerRack.Simulation
             bool forceGpuWorker = false)
         {
             MsrVmClass rawCls = GetBaseVmClassForRole(role);
-            bool contractHasGpu = baseGpuTf > 0.01f;
+            bool contractHasGpu = baseGpuCores > 0;
             bool getsGpu = contractHasGpu &&
                            (forceGpuWorker || rawCls == MsrVmClass.Accelerator || rawCls == MsrVmClass.Compute);
 
@@ -1196,7 +1275,7 @@ namespace ModularServerRack.Simulation
 
             int cpu;
             int ram;
-            float gpuTf = 0f;
+            int gpuCores = 0;
             int gpuVram = 0;
             float stor;
             float io;
@@ -1247,7 +1326,7 @@ namespace ModularServerRack.Simulation
                 case MsrVmClass.Accelerator:
                     cpu = RoundEven(baseCpu * 1.05f, minVal: 4);
                     ram = RoundMultiple(baseRam * 1.05f, step: 4, minVal: 8);
-                    gpuTf = baseGpuTf;
+                    gpuCores = baseGpuCores;
                     gpuVram = baseGpuVram;
                     stor = RoundStorage(baseStorTb * 1.10f, minVal: 1.0f);
                     io = Math.Max(0.5f, Mathf.Round(baseIoGbps * 1.15f * 10f) * 0.1f);
@@ -1264,7 +1343,7 @@ namespace ModularServerRack.Simulation
                     break;
             }
 
-            return new MsrVmSpec(role, effectiveCls, cpu, ram, gpuTf, gpuVram, stor, io, wan);
+            return new MsrVmSpec(role, effectiveCls, cpu, ram, gpuCores, gpuVram, stor, io, wan);
         }
 
         /// <summary>
@@ -1272,9 +1351,9 @@ namespace ModularServerRack.Simulation
         /// first <paramref name="vmCount"/> roles would otherwise contain zero GPU/Compute roles).
         /// </summary>
         private static int FindFallbackGpuSlot(
-            MsrHostingPathKind path, string title, int vmCount, float baseGpuTf)
+            MsrHostingPathKind path, string title, int vmCount, int baseGpuCores)
         {
-            if (baseGpuTf <= 0.01f || vmCount <= 0) return -1;
+            if (baseGpuCores <= 0 || vmCount <= 0) return -1;
             int fallbackSlot = -1;
             for (int i = 0; i < vmCount; i++)
             {
@@ -1294,16 +1373,16 @@ namespace ModularServerRack.Simulation
             int referenceCount,
             int baseCpu,
             int baseRam,
-            float baseGpuTf,
+            int baseGpuCores,
             int baseGpuVram,
             float baseStorTb,
             float baseIoGbps,
             float baseWanGbps)
         {
             string role = GetRoleForSlot(path, title, slotIndex);
-            int fallbackGpuSlot = FindFallbackGpuSlot(path, title, Math.Max(1, referenceCount), baseGpuTf);
+            int fallbackGpuSlot = FindFallbackGpuSlot(path, title, Math.Max(1, referenceCount), baseGpuCores);
             return ComputeVmSpecForRole(
-                role, baseCpu, baseRam, baseGpuTf, baseGpuVram, baseStorTb, baseIoGbps, baseWanGbps,
+                role, baseCpu, baseRam, baseGpuCores, baseGpuVram, baseStorTb, baseIoGbps, baseWanGbps,
                 forceGpuWorker: slotIndex == fallbackGpuSlot);
         }
 
@@ -1314,9 +1393,9 @@ namespace ModularServerRack.Simulation
                 ? GetRoleForSlot(c.Path, c.Title, slotIndex)
                 : roleOverride;
             int refCount = Math.Max(c.MinVms, Math.Max(1, slotIndex + 1));
-            int fallbackGpuSlot = FindFallbackGpuSlot(c.Path, c.Title, refCount, c.VmGpuTflops);
+            int fallbackGpuSlot = FindFallbackGpuSlot(c.Path, c.Title, refCount, c.VmGpuCores);
             return ComputeVmSpecForRole(
-                role, c.VmCpuCores, c.VmRamGb, c.VmGpuTflops, c.VmGpuVramGb,
+                role, c.VmCpuCores, c.VmRamGb, c.VmGpuCores, c.VmGpuVramGb,
                 c.VmStorageTb, c.VmStorageIoGbps, c.VmWanGbps,
                 forceGpuWorker: slotIndex == fallbackGpuSlot);
         }
@@ -1324,17 +1403,17 @@ namespace ModularServerRack.Simulation
         public static MsrVmAggregateSpec ComputeOfferAggregate(MsrContractOffer o, int vmCount)
         {
             if (o == null || vmCount <= 0) return default;
-            int cpu = 0, ram = 0, vram = 0;
-            float gpu = 0f, stor = 0f, io = 0f, wan = 0f;
+            int cpu = 0, ram = 0, gpu = 0, vram = 0;
+            float stor = 0f, io = 0f, wan = 0f;
             for (int i = 0; i < vmCount; i++)
             {
                 MsrVmSpec s = ComputeVmSpecForSlot(
                     o.Path, o.Title, i, vmCount,
-                    o.VmCpuCores, o.VmRamGb, o.VmGpuTflops, o.VmGpuVramGb,
+                    o.VmCpuCores, o.VmRamGb, o.VmGpuCores, o.VmGpuVramGb,
                     o.VmStorageTb, o.VmStorageIoGbps, o.VmWanGbps);
                 cpu += s.CpuCores;
                 ram += s.RamGb;
-                gpu += s.GpuTflops;
+                gpu += s.GpuCores;
                 vram += s.GpuVramGb;
                 stor += s.StorageTb;
                 io += s.StorageIoGbps;
@@ -1350,15 +1429,15 @@ namespace ModularServerRack.Simulation
         public static MsrVmAggregateSpec ComputeScaleUpAggregate(MsrActiveContract c, int addVms)
         {
             if (c == null || addVms <= 0) return default;
-            int cpu = 0, ram = 0, vram = 0;
-            float gpu = 0f, stor = 0f, io = 0f, wan = 0f;
+            int cpu = 0, ram = 0, gpu = 0, vram = 0;
+            float stor = 0f, io = 0f, wan = 0f;
             int baseSlot = Math.Max(0, c.NextVmSequence - 1);
             for (int i = 0; i < addVms; i++)
             {
                 MsrVmSpec s = ComputeVmSpecForActiveSlot(c, baseSlot + i);
                 cpu += s.CpuCores;
                 ram += s.RamGb;
-                gpu += s.GpuTflops;
+                gpu += s.GpuCores;
                 vram += s.GpuVramGb;
                 stor += s.StorageTb;
                 io += s.StorageIoGbps;
@@ -1379,7 +1458,7 @@ namespace ModularServerRack.Simulation
             {
                 MsrVmSpec s = ComputeVmSpecForSlot(
                     o.Path, o.Title, i, o.StartVms,
-                    o.VmCpuCores, o.VmRamGb, o.VmGpuTflops, o.VmGpuVramGb,
+                    o.VmCpuCores, o.VmRamGb, o.VmGpuCores, o.VmGpuVramGb,
                     o.VmStorageTb, o.VmStorageIoGbps, o.VmWanGbps);
                 counts[(int)s.Class]++;
             }
@@ -1402,7 +1481,7 @@ namespace ModularServerRack.Simulation
             GetTopologyRoles(o.Path, o.Title, out string[] coreRoles, out string[] scaleRoles);
             string role = (scaleRoles != null && scaleRoles.Length > 0) ? scaleRoles[0] : GetRoleForSlot(o.Path, o.Title, o.StartVms);
             return ComputeVmSpecForRole(
-                role, o.VmCpuCores, o.VmRamGb, o.VmGpuTflops, o.VmGpuVramGb,
+                role, o.VmCpuCores, o.VmRamGb, o.VmGpuCores, o.VmGpuVramGb,
                 o.VmStorageTb, o.VmStorageIoGbps, o.VmWanGbps);
         }
 
@@ -1478,6 +1557,24 @@ namespace ModularServerRack.Simulation
         ///   - Real-Time HFT / Transcode / GPU Train &amp; Render (36-46% avg): 2:1 (1:1 for zero-throttle HFT).
         ///   - Pure CPU HPC / Physics Solvers (62-78% avg): genuinely wants 1:1 Dedicated cores!
         /// </summary>
+        public static MsrVmRoleProfile GetRoleWorkloadProfile(MsrVmInstance vm, MsrHostingPathKind fallbackPath)
+        {
+            if (vm == null) return GetRoleWorkloadProfile((string)null, fallbackPath);
+            if (vm._hasCachedProfile && ReferenceEquals(vm._cachedRoleForName, vm.Name) && vm._cachedProfilePath == fallbackPath)
+                return vm._cachedRoleProfile;
+
+            if (!ReferenceEquals(vm._cachedRoleForName, vm.Name))
+            {
+                MsrVmClass baseCls = GetBaseVmClassForRole(ExtractRoleFromVmName(vm.Name));
+                vm._cachedBaseClass = baseCls == MsrVmClass.Accelerator ? MsrVmClass.Compute : baseCls;
+                vm._cachedRoleForName = vm.Name;
+            }
+            vm._cachedRoleProfile = GetRoleWorkloadProfile(vm.Name, fallbackPath);
+            vm._cachedProfilePath = fallbackPath;
+            vm._hasCachedProfile = true;
+            return vm._cachedRoleProfile;
+        }
+
         public static MsrVmRoleProfile GetRoleWorkloadProfile(string vmName, MsrHostingPathKind fallbackPath)
         {
             string role = ExtractRoleFromVmName(vmName);
@@ -1646,7 +1743,7 @@ namespace ModularServerRack.Simulation
             MsrDiurnalProfile diurnalProfile = MsrDiurnalProfile.AlwaysOn)
         {
             if (cpuCores <= 0) return 0f;
-            float tierClockMhz = MsrHardwareSpecs.ReferenceCoreClockMhz * (1.0f + (Mathf.Clamp(tier, 1, 4) - 1) * 0.16f);
+            float tierClockMhz = MsrComputePhysics.GetRefCpuClockMhz(tier);
             MsrVmRoleProfile prof = GetRoleWorkloadProfile(vmName, path);
             float peakMult = MsrLivingVmSim.GetDiurnalPeakMultiplier(diurnalProfile);
             float estDuty = Mathf.Clamp(prof.BaseDuty * peakMult, 0.04f, 0.99f);
@@ -1667,7 +1764,7 @@ namespace ModularServerRack.Simulation
             if (vm.Status == MsrVmStatus.Downloading || vm.Status == MsrVmStatus.Offline)
                 return 0f;
 
-            float tierClockMhz = MsrHardwareSpecs.ReferenceCoreClockMhz * (1.0f + (Mathf.Clamp(c.Tier, 1, 4) - 1) * 0.16f);
+            float tierClockMhz = MsrComputePhysics.GetRefCpuClockMhz(c.Tier);
             float maxVmMhz = vm.CpuCores * tierClockMhz;
 
             if (vm.Status == MsrVmStatus.Provisioning)
@@ -1681,9 +1778,23 @@ namespace ModularServerRack.Simulation
                 return maxVmMhz * duty;
             }
 
-            MsrVmRoleProfile prof = GetRoleWorkloadProfile(vm.Name, c.Path);
             float cPhase = (c.ContractId * 1.6180339f) % 6.283185f;
             float vPhase = (vm.VmId * 2.3999632f) % 6.283185f;
+
+            if (c.Mode == MsrWorkloadMode.BatchJob)
+            {
+                MsrVmClass vmCls = GetEffectiveVmClass(vm);
+                if (vmCls == MsrVmClass.Compute || vmCls == MsrVmClass.Accelerator)
+                {
+                    float workerWave = Mathf.Sin((float)((simTimeSec / 95f) * 6.283185f + vPhase));
+                    duty = Mathf.Clamp(0.965f + 0.025f * workerWave, 0.95f, 0.99f);
+                    return maxVmMhz * duty;
+                }
+                duty = 0.16f;
+                return maxVmMhz * duty;
+            }
+
+            MsrVmRoleProfile prof = GetRoleWorkloadProfile(vm, c.Path);
 
             float slowWave = Mathf.Sin((float)((simTimeSec / prof.WavePeriodSec) * 6.283185f + cPhase));
             float fastRipple = Mathf.Sin((float)((simTimeSec / (prof.WavePeriodSec * 0.37f)) * 6.283185f + vPhase)) * 0.35f;

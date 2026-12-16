@@ -142,7 +142,7 @@ namespace ModularServerRack.UI
                         "To enable wireless roaming on a datacenter:\n" +
                         "  1. Plug a Hot-Swap Firewall & Mgmt Module into any 1U Modular Network Chassis.\n" +
                         "  2. Power on the host 12U Server Rack.\n" +
-                        "  3. Open the Security tab on a wired Desktop Computer to set your Network ID & PIN.\n\n" +
+                        "  3. Open MSR-VE -> Firewall & SDN on a wired Desktop Computer to set your Network ID & PIN.\n\n" +
                         "If your target network has Stealth (Hide Network ID) enabled, type its exact ID on the right.",
                         MsrImGuiStyle.StatusWarn,
                         badgeText: "SCANNING",

@@ -28,6 +28,7 @@ namespace ModularServerRack.Simulation
 
         public const byte LedFlagBusy = 1;
         public const byte LedFlagWarn = 2;
+        public const byte LedFlagMaint = 4;
 
         // Live ephemeral R&D Worker VMs spawned across participating Compute Servers during active Research
         internal sealed class MsrRdVmEntry
@@ -50,13 +51,31 @@ namespace ModularServerRack.Simulation
         public static List<MsrActiveContract> ActiveContracts => MsrHypervisorContext.ActiveContracts;
         public static List<MsrCompletedLogEntry> RecentHistory => MsrHypervisorContext.RecentHistory;
         public static int StateRevision => MsrHypervisorContext.StateRevision;
+        public static bool OnboardingDismissed => MsrHypervisorContext.OnboardingDismissed;
         public static float MarketRateMultiplier => MsrHypervisorContext.MarketRateMultiplier;
         internal static bool HasImportedWorldSimThisLoad => MsrHypervisorContext.HasImportedWorldSimThisLoad;
 
         public static float GetNormalizedTimeOfDay01() => MsrHypervisorContext.GetNormalizedTimeOfDay01();
 
-        public static MsrMeteredBillBreakdown EvaluateContractBill(MsrActiveContract c) =>
-            MsrMeteredBilling.EvaluateLiveBreakdown(c, MsrConfig.ContractPayoutMultiplier, MsrHypervisorContext.MarketRateMultiplier);
+        public static MsrMeteredBillBreakdown EvaluateContractBill(MsrActiveContract c)
+        {
+            if (c == null)
+                return MsrMeteredBilling.EvaluateLiveBreakdown(null, MsrConfig.ContractPayoutMultiplier, 1.0f, 1.0f);
+            return MsrMeteredBilling.EvaluateLiveBreakdown(
+                c,
+                MsrConfig.ContractPayoutMultiplier,
+                c.LockedMarketRateMultiplier,
+                MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(c.Path));
+        }
+
+        internal static bool ResolveContractRenewal(int contractId, bool renew, out string feedback) =>
+            MsrContractCommandService.ResolveContractRenewal(contractId, renew, out feedback);
+
+        internal static void ComputeEarlyTerminationPenalty(MsrActiveContract c, out int buyoutCr, out int repLoss) =>
+            MsrContractBillingService.ComputeEarlyTerminationPenalty(c, out buyoutCr, out repLoss);
+
+        internal static int ComputeTermCompletionBonus(MsrActiveContract c) =>
+            MsrContractBillingService.ComputeTermCompletionBonus(c);
 
         // =====================================================================
         // LIFECYCLE & 0.5-SECOND HYPERVISOR TICK PIPELINE
@@ -84,6 +103,7 @@ namespace ModularServerRack.Simulation
             if (!MsrHypervisorContext.WasRunning)
             {
                 MsrHypervisorContext.WasRunning = true;
+                MsrHypervisorContext.WorldLoadGraceRemainingSec = 3.0f;
                 MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
                 MsrContractCommandService.EnsureOffersPopulated();
             }
@@ -114,6 +134,13 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        private static readonly Dictionary<MsrNetworkBucket, List<MsrActiveContract>> _contractsByBucket =
+            new Dictionary<MsrNetworkBucket, List<MsrActiveContract>>(8);
+        private static readonly Stack<List<MsrActiveContract>> _contractListPool =
+            new Stack<List<MsrActiveContract>>(8);
+        private static readonly List<MsrActiveContract> _orphanedContracts = new List<MsrActiveContract>(8);
+        private static readonly List<MsrActiveContract> _toRemoveContracts = new List<MsrActiveContract>(8);
+
         private static void StepSimulation(float dt)
         {
             bool profOn = MsrPerfProfiler.Enabled;
@@ -132,8 +159,9 @@ namespace ModularServerRack.Simulation
             var buckets = MsrHypervisorNetworkTopology.BuildNetworkBuckets();
 
             // 2. Match every Active Contract to its Data Cable Network bucket
-            var contractsByBucket = new Dictionary<MsrNetworkBucket, List<MsrActiveContract>>();
-            var orphanedContracts = new List<MsrActiveContract>();
+            _contractsByBucket.Clear();
+            _orphanedContracts.Clear();
+            _toRemoveContracts.Clear();
 
             for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
             {
@@ -141,27 +169,26 @@ namespace ModularServerRack.Simulation
                 MsrNetworkBucket match = MsrHypervisorNetworkTopology.FindBucketForContract(buckets, c);
                 if (match != null)
                 {
-                    if (!contractsByBucket.TryGetValue(match, out var list))
+                    if (!_contractsByBucket.TryGetValue(match, out var list))
                     {
-                        list = new List<MsrActiveContract>();
-                        contractsByBucket[match] = list;
+                        list = _contractListPool.Count > 0 ? _contractListPool.Pop() : new List<MsrActiveContract>(16);
+                        _contractsByBucket[match] = list;
                     }
                     list.Add(c);
                 }
                 else
                 {
-                    orphanedContracts.Add(c);
+                    _orphanedContracts.Add(c);
                 }
             }
             if (profOn) MsrPerfProfiler.End(MsrPerfSection.SimTopology, topoT0);
 
-            // 3. Tick each isolated Data Cable Network independently
-            var toRemove = new List<MsrActiveContract>();
+            // 3. Pass A: SAN + WAN + same-site transfers across buckets, then cross-site drains & tunnel migrations
             long sanTicks = 0L, xferTicks = 0L, vmSlaTicks = 0L, rdTicks = 0L;
             for (int b = 0; b < buckets.Count; b++)
             {
                 MsrNetworkBucket net = buckets[b];
-                contractsByBucket.TryGetValue(net, out var netContracts);
+                _contractsByBucket.TryGetValue(net, out var netContracts);
 
                 long tSan = profOn ? Stopwatch.GetTimestamp() : 0L;
                 MsrWorkloadSlaEvaluator.EvaluateBucketGroupSanState(net, netContracts);
@@ -170,12 +197,27 @@ namespace ModularServerRack.Simulation
                 if (netContracts != null && netContracts.Count > 0)
                 {
                     long tXf = profOn ? Stopwatch.GetTimestamp() : 0L;
-                    MsrTransferPipeline.TickNetworkWanTransfers(net, netContracts, dt, toRemove);
+                    MsrTransferPipeline.TickNetworkWanTransfers(net, netContracts, dt, _toRemoveContracts);
                     MsrTransferPipeline.TickNetworkLiveMigrations(net, netContracts, dt);
                     if (profOn) xferTicks += Stopwatch.GetTimestamp() - tXf;
+                }
+            }
 
+            long tCross = profOn ? Stopwatch.GetTimestamp() : 0L;
+            MsrWorkloadSlaEvaluator.TickHostMaintenanceDrains(buckets, dt);
+            MsrTransferPipeline.TickCrossSiteLiveMigrations(buckets, _contractsByBucket, _contractListPool, dt);
+            if (profOn) xferTicks += Stopwatch.GetTimestamp() - tCross;
+
+            // Pass B: Placement, Auto-DRS, SLA / Batch evaluation, and R&D Workers per bucket
+            for (int b = 0; b < buckets.Count; b++)
+            {
+                MsrNetworkBucket net = buckets[b];
+                _contractsByBucket.TryGetValue(net, out var netContracts);
+
+                if (netContracts != null && netContracts.Count > 0)
+                {
                     long tVm = profOn ? Stopwatch.GetTimestamp() : 0L;
-                    MsrWorkloadSlaEvaluator.TickNetworkVmPlacementAndSla(net, netContracts, dt, toRemove);
+                    MsrWorkloadSlaEvaluator.TickNetworkVmPlacementAndSla(net, netContracts, dt, _toRemoveContracts);
                     if (profOn) vmSlaTicks += Stopwatch.GetTimestamp() - tVm;
                 }
 
@@ -203,11 +245,23 @@ namespace ModularServerRack.Simulation
 
             // 4. Orphaned contracts (all racks destroyed / unwired / removed) degrade SLA cleanly
             long tOrph = profOn ? Stopwatch.GetTimestamp() : 0L;
-            MsrWorkloadSlaEvaluator.TickOrphanedContracts(orphanedContracts, dt, toRemove);
+            MsrWorkloadSlaEvaluator.TickOrphanedContracts(_orphanedContracts, dt, _toRemoveContracts);
             if (profOn) vmSlaTicks += Stopwatch.GetTimestamp() - tOrph;
 
-            for (int i = 0; i < toRemove.Count; i++)
-                MsrHypervisorContext.ActiveContracts.Remove(toRemove[i]);
+            for (int i = 0; i < _toRemoveContracts.Count; i++)
+                MsrHypervisorContext.ActiveContracts.Remove(_toRemoveContracts[i]);
+
+            for (int b = 0; b < buckets.Count; b++)
+            {
+                if (_contractsByBucket.TryGetValue(buckets[b], out var list))
+                {
+                    list.Clear();
+                    _contractListPool.Push(list);
+                }
+            }
+            _contractsByBucket.Clear();
+            _orphanedContracts.Clear();
+            _toRemoveContracts.Clear();
 
             MsrHypervisorContext.StateRevision++;
 
@@ -331,6 +385,33 @@ namespace ModularServerRack.Simulation
         public static void SetGroupSanThinRatio(long scopeId, string groupName, float ratio) =>
             MsrHypervisorContext.SetGroupSanThinRatio(scopeId, groupName, ratio);
 
+        public static MsrClusterHaPolicy GetClusterHaPolicy(long scopeId, string clusterName) =>
+            MsrHypervisorContext.GetClusterHaPolicy(scopeId, clusterName);
+
+        public static void SetClusterHaPolicy(long scopeId, string clusterName, MsrClusterHaPolicy policy) =>
+            MsrHypervisorContext.SetClusterHaPolicy(scopeId, clusterName, policy);
+
+        public static MsrClusterDrsMode GetClusterDrsMode(long scopeId, string clusterName) =>
+            MsrHypervisorContext.GetClusterDrsMode(scopeId, clusterName);
+
+        public static void SetClusterDrsMode(long scopeId, string clusterName, MsrClusterDrsMode mode) =>
+            MsrHypervisorContext.SetClusterDrsMode(scopeId, clusterName, mode);
+
+        internal static MsrVeClusterConfig FindClusterConfig(long scopeId, string clusterName) =>
+            MsrHypervisorContext.FindClusterConfig(scopeId, clusterName);
+
+        internal static MsrVeClusterConfig GetOrCreateClusterConfig(long scopeId, string clusterName) =>
+            MsrHypervisorContext.GetOrCreateClusterConfig(scopeId, clusterName);
+
+        public static MsrHostMaintenanceState GetHostMaintenanceState(long hostRefId) =>
+            MsrHypervisorContext.GetHostMaintenanceState(hostRefId);
+
+        public static MsrHostMaintenanceRecord GetHostMaintenanceRecord(long hostRefId) =>
+            MsrHypervisorContext.GetHostMaintenanceRecord(hostRefId);
+
+        public static int GetHostedLiveCustVms(long computeUnitRefId) =>
+            MsrHypervisorContext.GetHostedLiveCustVms(computeUnitRefId);
+
         public static int RebalanceGroup(long scopeId, HashSet<long> networkRackIds, string groupName) =>
             MsrVmPlacementScheduler.RebalanceGroup(scopeId, networkRackIds, groupName);
 
@@ -351,6 +432,21 @@ namespace ModularServerRack.Simulation
 
         public static int GetHostAllocatedVcpu(long computeUnitRefId) =>
             MsrHypervisorContext.GetHostAllocatedVcpu(computeUnitRefId);
+
+        public static float GetHostLiveGpuMhz(long computeUnitRefId) =>
+            MsrHypervisorContext.GetHostLiveGpuMhz(computeUnitRefId);
+
+        public static int GetHostAllocatedVgpu(long computeUnitRefId) =>
+            MsrHypervisorContext.GetHostAllocatedVgpu(computeUnitRefId);
+
+        public static float GetHostCpuDelayMs(long computeUnitRefId) =>
+            MsrHypervisorContext.GetHostCpuDelayMs(computeUnitRefId);
+
+        public static float GetHostGpuDelayMs(long computeUnitRefId) =>
+            MsrHypervisorContext.GetHostGpuDelayMs(computeUnitRefId);
+
+        public static float GetGroupSanIoDelayMs(long scopeId, string groupName) =>
+            MsrHypervisorContext.GetGroupSanIoDelayMs(scopeId, groupName);
 
         public static List<MsrVmInstance> GetHostedVms(long computeUnitRefId) =>
             MsrHypervisorContext.GetHostedVms(computeUnitRefId);
@@ -389,7 +485,7 @@ namespace ModularServerRack.Simulation
             string groupName,
             int addCpu,
             int addRam,
-            float addGpuTf,
+            int addGpuCores,
             int addGpuVram,
             float addStorageTb,
             float addStorageIoGbps,
@@ -407,25 +503,38 @@ namespace ModularServerRack.Simulation
             int minGrpHosts = 0,
             int minGrpCpu = 0,
             int minGrpRam = 0,
-            float minGrpGpuTf = 0f,
+            int minGrpGpuCores = 0,
             int minGrpGpuVram = 0,
             float minGrpStorTb = 0f,
             float minGrpStorIo = 0f,
             int maxGrpOvc = 0,
-            MsrDiurnalProfile incomingDiurnalProfile = MsrDiurnalProfile.AlwaysOn) =>
+            MsrDiurnalProfile incomingDiurnalProfile = MsrDiurnalProfile.AlwaysOn,
+            int vlanId = 1,
+            bool autoCreateIsolatedVlan = false,
+            bool contractHasExternalWan = false) =>
             MsrGroupAdmissionService.CanGroupFit(
-                snap, groupName, addCpu, addRam, addGpuTf, addGpuVram,
+                snap, groupName, addCpu, addRam, addGpuCores, addGpuVram,
                 addStorageTb, addStorageIoGbps, addWanGbps, minWanTier,
                 reqPinFirewall, reqBlackBoxL2, requireWanForDownload, excludeContractId, out reason,
                 incomingVmSpecs, incomingTier, incomingPath, isDedicatedGroup,
-                minGrpHosts, minGrpCpu, minGrpRam, minGrpGpuTf, minGrpGpuVram,
-                minGrpStorTb, minGrpStorIo, maxGrpOvc, incomingDiurnalProfile);
+                minGrpHosts, minGrpCpu, minGrpRam, minGrpGpuCores, minGrpGpuVram,
+                minGrpStorTb, minGrpStorIo, maxGrpOvc, incomingDiurnalProfile,
+                vlanId, autoCreateIsolatedVlan, contractHasExternalWan);
 
         internal static bool CanAcceptOffer(MsrNetworkSnapshot snap, MsrContractOffer offer, string groupName, out string reason) =>
             MsrGroupAdmissionService.CanAcceptOffer(snap, offer, groupName, out reason);
 
+        internal static bool CanAcceptOffer(
+            MsrNetworkSnapshot snap, MsrContractOffer offer, string groupName, int vlanId, bool autoCreateIsolatedVlan, out string reason) =>
+            MsrGroupAdmissionService.CanAcceptOffer(snap, offer, groupName, vlanId, autoCreateIsolatedVlan, out reason);
+
         internal static bool CanMigrateContractTo(MsrNetworkSnapshot snap, MsrActiveContract contract, string destGroup, out string reason) =>
             MsrGroupAdmissionService.CanMigrateContractTo(snap, contract, destGroup, out reason);
+
+        internal static bool CanMigrateContractTo(
+            MsrNetworkSnapshot srcSnap, MsrNetworkSnapshot dstSnap, MsrActiveContract contract,
+            string destGroup, int destVlanId, bool autoCreateIsolatedVlan, out string reason) =>
+            MsrGroupAdmissionService.CanMigrateContractTo(srcSnap, dstSnap, contract, destGroup, destVlanId, autoCreateIsolatedVlan, out reason);
 
         internal static bool CanApproveChangeOrder(MsrNetworkSnapshot snap, MsrActiveContract contract, out string reason) =>
             MsrGroupAdmissionService.CanApproveChangeOrder(snap, contract, out reason);
@@ -433,8 +542,36 @@ namespace ModularServerRack.Simulation
         internal static bool AcceptOffer(MsrNetworkSnapshot snap, int offerId, string groupName, out string feedback) =>
             MsrContractCommandService.AcceptOffer(snap, offerId, groupName, out feedback);
 
+        internal static bool AcceptOffer(
+            MsrNetworkSnapshot snap, int offerId, string groupName, int vlanId, bool autoCreateIsolatedVlan,
+            Dictionary<int, long> initialVmHosts, Dictionary<int, bool> initialVmPins, out string feedback) =>
+            MsrContractCommandService.AcceptOffer(snap, offerId, groupName, vlanId, autoCreateIsolatedVlan, initialVmHosts, initialVmPins, out feedback);
+
         internal static bool StartContractMigration(MsrNetworkSnapshot snap, int contractId, string destGroup, out string feedback) =>
             MsrContractCommandService.StartContractMigration(snap, contractId, destGroup, out feedback);
+
+        internal static bool StartContractMigration(
+            MsrNetworkSnapshot srcSnap, MsrNetworkSnapshot dstSnap, int contractId,
+            string destGroup, int destVlanId, bool autoCreateIsolatedVlan, out string feedback) =>
+            MsrContractCommandService.StartContractMigration(srcSnap, dstSnap, contractId, destGroup, destVlanId, autoCreateIsolatedVlan, out feedback);
+
+        internal static bool CancelContractMigration(int contractId, out string feedback) =>
+            MsrContractCommandService.CancelContractMigration(contractId, out feedback);
+
+        internal static int ForceRecoverSplitQuorum(MsrNetworkSnapshot snap, string clusterName, out string feedback) =>
+            MsrContractCommandService.ForceRecoverSplitQuorum(snap, clusterName, out feedback);
+
+        internal static bool SetHostMaintenance(long hostRefId, bool enter, string clusterNameHint, out string feedback) =>
+            MsrContractCommandService.SetHostMaintenance(hostRefId, enter, clusterNameHint, out feedback);
+
+        public static bool TryGetLivePullHazard(long unitRefId, out int liveCustomerVms, out bool isDraining) =>
+            MsrContractCommandService.TryGetLivePullHazard(unitRefId, out liveCustomerVms, out isDraining);
+
+        public static void NotifyRecklessHostPull(long pulledHostRefId, string hostName) =>
+            MsrContractCommandService.NotifyRecklessHostPull(pulledHostRefId, hostName);
+
+        public static bool TryCheckSsdHotPullSanFull(MsrRack12U rack, string clusterName, int ssdTier) =>
+            MsrContractCommandService.TryCheckSsdHotPullSanFull(rack, clusterName, ssdTier);
 
         internal static int EvacuateGroup(MsrNetworkSnapshot snap, string srcGroup, string destGroup, out string feedback) =>
             MsrContractCommandService.EvacuateGroup(snap, srcGroup, destGroup, out feedback);
@@ -444,6 +581,9 @@ namespace ModularServerRack.Simulation
 
         internal static void SetAutoApprove(int contractId, bool enabled) =>
             MsrContractCommandService.SetAutoApprove(contractId, enabled);
+
+        internal static bool SetVmHostPin(int contractId, int vmId, long targetHostRefId, bool pinned, out string feedback) =>
+            MsrContractCommandService.SetVmHostPin(contractId, vmId, targetHostRefId, pinned, out feedback);
 
         internal static bool CancelContract(int contractId, out string feedback, bool forceImmediate = false) =>
             MsrContractCommandService.CancelContract(contractId, out feedback, forceImmediate);

@@ -6,6 +6,48 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.5.0] — 2026-12-16
+
+### Added
+- **Server Diagnostic Tablet Cartridge (`ItemMsrDiagnosticCartridge`):**
+  - Craftable in the Tier 1 Electronics Printer (`8 s`, `750 J`, `6 Silicon · 4 Copper · 2 Gold`) as a native `Cartridge` compatible with `ItemTablet`, dual-slot `ItemAdvancedTablet`, and `ApplianceTabletDock`.
+  - First-person aim-to-inspect live diagnostics for `12U` Racks, `1U/2U` Compute Servers, individual seated `4U` Blades (`B1–B8` via per-bay targeting), `4U` Blade Enclosures, `2U` Storage Servers, `1U` Network Chassis, and Workbench/Portable servers, with a `4.5 s` sticky hold and `0.14 s` debounced scroll-wheel switching across 3 pages (**Vitals & Faults**, **Workloads & VMs**, **Hardware Bays**).
+  - Standby mode displaying active **UID Locate Beacons** with live distance rangefinder (`m`) and nearby wireless Firewalls (`<= 35 m`), rendered onto a pooled `4 Hz` zero-GC `360 × 280` uGUI screen (`MsrDiagnosticCartridge`, `MsrTabletDiagScreenView`).
+- **MSR-VE Unified Virtualization, VLANs, Cluster HA/Auto-DRS & Multi-Site WAN Tunnels (`Tabs/MsrVe/`, `MsrVeClusterModel`, `MsrSiteTunnelService`):**
+  - Consolidated `Groups` and `Security` into a hierarchical **`MSR-VE`** management explorer (`Datacenter`, `Site Firewall & SDN`, `Cluster Summary`, `Compute Nodes`, `Storage SAN`, `VLANs`, `Workloads`, and `Unassigned`) paired with a cross-site **Deployment Matrix** (`MsrDeploymentMatrixView`) when accepting contracts.
+  - **Per-Cluster VLANs (`MsrVlanConfig`):** Configurable VLAN segmentation with `PublicWan`, `FirewallPin`, `AirGapEnclave`, and `InternalSanOnly` routing modes, `SharedMultiTenant` / `SingleClientIsolated` tenancy isolation, and per-VLAN WAN QoS bandwidth caps.
+  - **Cluster HA & Latency-Aware Auto-DRS:** Added 3-node quorum High Availability (`MsrClusterHaPolicy.AutoQuorum`) with automatic failover and split-quorum recovery, plus latency-aware automatic VM balancing (`MsrClusterDrsMode.AutoLatencyAware`).
+  - **Graceful Host Maintenance Mode (`MsrHostMaintenanceState`):** Added `Active` / `Draining` / `InMaintenance` host lifecycle with live VM evacuation, amber chassis maintenance LED signaling, and live-pull hazard warnings (including `SAN-FULL` SSD hot-pull guards on `2U Storage Servers`).
+  - **Encrypted Multi-Site WAN Tunnels (`MsrSiteTunnelService`):** Firewall-to-Firewall WAN peering across separate datacenter rooms with `L1↔L1` / `L2↔L2` security-tier enforcement, automatic `AuthEpoch` revocation invalidation, and cross-site live VM migration.
+- **Fixed-Term SLA Contracts, Solar-System Calendar & Global Market (`MsrCalendarAndMarketMath`, `MsrGlobalMarketEngine`, `MsrContractMarketAndRepView`):**
+  - **Solar-System Calendar & Demand Waves:** Deterministic `20`-minute Contract Days (`1200 s`), zero-mean weekly and `28`-day monthly SLA load waves, and a rolling `28`-day (`56` half-day sample) market history ring buffer.
+  - **Global Market & Standing Yield:** Multi-harmonic per-path market rate waves plus a `12`-event Solar-System macro market event engine, continuous Reputation XP to **Standing Yield** (`1.00×–1.20×`), and a reworked **`Market & Reputation`** view replacing the old Reputation sub-tab.
+  - **Fixed-Term Leases, Dividends & Renewals:** `3–50 Day` fixed-term SLA contracts (including `25–50 Day` Tier 2–4 Monthly Dedicated Leases) locking market rates at signing, `+5%` clean-statement dividends & Standing XP (`Daily` / `Weekly` / `Monthly` at `>= 95%` uptime), `+15%` term maturity bonus, zero-downtime renewal offers (`OfferPending` / `WillRenew` / `WillExpire`) with Overview `RENEWAL` action alerts, prorated early-break buyouts, and automatic `V5 -> V6` save migration (`>= 2.0 Days` remaining on migrated active SLA contracts).
+- **Live NOC Monitoring, Host Heatmap & Root-Cause Health Triage (`Tabs/Monitoring/`):**
+  - Replaced the legacy `Workloads` tab with **`Monitoring`**: a 5-card interactive Operational Triage KPI strip, **`Health & Triage`** combining a live root-cause **Bottleneck Detector** (`MsrBottleneckCollector`: noisy neighbor contention, clock-speed caps, SAN I/O contention, thermal throttling) with a color-coded **Host Heatmap** (`MsrHostHeatmapView`), a filterable **`All VMs`** fleet explorer (`MsrMonitoringAllVmsView`), and an inline **`Telemetry & Capacity`** view (`MsrMonitoringTelemetryView`).
+- **Commissioning Onboarding & Shared 6-Chart Live Telemetry (`MsrOnboardingAdvisor`, `MsrProgressionTracker`, `MsrTelemetryChartsView`, `MsrOverviewCommissioningView`):**
+  - Added lifecycle progression tracking (`ClosetSetup` -> `PressurizedServerRoom` -> `EnterpriseDatacenter` -> `FrontierMegaproject`), an interactive Overview **Commissioning Checklist**, and zero-ready offer diagnosis with 1-click jumps to missing hardware or configuration steps.
+  - Added a shared 6-chart rolling telemetry suite with category filters (`All (6)`, `Compute & SAN`, `Network & SLA`, `Power & Thermal`, `Market & Yield`) rendered consistently across Overview, Monitoring, and the pop-out Telemetry Monitor window.
+
+### Changed
+- **Physical GPU/CPU Clock Physics, Workload Archetypes & Batch Campaigns (`MsrComputePhysics`, `MsrHardwareSpecs`):**
+  - Migrated `MsrGpuSpec` from abstract TFLOPS to physical GPU cores and clock speed (`T1: 8 cores @ 1.5 GHz / 12 GB VRAM`, `T2: 16 cores @ 2.2 GHz / 24 GB VRAM`, `T3: 32 cores @ 3.0 GHz / 48 GB VRAM`, `T4: 64 cores @ 3.8 GHz / 96 GB VRAM`), unifying CPU and GPU scheduling around physical MHz pools, single-core clock-speed capping, and host CPU/GPU/SAN scheduling delay (`EffectiveDelayMs`, `HostCpuDelayMs`, `HostGpuDelayMs`, `GroupSanIoDelayMs`).
+  - Added 4 workload archetypes (`LatencyCritical` `[LAT]`, `InteractiveBurst` `[INT]`, `ThroughputBatch` `[BAT]`, `StorageArchival` `[ARC]`) governing latency sensitivity and throughput progress.
+  - Upgraded **Batch Campaigns** with live deadline breakdown diagnostics, `20%` SAN checkpoint recovery vs. `STRICT NO-INT` rules, and a `+20%` Express early-completion bonus.
+- **Console Tab Streamlining & Tooling (`MsrRacksTab`, `tools/SimBench`, `docs/ROADMAP.md`):**
+  - Renamed `Racks & Servers` to **`Hardware`** alongside the **`MSR-VE`** and **`Monitoring`** tab consolidation.
+  - Wired `MsrComputePhysics` and `MsrCalendarAndMarketMath` into `tools/SimBench` and updated [docs/ROADMAP.md](docs/ROADMAP.md) to reflect completed systems.
+
+### Fixed
+- **VLAN Editor `ArgumentException` (`MsrRackControlMotherboard`):**
+  - Replaced `Enum.IsDefined` calls on `byte`-backed `MsrVlanRoutingMode` and `MsrVlanTenancyMode` in `CmdUpsertClusterVlan` with zero-allocation range checks, fixing unhandled exceptions when saving VLAN configuration edits.
+- **ImGui Native Stack Safety & Crash Prevention (`MsrImGuiWidgets`, `MsrDatacenterConsole`):**
+  - Wrapped `InfoBox`, `FramedCard`, and `MsrDatacenterConsole.DrawFrame` in `try/finally` guards around `ChannelsSplit`/`ChannelsMerge`, `BeginGroup`/`EndGroup`, `PushTextWrapPos`/`PopTextWrapPos`, `PushID`/`PopID`, `BeginChild`/`EndChild`, and `Begin`/`End` (with exception containment around tab and popup draws) so managed UI exceptions cannot leave native `cimgui` stacks unbalanced and cause a crash to desktop.
+- **Inspector, Maintenance & Storage Hot-Pull Guards (`MsrServerBaySchematics`, `MsrRackHost`, `MsrServerUnits`):**
+  - Added a null-guard on snapshot lookups in `MsrServerBaySchematics`, ensured `MsrComputeHostSlot.Reset()` clears `IsDraining`, and scoped SSD hot-pull `SAN-FULL` warnings strictly to `MsrStorageServer.HandleSwitch`.
+
+---
+
 ## [0.4.0] — 2026-12-15
 
 ### Added

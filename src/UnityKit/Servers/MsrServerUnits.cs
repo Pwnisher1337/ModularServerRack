@@ -406,10 +406,19 @@ namespace ModularServerRack
             {
                 Tool tool = attack.SourceItem as Tool;
                 float speed = Mathf.Clamp(tool != null ? tool.getToolSpeed() : 1f, 0.2f, 5f);
+                bool rackOnline = IsHostedRackOnline();
+                bool isMaint = Simulation.MsrHypervisorEngine.GetHostMaintenanceState(ReferenceId) ==
+                               Simulation.MsrHostMaintenanceState.InMaintenance;
+                int liveVms = 0;
+                bool liveHazard = rackOnline &&
+                                  Simulation.MsrHypervisorEngine.TryGetLivePullHazard(ReferenceId, out liveVms, out _);
+
                 var action = new DelayedActionInstance
                 {
-                    Duration = 0.65f / speed,
-                    ActionMessage = GetPackActionMessage(hasParts)
+                    Duration = (liveHazard ? 1.15f : 0.65f) / speed,
+                    ActionMessage = liveHazard
+                        ? $"<color=#ff5533>LIVE PULL ({liveVms} LIVE VM{(liveVms == 1 ? "" : "s")}) — Drain in Maintenance Mode first!</color>"
+                        : (isMaint ? "Pack Drained Compute Server (Maintenance Safe)" : GetPackActionMessage(hasParts))
                 };
 
                 if (tool != null && !tool.IsOperable)
@@ -426,6 +435,11 @@ namespace ModularServerRack
 
                 if (GameManager.RunSimulation)
                 {
+                    if (rackOnline && !isMaint)
+                        Simulation.MsrHypervisorEngine.NotifyRecklessHostPull(ReferenceId, DisplayName);
+                    else
+                        Simulation.MsrHypervisorContext.MaintenanceHosts.Remove(ReferenceId);
+
                     int[] snapshot = SnapshotInstalledHashes();
                     int colorIdx = CustomColor != null ? CustomColor.Index : 0;
                     Vector3 spawnPos = transform.position + transform.rotation * new Vector3(0f, 0.08f, -0.32f);
@@ -564,7 +578,15 @@ namespace ModularServerRack
         public override DelayedActionInstance HandleSwitch(
             Interaction interaction, int slot, DelayedActionInstance result, bool doAction = true, bool force = false)
         {
-            return HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
+            DelayedActionInstance res = HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
+            if (res != null && !doAction && slot >= 0 && Slots != null && slot < Slots.Count &&
+                Slots[slot]?.Get() is MsrComponentItem ssd && ssd.Kind == MsrComponentKind.Drive &&
+                TryGetMountedRack(out MsrRack12U rack) && rack.IsStructureCompleted && rack.OnOff && rack.Powered && !rack.Thermal.IsHalted &&
+                Simulation.MsrHypervisorEngine.TryCheckSsdHotPullSanFull(rack, GroupName, ssd.Tier))
+            {
+                res.ActionMessage = "<color=#ff5533>HOT-PULL SSD (Exceeds Live SAN TB -> SAN FULL!)</color>";
+            }
+            return res;
         }
 
         protected override CanConstructInfo CanDeconstruct()

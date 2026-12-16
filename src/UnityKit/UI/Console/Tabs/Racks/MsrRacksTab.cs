@@ -19,9 +19,30 @@ namespace ModularServerRack.UI
         private readonly MsrRackElevationView _elevationView = new MsrRackElevationView();
         private readonly MsrUnitInspectorView _inspectorView = new MsrUnitInspectorView();
 
-        public MsrConsoleTabId Id => MsrConsoleTabId.RacksAndServers;
+        public MsrConsoleTabId Id => MsrConsoleTabId.Hardware;
 
-        public string GetTabLabel(MsrConsoleContext ctx) => "Racks & Servers";
+        public bool IsVisible(MsrConsoleContext ctx) => true;
+
+        public string GetTabLabel(MsrConsoleContext ctx)
+        {
+            int faults = 0;
+            if (ctx?.Snapshot != null)
+            {
+                for (int i = 0; i < ctx.Snapshot.Racks.Count; i++)
+                    if (MsrConsoleFormatters.IsRackFaulted(ctx.Snapshot.Racks[i])) faults++;
+            }
+            if (ctx != null)
+            {
+                for (int s = 0; s < ctx.LinkedSites.Count; s++)
+                {
+                    MsrLinkedSiteSnapshot ls = ctx.LinkedSites[s];
+                    if (ls == null || !ls.IsUp || ls.Snapshot == null) continue;
+                    for (int i = 0; i < ls.Snapshot.Racks.Count; i++)
+                        if (MsrConsoleFormatters.IsRackFaulted(ls.Snapshot.Racks[i])) faults++;
+                }
+            }
+            return faults > 0 ? $"Hardware (!{faults})" : "Hardware";
+        }
 
         public void OnComputerChanged(MsrConsoleContext ctx)
         {
@@ -57,17 +78,18 @@ namespace ModularServerRack.UI
 
         public void Draw(MsrConsoleContext ctx)
         {
-            MsrNetworkSnapshot snap = ctx.Snapshot;
-            if (snap == null) return;
+            MsrNetworkSnapshot localSnap = ctx.Snapshot;
+            if (localSnap == null) return;
 
-            if (snap.Racks.Count == 0)
+            MsrNetworkSnapshot snap = ctx.GetActiveHardwareSnapshot() ?? localSnap;
+            if (snap.Racks.Count == 0 && !ctx.HasUpLinkedSites)
             {
                 ctx.DrawNoRacksNotice();
                 return;
             }
 
-            MsrRackSnapshot selRack = ctx.FindRack(ctx.SelectedRackId) ?? snap.Racks[0];
-            MsrUnitSnapshot selUnit = MsrConsoleContext.FindUnit(selRack, ctx.SelectedUnitId);
+            MsrRackSnapshot selRack = snap.Racks.Count > 0 ? (MsrConsoleContext.FindRack(snap, ctx.SelectedRackId) ?? snap.Racks[0]) : null;
+            MsrUnitSnapshot selUnit = selRack != null ? MsrConsoleContext.FindUnit(selRack, ctx.SelectedUnitId) : null;
 
             float totalAvailW = ImGui.GetContentRegionAvail().x;
             float minRackW = Mathf.Ceil(ImGui.CalcTextSize("CUST-Storage-01  -34°C").x + 68f);
@@ -83,9 +105,41 @@ namespace ModularServerRack.UI
                 elevationW = Mathf.Floor(elevationW * scale);
             }
 
-            // --- PANE 1: Rack Selector List (Grouped by default on Left, Flat on Right) ---
+            // --- PANE 1: Multi-Site Switcher + Rack Selector List ---
             if (ImGui.BeginChild("##RackListPane", new Vector2(rackListW, 0f), true))
             {
+                if (ctx.HasUpLinkedSites)
+                {
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "SITE SCOPE");
+                    bool localSel = snap == localSnap;
+                    if (MsrImGuiWidgets.Button($"Local: {localSnap.NetworkName}##HwSiteLocal", localSel ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                    {
+                        ctx.SelectedHardwareScopeId = localSnap.ScopeId;
+                        ctx.EnsureValidSelections();
+                        _inspectorView.ClearConfirmations();
+                        snap = localSnap;
+                        selRack = snap.Racks.Count > 0 ? (MsrConsoleContext.FindRack(snap, ctx.SelectedRackId) ?? snap.Racks[0]) : null;
+                        selUnit = selRack != null ? MsrConsoleContext.FindUnit(selRack, ctx.SelectedUnitId) : null;
+                    }
+                    for (int s = 0; s < ctx.LinkedSites.Count; s++)
+                    {
+                        MsrLinkedSiteSnapshot ls = ctx.LinkedSites[s];
+                        if (ls == null || !ls.IsUp || ls.Snapshot == null) continue;
+                        bool remoteSel = snap.ScopeId == ls.ScopeId;
+                        if (MsrImGuiWidgets.Button($"Tunnel: {ls.SiteName}##HwSite_{ls.ScopeId}", remoteSel ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                        {
+                            ctx.SelectedHardwareScopeId = ls.ScopeId;
+                            ctx.EnsureValidSelections();
+                            _inspectorView.ClearConfirmations();
+                            snap = ls.Snapshot;
+                            selRack = snap.Racks.Count > 0 ? (MsrConsoleContext.FindRack(snap, ctx.SelectedRackId) ?? snap.Racks[0]) : null;
+                            selUnit = selRack != null ? MsrConsoleContext.FindUnit(selRack, ctx.SelectedUnitId) : null;
+                        }
+                    }
+                    ImGui.Separator();
+                    ImGui.Spacing();
+                }
+
                 int faultRacks = 0;
                 for (int i = 0; i < snap.Racks.Count; i++)
                     if (MsrConsoleFormatters.IsRackFaulted(snap.Racks[i])) faultRacks++;
@@ -93,7 +147,7 @@ namespace ModularServerRack.UI
 
                 string hdrHint = faultRacks > 0
                     ? $"{faultRacks} Fault{(faultRacks == 1 ? "" : "s")}"
-                    : (_racksListGrouped ? "By Group" : "All");
+                    : (_racksListGrouped ? "By Cluster" : "All");
                 MsrImGuiWidgets.SectionHeader($"RACKS ({snap.Racks.Count})", hdrHint,
                     faultRacks > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextSecondary);
                 ImGui.Spacing();
@@ -131,12 +185,16 @@ namespace ModularServerRack.UI
                 if (snap.Racks.Count >= 5)
                 {
                     ImGui.Spacing();
-                    MsrImGuiWidgets.SearchInput("RacksPaneSearch", ref _rackSearch, "Filter rack or group...", width: ImGui.GetContentRegionAvail().x);
+                    MsrImGuiWidgets.SearchInput("RacksPaneSearch", ref _rackSearch, "Filter rack or cluster...", width: ImGui.GetContentRegionAvail().x);
                 }
 
                 ImGui.Spacing();
 
-                if (!_racksListGrouped || _faultsOnly)
+                if (snap.Racks.Count == 0)
+                {
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No racks detected on this site.");
+                }
+                else if (!_racksListGrouped || _faultsOnly)
                 {
                     int shown = 0;
                     for (int i = 0; i < snap.Racks.Count; i++)
@@ -145,19 +203,27 @@ namespace ModularServerRack.UI
                         if (_faultsOnly && !MsrConsoleFormatters.IsRackFaulted(r)) continue;
                         if (!MsrConsoleFormatters.RackMatchesFilter(r, _rackSearch)) continue;
                         shown++;
-                        DrawRackListCard(ctx, r, ref selRack, ref selUnit, hideGroupInRow2: false);
+                        DrawRackListCard(ctx, snap, r, ref selRack, ref selUnit, hideGroupInRow2: false);
                     }
                     if (shown == 0)
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No racks match filter.");
                 }
                 else
                 {
-                    DrawGroupedRackList(ctx, ref selRack, ref selUnit);
+                    DrawGroupedRackList(ctx, snap, ref selRack, ref selUnit);
                 }
             }
             ImGui.EndChild();
 
             ImGui.SameLine();
+
+            if (selRack == null)
+            {
+                if (ImGui.BeginChild("##EmptyHardwarePane", Vector2.zero, true))
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No racks on the selected site.");
+                ImGui.EndChild();
+                return;
+            }
 
             // --- PANE 2: Interactive Vector 12U Front Rack Elevation Diagram ---
             if (ImGui.BeginChild("##ElevationPane", new Vector2(elevationW, 0f), true))
@@ -178,24 +244,24 @@ namespace ModularServerRack.UI
 
         private void DrawRackListCard(
             MsrConsoleContext ctx,
+            MsrNetworkSnapshot snap,
             MsrRackSnapshot r,
             ref MsrRackSnapshot selRack,
             ref MsrUnitSnapshot selUnit,
             bool hideGroupInRow2)
         {
-            bool isSel = r.ReferenceId == selRack.ReferenceId;
-            if (MsrRackSummaryCard.Draw(ctx.Snapshot, r, selected: isSel, hideGroupInRow2: hideGroupInRow2))
+            bool isSel = selRack != null && r.ReferenceId == selRack.ReferenceId;
+            if (MsrRackSummaryCard.Draw(snap, r, selected: isSel, hideGroupInRow2: hideGroupInRow2))
             {
                 ctx.InspectRack(r.ReferenceId);
                 _inspectorView.ClearConfirmations();
-                selRack = ctx.FindRack(ctx.SelectedRackId) ?? r;
+                selRack = MsrConsoleContext.FindRack(snap, ctx.SelectedRackId) ?? r;
                 selUnit = MsrConsoleContext.FindUnit(selRack, ctx.SelectedUnitId);
             }
         }
 
-        private void DrawGroupedRackList(MsrConsoleContext ctx, ref MsrRackSnapshot selRack, ref MsrUnitSnapshot selUnit)
+        private void DrawGroupedRackList(MsrConsoleContext ctx, MsrNetworkSnapshot snap, ref MsrRackSnapshot selRack, ref MsrUnitSnapshot selUnit)
         {
-            MsrNetworkSnapshot snap = ctx.Snapshot;
             var namedBuckets = new Dictionary<string, List<MsrRackSnapshot>>(StringComparer.OrdinalIgnoreCase);
             var mixedRacks = new List<MsrRackSnapshot>();
             var networkRacks = new List<MsrRackSnapshot>();
@@ -239,27 +305,28 @@ namespace ModularServerRack.UI
                     bool isDed = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, gName) != null;
                     string bTitle = isDed ? $"{gName} [DED]" : gName;
                     Vector4 bCol = isDed ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentOrange;
-                    DrawRackGroupBucket(ctx, $"GRP:{gName}", bTitle, list, bCol, ref selRack, ref selUnit, hideGroupInRow2: true);
+                    DrawRackGroupBucket(ctx, snap, $"GRP:{gName}", bTitle, list, bCol, ref selRack, ref selUnit, hideGroupInRow2: true);
                 }
             }
             foreach (KeyValuePair<string, List<MsrRackSnapshot>> kv in namedBuckets)
             {
                 if (!emitted.Contains(kv.Key) && kv.Value.Count > 0)
-                    DrawRackGroupBucket(ctx, $"GRP:{kv.Key}", kv.Key, kv.Value, MsrImGuiStyle.AccentOrange, ref selRack, ref selUnit, hideGroupInRow2: true);
+                    DrawRackGroupBucket(ctx, snap, $"GRP:{kv.Key}", kv.Key, kv.Value, MsrImGuiStyle.AccentOrange, ref selRack, ref selUnit, hideGroupInRow2: true);
             }
 
             if (mixedRacks.Count > 0)
-                DrawRackGroupBucket(ctx, "__MIXED__", "Mixed Groups", mixedRacks, MsrImGuiStyle.StatusWarn, ref selRack, ref selUnit, hideGroupInRow2: true);
+                DrawRackGroupBucket(ctx, snap, "__MIXED__", "Mixed Groups", mixedRacks, MsrImGuiStyle.StatusWarn, ref selRack, ref selUnit, hideGroupInRow2: true);
 
             if (networkRacks.Count > 0)
-                DrawRackGroupBucket(ctx, "__NETWORK__", "Network / Shared", networkRacks, MsrImGuiStyle.UnitNetwork, ref selRack, ref selUnit, hideGroupInRow2: true);
+                DrawRackGroupBucket(ctx, snap, "__NETWORK__", "Network / Shared", networkRacks, MsrImGuiStyle.UnitNetwork, ref selRack, ref selUnit, hideGroupInRow2: true);
 
             if (unassignedRacks.Count > 0)
-                DrawRackGroupBucket(ctx, "__UNASSIGNED__", "Unassigned", unassignedRacks, MsrImGuiStyle.TextSecondary, ref selRack, ref selUnit, hideGroupInRow2: true);
+                DrawRackGroupBucket(ctx, snap, "__UNASSIGNED__", "Unassigned", unassignedRacks, MsrImGuiStyle.TextSecondary, ref selRack, ref selUnit, hideGroupInRow2: true);
         }
 
         private void DrawRackGroupBucket(
             MsrConsoleContext ctx,
+            MsrNetworkSnapshot snap,
             string bucketKey,
             string title,
             List<MsrRackSnapshot> racks,
@@ -292,7 +359,7 @@ namespace ModularServerRack.UI
             if (expanded)
             {
                 for (int i = 0; i < racks.Count; i++)
-                    DrawRackListCard(ctx, racks[i], ref selRack, ref selUnit, hideGroupInRow2);
+                    DrawRackListCard(ctx, snap, racks[i], ref selRack, ref selUnit, hideGroupInRow2);
                 ImGui.Spacing();
             }
         }

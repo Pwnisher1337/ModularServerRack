@@ -51,13 +51,13 @@ namespace ModularServerRack.UI
             {
                 MsrImGuiWidgets.InfoBox(
                     "OvNoGroupsBox",
-                    "No Server Groups configured",
-                    "Group your 2U Compute and Storage Servers to host Client Contracts and enable N+1 failover.",
+                    "No MSR-VE Clusters configured",
+                    "Pool your Compute and Storage Servers into MSR-VE clusters to host Client Contracts and enable HA failover.",
                     MsrImGuiStyle.TextSecondary,
                     drawFooter: () =>
                     {
-                        if (MsrImGuiWidgets.Button("Create First Group##OvCreateGrp", MsrImGuiStyle.ToneOrange))
-                            ctx.SwitchTab(MsrConsoleTabId.Groups);
+                        if (MsrImGuiWidgets.Button("Create First Cluster##OvCreateGrp", MsrImGuiStyle.ToneOrange))
+                            ctx.SwitchTab(MsrConsoleTabId.MsrVe);
                     });
                 return;
             }
@@ -210,8 +210,8 @@ namespace ModularServerRack.UI
             if (MsrImGuiWidgets.Button("Security Settings##OvJumpSec", MsrImGuiStyle.ToneDark))
                 ctx.OpenSecurity();
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button("All Workloads##OvJumpWk", MsrImGuiStyle.ToneDark))
-                ctx.OpenWorkloads();
+            if (MsrImGuiWidgets.Button("Monitoring##OvJumpWk", MsrImGuiStyle.ToneDark))
+                ctx.OpenMonitoring(MsrMonitoringSubTab.AllVms);
             ImGui.SameLine();
             if (MsrImGuiWidgets.Button("Contracts##OvJumpCon", MsrImGuiStyle.TonePrimary))
                 ctx.OpenContracts(MsrContractsSubTab.Active);

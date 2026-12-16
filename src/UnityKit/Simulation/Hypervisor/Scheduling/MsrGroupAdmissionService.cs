@@ -45,13 +45,14 @@ namespace ModularServerRack.Simulation
                     alloc.ContractDemandCpuMhz += c.TotalDemandCpuMhz;
                     alloc.ContractLiveCpuMhz += c.TotalLiveCpuMhz;
                     alloc.LiveRamGb += c.TotalLiveRamGb;
-                    alloc.LiveGpuTflops += c.TotalLiveGpuTflops;
+                    alloc.ContractDemandGpuMhz += c.TotalDemandGpuMhz;
+                    alloc.ContractLiveGpuMhz += c.TotalLiveGpuMhz;
                     alloc.LiveStorageIoGbps += c.TotalLiveStorageIoGbps;
                     alloc.LiveWanGbps += c.TotalLiveWanGbps;
                     alloc.LiveLanGbps += c.TotalLiveLanGbps;
                 }
                 alloc.CommittedRamGb += c.TotalRamGb;
-                alloc.CommittedGpuTflops += c.TotalGpuTflops;
+                alloc.CommittedGpuCores += c.TotalGpuCores;
                 alloc.CommittedGpuVramGb += c.TotalGpuVramGb;
                 alloc.CommittedCustomerStorageTb += c.TotalStorageTb;
                 alloc.LiveCustomerStorageTb += hostedHere ? c.TotalLiveStorageTb : (c.TotalLiveStorageTb * c.MigrationFraction);
@@ -93,16 +94,31 @@ namespace ModularServerRack.Simulation
             alloc.RdStorageTb = rdTb > 0.01f ? rdTb : 0f;
             alloc.CommittedStorageTb = alloc.CommittedCustomerStorageTb + alloc.RdStorageTb;
 
-            // Check live physical MHz contention & SAN HIGH / SAN FULL thresholds against online hardware
+            // Check live physical MHz contention, host scheduling delays & SAN thresholds against online hardware
+            alloc.GroupSanIoDelayMs = MsrHypervisorContext.GetGroupSanIoDelayMs(scopeId, groupName);
             for (int g = 0; g < snap.Groups.Count; g++)
             {
-                if (string.Equals(snap.Groups[g].GroupName, groupName, StringComparison.OrdinalIgnoreCase))
+                MsrGroupSnapshot grpSnap = snap.Groups[g];
+                if (string.Equals(grpSnap.GroupName, groupName, StringComparison.OrdinalIgnoreCase))
                 {
-                    float poolMhz = snap.Groups[g].OnlineCpuMhz;
+                    float poolMhz = grpSnap.OnlineCpuMhz;
                     if (poolMhz > 1f && alloc.ContractDemandCpuMhz > poolMhz * 1.01f)
                         alloc.HasCpuContention = true;
+                    float poolGpuMhz = grpSnap.OnlineGpuMhz;
+                    if (poolGpuMhz > 1f && alloc.ContractDemandGpuMhz > poolGpuMhz * 1.01f)
+                        alloc.HasGpuContention = true;
 
-                    float onlineSanTb = snap.Groups[g].OnlineStorageTb;
+                    for (int m = 0; m < grpSnap.Members.Count; m++)
+                    {
+                        MsrGroupMemberSnapshot mem = grpSnap.Members[m];
+                        if (!mem.Unit.IsCompute) continue;
+                        if (mem.Unit.HostCpuDelayMs > alloc.WorstHostCpuDelayMs)
+                            alloc.WorstHostCpuDelayMs = mem.Unit.HostCpuDelayMs;
+                        if (mem.Unit.HostGpuDelayMs > alloc.WorstHostGpuDelayMs)
+                            alloc.WorstHostGpuDelayMs = mem.Unit.HostGpuDelayMs;
+                    }
+
+                    float onlineSanTb = grpSnap.OnlineStorageTb;
                     string sanKey = MsrHypervisorContext.MakeScopedGroupKey(scopeId, groupName);
                     bool wasSanFull = !string.IsNullOrEmpty(sanKey) && MsrHypervisorContext.GroupSanFullActive.Contains(sanKey);
                     if (onlineSanTb > 0.01f)
@@ -146,8 +162,8 @@ namespace ModularServerRack.Simulation
                         alloc.RdLiveCpuMhz += vm.LiveCpuMhz;
                         alloc.RdRamGb += vm.RamGb;
                         alloc.LiveRamGb += vm.LiveRamGb;
-                        alloc.RdGpuTflops += vm.GpuTflops;
-                        alloc.LiveGpuTflops += vm.LiveGpuTflops;
+                        alloc.RdGpuCores += vm.GpuCores;
+                        alloc.RdLiveGpuMhz += vm.LiveGpuMhz;
                         alloc.RdGpuVramGb += vm.GpuVramGb;
                         alloc.LiveStorageIoGbps += vm.LiveStorageIoGbps;
                         alloc.LiveWanGbps += vm.LiveWanGbps;
@@ -227,12 +243,102 @@ namespace ModularServerRack.Simulation
             return ded != null && ded.RequiresBlackBoxL2;
         }
 
+        public static bool CanContractUseVlan(
+            MsrNetworkSnapshot snap,
+            string clusterName,
+            int vlanId,
+            bool autoCreateIsolatedVlan,
+            bool reqPinFirewall,
+            bool reqBlackBoxL2,
+            bool isDedicatedGroup,
+            bool contractUsesWan,
+            int excludeContractId,
+            out string reason)
+        {
+            reason = string.Empty;
+            if (snap == null || string.IsNullOrEmpty(clusterName))
+            {
+                reason = "Cluster not found";
+                return false;
+            }
+
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            MsrVeClusterConfig cfg = MsrHypervisorContext.FindClusterConfig(scopeId, clusterName);
+
+            if (autoCreateIsolatedVlan)
+            {
+                if (cfg != null && cfg.Vlans.Count >= MsrVeClusterConfig.MaxVlansPerCluster)
+                {
+                    reason = $"Cluster '{clusterName}' reached max {MsrVeClusterConfig.MaxVlansPerCluster} VLANs";
+                    return false;
+                }
+                if (reqBlackBoxL2 && snap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
+                {
+                    reason = "Isolated Air-Gap VLAN requires Hardened L2 Black-Box Firewall";
+                    return false;
+                }
+                if (reqPinFirewall && !(snap.HasFirewall && snap.PrimaryFirewallRackOnline && snap.HasPin))
+                {
+                    reason = "Isolated PIN VLAN requires an online PIN-locked Firewall";
+                    return false;
+                }
+                return true;
+            }
+
+            MsrVlanConfig vlan = cfg != null ? cfg.GetVlan(vlanId) : MsrVlanConfig.CreateDefault();
+            if (vlan.RoutingMode == MsrVlanRoutingMode.InternalSanOnly && contractUsesWan)
+            {
+                reason = $"VLAN {vlan.VlanId} ({vlan.Name}) is Internal/SAN-Only (no WAN route)";
+                return false;
+            }
+            if (vlan.RoutingMode == MsrVlanRoutingMode.FirewallPin && !(snap.HasFirewall && snap.PrimaryFirewallRackOnline && snap.HasPin))
+            {
+                reason = $"VLAN {vlan.VlanId} Firewall-PIN mode requires an online PIN Firewall";
+                return false;
+            }
+            if (vlan.RoutingMode == MsrVlanRoutingMode.AirGapEnclave && snap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
+            {
+                reason = $"VLAN {vlan.VlanId} Air-Gap Enclave requires Hardened L2 Firewall (PIN ON + Wireless OFF)";
+                return false;
+            }
+            if ((isDedicatedGroup || reqBlackBoxL2) && vlan.TenancyMode != MsrVlanTenancyMode.SingleClientIsolated)
+            {
+                reason = isDedicatedGroup
+                    ? "Dedicated lease requires a Single-Client Isolated VLAN (or [+ Auto-Create Isolated VLAN])"
+                    : "Black-Box L2 requires a Single-Client Isolated VLAN (or [+ Auto-Create Isolated VLAN])";
+                return false;
+            }
+            if (vlan.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated)
+            {
+                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                    if (c.ContractId == excludeContractId) continue;
+                    if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice) continue;
+
+                    bool hostedHere = (c.AnchorRackRefId == 0L || snap.Racks.Exists(r => r.ReferenceId == c.AnchorRackRefId)) &&
+                                      string.Equals(c.GroupName, clusterName, StringComparison.OrdinalIgnoreCase) &&
+                                      MsrVlanConfig.ClampVlanId(c.VlanId) == vlan.VlanId;
+                    bool migratingHere = c.Phase == MsrContractPhase.Migrating &&
+                                         (c.MigratingToScopeId == 0L ? (c.AnchorRackRefId == 0L || snap.Racks.Exists(r => r.ReferenceId == c.AnchorRackRefId)) : c.MigratingToScopeId == scopeId) &&
+                                         string.Equals(c.MigratingToGroup, clusterName, StringComparison.OrdinalIgnoreCase) &&
+                                         MsrVlanConfig.ClampVlanId(c.MigratingToVlanId) == vlan.VlanId;
+                    if (hostedHere || migratingHere)
+                    {
+                        reason = $"VLAN {vlan.VlanId} ({vlan.Name}) is Single-Client Isolated (occupied by '{c.Title}')";
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
         public static bool CanGroupFit(
             MsrNetworkSnapshot snap,
             string groupName,
             int addCpu,
             int addRam,
-            float addGpuTf,
+            int addGpuCores,
             int addGpuVram,
             float addStorageTb,
             float addStorageIoGbps,
@@ -250,12 +356,15 @@ namespace ModularServerRack.Simulation
             int minGrpHosts = 0,
             int minGrpCpu = 0,
             int minGrpRam = 0,
-            float minGrpGpuTf = 0f,
+            int minGrpGpuCores = 0,
             int minGrpGpuVram = 0,
             float minGrpStorTb = 0f,
             float minGrpStorIo = 0f,
             int maxGrpOvc = 0,
-            MsrDiurnalProfile incomingDiurnalProfile = MsrDiurnalProfile.AlwaysOn)
+            MsrDiurnalProfile incomingDiurnalProfile = MsrDiurnalProfile.AlwaysOn,
+            int vlanId = 1,
+            bool autoCreateIsolatedVlan = false,
+            bool contractHasExternalWan = false)
         {
             reason = string.Empty;
             if (snap == null)
@@ -293,15 +402,15 @@ namespace ModularServerRack.Simulation
                 return false;
             }
 
-            if (grp.OnlineComputeCount <= 0 && (addCpu > 0 || addRam > 0 || addGpuTf > 0f))
+            if (grp.OnlineComputeCount <= 0 && (addCpu > 0 || addRam > 0 || addGpuCores > 0))
             {
-                reason = "No online Compute Server in group";
+                reason = "No online Compute Server in cluster";
                 return false;
             }
 
             if (grp.OnlineStorageCount <= 0 && addStorageTb > 0f)
             {
-                reason = "No online Storage Server in group";
+                reason = "No online Storage Server in cluster";
                 return false;
             }
 
@@ -331,23 +440,27 @@ namespace ModularServerRack.Simulation
                 if (snap.IsBridgedAirGapBroken)
                     reason = "Air-gap broken (bridged wireless/unsecured firewall)";
                 else if (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
-                    reason = "Install & power a Firewall Module, then set PIN ON + Wireless OFF (Security tab)";
+                    reason = "Install & power a Firewall Module, then set PIN ON + Wireless OFF (MSR-VE -> Firewall & SDN)";
                 else if (!snap.HasPin && snap.WirelessEnabled)
-                    reason = "Security tab: enable PIN + turn Wireless OFF on Firewall";
+                    reason = "MSR-VE -> Firewall & SDN: enable PIN + turn Wireless OFF on Firewall";
                 else if (!snap.HasPin)
-                    reason = "Security tab: enable PIN on Firewall";
+                    reason = "MSR-VE -> Firewall & SDN: enable PIN on Firewall";
                 else
-                    reason = "Security tab: turn Wireless OFF on Firewall";
+                    reason = "MSR-VE -> Firewall & SDN: turn Wireless OFF on Firewall";
                 return false;
             }
 
             if (reqPinFirewall && !(snap.HasFirewall && snap.HasPin && snap.PrimaryFirewallRackOnline))
             {
                 reason = (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
-                    ? "Install & power a Firewall Module, then enable PIN (Security tab)"
-                    : "Security tab: enable PIN on Firewall";
+                    ? "Install & power a Firewall Module, then enable PIN (MSR-VE -> Firewall & SDN)"
+                    : "MSR-VE -> Firewall & SDN: enable PIN on Firewall";
                 return false;
             }
+
+            bool usesWan = addWanGbps > 0.01f || requireWanForDownload || contractHasExternalWan;
+            if (!CanContractUseVlan(snap, grp.GroupName, vlanId, autoCreateIsolatedVlan, reqPinFirewall, reqBlackBoxL2, isDedicatedGroup, usesWan, excludeContractId, out reason))
+                return false;
 
             MsrGroupAllocation used = ComputeGroupAllocation(snap, grp.GroupName, excludeContractId);
 
@@ -372,9 +485,9 @@ namespace ModularServerRack.Simulation
                     reason = $"Dedicated floor: need +{MsrHardwareSpecs.FormatCapacityGb(minGrpRam - grp.OnlineRamGb)} RAM";
                     return false;
                 }
-                if (minGrpGpuTf > 0.01f && grp.OnlineGpuTflops < minGrpGpuTf - 0.05f)
+                if (minGrpGpuCores > 0 && grp.OnlineGpuCores < minGrpGpuCores)
                 {
-                    reason = $"Dedicated floor: need +{minGrpGpuTf - grp.OnlineGpuTflops:F0} TF GPU";
+                    reason = $"Dedicated floor: need +{minGrpGpuCores - grp.OnlineGpuCores} pGPU ({grp.OnlineGpuCores}/{minGrpGpuCores})";
                     return false;
                 }
                 if (minGrpGpuVram > 0 && grp.OnlineGpuVramGb < minGrpGpuVram)
@@ -413,9 +526,13 @@ namespace ModularServerRack.Simulation
                 reason = $"Need +{MsrHardwareSpecs.FormatCapacityGb((used.CommittedRamGb + addRam) - grp.OnlineRamGb)} RAM";
                 return false;
             }
-            if (used.CommittedGpuTflops + addGpuTf > grp.OnlineGpuTflops + 0.05f)
+            int maxVgpuPool = grp.OnlineGpuCores * overcommitCap;
+            if (used.CommittedGpuCores + addGpuCores > maxVgpuPool)
             {
-                reason = $"Need +{(used.CommittedGpuTflops + addGpuTf) - grp.OnlineGpuTflops:F0} TF GPU";
+                int needGpu = (used.CommittedGpuCores + addGpuCores) - maxVgpuPool;
+                reason = overcommitCap < 6
+                    ? $"Need +{needGpu} vGPU (or raise {overcommitCap}:1 cap)"
+                    : $"Need +{needGpu} vGPU (at max {overcommitCap}:1 cap)";
                 return false;
             }
             if (used.CommittedGpuVramGb + addGpuVram > grp.OnlineGpuVramGb)
@@ -465,6 +582,17 @@ namespace ModularServerRack.Simulation
 
         public static bool CanAcceptOffer(MsrNetworkSnapshot snap, MsrContractOffer offer, string groupName, out string reason)
         {
+            return CanAcceptOffer(snap, offer, groupName, vlanId: 1, autoCreateIsolatedVlan: false, out reason);
+        }
+
+        public static bool CanAcceptOffer(
+            MsrNetworkSnapshot snap,
+            MsrContractOffer offer,
+            string groupName,
+            int vlanId,
+            bool autoCreateIsolatedVlan,
+            out string reason)
+        {
             if (offer == null)
             {
                 reason = "Offer unavailable";
@@ -475,21 +603,34 @@ namespace ModularServerRack.Simulation
             {
                 specs.Add(MsrContractGenerator.ComputeVmSpecForSlot(
                     offer.Path, offer.Title, s, offer.StartVms,
-                    offer.VmCpuCores, offer.VmRamGb, offer.VmGpuTflops, offer.VmGpuVramGb,
+                    offer.VmCpuCores, offer.VmRamGb, offer.VmGpuCores, offer.VmGpuVramGb,
                     offer.VmStorageTb, offer.VmStorageIoGbps, offer.VmWanGbps));
             }
             return CanGroupFit(
                 snap, groupName,
-                offer.StartCpuCores, offer.StartRamGb, offer.StartGpuTflops, offer.StartGpuVramGb,
+                offer.StartCpuCores, offer.StartRamGb, offer.StartGpuCores, offer.StartGpuVramGb,
                 offer.StartTotalStorageTb, offer.StartStorageIoGbps, offer.StartWanGbps,
                 offer.MinWanTier, offer.RequiresPinFirewall, offer.RequiresBlackBoxL2,
                 requireWanForDownload: true, excludeContractId: 0, out reason, specs, offer.Tier, offer.Path,
                 offer.IsDedicatedGroup, offer.MinGroupComputeHosts, offer.MinGroupCpuCores, offer.MinGroupRamGb,
-                offer.MinGroupGpuTflops, offer.MinGroupGpuVramGb, offer.MinGroupStorageTb, offer.MinGroupStorageIoGbps,
-                offer.MaxGroupOvercommitRatio, offer.DiurnalProfile);
+                offer.MinGroupGpuCores, offer.MinGroupGpuVramGb, offer.MinGroupStorageTb, offer.MinGroupStorageIoGbps,
+                offer.MaxGroupOvercommitRatio, offer.DiurnalProfile, vlanId, autoCreateIsolatedVlan,
+                contractHasExternalWan: offer.StartWanGbps > 0.01f || offer.InitialDownloadGb > 0.01f || offer.UploadResultGb > 0.01f);
         }
 
         public static bool CanMigrateContractTo(MsrNetworkSnapshot snap, MsrActiveContract contract, string destGroup, out string reason)
+        {
+            return CanMigrateContractTo(snap, snap, contract, destGroup, destVlanId: 1, autoCreateIsolatedVlan: false, out reason);
+        }
+
+        public static bool CanMigrateContractTo(
+            MsrNetworkSnapshot srcSnap,
+            MsrNetworkSnapshot dstSnap,
+            MsrActiveContract contract,
+            string destGroup,
+            int destVlanId,
+            bool autoCreateIsolatedVlan,
+            out string reason)
         {
             if (contract == null)
             {
@@ -501,11 +642,36 @@ namespace ModularServerRack.Simulation
                 reason = $"Cannot migrate while {contract.Phase}";
                 return false;
             }
-            if (string.Equals(contract.GroupName, destGroup, StringComparison.OrdinalIgnoreCase))
+
+            long srcScope = MsrHypervisorContext.GetNetworkScopeId(srcSnap);
+            long dstScope = MsrHypervisorContext.GetNetworkScopeId(dstSnap);
+            bool crossSite = srcScope != 0L && dstScope != 0L && srcScope != dstScope;
+
+            if (!crossSite && string.Equals(contract.GroupName, destGroup, StringComparison.OrdinalIgnoreCase))
             {
-                reason = "Already in this Group";
+                reason = "Already in this Cluster (choose another Cluster or Site)";
                 return false;
             }
+
+            if (crossSite)
+            {
+                if (!MsrSiteTunnelService.FindTunnelBetweenSnapshots(srcSnap, dstSnap, out _, out MsrTunnelStatus tStatus, out string tNote))
+                {
+                    reason = string.IsNullOrEmpty(tNote) ? "No Firewall tunnel paired between sites" : tNote;
+                    return false;
+                }
+                if (!MsrSiteTunnelService.IsTunnelUp(tStatus))
+                {
+                    reason = tNote;
+                    return false;
+                }
+                if (contract.RequiresBlackBoxL2 && tStatus != MsrTunnelStatus.UpHardenedL2)
+                {
+                    reason = "Black-Box L2 migration requires Hardened L2 <-> L2 tunnel (PIN ON + Wireless OFF on both sites)";
+                    return false;
+                }
+            }
+
             var specs = new List<MsrVmSpec>(contract.Vms.Count);
             for (int i = 0; i < contract.Vms.Count; i++)
             {
@@ -513,19 +679,21 @@ namespace ModularServerRack.Simulation
                 if (vm.Status == MsrVmStatus.ShuttingDown) continue;
                 specs.Add(new MsrVmSpec(
                     MsrContractGenerator.ExtractRoleFromVmName(vm.Name),
-                    MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuTflops),
-                    vm.CpuCores, vm.RamGb, vm.GpuTflops, vm.GpuVramGb,
+                    MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores),
+                    vm.CpuCores, vm.RamGb, vm.GpuCores, vm.GpuVramGb,
                     vm.StorageTb, vm.StorageIoGbps, vm.WanGbps));
             }
             return CanGroupFit(
-                snap, destGroup,
-                contract.TotalCpuCores, contract.TotalRamGb, contract.TotalGpuTflops, contract.TotalGpuVramGb,
-                contract.TotalStorageTb, contract.TotalStorageIoGbps, 0f, // WAN stays on same Data Cable network
+                dstSnap, destGroup,
+                contract.TotalCpuCores, contract.TotalRamGb, contract.TotalGpuCores, contract.TotalGpuVramGb,
+                contract.TotalStorageTb, contract.TotalStorageIoGbps,
+                crossSite ? contract.TotalWanGbps : 0f,
                 contract.MinWanTier, contract.RequiresPinFirewall, contract.RequiresBlackBoxL2,
-                requireWanForDownload: false, excludeContractId: contract.ContractId, out reason, specs, contract.Tier, contract.Path,
+                requireWanForDownload: crossSite, excludeContractId: contract.ContractId, out reason, specs, contract.Tier, contract.Path,
                 contract.IsDedicatedGroup, contract.MinGroupComputeHosts, contract.MinGroupCpuCores, contract.MinGroupRamGb,
-                contract.MinGroupGpuTflops, contract.MinGroupGpuVramGb, contract.MinGroupStorageTb, contract.MinGroupStorageIoGbps,
-                contract.MaxGroupOvercommitRatio, contract.DiurnalProfile);
+                contract.MinGroupGpuCores, contract.MinGroupGpuVramGb, contract.MinGroupStorageTb, contract.MinGroupStorageIoGbps,
+                contract.MaxGroupOvercommitRatio, contract.DiurnalProfile, destVlanId, autoCreateIsolatedVlan,
+                contractHasExternalWan: contract.TotalWanGbps > 0.01f || contract.UploadResultGb > 0.01f);
         }
 
         public static bool CanApproveChangeOrder(MsrNetworkSnapshot snap, MsrActiveContract contract, out string reason)
@@ -553,7 +721,7 @@ namespace ModularServerRack.Simulation
                 snap, contract.GroupName,
                 delta.CpuCores,
                 delta.RamGb,
-                delta.GpuTflops,
+                delta.GpuCores,
                 delta.GpuVramGb,
                 addTb,
                 delta.StorageIoGbps,
@@ -561,7 +729,9 @@ namespace ModularServerRack.Simulation
                 contract.MinWanTier, contract.RequiresPinFirewall, contract.RequiresBlackBoxL2,
                 requireWanForDownload: addVms > 0 || ord.DeltaExtraStorageTb > 0.1f,
                 excludeContractId: 0, out reason, specs, contract.Tier, contract.Path,
-                incomingDiurnalProfile: contract.DiurnalProfile);
+                incomingDiurnalProfile: contract.DiurnalProfile,
+                vlanId: contract.VlanId,
+                contractHasExternalWan: contract.TotalWanGbps > 0.01f || addVms > 0);
         }
     }
 }

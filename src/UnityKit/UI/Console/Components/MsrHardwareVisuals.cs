@@ -49,14 +49,16 @@ namespace ModularServerRack.UI
             else if (rackOnline)
             {
                 pwrLit = true;
-                busyLit = (ledFlags & MsrHypervisorEngine.LedFlagBusy) != 0;
-                warnLit = (ledFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || rackThermalWarn;
+                bool maintLit = (ledFlags & MsrHypervisorEngine.LedFlagMaint) != 0;
+                busyLit = !maintLit && (ledFlags & MsrHypervisorEngine.LedFlagBusy) != 0;
+                warnLit = maintLit || (ledFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || rackThermalWarn;
             }
             else
             {
-                pwrLit = false;
+                bool maintLit = (ledFlags & MsrHypervisorEngine.LedFlagMaint) != 0;
+                pwrLit = maintLit;
                 busyLit = false;
-                warnLit = rackHalted;
+                warnLit = rackHalted || maintLit;
             }
         }
 
@@ -175,7 +177,7 @@ namespace ModularServerRack.UI
                     {
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
                             $"PIN: {(ss.FirewallRef.HasPin ? "Locked" : "Open")}  ·  Wireless: {(ss.FirewallRef.WirelessEnabled ? (ss.FirewallRef.HideNetworkId ? "Stealth (35m)" : "Visible (35m)") : "Off")}");
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "Click this bay to open Security configuration.");
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "Click this bay to open MSR-VE -> Firewall & SDN.");
                     }
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted,
                         $"Power: Idle {MsrHardwareSpecs.FirewallIdleWatts:F0} W · Peak {MsrHardwareSpecs.FirewallLoadWatts:F0} W");

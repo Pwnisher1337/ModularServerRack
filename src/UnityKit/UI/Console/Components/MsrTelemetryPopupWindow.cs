@@ -6,13 +6,15 @@ namespace ModularServerRack.UI
 {
     /// <summary>
     /// Detachable floating NOC Telemetry Monitor window (<see cref="IMsrPopupWindow"/>) displaying
-    /// live rolling multi-series charts for Pool Utilization, Power Draw, and Peak Rack Thermal.
+    /// live rolling multi-series charts for Pool Utilization, Network &amp; SAN I/O, SLA Revenue &amp; Health,
+    /// Power Draw, and Peak Rack Thermal.
     /// Stays visible across tab switches and while walking around in Resume/Pinned mode.
     /// </summary>
     internal sealed class MsrTelemetryPopupWindow : IMsrPopupWindow
     {
         private readonly MsrTelemetrySampler _sampler;
         private bool _isOpen;
+        private MsrTelemetryChartCategory _category = MsrTelemetryChartCategory.All;
 
         public MsrTelemetryPopupWindow(MsrTelemetrySampler sampler)
         {
@@ -33,10 +35,10 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap = ctx.Snapshot;
             MsrNetworkLiveSummary live = _sampler.Latest;
 
-            float maxW = Screen.width * 0.75f;
-            float maxH = Screen.height * 0.85f;
-            float initW = Mathf.Clamp(640f, 440f, maxW);
-            float initH = Mathf.Clamp(560f, 380f, maxH);
+            float maxW = Screen.width * 0.80f;
+            float maxH = Screen.height * 0.88f;
+            float initW = Mathf.Clamp(680f, 460f, maxW);
+            float initH = Mathf.Clamp(640f, 400f, maxH);
 
             ImGui.SetNextWindowSize(new Vector2(initW, initH), ImGuiCond.FirstUseEver);
             ImGui.SetNextWindowPos(
@@ -75,54 +77,15 @@ namespace ModularServerRack.UI
                     _sampler.Clear();
 
                 ImGui.Spacing();
-                ImGui.Separator();
-                ImGui.Spacing();
 
-                float availH = Mathf.Max(220f, ImGui.GetContentRegionAvail().y - 8f);
-                float plotH = Mathf.Clamp(Mathf.Floor((availH - 96f) / 3f), 84f, 180f);
-
-                // Chart 1: Multi-Series Pool Utilization %
-                MsrImGuiCharts.TimeSeriesPlot(
-                    "TelPopPools",
-                    "Resource Pool Utilization",
-                    plotH,
-                    0f,
-                    100f,
-                    "%",
-                    warnThreshold: 90f,
-                    new MsrChartSeriesSpec("CPU", _sampler.CpuUtilPct, MsrImGuiStyle.UnitCompute),
-                    new MsrChartSeriesSpec("RAM", _sampler.RamUtilPct, MsrImGuiStyle.AccentCyan),
-                    new MsrChartSeriesSpec("GPU", _sampler.GpuUtilPct, MsrImGuiStyle.AccentOrange),
-                    new MsrChartSeriesSpec("SAN", _sampler.SanUtilPct, MsrImGuiStyle.UnitStorage));
-
-                ImGui.Spacing();
-
-                // Chart 2: Active Power Draw (kW)
-                float peakKw = Mathf.Max(1f, snap.TotalPeakWatts / 1000f);
-                MsrImGuiCharts.TimeSeriesPlot(
-                    "TelPopPower",
-                    "Datacenter Power Draw",
-                    plotH,
-                    0f,
-                    Mathf.Max(peakKw * 1.10f, _sampler.PowerKw.Max * 1.15f),
-                    " kW",
-                    warnThreshold: float.NaN,
-                    new MsrChartSeriesSpec("Active", _sampler.PowerKw, MsrImGuiStyle.AccentOrange));
-
-                ImGui.Spacing();
-
-                // Chart 3: Peak Rack Chassis Temperature (C) with 60C Throttle Warning Line
-                float tempHi = Mathf.Max(MsrRackThermalState.ShutdownTempC + 5f, _sampler.MaxRackTempC.Max + 5f);
-                MsrImGuiCharts.TimeSeriesPlot(
-                    "TelPopTemp",
-                    "Peak Rack Temperature (60°C Throttle Line)",
-                    plotH,
-                    0f,
-                    tempHi,
-                    "°C",
-                    warnThreshold: MsrRackThermalState.ThrottleTempC,
-                    new MsrChartSeriesSpec("Max Rack", _sampler.MaxRackTempC,
-                        snap.MaxRackTempC >= MsrRackThermalState.ThrottleTempC ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOk));
+                MsrTelemetryChartsView.DrawCategoryBarAndCharts(
+                    snap,
+                    _sampler,
+                    ref _category,
+                    "TelPop",
+                    allModePlotHeight: 118f,
+                    filteredPlotHeight: 155f,
+                    wrapPlotsInChild: true);
             }
 
             ImGui.End();

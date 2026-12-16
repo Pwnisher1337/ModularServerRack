@@ -16,6 +16,8 @@ namespace ModularServerRack.UI
 
         public MsrConsoleTabId Id => MsrConsoleTabId.Research;
 
+        public bool IsVisible(MsrConsoleContext ctx) => true;
+
         public string GetTabLabel(MsrConsoleContext ctx)
         {
             MsrResearchNode actRes = MsrResearchEngine.GetActiveNode();
@@ -27,7 +29,7 @@ namespace ModularServerRack.UI
             if (verifyingCnt > 0)
                 return $"Research (Lab {verifyingCnt})";
             if (unlockedCnt > 0)
-                return $"Research ({unlockedCnt}/9)";
+                return $"Research ({unlockedCnt}/{MsrResearchEngine.Nodes.Length})";
             return "Research";
         }
 
@@ -121,8 +123,8 @@ namespace ModularServerRack.UI
 
             string techSub = $"Compute T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Compute)} · SAN T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Storage)} · Net T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Networking)}";
             string computeSub = Mathf.Abs(speedMult - 1.0f) > 0.005f
-                ? $"Speed {speedMult:0.##}x · {MsrResearchEngine.ContributingGroupCount} R&D group(s)"
-                : $"{MsrResearchEngine.ContributingGroupCount} R&D group(s) across all rooms";
+                ? $"Speed {speedMult:0.##}x · {MsrResearchEngine.ContributingGroupCount} R&D cluster(s)"
+                : $"{MsrResearchEngine.ContributingGroupCount} R&D cluster(s) across all rooms";
 
             MsrImGuiWidgets.KpiStrip(
                 new MsrKpiItem("ACTIVE PIPELINE", phaseVal, phaseSub, phaseAccent),
@@ -133,7 +135,7 @@ namespace ModularServerRack.UI
                     (active != null && active.IsStorageStalled) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitStorage),
                 new MsrKpiItem("R&D WAN & SAN I/O", $"WAN {MsrResearchEngine.TotalWorldRdWanGBps * speedMult:F2} GB/s",
                     $"SAN I/O {MsrResearchEngine.TotalWorldRdStorageIoGBps:F1} GB/s (DL & Lab Upload)", MsrImGuiStyle.AccentCyan),
-                new MsrKpiItem("TECH UNLOCKED", $"{unlockedCount} / 9", techSub, MsrImGuiStyle.StatusOk));
+                new MsrKpiItem("TECH UNLOCKED", $"{unlockedCount} / {MsrResearchEngine.Nodes.Length}", techSub, MsrImGuiStyle.StatusOk));
         }
 
         private void DrawSubTabAndToolbar(MsrConsoleContext ctx, MsrNetworkSnapshot snap, int unlockedCount, float speedMult)
@@ -150,7 +152,7 @@ namespace ModularServerRack.UI
                 }
             }
 
-            string treeLbl = $"Tech Tree ({unlockedCount}/9)##RdSubTree";
+            string treeLbl = $"Tech Tree ({unlockedCount}/{MsrResearchEngine.Nodes.Length})##RdSubTree";
             string clusLbl = snap.Groups.Count > 0
                 ? $"R&D Clusters ({enabledOnNet}/{snap.Groups.Count} ON)##RdSubClus"
                 : "R&D Clusters (0)##RdSubClus";

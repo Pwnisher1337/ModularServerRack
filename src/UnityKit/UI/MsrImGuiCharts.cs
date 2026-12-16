@@ -162,6 +162,37 @@ namespace ModularServerRack.UI
             float warnThreshold = float.NaN,
             params MsrChartSeriesSpec[] series)
         {
+            TimeSeriesPlotInternal(id, title, height, minY, maxY, unitSuffix, warnThreshold, "F1", series);
+        }
+
+        public static void TimeSeriesPlot(
+            string id,
+            string title,
+            float height,
+            float minY,
+            float maxY,
+            string unitSuffix,
+            float warnThreshold,
+            string valueFormat,
+            params MsrChartSeriesSpec[] series)
+        {
+            TimeSeriesPlotInternal(id, title, height, minY, maxY, unitSuffix, warnThreshold, valueFormat, series);
+        }
+
+        private static void TimeSeriesPlotInternal(
+            string id,
+            string title,
+            float height,
+            float minY,
+            float maxY,
+            string unitSuffix,
+            float warnThreshold,
+            string valueFormat,
+            MsrChartSeriesSpec[] series)
+        {
+            string fmt = string.IsNullOrEmpty(valueFormat) ? "F1" : valueFormat;
+            string tipFmt = string.Equals(fmt, "F1", StringComparison.Ordinal) ? "F2" : fmt;
+
             ImGui.PushID(id);
             float lineH = MsrImGuiWidgets.LineHeight;
             float w = Mathf.Max(140f, ImGui.GetContentRegionAvail().x);
@@ -177,7 +208,7 @@ namespace ModularServerRack.UI
                         if (series[s].Data == null) continue;
                         ImGui.SameLine(0f, 12f);
                         string valTxt = series[s].Data.Count > 0
-                            ? $"{series[s].Label}: {series[s].Data.Latest:F1}{unitSuffix}"
+                            ? $"{series[s].Label}: {series[s].Data.Latest.ToString(fmt)}{unitSuffix}"
                             : $"{series[s].Label}: —";
                         MsrImGuiWidgets.TextColored(series[s].Color, valTxt);
                     }
@@ -241,9 +272,9 @@ namespace ModularServerRack.UI
                 dl.AddLine(new Vector2(pos.x + padL, gy), new Vector2(pos.x + padL + plotW, gy), gridU32, 1f);
             }
             dl.AddText(new Vector2(pos.x + padL + 2f, pos.y + padTop), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
-                $"{hi:F1}{unitSuffix}");
+                $"{hi.ToString(fmt)}{unitSuffix}");
             dl.AddText(new Vector2(pos.x + padL + 2f, pos.y + h - padBot - lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
-                $"{lo:F1}{unitSuffix}");
+                $"{lo.ToString(fmt)}{unitSuffix}");
 
             // Optional warning threshold line
             if (!float.IsNaN(warnThreshold) && warnThreshold >= lo && warnThreshold <= hi)
@@ -287,7 +318,7 @@ namespace ModularServerRack.UI
                     MsrRingSeries data = series[s].Data;
                     if (data == null || data.Count == 0) continue;
                     int idx = Mathf.Clamp(Mathf.RoundToInt(t * (data.Count - 1)), 0, data.Count - 1);
-                    MsrImGuiWidgets.TextColored(series[s].Color, $"{series[s].Label}: {data[idx]:F2}{unitSuffix}");
+                    MsrImGuiWidgets.TextColored(series[s].Color, $"{series[s].Label}: {data[idx].ToString(tipFmt)}{unitSuffix}");
                 }
                 ImGui.EndTooltip();
             }

@@ -25,13 +25,13 @@ namespace ModularServerRack.UI
         public float DemandCpuMhz;
         public bool CpuContention;
         public int UsedRamGb;
-        public float UsedGpuTf;
+        public int UsedGpuCores;
         public int UsedGpuVram;
         public float UsedSanTb;
         public float UsedSanIo;
         public float UsedWanGbps;
         public float LiveRamGb;
-        public float LiveGpuTf;
+        public float LiveGpuMhz;
         public float LiveSanTb;
         public float LiveSanIo;
         public float LiveWanGbps;
@@ -46,6 +46,8 @@ namespace ModularServerRack.UI
         public float WanUtilPct;
         public float PowerKw;
         public float MaxRackTempC;
+        public float MarketIndexPct;
+        public float PortfolioLockPct;
     }
 
     /// <summary>
@@ -62,6 +64,11 @@ namespace ModularServerRack.UI
         public readonly MsrRingSeries SanUtilPct = new MsrRingSeries(120);
         public readonly MsrRingSeries SlaIncomePerHr = new MsrRingSeries(120);
         public readonly MsrRingSeries WorstSlaPct = new MsrRingSeries(120);
+        public readonly MsrRingSeries WanGbps = new MsrRingSeries(120);
+        public readonly MsrRingSeries LanGbps = new MsrRingSeries(120);
+        public readonly MsrRingSeries SanIoGBps = new MsrRingSeries(120);
+        public readonly MsrRingSeries MarketIndexPct = new MsrRingSeries(120);
+        public readonly MsrRingSeries PortfolioLockPct = new MsrRingSeries(120);
 
         public MsrNetworkLiveSummary Latest { get; private set; }
         public int SampleCount => PowerKw.Count;
@@ -76,6 +83,11 @@ namespace ModularServerRack.UI
             SanUtilPct.Clear();
             SlaIncomePerHr.Clear();
             WorstSlaPct.Clear();
+            WanGbps.Clear();
+            LanGbps.Clear();
+            SanIoGBps.Clear();
+            MarketIndexPct.Clear();
+            PortfolioLockPct.Clear();
             Latest = default;
         }
 
@@ -84,15 +96,18 @@ namespace ModularServerRack.UI
             List<MsrActiveContract> contracts,
             List<MsrHypervisorEngine.MsrRdVmEntry> rdVms)
         {
+            float mktIndexPct = MsrGlobalMarketEngine.CompositeMarketMultiplier * 100f;
             var s = new MsrNetworkLiveSummary
             {
-                WorstSlaPct = 100f
+                WorstSlaPct = 100f,
+                MarketIndexPct = mktIndexPct,
+                PortfolioLockPct = mktIndexPct
             };
             if (snap == null) return s;
 
             float payMult = MsrConfig.ContractPayoutMultiplier;
-            float marketMult = MsrHypervisorEngine.MarketRateMultiplier;
-            float liveRamGb = 0f, liveGpuTf = 0f, liveSanTb = 0f, liveSanIo = 0f, liveWanGbps = 0f, liveLanGbps = 0f;
+            float liveRamGb = 0f, liveGpuMhz = 0f, liveSanTb = 0f, liveSanIo = 0f, liveWanGbps = 0f, liveLanGbps = 0f;
+            float lockedWeightedSum = 0f, lockedWeightTotal = 0f;
             if (contracts != null)
             {
                 s.ActiveContracts = contracts.Count;
@@ -104,13 +119,13 @@ namespace ModularServerRack.UI
                     s.LiveCpuMhz += c.TotalLiveCpuMhz;
                     s.DemandCpuMhz += c.TotalDemandCpuMhz;
                     s.UsedRamGb += c.TotalRamGb;
-                    s.UsedGpuTf += c.TotalGpuTflops;
+                    s.UsedGpuCores += c.TotalGpuCores;
                     s.UsedGpuVram += c.TotalGpuVramGb;
                     s.UsedSanTb += c.TotalStorageTb;
                     s.UsedSanIo += c.TotalStorageIoGbps;
                     s.UsedWanGbps += c.TotalWanGbps;
                     liveRamGb += c.TotalLiveRamGb;
-                    liveGpuTf += c.TotalLiveGpuTflops;
+                    liveGpuMhz += c.TotalLiveGpuMhz;
                     liveSanTb += c.TotalLiveStorageTb;
                     liveSanIo += c.TotalLiveStorageIoGbps;
                     liveWanGbps += c.TotalLiveWanGbps;
@@ -136,14 +151,20 @@ namespace ModularServerRack.UI
                         (c.Phase != MsrContractPhase.Terminating || c.IsInOffboardNotice))
                     {
                         s.HasSlaContract = true;
+                        float contractEffMult = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
+                        float lockW = Math.Max(1f, c.CurrentPayoutPerCycle);
+                        lockedWeightedSum += Math.Max(0.50f, c.LockedMarketRateMultiplier) * lockW;
+                        lockedWeightTotal += lockW;
                         if (c.SlaHealth < s.WorstSlaPct) s.WorstSlaPct = c.SlaHealth;
                         if (c.IsSlaPayoutSuspended)
                             s.PausedSlaCount++;
                         else
-                            s.SlaIncomePerHr += MsrMeteredBilling.GetDisplayLiveSlaRateInt(c, payMult, marketMult);
+                            s.SlaIncomePerHr += MsrMeteredBilling.GetDisplayLiveSlaRateInt(c, payMult, contractEffMult);
                     }
                 }
             }
+            if (lockedWeightTotal > 0.01f)
+                s.PortfolioLockPct = (lockedWeightedSum / lockedWeightTotal) * 100f;
 
             if (rdVms != null)
             {
@@ -155,10 +176,10 @@ namespace ModularServerRack.UI
                     {
                         s.LiveCpuMhz += vm.LiveCpuMhz;
                         s.UsedRamGb += vm.RamGb;
-                        s.UsedGpuTf += vm.GpuTflops;
+                        s.UsedGpuCores += vm.GpuCores;
                         s.UsedGpuVram += vm.GpuVramGb;
                         liveRamGb += vm.LiveRamGb;
-                        liveGpuTf += vm.LiveGpuTflops;
+                        liveGpuMhz += vm.LiveGpuMhz;
                         liveSanIo += vm.LiveStorageIoGbps;
                         liveWanGbps += vm.LiveWanGbps;
                         liveLanGbps += vm.LiveLanGbps;
@@ -180,7 +201,7 @@ namespace ModularServerRack.UI
             }
 
             s.LiveRamGb = liveRamGb;
-            s.LiveGpuTf = liveGpuTf;
+            s.LiveGpuMhz = liveGpuMhz;
             s.LiveSanTb = liveSanTb;
             s.LiveSanIo = liveSanIo;
             s.LiveWanGbps = liveWanGbps;
@@ -189,7 +210,7 @@ namespace ModularServerRack.UI
             s.CpuContention = snap.TotalCpuMhz > 1f && s.DemandCpuMhz > snap.TotalCpuMhz * 1.01f;
             s.CpuUtilPct = snap.TotalCpuMhz > 1f ? Mathf.Clamp(s.LiveCpuMhz / snap.TotalCpuMhz * 100f, 0f, 100f) : 0f;
             s.RamUtilPct = snap.TotalRamGb > 0 ? Mathf.Clamp(liveRamGb / snap.TotalRamGb * 100f, 0f, 100f) : 0f;
-            s.GpuUtilPct = snap.TotalGpuTflops > 0.01f ? Mathf.Clamp(liveGpuTf / snap.TotalGpuTflops * 100f, 0f, 100f) : 0f;
+            s.GpuUtilPct = snap.TotalGpuMhz > 1f ? Mathf.Clamp(liveGpuMhz / snap.TotalGpuMhz * 100f, 0f, 100f) : 0f;
             s.SanUtilPct = snap.TotalStorageTb > 0.01f ? Mathf.Clamp(liveSanTb / snap.TotalStorageTb * 100f, 0f, 100f) : 0f;
             s.WanUtilPct = snap.TotalWanBandwidthGbps > 0.01f ? Mathf.Clamp(liveWanGbps / snap.TotalWanBandwidthGbps * 100f, 0f, 100f) : 0f;
             s.PowerKw = snap.TotalWatts / 1000f;
@@ -213,6 +234,11 @@ namespace ModularServerRack.UI
             SanUtilPct.Push(summary.SanUtilPct);
             SlaIncomePerHr.Push(summary.SlaIncomePerHr);
             WorstSlaPct.Push(summary.WorstSlaPct);
+            WanGbps.Push(summary.LiveWanGbps);
+            LanGbps.Push(summary.LiveLanGbps);
+            SanIoGBps.Push(summary.LiveSanIo);
+            MarketIndexPct.Push(summary.MarketIndexPct);
+            PortfolioLockPct.Push(summary.PortfolioLockPct);
         }
     }
 }

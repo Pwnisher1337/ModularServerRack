@@ -10,18 +10,36 @@ namespace ModularServerRack.Simulation
     /// </summary>
     internal static class MsrTransferPipeline
     {
+        private static readonly List<(MsrActiveContract contract, MsrVmInstance expVm)> _activeTransfersScratch =
+            new List<(MsrActiveContract contract, MsrVmInstance expVm)>(16);
+        private static readonly List<MsrActiveContract> _migratingScratch = new List<MsrActiveContract>(8);
+        private static readonly List<(MsrActiveContract contract, MsrNetworkBucket srcBucket)> _crossSiteMigsScratch =
+            new List<(MsrActiveContract contract, MsrNetworkBucket srcBucket)>(8);
+        private static readonly Dictionary<MsrVlanGroupKey, float> _vlanLiveSlaWanScratch =
+            new Dictionary<MsrVlanGroupKey, float>(32);
+        private static readonly Dictionary<MsrVlanGroupKey, float> _vlanUsedBulkWanScratch =
+            new Dictionary<MsrVlanGroupKey, float>(32);
+        private static readonly Dictionary<MsrVlanGroupKey, int> _vlanTransferRemCountScratch =
+            new Dictionary<MsrVlanGroupKey, int>(32);
+
         public static void TickNetworkWanTransfers(
             MsrNetworkBucket net, List<MsrActiveContract> contracts, float dt, List<MsrActiveContract> toRemove)
         {
-            var activeTransfers = new List<(MsrActiveContract contract, MsrVmInstance expVm)>();
+            _activeTransfersScratch.Clear();
+            _vlanLiveSlaWanScratch.Clear();
+            _vlanUsedBulkWanScratch.Clear();
+            _vlanTransferRemCountScratch.Clear();
+            var activeTransfers = _activeTransfersScratch;
             float liveSlaWanGbps = 0f;
 
             for (int i = 0; i < contracts.Count; i++)
             {
                 MsrActiveContract c = contracts[i];
+                var vKey = new MsrVlanGroupKey(c.GroupName, c.VlanId);
                 if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading)
                 {
                     activeTransfers.Add((c, null));
+                    _vlanTransferRemCountScratch[vKey] = (_vlanTransferRemCountScratch.TryGetValue(vKey, out int vc) ? vc : 0) + 1;
                 }
                 else if (c.Phase == MsrContractPhase.Terminating)
                 {
@@ -29,6 +47,7 @@ namespace ModularServerRack.Simulation
                     {
                         // Stage 1: Mandatory Notice Period — client stays live on your WAN & hosts while preparing migration
                         liveSlaWanGbps += c.TotalWanGbps;
+                        _vlanLiveSlaWanScratch[vKey] = (_vlanLiveSlaWanScratch.TryGetValue(vKey, out float vs1) ? vs1 : 0f) + c.TotalWanGbps;
                         c.OffboardNoticeRemainingSec = Math.Max(0f, c.OffboardNoticeRemainingSec - dt);
                         if (c.OffboardNoticeRemainingSec <= 0.01f)
                         {
@@ -49,14 +68,21 @@ namespace ModularServerRack.Simulation
                             continue;
                         }
                         activeTransfers.Add((c, null));
+                        _vlanTransferRemCountScratch[vKey] = (_vlanTransferRemCountScratch.TryGetValue(vKey, out int vc2) ? vc2 : 0) + 1;
                     }
                 }
                 else if (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Migrating)
                 {
                     liveSlaWanGbps += c.TotalWanGbps;
+                    _vlanLiveSlaWanScratch[vKey] = (_vlanLiveSlaWanScratch.TryGetValue(vKey, out float vs2) ? vs2 : 0f) + c.TotalWanGbps;
                     for (int v = 0; v < c.Vms.Count; v++)
+                    {
                         if (c.Vms[v].IsDownloadingExpansion)
+                        {
                             activeTransfers.Add((c, c.Vms[v]));
+                            _vlanTransferRemCountScratch[vKey] = (_vlanTransferRemCountScratch.TryGetValue(vKey, out int vc3) ? vc3 : 0) + 1;
+                        }
+                    }
                 }
             }
 
@@ -99,10 +125,43 @@ namespace ModularServerRack.Simulation
                     continue;
                 }
 
+                MsrVeClusterConfig cfg = MsrHypervisorContext.FindClusterConfig(net.ScopeId, c.GroupName);
+                MsrVlanConfig vlan = cfg != null ? cfg.GetVlan(c.VlanId) : null;
+                if (vlan != null && vlan.RoutingMode == MsrVlanRoutingMode.InternalSanOnly)
+                {
+                    c.LastTransferRateGBps = 0f;
+                    c.TransferBottleneck = $"VLAN {vlan.VlanId} Internal/SAN-Only";
+                    if (expVm != null) expVm.StatusNote = c.TransferBottleneck;
+                    else c.HealthNote = $"Paused — {c.TransferBottleneck} (no WAN route)";
+                    continue;
+                }
+
+                var vKey = new MsrVlanGroupKey(c.GroupName, c.VlanId);
                 float rateGBps = Math.Min(perTransferWanGBps, groupSanGBps);
-                string bottle = perTransferWanGBps <= groupSanGBps
-                    ? $"WAN ({rateGBps:F2} GB/s)"
-                    : $"SAN I/O ({rateGBps:F2} GB/s)";
+                bool qosClamped = false;
+                int qosPct = vlan != null ? vlan.WanQosCapPct : 100;
+                if (qosPct < 100)
+                {
+                    float vlanCeilingGbps = net.TotalWanBandwidthGbps * (qosPct * 0.01f);
+                    float vlanLiveSlaGbps = _vlanLiveSlaWanScratch.TryGetValue(vKey, out float ls) ? ls : 0f;
+                    float vlanUsedBulkGBps = _vlanUsedBulkWanScratch.TryGetValue(vKey, out float ub) ? ub : 0f;
+                    float vlanFreeBulkGBps = Math.Max(0f, (vlanCeilingGbps - vlanLiveSlaGbps) / 8f - vlanUsedBulkGBps);
+                    int remCount = _vlanTransferRemCountScratch.TryGetValue(vKey, out int rc) && rc > 0 ? rc : 1;
+                    float fairVlanCapGBps = vlanFreeBulkGBps / remCount;
+                    if (fairVlanCapGBps < rateGBps)
+                    {
+                        rateGBps = fairVlanCapGBps;
+                        qosClamped = true;
+                    }
+                    _vlanUsedBulkWanScratch[vKey] = vlanUsedBulkGBps + rateGBps;
+                    _vlanTransferRemCountScratch[vKey] = Math.Max(0, remCount - 1);
+                }
+
+                string bottle = qosClamped
+                    ? $"VLAN {vlan.VlanId} QoS ({qosPct}% cap · {rateGBps:F2} GB/s)"
+                    : (perTransferWanGBps <= groupSanGBps
+                        ? $"WAN ({rateGBps:F2} GB/s)"
+                        : $"SAN I/O ({rateGBps:F2} GB/s)");
 
                 net.ActiveWanTrafficGBps += rateGBps;
                 net.ActiveLanTrafficGBps += rateGBps;
@@ -200,10 +259,15 @@ namespace ModularServerRack.Simulation
 
         public static void TickNetworkLiveMigrations(MsrNetworkBucket net, List<MsrActiveContract> contracts, float dt)
         {
-            var migrating = new List<MsrActiveContract>();
+            _migratingScratch.Clear();
+            var migrating = _migratingScratch;
             for (int i = 0; i < contracts.Count; i++)
-                if (contracts[i].Phase == MsrContractPhase.Migrating)
-                    migrating.Add(contracts[i]);
+            {
+                MsrActiveContract c = contracts[i];
+                if (c.Phase == MsrContractPhase.Migrating &&
+                    (c.MigratingToScopeId == 0L || c.MigratingToScopeId == net.ScopeId))
+                    migrating.Add(c);
+            }
 
             if (migrating.Count == 0) return;
 
@@ -261,23 +325,194 @@ namespace ModularServerRack.Simulation
 
                 if (c.MigrationDoneGb >= c.MigrationTotalGb - 0.001f)
                 {
-                    // Atomic zero-downtime cutover to destination Group!
+                    // Atomic zero-downtime cutover to destination Cluster & VLAN!
                     c.GroupName = dst;
+                    c.VlanId = c.MigratingToVlanId > 0 ? c.MigratingToVlanId : 1;
                     c.MigratingToGroup = string.Empty;
+                    c.MigratingToScopeId = 0L;
+                    c.MigratingToVlanId = 1;
                     c.MigrationDoneGb = 0f;
                     c.MigrationTotalGb = 0f;
                     c.LastMigrationRateGBps = 0f;
                     c.MigrationBottleneck = string.Empty;
                     c.Phase = MsrContractPhase.Running;
-                    c.HealthNote = $"Migrated seamlessly to '{dst}'";
+                    c.HealthNote = $"Migrated seamlessly to '{dst}' (VLAN {c.VlanId})";
                     for (int v = 0; v < c.Vms.Count; v++)
                     {
                         c.Vms[v].HostComputeRefId = 0L; // re-bin-pack on destination Group immediately below!
+                        c.Vms[v].IsHostPinned = false; // previous source-group host pin cannot carry across groups
                         if (c.Vms[v].Status == MsrVmStatus.Migrating)
                             c.Vms[v].Status = MsrVmStatus.Running;
                     }
                 }
             }
+        }
+
+        public static void TickCrossSiteLiveMigrations(
+            List<MsrNetworkBucket> allBuckets,
+            Dictionary<MsrNetworkBucket, List<MsrActiveContract>> contractsByBucket,
+            Stack<List<MsrActiveContract>> contractListPool,
+            float dt)
+        {
+            _crossSiteMigsScratch.Clear();
+            for (int b = 0; b < allBuckets.Count; b++)
+            {
+                MsrNetworkBucket bk = allBuckets[b];
+                if (!contractsByBucket.TryGetValue(bk, out var list) || list == null) continue;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    MsrActiveContract c = list[i];
+                    if (c.Phase == MsrContractPhase.Migrating && c.MigratingToScopeId != 0L && c.MigratingToScopeId != bk.ScopeId)
+                        _crossSiteMigsScratch.Add((c, bk));
+                }
+            }
+
+            if (_crossSiteMigsScratch.Count == 0) return;
+            int migCount = _crossSiteMigsScratch.Count;
+
+            for (int i = 0; i < migCount; i++)
+            {
+                var (c, srcBucket) = _crossSiteMigsScratch[i];
+                string srcCluster = c.GroupName;
+                string dstCluster = c.MigratingToGroup;
+                int srcVlanId = MsrVlanConfig.ClampVlanId(c.VlanId);
+                int dstVlanId = MsrVlanConfig.ClampVlanId(c.MigratingToVlanId);
+
+                if (!MsrSiteTunnelService.FindTunnelBetweenBuckets(
+                        allBuckets, srcBucket.ScopeId, c.MigratingToScopeId,
+                        out _, out MsrNetworkBucket dstBucket, out _, out MsrTunnelStatus tStatus, out string tNote))
+                {
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = tNote;
+                    continue;
+                }
+
+                if (!MsrSiteTunnelService.IsTunnelUp(tStatus))
+                {
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = tNote;
+                    continue;
+                }
+                if (c.RequiresBlackBoxL2 && tStatus != MsrTunnelStatus.UpHardenedL2)
+                {
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = "BLOCKED: Black-Box L2 requires Hardened L2 <-> L2 tunnel";
+                    continue;
+                }
+
+                float srcSanGBps = srcBucket.StorageIoByGroup.TryGetValue(srcCluster, out float sIo) ? sIo : 0f;
+                float dstSanGBps = dstBucket.StorageIoByGroup.TryGetValue(dstCluster, out float dIo) ? dIo : 0f;
+                if (srcSanGBps <= 0.001f)
+                {
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = "Source SAN Offline";
+                    continue;
+                }
+                if (dstSanGBps <= 0.001f || !dstBucket.ComputeByGroup.ContainsKey(dstCluster))
+                {
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = $"Dest '{dstCluster}' Offline";
+                    continue;
+                }
+                if (dstBucket.SanFullGroups.Contains(dstCluster))
+                {
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = $"Dest '{dstCluster}' SAN FULL";
+                    continue;
+                }
+
+                MsrVeClusterConfig srcCfg = MsrHypervisorContext.FindClusterConfig(srcBucket.ScopeId, srcCluster);
+                MsrVlanConfig srcVlan = srcCfg != null ? srcCfg.GetVlan(srcVlanId) : null;
+                MsrVeClusterConfig dstCfg = MsrHypervisorContext.FindClusterConfig(dstBucket.ScopeId, dstCluster);
+                MsrVlanConfig dstVlan = dstCfg != null ? dstCfg.GetVlan(dstVlanId) : null;
+                if (srcVlan != null && srcVlan.RoutingMode == MsrVlanRoutingMode.InternalSanOnly)
+                {
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = $"Src VLAN {srcVlan.VlanId} Internal/SAN-Only";
+                    continue;
+                }
+                if (dstVlan != null && dstVlan.RoutingMode == MsrVlanRoutingMode.InternalSanOnly)
+                {
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = $"Dst VLAN {dstVlan.VlanId} Internal/SAN-Only";
+                    continue;
+                }
+
+                float srcQosFrac = (srcVlan != null ? srcVlan.WanQosCapPct : 100) * 0.01f;
+                float dstQosFrac = (dstVlan != null ? dstVlan.WanQosCapPct : 100) * 0.01f;
+                float srcWanCeilingGBps = Math.Max(0f, (srcBucket.TotalWanBandwidthGbps * srcQosFrac) / 8f - srcBucket.ActiveWanTrafficGBps);
+                float dstWanCeilingGBps = Math.Max(0f, (dstBucket.TotalWanBandwidthGbps * dstQosFrac) / 8f - dstBucket.ActiveWanTrafficGBps);
+                float srcFreeWan = Math.Max(srcBucket.TotalWanBandwidthGbps * srcQosFrac * 0.25f / 8f, srcWanCeilingGBps) / migCount;
+                float dstFreeWan = Math.Max(dstBucket.TotalWanBandwidthGbps * dstQosFrac * 0.25f / 8f, dstWanCeilingGBps) / migCount;
+
+                float rateGBps = Math.Min(Math.Min(srcFreeWan, dstFreeWan), Math.Min(srcSanGBps, dstSanGBps));
+                if (rateGBps <= 0.001f)
+                {
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = "Cross-Site WAN/SAN saturated";
+                    continue;
+                }
+
+                c.LastMigrationRateGBps = rateGBps;
+                c.MigrationDoneGb = Math.Min(c.MigrationTotalGb, c.MigrationDoneGb + rateGBps * dt);
+                string tag = tStatus == MsrTunnelStatus.UpHardenedL2 ? "L2 Tunnel" : "L1 Tunnel";
+                c.MigrationBottleneck = $"{tag} {rateGBps:F2} GB/s";
+
+                srcBucket.ActiveWanTrafficGBps += rateGBps;
+                srcBucket.ActiveLanTrafficGBps += rateGBps;
+                srcBucket.StorageActiveIoByGroup[srcCluster] = (srcBucket.StorageActiveIoByGroup.TryGetValue(srcCluster, out float curSIo) ? curSIo : 0f) + rateGBps;
+
+                dstBucket.ActiveWanTrafficGBps += rateGBps;
+                dstBucket.ActiveLanTrafficGBps += rateGBps;
+                dstBucket.StorageActiveIoByGroup[dstCluster] = (dstBucket.StorageActiveIoByGroup.TryGetValue(dstCluster, out float curDIo) ? curDIo : 0f) + rateGBps;
+
+                // Reserve proportional destination SAN footprint during in-flight transfer
+                dstBucket.StorageUsedTbByGroup[dstCluster] = (dstBucket.StorageUsedTbByGroup.TryGetValue(dstCluster, out float dUsed) ? dUsed : 0f) + c.TotalStorageTb;
+                dstBucket.StorageLiveTbByGroup[dstCluster] = (dstBucket.StorageLiveTbByGroup.TryGetValue(dstCluster, out float dLive) ? dLive : 0f) + c.TotalLiveStorageTb * c.MigrationFraction;
+
+                if (c.MigrationDoneGb >= c.MigrationTotalGb - 0.001f)
+                {
+                    c.GroupName = dstCluster;
+                    c.VlanId = dstVlanId;
+                    c.AnchorRackRefId = FindClusterAnchorRackIdInBucket(dstBucket, dstCluster);
+                    c.MigratingToGroup = string.Empty;
+                    c.MigratingToScopeId = 0L;
+                    c.MigratingToVlanId = 1;
+                    c.MigrationDoneGb = 0f;
+                    c.MigrationTotalGb = 0f;
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = string.Empty;
+                    c.Phase = MsrContractPhase.Running;
+                    c.HealthNote = $"Cross-site migrated -> '{dstCluster}' (VLAN {dstVlanId})";
+
+                    for (int v = 0; v < c.Vms.Count; v++)
+                    {
+                        c.Vms[v].HostComputeRefId = 0L;
+                        c.Vms[v].IsHostPinned = false;
+                        if (c.Vms[v].Status == MsrVmStatus.Migrating)
+                            c.Vms[v].Status = MsrVmStatus.Running;
+                    }
+
+                    if (contractsByBucket.TryGetValue(srcBucket, out var srcList))
+                        srcList.Remove(c);
+                    if (!contractsByBucket.TryGetValue(dstBucket, out var dstList))
+                    {
+                        dstList = contractListPool.Count > 0 ? contractListPool.Pop() : new List<MsrActiveContract>(16);
+                        contractsByBucket[dstBucket] = dstList;
+                    }
+                    dstList.Add(c);
+                    MsrHypervisorContext.StateRevision++;
+                }
+            }
+        }
+
+        private static long FindClusterAnchorRackIdInBucket(MsrNetworkBucket bucket, string clusterName)
+        {
+            if (bucket == null) return 0L;
+            if (bucket.ComputeByGroup.TryGetValue(clusterName, out var hosts) && hosts != null && hosts.Count > 0 && hosts[0].Rack != null)
+                return hosts[0].Rack.ReferenceId;
+            if (bucket.ScopeId > 0L) return bucket.ScopeId;
+            return bucket.Racks.Count > 0 ? bucket.Racks[0].ReferenceId : 0L;
         }
     }
 }

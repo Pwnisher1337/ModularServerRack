@@ -23,7 +23,7 @@ namespace ModularServerRack.Simulation
         public readonly float CpuMul;
         public readonly float RamMul;
         public readonly float GpuMul;
-        public readonly float AddGpuBaseTflops; // Adds GPU requirements to non-GPU paths (e.g. GPU Sci/Fin/Media)
+        public readonly int AddGpuBaseCores; // Adds GPU core requirements to non-GPU paths (e.g. GPU Sci/Fin/Media)
         public readonly float StorageMul;
         public readonly float IoMul;
         public readonly float WanMul;
@@ -48,7 +48,7 @@ namespace ModularServerRack.Simulation
             float cpuMul = 1f,
             float ramMul = 1f,
             float gpuMul = 1f,
-            float addGpuBaseTflops = 0f,
+            int addGpuBaseCores = 0,
             float storageMul = 1f,
             float ioMul = 1f,
             float wanMul = 1f,
@@ -70,7 +70,7 @@ namespace ModularServerRack.Simulation
             CpuMul = cpuMul;
             RamMul = ramMul;
             GpuMul = gpuMul;
-            AddGpuBaseTflops = addGpuBaseTflops;
+            AddGpuBaseCores = addGpuBaseCores;
             StorageMul = storageMul;
             IoMul = ioMul;
             WanMul = wanMul;
@@ -222,7 +222,7 @@ namespace ModularServerRack.Simulation
             new MsrContractBlueprint(
                 "Colony Digital-Twin SaaS", MsrHostingPathKind.CloudVms, 3, MsrWorkloadMode.SlaContinuous,
                 new[] { "lb", "api", "sim", "db" }, new[] { "api", "sim" },
-                addGpuBaseTflops: 25f, ramMul: 1.25f, payoutMul: 1.30f),
+                addGpuBaseCores: 8, ramMul: 1.25f, payoutMul: 1.30f),
 
             // Tier 4 (3)
             new MsrContractBlueprint(
@@ -267,7 +267,7 @@ namespace ModularServerRack.Simulation
             new MsrContractBlueprint(
                 "Greenhouse Genome Folding", MsrHostingPathKind.ScientificSims, 2, MsrWorkloadMode.BatchJob,
                 new[] { "ctrl", "fold", "bio" }, new[] { "fold" },
-                addGpuBaseTflops: 20f, ramMul: 1.25f, payoutMul: 1.30f),
+                addGpuBaseCores: 8, ramMul: 1.25f, payoutMul: 1.30f),
             new MsrContractBlueprint(
                 "Mars Dust-Storm Forecast", MsrHostingPathKind.ScientificSims, 2, MsrWorkloadMode.SlaContinuous,
                 new[] { "gw", "meteo", "cfd", "db" }, new[] { "cfd" },
@@ -281,7 +281,7 @@ namespace ModularServerRack.Simulation
             new MsrContractBlueprint(
                 "Fusion Plasma Containment", MsrHostingPathKind.ScientificSims, 3, MsrWorkloadMode.BatchJob,
                 new[] { "ctrl", "mhd", "plasma" }, new[] { "mhd" },
-                addGpuBaseTflops: 60f, cpuMul: 1.15f, batchDurationMul: 1.25f, payoutMul: 1.40f),
+                addGpuBaseCores: 20, cpuMul: 1.15f, batchDurationMul: 1.25f, payoutMul: 1.40f),
             new MsrContractBlueprint(
                 "Terraforming Carbon Budget", MsrHostingPathKind.ScientificSims, 3, MsrWorkloadMode.BatchJob,
                 new[] { "sched", "clim", "mesh", "db" }, new[] { "clim" },
@@ -295,7 +295,7 @@ namespace ModularServerRack.Simulation
             new MsrContractBlueprint(
                 "Magnetosphere Shield Model", MsrHostingPathKind.ScientificSims, 4, MsrWorkloadMode.BatchJob,
                 new[] { "ctrl", "mag", "plasma", "fem" }, new[] { "plasma" },
-                addGpuBaseTflops: 140f, cpuMul: 1.20f, batchDurationMul: 1.25f, payoutMul: 1.46f,
+                addGpuBaseCores: 36, cpuMul: 1.20f, batchDurationMul: 1.25f, payoutMul: 1.46f,
                 requireZeroThrottle: true),
             new MsrContractBlueprint(
                 "Live Terraforming Twin", MsrHostingPathKind.ScientificSims, 4, MsrWorkloadMode.SlaContinuous,
@@ -518,7 +518,7 @@ namespace ModularServerRack.Simulation
             new MsrContractBlueprint(
                 "Quant Alpha GPU Signal Grid", MsrHostingPathKind.FinancialTrading, 3, MsrWorkloadMode.SlaContinuous,
                 new[] { "feed", "qnt", "arb", "risk" }, new[] { "qnt" },
-                addGpuBaseTflops: 45f, wanMul: 1.25f, payoutMul: 1.38f),
+                addGpuBaseCores: 16, wanMul: 1.25f, payoutMul: 1.38f),
             new MsrContractBlueprint(
                 "Belt Commodity Dark Pool", MsrHostingPathKind.FinancialTrading, 3, MsrWorkloadMode.SlaContinuous,
                 new[] { "fix", "mtch", "enc", "aud" }, new[] { "mtch" },
@@ -532,7 +532,7 @@ namespace ModularServerRack.Simulation
             new MsrContractBlueprint(
                 "Quantum-Hedged HFT Core", MsrHostingPathKind.FinancialTrading, 4, MsrWorkloadMode.SlaContinuous,
                 new[] { "feed", "arb", "mtch", "qnt" }, new[] { "arb" },
-                addGpuBaseTflops: 100f, cpuMul: 1.25f, wanMul: 1.35f, payoutMul: 1.48f, extraMinWanTier: 4),
+                addGpuBaseCores: 28, cpuMul: 1.25f, wanMul: 1.35f, payoutMul: 1.48f, extraMinWanTier: 4),
             new MsrContractBlueprint(
                 "Interplanetary Reserve Audit", MsrHostingPathKind.FinancialTrading, 4, MsrWorkloadMode.SlaContinuous,
                 new[] { "gw", "ledg", "aud", "db" }, new[] { "ledg" },
@@ -566,7 +566,7 @@ namespace ModularServerRack.Simulation
             new MsrContractBlueprint(
                 "4K Transcode Pipeline", MsrHostingPathKind.MediaEntertainment, 2, MsrWorkloadMode.SlaContinuous,
                 new[] { "ing", "xcod", "mux", "edge" }, new[] { "xcod" },
-                addGpuBaseTflops: 15f, ioMul: 1.25f, payoutMul: 1.28f),
+                addGpuBaseCores: 8, ioMul: 1.25f, payoutMul: 1.28f),
             new MsrContractBlueprint(
                 "Colony Esports Broadcast", MsrHostingPathKind.MediaEntertainment, 2, MsrWorkloadMode.BatchJob,
                 new[] { "ing", "mux", "rel", "edge" }, new[] { "edge" },
@@ -594,7 +594,7 @@ namespace ModularServerRack.Simulation
             new MsrContractBlueprint(
                 "Full-Dive VR Championship", MsrHostingPathKind.MediaEntertainment, 4, MsrWorkloadMode.SlaContinuous,
                 new[] { "sync", "vr", "xcod", "edge" }, new[] { "vr" },
-                addGpuBaseTflops: 80f, wanMul: 1.30f, payoutMul: 1.48f, extraMinWanTier: 4, requireZeroThrottle: true),
+                addGpuBaseCores: 24, wanMul: 1.30f, payoutMul: 1.48f, extraMinWanTier: 4, requireZeroThrottle: true),
             new MsrContractBlueprint(
                 "Sol Cultural Cinema Mirror", MsrHostingPathKind.MediaEntertainment, 4, MsrWorkloadMode.SlaContinuous,
                 new[] { "org", "cdn", "repl", "drm" }, new[] { "cdn" },
@@ -687,7 +687,7 @@ namespace ModularServerRack.Simulation
             new MsrContractBlueprint(
                 "Deep-Space Cipher Crack", MsrHostingPathKind.BlackBoxDefense, 2, MsrWorkloadMode.BatchJob,
                 new[] { "hsm", "dec", "cryp", "airg" }, new[] { "dec" },
-                addGpuBaseTflops: 25f, batchDurationMul: 1.05f, payoutMul: 1.32f),
+                addGpuBaseCores: 10, batchDurationMul: 1.05f, payoutMul: 1.32f),
             new MsrContractBlueprint(
                 "Classified Telemetry Blackbox", MsrHostingPathKind.BlackBoxDefense, 2, MsrWorkloadMode.SlaContinuous,
                 new[] { "kms", "vlt", "ing", "aud" }, new[] { "vlt" },

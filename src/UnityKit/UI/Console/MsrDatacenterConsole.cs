@@ -56,9 +56,8 @@ namespace ModularServerRack.UI
             {
                 new MsrOverviewTab(),
                 new MsrRacksTab(),
-                new MsrGroupsTab(),
-                new MsrSecurityTab(),
-                new MsrWorkloadsTab(),
+                new MsrVeTab(),
+                new MsrMonitoringTab(),
                 new MsrContractsTab(),
                 new MsrResearchTab()
             };
@@ -67,6 +66,7 @@ namespace ModularServerRack.UI
                 _tabById[_tabs[i].Id] = _tabs[i];
 
             _popupWindows.Add(_perfPopup);
+            _popupWindows.Add(_ctx.TelemetryPopup);
         }
 
         public static void Open(MsrRackControlMotherboard motherboard)
@@ -115,7 +115,24 @@ namespace ModularServerRack.UI
 
         private IMsrConsoleTab GetActiveTab()
         {
-            return _tabById.TryGetValue(_ctx.ActiveTab, out IMsrConsoleTab tab) ? tab : (_tabs.Length > 0 ? _tabs[0] : null);
+            if (_tabById.TryGetValue(_ctx.ActiveTab, out IMsrConsoleTab tab) && tab.IsVisible(_ctx))
+                return tab;
+
+            for (int i = 0; i < _tabs.Length; i++)
+            {
+                if (_tabs[i].IsVisible(_ctx))
+                {
+                    _ctx.ActiveTab = _tabs[i].Id;
+                    return _tabs[i];
+                }
+            }
+
+            if (_tabs.Length > 0)
+            {
+                _ctx.ActiveTab = _tabs[0].Id;
+                return _tabs[0];
+            }
+            return null;
         }
 
         private void HandleRefreshRequest(bool refreshWireless)
@@ -146,7 +163,7 @@ namespace ModularServerRack.UI
             {
                 _ctx.SelectedRackId = focusRackId;
                 _ctx.SelectedUnitId = focusUnitId;
-                _ctx.SwitchTab(MsrConsoleTabId.RacksAndServers);
+                _ctx.SwitchTab(MsrConsoleTabId.Hardware);
             }
 
             ApplyInputCapture(capture: true);
@@ -163,6 +180,7 @@ namespace ModularServerRack.UI
             _lastClosedFrame = Time.frameCount;
             _activeMotherboard = null;
             _ctx.Motherboard = null;
+            _ctx.TelemetryPopup?.Close();
 
             for (int i = 0; i < _tabs.Length; i++)
                 _tabs[i].OnClose(_ctx);
@@ -204,8 +222,10 @@ namespace ModularServerRack.UI
 
             long snapT0 = MsrPerfProfiler.Begin();
             _ctx.Snapshot = _activeMotherboard.CaptureSnapshot();
+            Simulation.MsrSiteTunnelService.CaptureLinkedSites(_ctx.Snapshot, _ctx.LinkedSites);
             _activeMotherboard.RefreshMonitorNow(force: force);
             _ctx.EnsureValidSelections();
+            _ctx.Telemetry.RecordSample(_ctx.Snapshot);
             MsrPerfProfiler.End(MsrPerfSection.SnapshotCapture, snapT0);
 
             for (int i = 0; i < _tabs.Length; i++)
@@ -290,83 +310,108 @@ namespace ModularServerRack.UI
                 string prefix = isLaptop ? "Laptop Datacenter Console" : "Datacenter Console";
                 string title = $"{prefix}  —  {snap.NetworkName}###MsrDatacenterConsoleV2";
                 bool keepOpen = _isOpen;
+                bool closeAfterEnd = false;
 
                 bool expanded = ImGui.Begin(title, ref keepOpen, winFlags);
-                if (!keepOpen)
+                try
+                {
+                    if (!keepOpen)
+                    {
+                        closeAfterEnd = true;
+                    }
+                    else
+                    {
+                        if (expanded && !_isFullscreen)
+                        {
+                            _savedNormalPos = ImGui.GetWindowPos();
+                            _savedNormalSize = ImGui.GetWindowSize();
+                            _hasSavedNormalRect = true;
+                        }
+
+                        if (expanded)
+                        {
+                            DrawTopToolbar(isLaptop, showTabs: !laptopUnlinked && !laptopOutOfRange && !requiresPinAuth);
+
+                            if (_isOpen)
+                            {
+                                if (_ctx.ViewOnly)
+                                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"VIEW ONLY  —  {_ctx.ViewOnlyReason}");
+
+                                if (isLaptop)
+                                {
+                                    ImGui.Separator();
+                                    _laptopView.DrawConnectionBar(_ctx);
+                                }
+
+                                if (MsrLocateBeacon.IsActive)
+                                {
+                                    ImGui.Separator();
+                                    MsrLocateButton.DrawBanner();
+                                }
+
+                                ImGui.Separator();
+
+                                float footerReserve = MsrImGuiWidgets.LineHeight + 20f;
+                                float availH = Mathf.Max(160f, ImGui.GetContentRegionAvail().y - footerReserve);
+                                try
+                                {
+                                    if (ImGui.BeginChild("##MainBody", new Vector2(0f, availH), false))
+                                    {
+                                        try
+                                        {
+                                            if (laptopUnlinked)
+                                                _laptopView.DrawConnectionHub(_ctx);
+                                            else if (laptopOutOfRange)
+                                                _laptopView.DrawSignalLostView(_ctx);
+                                            else if (requiresPinAuth)
+                                                _laptopView.DrawFirewallPinAuthGate(_ctx, snap.PrimaryFirewall);
+                                            else
+                                                GetActiveTab()?.Draw(_ctx);
+                                        }
+                                        catch (Exception ex)
+                                        {
+                                            Debug.LogException(ex);
+                                        }
+                                    }
+                                }
+                                finally
+                                {
+                                    ImGui.EndChild();
+                                }
+
+                                ImGui.Separator();
+                                DrawBottomStatusBar(isLaptop, requiresPinAuth, laptopUnlinked, laptopOutOfRange);
+                            }
+                        }
+                    }
+                }
+                finally
                 {
                     ImGui.End();
+                }
+
+                if (closeAfterEnd)
+                {
                     CloseInternal();
                     return;
                 }
-
-                if (expanded && !_isFullscreen)
-                {
-                    _savedNormalPos = ImGui.GetWindowPos();
-                    _savedNormalSize = ImGui.GetWindowSize();
-                    _hasSavedNormalRect = true;
-                }
-
-                if (expanded)
-                {
-                    DrawTopToolbar(isLaptop, showTabs: !laptopUnlinked && !laptopOutOfRange && !requiresPinAuth);
-
-                    if (!_isOpen)
-                    {
-                        ImGui.End();
-                        return;
-                    }
-
-                    if (_ctx.ViewOnly)
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"VIEW ONLY  —  {_ctx.ViewOnlyReason}");
-
-                    if (isLaptop)
-                    {
-                        ImGui.Separator();
-                        _laptopView.DrawConnectionBar(_ctx);
-                    }
-
-                    if (MsrLocateBeacon.IsActive)
-                    {
-                        ImGui.Separator();
-                        MsrLocateButton.DrawBanner();
-                    }
-
-                    ImGui.Separator();
-
-                    float footerReserve = MsrImGuiWidgets.LineHeight + 20f;
-                    float availH = Mathf.Max(160f, ImGui.GetContentRegionAvail().y - footerReserve);
-                    if (ImGui.BeginChild("##MainBody", new Vector2(0f, availH), false))
-                    {
-                        if (laptopUnlinked)
-                        {
-                            _laptopView.DrawConnectionHub(_ctx);
-                        }
-                        else if (laptopOutOfRange)
-                        {
-                            _laptopView.DrawSignalLostView(_ctx);
-                        }
-                        else if (requiresPinAuth)
-                        {
-                            _laptopView.DrawFirewallPinAuthGate(_ctx, snap.PrimaryFirewall);
-                        }
-                        else
-                        {
-                            GetActiveTab()?.Draw(_ctx);
-                        }
-                    }
-                    ImGui.EndChild();
-
-                    ImGui.Separator();
-                    DrawBottomStatusBar(isLaptop, requiresPinAuth, laptopUnlinked, laptopOutOfRange);
-                }
-
-                ImGui.End();
+                if (!_isOpen)
+                    return;
 
                 for (int p = 0; p < _popupWindows.Count; p++)
                 {
                     IMsrPopupWindow popup = _popupWindows[p];
                     if (popup != null && popup.IsOpen)
-                        popup.Draw(_ctx);
+                    {
+                        try
+                        {
+                            popup.Draw(_ctx);
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.LogException(ex);
+                        }
+                    }
                 }
             }
         }
@@ -375,10 +420,13 @@ namespace ModularServerRack.UI
         {
             if (showTabs)
             {
+                bool anyShown = false;
                 for (int i = 0; i < _tabs.Length; i++)
                 {
-                    if (i > 0) ImGui.SameLine();
                     IMsrConsoleTab tab = _tabs[i];
+                    if (!tab.IsVisible(_ctx)) continue;
+                    if (anyShown) ImGui.SameLine();
+                    anyShown = true;
                     bool active = _ctx.ActiveTab == tab.Id;
                     string label = tab.GetTabLabel(_ctx);
                     if (MsrImGuiWidgets.Button($"{label}##tab_{(int)tab.Id}", active ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))

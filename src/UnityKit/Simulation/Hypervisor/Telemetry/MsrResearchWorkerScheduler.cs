@@ -15,6 +15,19 @@ namespace ModularServerRack.Simulation
             return 3.0f + Mathf.Clamp(node != null ? node.TargetTier : 2, 1, 4) * 0.6f;
         }
 
+        private static readonly List<MsrVmInstance> _runningGroupWorkersScratch = new List<MsrVmInstance>(32);
+        private static readonly Dictionary<string, MsrVmInstance> _rdTransferVmByGroupScratch = new Dictionary<string, MsrVmInstance>(StringComparer.OrdinalIgnoreCase);
+        private static readonly List<MsrHypervisorEngine.MsrRdVmEntry> _groupEntriesScratch = new List<MsrHypervisorEngine.MsrRdVmEntry>(32);
+        private static readonly Dictionary<long, MsrComputeHostSlot> _hostByIdScratch = new Dictionary<long, MsrComputeHostSlot>(256);
+        private static readonly Dictionary<long, MsrNetworkBucket> _bucketByHostIdScratch = new Dictionary<long, MsrNetworkBucket>(256);
+        private static readonly List<long> _toRemoveHostsScratch = new List<long>(32);
+        private static readonly Dictionary<string, List<MsrHypervisorEngine.MsrRdVmEntry>> _shutdownQueueByGroupScratch =
+            new Dictionary<string, List<MsrHypervisorEngine.MsrRdVmEntry>>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Stack<List<MsrHypervisorEngine.MsrRdVmEntry>> _rdListPool = new Stack<List<MsrHypervisorEngine.MsrRdVmEntry>>(16);
+        private static readonly List<MsrHypervisorEngine.MsrRdVmEntry> _allLiveScratch = new List<MsrHypervisorEngine.MsrRdVmEntry>(128);
+        private static readonly Comparison<MsrHypervisorEngine.MsrRdVmEntry> _rdNameSortComparison =
+            (a, b) => string.Compare(a.Vm.Name, b.Vm.Name, StringComparison.OrdinalIgnoreCase);
+
         public static void TickNetworkResearchContribution(MsrNetworkBucket net, float dt)
         {
             MsrResearchNode activeNode = MsrResearchEngine.GetActiveNode();
@@ -43,36 +56,42 @@ namespace ModularServerRack.Simulation
             }
 
             float lanGBps = net.TotalLanFabricGbps / 8f;
-            var runningGroupWorkers = new List<MsrVmInstance>();
-            var rdTransferVmByGroup = new Dictionary<string, MsrVmInstance>(StringComparer.OrdinalIgnoreCase);
+            var runningGroupWorkers = _runningGroupWorkersScratch;
+            var rdTransferVmByGroup = _rdTransferVmByGroupScratch;
+            rdTransferVmByGroup.Clear();
 
             foreach (string g in net.AllGroupNames)
             {
+                runningGroupWorkers.Clear();
                 bool blackBoxRdLocked = MsrGroupAdmissionService.IsGroupBlackBoxDedicatedLocked(net, g);
                 bool rdOn = !blackBoxRdLocked && MsrResearchEngine.IsGroupRdEnabled(net.ScopeId, g);
 
                 int freeCpu = 0;
                 int freeRam = 0;
-                float freeGpuTf = 0f;
+                int freeGpuCores = 0;
                 float freeCpuMhzTotal = 0f;
-                float weightedGpu = 0f;
+                float freeGpuMhzTotal = 0f;
 
                 if (net.ComputeByGroup.TryGetValue(g, out var hosts))
                 {
                     for (int i = 0; i < hosts.Count; i++)
                     {
                         MsrComputeHostSlot h = hosts[i];
-                        float fMhz = h.FreeCpuMhz; // Real unused physical MHz after live customer demand!
+                        if (h.IsDraining) continue;
+                        float fMhz = h.FreeCpuMhz; // Real unused physical CPU MHz after live customer demand!
                         int fc = Mathf.Clamp(Mathf.RoundToInt(fMhz / MsrHardwareSpecs.ReferenceCoreClockMhz), 0, h.Cap.CpuCores);
                         int fr = Math.Max(0, h.FreeRam);
-                        float fg = Math.Max(0f, h.FreeGpuTf);
+                        float fgMhz = h.FreeGpuMhz; // Real unused physical GPU MHz after live customer demand!
+                        int fgCores = (h.Cap.GpuCores > 0 && h.TotalGpuMhz > 1f)
+                            ? Mathf.Clamp(Mathf.RoundToInt((fgMhz / h.TotalGpuMhz) * h.Cap.GpuCores), 0, Math.Max(0, h.FreeGpuCores))
+                            : 0;
                         float perf = Mathf.Clamp(h.Rack.Thermal.PerformanceScale, 0f, 1f);
 
                         freeCpu += fc;
                         freeCpuMhzTotal += fMhz * perf;
                         freeRam += fr;
-                        freeGpuTf += fg;
-                        weightedGpu += fg * perf;
+                        freeGpuCores += fgCores;
+                        freeGpuMhzTotal += fgMhz * perf;
                     }
                 }
 
@@ -95,8 +114,8 @@ namespace ModularServerRack.Simulation
                 float lanEff = lanOk ? 1.0f : 0.50f;
                 float overallEff = ramEff * sanEff * lanEff;
 
-                // R&D compute rate derived naturally from real unused physical GHz + GPU TFLOPS!
-                float potentialRp = (freeCpuMhzTotal / MsrHardwareSpecs.ReferenceCoreClockMhz + weightedGpu * 0.5f) * overallEff;
+                // R&D compute rate derived naturally from real unused physical CPU GHz + GPU GHz!
+                float potentialRp = (freeCpuMhzTotal / MsrHardwareSpecs.ReferenceCoreClockMhz + freeGpuMhzTotal / 2000f) * overallEff;
                 float branchBonusRp = 0f;
 
                 // Branch-specific hardware helper bonuses (~10-20% reward for strong SAN/Fabric without bypassing Compute)
@@ -168,7 +187,7 @@ namespace ModularServerRack.Simulation
                     reportedRp = 0f;
                     note = "Locked: Black-Box Dedicated Lease (air-gapped tenant)";
                 }
-                else if (freeCpu <= 0 && freeGpuTf <= 0.01f)
+                else if (freeCpu <= 0 && freeGpuMhzTotal <= 100f)
                     note = "No free Compute headroom";
                 else if (cloningCount > 0)
                     note = $"Spinning up ({runningCount}/{desiredCount} online, {cloningCount} cloning)";
@@ -191,7 +210,8 @@ namespace ModularServerRack.Simulation
                     Efficiency = overallEff,
                     FreeCpuCores = freeCpu,
                     FreeRamGb = freeRam,
-                    FreeGpuTflops = freeGpuTf,
+                    FreeGpuCores = freeGpuCores,
+                    FreeGpuMhz = freeGpuMhzTotal,
                     FreeStorageTb = freeTb,
                     PhysicalStorageTb = capTb,
                     FreeStorageIoGbps = freeIo,
@@ -280,18 +300,23 @@ namespace ModularServerRack.Simulation
             float ioSpeed = Mathf.Clamp(Math.Min(Math.Max(1.5f, groupSanIo), Math.Max(1.5f, lanGBps)) / 4.0f, 0.55f, 2.2f);
             int maxConcurrentClones = Mathf.Clamp(2 + storSrvCount / 2, 2, 6);
 
-            var groupEntries = new List<MsrHypervisorEngine.MsrRdVmEntry>(hosts.Count);
+            _groupEntriesScratch.Clear();
+            var groupEntries = _groupEntriesScratch;
             int activeClones = 0;
 
             for (int i = 0; i < hosts.Count; i++)
             {
                 MsrComputeHostSlot h = hosts[i];
-                float fMhz = h.FreeCpuMhz; // Unused physical MHz on this host!
+                if (h.IsDraining) continue;
+                float fMhz = h.FreeCpuMhz; // Unused physical CPU MHz on this host!
                 int fc = Mathf.Clamp(Mathf.RoundToInt(fMhz / MsrHardwareSpecs.ReferenceCoreClockMhz), 0, h.Cap.CpuCores);
                 int fr = Math.Max(0, h.FreeRam);
-                float fg = Math.Max(0f, h.FreeGpuTf);
+                float fgMhz = h.FreeGpuMhz; // Unused physical GPU MHz on this host!
+                int fgCores = (h.Cap.GpuCores > 0 && h.TotalGpuMhz > 1f)
+                    ? Mathf.Clamp(Mathf.RoundToInt((fgMhz / h.TotalGpuMhz) * h.Cap.GpuCores), 0, Math.Max(0, h.FreeGpuCores))
+                    : 0;
                 int fv = Math.Max(0, h.FreeGpuVram);
-                if (fMhz < 200f && fg <= 0.01f) continue;
+                if (fMhz < 200f && fgMhz < 200f) continue;
 
                 desiredCount++;
                 long hostId = h.Host.HostRefId;
@@ -310,7 +335,7 @@ namespace ModularServerRack.Simulation
                             existing.Vm.LifecycleDurationSec = 2.4f;
                             existing.Vm.CpuCores = 0;
                             existing.Vm.RamGb = 0;
-                            existing.Vm.GpuTflops = 0f;
+                            existing.Vm.GpuCores = 0;
                             existing.Vm.GpuVramGb = 0;
                             existing.Vm.StatusNote = "Switching workload — stopping 0%";
                             existing.EffectiveLoad = 0.2f;
@@ -331,7 +356,7 @@ namespace ModularServerRack.Simulation
                         Name = vmName,
                         CpuCores = fc,
                         RamGb = fr,
-                        GpuTflops = fg,
+                        GpuCores = fgCores,
                         GpuVramGb = fv,
                         StorageTb = 0f,
                         Status = MsrVmStatus.Provisioning,
@@ -373,7 +398,7 @@ namespace ModularServerRack.Simulation
                     existing.DesiredThisTick = true;
                     existing.Vm.CpuCores = fc;
                     existing.Vm.RamGb = fr;
-                    existing.Vm.GpuTflops = fg;
+                    existing.Vm.GpuCores = fgCores;
                     existing.Vm.GpuVramGb = fv;
                     existing.Vm.HostComputeName = hostName;
                     existing.Vm.HostRackName = rackName;
@@ -396,7 +421,9 @@ namespace ModularServerRack.Simulation
                 float perf = Mathf.Clamp01(h.Rack.Thermal.PerformanceScale);
                 float hostFreeMhz = h.FreeCpuMhz;
                 float deliveredFreeMhz = hostFreeMhz * perf;
-                float rawHostRp = (deliveredFreeMhz / MsrHardwareSpecs.ReferenceCoreClockMhz + vm.GpuTflops * perf * 0.5f) * overallEff;
+                float hostFreeGpuMhz = h.FreeGpuMhz;
+                float deliveredFreeGpuMhz = hostFreeGpuMhz * perf;
+                float rawHostRp = (deliveredFreeMhz / MsrHardwareSpecs.ReferenceCoreClockMhz + deliveredFreeGpuMhz / 2000f) * overallEff;
                 float displayHostRp = rawHostRp * speedMult;
                 bool throttled = h.Rack.Thermal.Status == MsrThermalStatus.Throttling;
 
@@ -426,16 +453,16 @@ namespace ModularServerRack.Simulation
                             vm.DemandCpuMhz = hostFreeMhz * bootFrac;
                             vm.LiveCpuMhz = deliveredFreeMhz * bootFrac;
                             vm.LiveCpuDuty = bootFrac;
-                            vm.DemandGpuTflops = vm.GpuTflops * bootFrac;
-                            vm.LiveGpuTflops = vm.GpuTflops * perf * bootFrac;
-                            vm.LiveGpuDuty = vm.GpuTflops > 0.01f ? bootFrac : 0f;
-                            vm.LiveRamGb = Mathf.Min(vm.RamGb, Mathf.Max(4f, vm.CpuCores * 3.0f + vm.GpuTflops * 0.6f)) * bootFrac;
+                            vm.DemandGpuMhz = hostFreeGpuMhz * bootFrac;
+                            vm.LiveGpuMhz = deliveredFreeGpuMhz * bootFrac;
+                            vm.LiveGpuDuty = hostFreeGpuMhz > 1f ? bootFrac : 0f;
+                            vm.LiveRamGb = Mathf.Min(vm.RamGb, Mathf.Max(4f, vm.CpuCores * 3.0f + vm.GpuCores * 1.5f)) * bootFrac;
                             vm.LiveStorageIoGbps = 0.55f;
                             vm.LiveWanGbps = 0f;
                             vm.LiveLanGbps = 0.55f * 8f;
                             h.DeliveredCpuMhz += vm.LiveCpuMhz;
                             h.LiveRamGb += vm.LiveRamGb;
-                            h.DeliveredGpuTflops += vm.LiveGpuTflops;
+                            h.DeliveredGpuMhz += vm.LiveGpuMhz;
                             ent.HostRpPerSec = 0f;
                             cloningCount++;
                             continue;
@@ -460,17 +487,17 @@ namespace ModularServerRack.Simulation
                 vm.DemandCpuMhz = hostFreeMhz;
                 vm.LiveCpuMhz = deliveredFreeMhz;
                 vm.LiveCpuDuty = hostFreeMhz > 1f ? 1.0f : 0f;
-                vm.DemandGpuTflops = vm.GpuTflops;
-                vm.LiveGpuTflops = vm.GpuTflops * perf;
-                vm.LiveGpuDuty = vm.GpuTflops > 0.01f ? 1.0f : 0f;
-                vm.LiveRamGb = Mathf.Min(vm.RamGb, Mathf.Max(4f, vm.CpuCores * 3.0f + vm.GpuTflops * 0.6f));
+                vm.DemandGpuMhz = hostFreeGpuMhz;
+                vm.LiveGpuMhz = deliveredFreeGpuMhz;
+                vm.LiveGpuDuty = hostFreeGpuMhz > 1f ? 1.0f : 0f;
+                vm.LiveRamGb = Mathf.Min(vm.RamGb, Mathf.Max(4f, vm.CpuCores * 3.0f + vm.GpuCores * 1.5f));
                 vm.LiveStorageIoGbps = 0f;
                 vm.LiveWanGbps = 0f;
                 vm.LiveLanGbps = 0f;
                 vm.ContentionPct = 0f;
                 h.DeliveredCpuMhz += vm.LiveCpuMhz;
                 h.LiveRamGb += vm.LiveRamGb;
-                h.DeliveredGpuTflops += vm.LiveGpuTflops;
+                h.DeliveredGpuMhz += vm.LiveGpuMhz;
                 vm.StatusNote = throttled
                     ? $"R&D Throttled ({displayHostRp:F1} RP/s)"
                     : $"R&D: {node.Title} ({displayHostRp:F1} RP/s)";
@@ -497,6 +524,7 @@ namespace ModularServerRack.Simulation
             MsrHypervisorEngine.MsrRdVmEntry existing = null;
             for (int i = 0; i < hosts.Count; i++)
             {
+                if (hosts[i].IsDraining) continue;
                 if (MsrHypervisorContext.RdWorkerByHostRefId.TryGetValue(hosts[i].Host.HostRefId, out var ent) &&
                     ent.IsTransferWorker && ent.NodeId == node.Id)
                 {
@@ -520,7 +548,7 @@ namespace ModularServerRack.Simulation
                     prev.Vm.LifecycleDurationSec = 2.4f;
                     prev.Vm.CpuCores = 0;
                     prev.Vm.RamGb = 0;
-                    prev.Vm.GpuTflops = 0f;
+                    prev.Vm.GpuCores = 0;
                     prev.Vm.GpuVramGb = 0;
                     prev.Vm.StatusNote = "Switching phase — stopping 0%";
                     prev.EffectiveLoad = 0.2f;
@@ -587,7 +615,7 @@ namespace ModularServerRack.Simulation
                     tvm.DemandCpuMhz = Math.Min(chosen.FreeCpuMhz, 450f);
                     tvm.LiveCpuMhz = tvm.DemandCpuMhz * tPerf;
                     tvm.LiveCpuDuty = 0.15f;
-                    tvm.LiveGpuTflops = 0f;
+                    tvm.LiveGpuMhz = 0f;
                     tvm.LiveGpuDuty = 0f;
                     tvm.LiveRamGb = Mathf.Min(tvm.RamGb, 1.5f);
                     tvm.LiveStorageIoGbps = 0f;
@@ -603,8 +631,8 @@ namespace ModularServerRack.Simulation
             tvm.DemandCpuMhz = Math.Min(chosen.FreeCpuMhz, 900f);
             tvm.LiveCpuMhz = tvm.DemandCpuMhz * tPerf;
             tvm.LiveCpuDuty = 0.20f;
-            tvm.DemandGpuTflops = 0f;
-            tvm.LiveGpuTflops = 0f;
+            tvm.DemandGpuMhz = 0f;
+            tvm.LiveGpuMhz = 0f;
             tvm.LiveGpuDuty = 0f;
             tvm.LiveRamGb = Mathf.Min(tvm.RamGb, 2.5f);
             tvm.LiveStorageIoGbps = 0f;
@@ -629,8 +657,10 @@ namespace ModularServerRack.Simulation
         public static void FinalizeRdWorkerShutdownsAndIndices(List<MsrNetworkBucket> buckets, float dt)
         {
             // Map all currently online hosts so preempted / offline hosts never double-count resources
-            var hostById = new Dictionary<long, MsrComputeHostSlot>();
-            var bucketByHostId = new Dictionary<long, MsrNetworkBucket>();
+            var hostById = _hostByIdScratch;
+            var bucketByHostId = _bucketByHostIdScratch;
+            hostById.Clear();
+            bucketByHostId.Clear();
             for (int b = 0; b < buckets.Count; b++)
             {
                 foreach (var kv in buckets[b].ComputeByGroup)
@@ -644,8 +674,10 @@ namespace ModularServerRack.Simulation
                 }
             }
 
-            var toRemoveHosts = new List<long>();
-            var shutdownQueueByGroup = new Dictionary<string, List<MsrHypervisorEngine.MsrRdVmEntry>>(StringComparer.OrdinalIgnoreCase);
+            var toRemoveHosts = _toRemoveHostsScratch;
+            var shutdownQueueByGroup = _shutdownQueueByGroupScratch;
+            toRemoveHosts.Clear();
+            shutdownQueueByGroup.Clear();
 
             foreach (var kv in MsrHypervisorContext.RdWorkerByHostRefId)
             {
@@ -672,10 +704,14 @@ namespace ModularServerRack.Simulation
                 // Clamp footprint to remaining free headroom so preempted hosts NEVER exceed 100%
                 if (hostById.TryGetValue(kv.Key, out MsrComputeHostSlot h))
                 {
+                    int fgCores = (h.Cap.GpuCores > 0 && h.TotalGpuMhz > 1f)
+                        ? Mathf.Clamp(Mathf.RoundToInt((h.FreeGpuMhz / h.TotalGpuMhz) * h.Cap.GpuCores), 0, Math.Max(0, h.FreeGpuCores))
+                        : 0;
                     ent.Vm.CpuCores = Math.Min(ent.Vm.CpuCores, Math.Max(0, h.Cap.CpuCores));
                     ent.Vm.DemandCpuMhz = Math.Min(ent.Vm.DemandCpuMhz, h.FreeCpuMhz);
                     ent.Vm.RamGb = Math.Min(ent.Vm.RamGb, Math.Max(0, h.FreeRam));
-                    ent.Vm.GpuTflops = Math.Min(ent.Vm.GpuTflops, Math.Max(0f, h.FreeGpuTf));
+                    ent.Vm.GpuCores = Math.Min(ent.Vm.GpuCores, fgCores);
+                    ent.Vm.DemandGpuMhz = Math.Min(ent.Vm.DemandGpuMhz, h.FreeGpuMhz);
                     ent.Vm.GpuVramGb = Math.Min(ent.Vm.GpuVramGb, Math.Max(0, h.FreeGpuVram));
                 }
                 else
@@ -684,10 +720,11 @@ namespace ModularServerRack.Simulation
                     ent.Vm.LiveCpuMhz = 0f;
                     ent.Vm.DemandCpuMhz = 0f;
                     ent.Vm.RamGb = 0;
-                    ent.Vm.GpuTflops = 0f;
+                    ent.Vm.GpuCores = 0;
                     ent.Vm.GpuVramGb = 0;
                     ent.Vm.LiveRamGb = 0f;
-                    ent.Vm.LiveGpuTflops = 0f;
+                    ent.Vm.DemandGpuMhz = 0f;
+                    ent.Vm.LiveGpuMhz = 0f;
                     ent.Vm.LiveStorageIoGbps = 0f;
                     ent.Vm.LiveWanGbps = 0f;
                     ent.Vm.LiveLanGbps = 0f;
@@ -696,7 +733,7 @@ namespace ModularServerRack.Simulation
                 string gKey = ent.GroupName ?? string.Empty;
                 if (!shutdownQueueByGroup.TryGetValue(gKey, out var gList))
                 {
-                    gList = new List<MsrHypervisorEngine.MsrRdVmEntry>();
+                    gList = _rdListPool.Count > 0 ? _rdListPool.Pop() : new List<MsrHypervisorEngine.MsrRdVmEntry>(8);
                     shutdownQueueByGroup[gKey] = gList;
                 }
                 gList.Add(ent);
@@ -731,7 +768,7 @@ namespace ModularServerRack.Simulation
                             toRemoveHosts.Add(ent.Vm.HostComputeRefId);
                             continue;
                         }
-                        bool preempted = ent.Vm.CpuCores == 0 && ent.Vm.GpuTflops <= 0.01f;
+                        bool preempted = ent.Vm.CpuCores == 0 && ent.Vm.GpuCores == 0;
                         ent.EffectiveLoad = Mathf.Lerp(0.35f, 0f, ent.Vm.LifecycleProgress);
                         ent.Vm.StatusNote = preempted
                             ? $"Preempted — draining {ent.Vm.LifecycleProgress * 100f:F0}%"
@@ -752,16 +789,16 @@ namespace ModularServerRack.Simulation
                         float decay = Mathf.Lerp(0.35f, 0f, ent.Vm.LifecycleProgress);
                         ent.Vm.LiveCpuMhz = Math.Min(ent.Vm.DemandCpuMhz, drainHost.FreeCpuMhz) * dPerf * decay;
                         ent.Vm.LiveRamGb = Math.Min(ent.Vm.RamGb, Math.Max(2f, ent.Vm.CpuCores * 1.5f)) * decay;
-                        ent.Vm.LiveGpuTflops = Math.Min(ent.Vm.GpuTflops, Math.Max(0f, drainHost.FreeGpuTf)) * dPerf * decay;
-                        ent.Vm.DemandGpuTflops = ent.Vm.LiveGpuTflops;
+                        ent.Vm.LiveGpuMhz = Math.Min(ent.Vm.DemandGpuMhz, drainHost.FreeGpuMhz) * dPerf * decay;
+                        ent.Vm.DemandGpuMhz = ent.Vm.LiveGpuMhz;
                         drainHost.DeliveredCpuMhz += ent.Vm.LiveCpuMhz;
                         drainHost.LiveRamGb += ent.Vm.LiveRamGb;
-                        drainHost.DeliveredGpuTflops += ent.Vm.LiveGpuTflops;
+                        drainHost.DeliveredGpuMhz += ent.Vm.LiveGpuMhz;
 
                         bool isCheckpointing = canAdvance &&
                                                !ent.IsTransferWorker &&
                                                ent.Vm.LifecycleProgress < 0.65f &&
-                                               !(ent.Vm.CpuCores == 0 && ent.Vm.GpuTflops <= 0.01f);
+                                               !(ent.Vm.CpuCores == 0 && ent.Vm.GpuCores == 0);
                         if (isCheckpointing && bucketByHostId.TryGetValue(ent.Vm.HostComputeRefId, out MsrNetworkBucket drainBucket))
                         {
                             float gCapIo = drainBucket.StorageIoByGroup.TryGetValue(kv.Key, out float dCap) ? dCap : 0f;
@@ -784,6 +821,16 @@ namespace ModularServerRack.Simulation
                 }
             }
 
+            foreach (var kv in shutdownQueueByGroup)
+            {
+                if (kv.Value != null)
+                {
+                    kv.Value.Clear();
+                    _rdListPool.Push(kv.Value);
+                }
+            }
+            shutdownQueueByGroup.Clear();
+
             for (int i = 0; i < toRemoveHosts.Count; i++)
                 MsrHypervisorContext.RdWorkerByHostRefId.Remove(toRemoveHosts[i]);
 
@@ -805,11 +852,12 @@ namespace ModularServerRack.Simulation
                 ent.Vm.LiveLanGbps = 0f;
             }
 
-            // Rebuild live UI indices in stable alphabetical VM-name order
-            var allLive = new List<MsrHypervisorEngine.MsrRdVmEntry>(MsrHypervisorContext.RdWorkerByHostRefId.Count + MsrHypervisorContext.RdDrainingEntries.Count);
+            // Rebuild live UI indices in stable alphabetical VM-name order (0 B alloc via cached scratch + comparison)
+            var allLive = _allLiveScratch;
+            allLive.Clear();
             foreach (var kv in MsrHypervisorContext.RdWorkerByHostRefId) allLive.Add(kv.Value);
             for (int i = 0; i < MsrHypervisorContext.RdDrainingEntries.Count; i++) allLive.Add(MsrHypervisorContext.RdDrainingEntries[i]);
-            allLive.Sort((a, b) => string.Compare(a.Vm.Name, b.Vm.Name, StringComparison.OrdinalIgnoreCase));
+            allLive.Sort(_rdNameSortComparison);
 
             for (int i = 0; i < allLive.Count; i++)
                 MsrHypervisorContext.RegisterRdVm(allLive[i]);

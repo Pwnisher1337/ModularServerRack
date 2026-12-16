@@ -51,15 +51,19 @@ namespace ModularServerRack.Simulation
     public readonly struct MsrGpuSpec
     {
         public readonly int Tier;
-        public readonly float Tflops;
+        public readonly int Cores;
+        public readonly float ClockGhz;
         public readonly int VramGb;
         public readonly float IdleWatts;
         public readonly float LoadWatts;
 
-        public MsrGpuSpec(int tier, float tflops, int vramGb, float idleWatts, float loadWatts)
+        public float TotalMhz => Cores * ClockGhz * 1000f;
+
+        public MsrGpuSpec(int tier, int cores, float clockGhz, int vramGb, float idleWatts, float loadWatts)
         {
             Tier = tier;
-            Tflops = tflops;
+            Cores = cores;
+            ClockGhz = clockGhz;
             VramGb = vramGb;
             IdleWatts = idleWatts;
             LoadWatts = loadWatts;
@@ -133,10 +137,13 @@ namespace ModularServerRack.Simulation
         public float CpuMhz;        // Total physical CPU clock pool (MHz)
         public float MaxCpuClockGhz;
         public int RamGb;
-        public float GpuTflops;
+        public int GpuCores;        // Physical GPU cores (pGPU)
+        public float GpuMhz;        // Total physical GPU clock pool (MHz)
+        public float MaxGpuClockGhz;
         public int GpuVramGb;
 
         public float AvgCpuClockGhz => CpuCores > 0 ? (CpuMhz / (CpuCores * 1000f)) : 0f;
+        public float AvgGpuClockGhz => GpuCores > 0 ? (GpuMhz / (GpuCores * 1000f)) : 0f;
 
         public float StorageTb;
         public float StorageThroughputGbps; // GB/s
@@ -176,8 +183,13 @@ namespace ModularServerRack.Simulation
         public float CpuMhz;        // Total physical CPU clock pool (MHz)
         public float MaxCpuClockGhz;
         public int RamGb;
-        public float GpuTflops;
+        public int GpuCores;        // Physical GPU cores (pGPU)
+        public float GpuMhz;        // Total physical GPU clock pool (MHz)
+        public float MaxGpuClockGhz;
         public int GpuVramGb;
+
+        public float AvgCpuClockGhz => CpuCores > 0 ? (CpuMhz / (CpuCores * 1000f)) : 0f;
+        public float AvgGpuClockGhz => GpuCores > 0 ? (GpuMhz / (GpuCores * 1000f)) : 0f;
 
         public float StorageTb;
         public float StorageThroughputGbps; // GB/s
@@ -231,7 +243,7 @@ namespace ModularServerRack.Simulation
         {
             new MsrCpuSpec(1,  8, 2.4f,  8f, 25f), // 19.2 GHz per CPU  (38.4 GHz dual-socket)
             new MsrCpuSpec(2, 16, 3.0f, 12f, 40f), // 48.0 GHz per CPU  (96.0 GHz dual-socket)
-            new MsrCpuSpec(3, 32, 3.6f, 18f, 60f), // 115.2 GHz per CPU (230.4 GHz dual-socket)
+            new MsrCpuSpec(3, 32, 3.7f, 18f, 60f), // 118.4 GHz per CPU (236.8 GHz dual-socket)
             new MsrCpuSpec(4, 64, 4.4f, 25f, 85f), // 281.6 GHz per CPU (563.2 GHz dual-socket)
         };
 
@@ -244,13 +256,13 @@ namespace ModularServerRack.Simulation
             new MsrRamSpec(4, 128, 4f, 10f),
         };
 
-        // Compute GPU Accelerators (4 PCIe bays per 2U Compute Server)
+        // Compute GPU Accelerators (4 PCIe bays per 2U Compute Server: physical cores @ base GHz + 1:1 VRAM)
         private static readonly MsrGpuSpec[] GpuTiers =
         {
-            new MsrGpuSpec(1,  15f, 12, 10f,  45f),
-            new MsrGpuSpec(2,  40f, 24, 15f,  70f),
-            new MsrGpuSpec(3, 100f, 48, 22f, 105f),
-            new MsrGpuSpec(4, 240f, 96, 30f, 150f),
+            new MsrGpuSpec(1,  8, 1.5f, 12, 10f,  45f), // 12.0 GHz per GPU
+            new MsrGpuSpec(2, 16, 2.2f, 24, 15f,  70f), // 35.2 GHz per GPU
+            new MsrGpuSpec(3, 32, 3.0f, 48, 22f, 105f), // 96.0 GHz per GPU
+            new MsrGpuSpec(4, 64, 3.8f, 96, 30f, 150f), // 243.2 GHz per GPU
         };
 
         // Hot-Swap Enterprise SSDs (8 bays per 2U Storage Server)
@@ -323,7 +335,9 @@ namespace ModularServerRack.Simulation
                 else if (comp.Kind == MsrComponentKind.Gpu)
                 {
                     var s = GetGpu(comp.Tier);
-                    cap.GpuTflops += s.Tflops;
+                    cap.GpuCores += s.Cores;
+                    cap.GpuMhz += s.TotalMhz;
+                    if (s.ClockGhz > cap.MaxGpuClockGhz) cap.MaxGpuClockGhz = s.ClockGhz;
                     cap.GpuVramGb += s.VramGb;
                     cap.IdleWatts += s.IdleWatts;
                     cap.PeakLoadWatts += s.LoadWatts;
@@ -371,7 +385,9 @@ namespace ModularServerRack.Simulation
                         else if (comp.Kind == MsrComponentKind.Gpu)
                         {
                             var s = GetGpu(comp.Tier);
-                            cap.GpuTflops += s.Tflops;
+                            cap.GpuCores += s.Cores;
+                            cap.GpuMhz += s.TotalMhz;
+                            if (s.ClockGhz > cap.MaxGpuClockGhz) cap.MaxGpuClockGhz = s.ClockGhz;
                             cap.GpuVramGb += s.VramGb;
                             cap.IdleWatts += s.IdleWatts;
                             cap.PeakLoadWatts += s.LoadWatts;
@@ -396,7 +412,9 @@ namespace ModularServerRack.Simulation
                         cap.CpuMhz += bc.CpuMhz;
                         if (bc.MaxCpuClockGhz > cap.MaxCpuClockGhz) cap.MaxCpuClockGhz = bc.MaxCpuClockGhz;
                         cap.RamGb += bc.RamGb;
-                        cap.GpuTflops += bc.GpuTflops;
+                        cap.GpuCores += bc.GpuCores;
+                        cap.GpuMhz += bc.GpuMhz;
+                        if (bc.MaxGpuClockGhz > cap.MaxGpuClockGhz) cap.MaxGpuClockGhz = bc.MaxGpuClockGhz;
                         cap.GpuVramGb += bc.GpuVramGb;
                         cap.IdleWatts += bc.IdleWatts;
                         cap.PeakLoadWatts += bc.PeakLoadWatts;
@@ -504,7 +522,9 @@ namespace ModularServerRack.Simulation
                 total.CpuMhz += u.CpuMhz;
                 if (u.MaxCpuClockGhz > total.MaxCpuClockGhz) total.MaxCpuClockGhz = u.MaxCpuClockGhz;
                 total.RamGb += u.RamGb;
-                total.GpuTflops += u.GpuTflops;
+                total.GpuCores += u.GpuCores;
+                total.GpuMhz += u.GpuMhz;
+                if (u.MaxGpuClockGhz > total.MaxGpuClockGhz) total.MaxGpuClockGhz = u.MaxGpuClockGhz;
                 total.GpuVramGb += u.GpuVramGb;
                 total.StorageTb += u.StorageTb;
                 total.StorageThroughputGbps += u.StorageThroughputGbps;
@@ -607,6 +627,25 @@ namespace ModularServerRack.Simulation
             return $"{mhz:F0} MHz";
         }
 
+        public static string FormatGpuCoresAndClock(int cores, float mhz, int vramGb)
+        {
+            if (cores <= 0) return "0 pGPU";
+            string freqStr = FormatCpuFreqMhz(mhz);
+            return vramGb > 0
+                ? $"{cores} pGPU ({freqStr} \u00b7 {vramGb} GB)"
+                : $"{cores} pGPU ({freqStr})";
+        }
+
+        public static int MigrateLegacyTflopsToGpuCores(float legacyTflops, int tier)
+        {
+            if (legacyTflops <= 0.01f) return 0;
+            int t = Mathf.Clamp(tier, 1, 4);
+            float oldCardTf = t == 1 ? 15f : (t == 2 ? 40f : (t == 3 ? 100f : 240f));
+            int newCardCores = GetGpu(t).Cores; // 8, 16, 32, 64
+            int raw = Mathf.RoundToInt((legacyTflops / oldCardTf) * newCardCores * 0.5f) * 2;
+            return Math.Max(2, raw);
+        }
+
         public static string FormatComponentSpecBadge(MsrComponentKind kind, int tier)
         {
             switch (kind)
@@ -624,7 +663,7 @@ namespace ModularServerRack.Simulation
                 case MsrComponentKind.Gpu:
                 {
                     var s = GetGpu(tier);
-                    return $"{s.Tflops:F0} TF · {s.VramGb} GB VRAM";
+                    return $"{s.Cores} pGPU @ {s.ClockGhz:F1} GHz ({s.VramGb} GB VRAM)";
                 }
                 case MsrComponentKind.Drive:
                 {
