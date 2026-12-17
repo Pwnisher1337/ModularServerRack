@@ -125,7 +125,7 @@ namespace ModularServerRack.Simulation
                     continue;
                 }
 
-                MsrVlanConfig vlan = MsrHypervisorContext.GetSiteVlan(net.ScopeId, c.VlanId);
+                MsrVlanConfig vlan = MsrNetworkBridgeMergeService.GetEffectiveSiteVlanForContract(net, c);
                 if (vlan != null && vlan.RoutingMode == MsrVlanRoutingMode.InternalSanOnly)
                 {
                     c.LastTransferRateGBps = 0f;

@@ -321,6 +321,7 @@ namespace ModularServerRack.Simulation
 
             if (node.QueuedVms.Count > 0)
             {
+                node.InvalidateAdviceCache();
                 int qGpu = 0;
                 int qCpu = 0;
                 int needGpu = 0, needVram = 0, needCpu = 0, needRam = 0;
@@ -348,21 +349,51 @@ namespace ModularServerRack.Simulation
                 return $"{qCpu}x Lab VM queued (up to {needCpu} vCPU / {needRam} GB RAM) — add Compute Hosts or ECC RAM to R&D Lab!";
             }
 
-            if (node.CtrlDbAvgDelayMs >= 18f)
-                return $"COORD / DB DELAY ({node.CtrlDbAvgDelayMs:F0} ms avg) — tag dedicated 'Ctrl/LAT' & 'Data/DB' hosts in MSR-VE -> Compute Nodes to relieve coordination overhead!";
+            int ctrlDelayInt = Mathf.RoundToInt(node.CtrlDbAvgDelayMs);
+            int avgDelayInt = Mathf.RoundToInt(node.AvgLabHostDelayMs);
+            bool ctrlHot = node.CtrlDbAvgDelayMs >= 18f;
+            bool avgHot = node.AvgLabHostDelayMs >= 18f;
+            int ctrlKey = ctrlHot ? ctrlDelayInt : -1;
+            int avgKey = avgHot ? avgDelayInt : (node.SweepWorkerCount == 0 ? avgDelayInt : -1);
 
-            if (node.ContendedVmCount > 0 || node.AvgLabHostDelayMs >= 18f)
-                return $"HOST CONTENTION ({node.ContendedVmCount} VM(s) contended, {node.AvgLabHostDelayMs:F0} ms avg delay) — spread VMs across more R&D Lab hosts (or lower overcommit) to keep +20% Clean Lab Rebate!";
+            if (node._hasAdviceCache &&
+                node._cachedAdvCtrlDelay == ctrlKey &&
+                node._cachedAdvContended == node.ContendedVmCount &&
+                node._cachedAdvAvgDelay == avgKey &&
+                node._cachedAdvClockCap == node.ClockCappedVmCount &&
+                node._cachedAdvSweep == node.SweepWorkerCount &&
+                node._cachedAdvCoreRun == node.CoreFleetRunning &&
+                node._cachedAdvCoreTot == node.CoreFleetTotal &&
+                node._cachedAdvAnyGpu == anyLabGpuHostOnline &&
+                !string.IsNullOrEmpty(node.ScaleOutAdvice))
+            {
+                return node.ScaleOutAdvice;
+            }
 
-            if (node.ClockCappedVmCount > 0)
-                return $"{node.ClockCappedVmCount} Lab VM(s) below T{node.ExpectedLabSiliconTier} silicon ref — upgrade R&D Lab CPUs/GPUs to T{node.ExpectedLabSiliconTier}+ for full RP/s.";
+            string built;
+            if (ctrlHot)
+                built = $"COORD / DB DELAY ({node.CtrlDbAvgDelayMs:F0} ms avg) — tag dedicated 'Ctrl/LAT' & 'Data/DB' hosts in MSR-VE -> Compute Nodes to relieve coordination overhead!";
+            else if (node.ContendedVmCount > 0 || avgHot)
+                built = $"HOST CONTENTION ({node.ContendedVmCount} VM(s) contended, {node.AvgLabHostDelayMs:F0} ms avg delay) — spread VMs across more R&D Lab hosts (or lower overcommit) to keep +20% Clean Lab Rebate!";
+            else if (node.ClockCappedVmCount > 0)
+                built = $"{node.ClockCappedVmCount} Lab VM(s) below T{node.ExpectedLabSiliconTier} silicon ref — upgrade R&D Lab CPUs/GPUs to T{node.ExpectedLabSiliconTier}+ for full RP/s.";
+            else if (node.SweepWorkerCount > 0)
+                built = $"Optimal scale-out + {node.SweepWorkerCount} elastic Sweep Worker(s) boosting throughput!";
+            else
+                built = node.CoreFleetRunning > 0
+                    ? $"Optimal Lab scale-out ({node.CoreFleetRunning}/{node.CoreFleetTotal} Core VMs running, {node.AvgLabHostDelayMs:F0} ms delay)."
+                    : "Spinning up Lab VM fleet...";
 
-            if (node.SweepWorkerCount > 0)
-                return $"Optimal scale-out + {node.SweepWorkerCount} elastic Sweep Worker(s) boosting throughput!";
-
-            return node.CoreFleetRunning > 0
-                ? $"Optimal Lab scale-out ({node.CoreFleetRunning}/{node.CoreFleetTotal} Core VMs running, {node.AvgLabHostDelayMs:F0} ms delay)."
-                : "Spinning up Lab VM fleet...";
+            node._hasAdviceCache = true;
+            node._cachedAdvCtrlDelay = ctrlKey;
+            node._cachedAdvContended = node.ContendedVmCount;
+            node._cachedAdvAvgDelay = avgKey;
+            node._cachedAdvClockCap = node.ClockCappedVmCount;
+            node._cachedAdvSweep = node.SweepWorkerCount;
+            node._cachedAdvCoreRun = node.CoreFleetRunning;
+            node._cachedAdvCoreTot = node.CoreFleetTotal;
+            node._cachedAdvAnyGpu = anyLabGpuHostOnline;
+            return built;
         }
     }
 }

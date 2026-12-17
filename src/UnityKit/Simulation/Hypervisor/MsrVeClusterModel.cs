@@ -171,11 +171,64 @@ namespace ModularServerRack.Simulation
     public sealed class MsrSiteNetworkConfig
     {
         public const int MaxVlansPerSite = 16;
+        public const int MaxSiteNameLength = 24;
+
+        /// <summary>
+        /// Persistent 1-based auto-assigned network number (NET-01, NET-02, ...).
+        /// Unique per Data Cable Network ScopeId and stable across saves/reloads.
+        /// </summary>
+        public int SiteNumber;
+
+        /// <summary>
+        /// Optional player-defined cosmetic network name (e.g. "Main Hall", "Black-Box Vault").
+        /// Empty string falls back to custom Firewall Network ID (if set) or NET-XX.
+        /// </summary>
+        public string CustomSiteName = string.Empty;
 
         public readonly List<MsrVlanConfig> Vlans = new List<MsrVlanConfig>(MaxVlansPerSite)
         {
             MsrVlanConfig.CreateDefault()
         };
+
+        private static readonly string[] _cachedNetCodes = BuildCachedNetCodes(64);
+
+        private static string[] BuildCachedNetCodes(int max)
+        {
+            var arr = new string[max + 1];
+            arr[0] = "NET-01";
+            for (int i = 1; i <= max; i++)
+                arr[i] = $"NET-{i:D2}";
+            return arr;
+        }
+
+        public static string FormatDefaultNetworkCode(int siteNumber)
+        {
+            int n = siteNumber > 0 ? siteNumber : 1;
+            if (n < _cachedNetCodes.Length)
+                return _cachedNetCodes[n];
+            return $"NET-{n:D2}";
+        }
+
+        public static string SanitizeSiteName(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            string cleaned = raw.Trim().Replace("|", string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty).Trim();
+            if (cleaned.Length > MaxSiteNameLength)
+                cleaned = cleaned.Substring(0, MaxSiteNameLength).Trim();
+            return cleaned;
+        }
+
+        public string GetDisplayName(string customFirewallName = null)
+        {
+            if (!string.IsNullOrWhiteSpace(CustomSiteName))
+                return CustomSiteName;
+            if (!string.IsNullOrWhiteSpace(customFirewallName) &&
+                !string.Equals(customFirewallName, MsrFirewallModuleItem.DefaultNetworkId, StringComparison.OrdinalIgnoreCase))
+            {
+                return customFirewallName.Trim();
+            }
+            return FormatDefaultNetworkCode(SiteNumber);
+        }
 
         public MsrVlanConfig FindVlan(int vlanId)
         {

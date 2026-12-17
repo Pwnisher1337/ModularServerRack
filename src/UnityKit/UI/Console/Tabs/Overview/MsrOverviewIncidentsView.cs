@@ -69,6 +69,21 @@ namespace ModularServerRack.UI
             WarningCount = 0;
             if (snap == null) return;
 
+            // 0. Non-Destructive Bridged Network Hold (highest priority — accidental cable touch vs explicit merge)
+            if (snap.SdnDiagnostics.HasPendingBridgeMerge)
+            {
+                string bridgedDesc = !string.IsNullOrEmpty(snap.SdnDiagnostics.BridgedNetworksSummary)
+                    ? snap.SdnDiagnostics.BridgedNetworksSummary
+                    : $"{snap.SdnDiagnostics.BridgedEstablishedScopes.Count} established networks";
+                Add(new NocIncident(
+                    IncidentSeverity.Critical,
+                    "BRIDGED NET",
+                    MsrImGuiStyle.StatusErr,
+                    $"Bridged cable detected: {bridgedDesc} — Auto-DRS & onboarding paused (nothing overwritten). Cut bridging wire to separate, or merge permanently.",
+                    "Merge...",
+                    c => c.NetworkMergePopup.Open(c.Snapshot)));
+            }
+
             // 1. SLA Debt
             if (MsrHypervisorEngine.AccountCredits < 0L)
             {

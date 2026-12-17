@@ -97,6 +97,8 @@ namespace ModularServerRack.UI
                                             ImGuiWindowFlags.NoMove |
                                             ImGuiWindowFlags.NoResize |
                                             ImGuiWindowFlags.NoCollapse;
+                if (inst.HasAnyOpenPopup())
+                    winFlags |= ImGuiWindowFlags.NoBringToFrontOnFocus;
 
                 string title = $"Datacenter Console  —  {snap.NetworkName}###MsrDatacenterConsoleV2";
                 bool keepOpen = true;
@@ -139,30 +141,23 @@ namespace ModularServerRack.UI
                     ImGui.End();
                 }
 
-                for (int p = 0; p < inst._popupWindows.Count; p++)
-                {
-                    IMsrPopupWindow popup = inst._popupWindows[p];
-                    if (popup != null && popup.IsOpen)
-                    {
-                        try
-                        {
-                            popup.Draw(inst._ctx);
-                        }
-                        catch (Exception ex)
-                        {
-                            MsrUiRuntime.LogException(ex);
-                        }
-                    }
-                }
+                inst.DrawOpenPopups();
             }
         }
 
         public bool UnlockCursor => _isOpen && !_isResumed;
 
+        private struct PopupFocusState
+        {
+            public bool WasOpen;
+            public int LastFocusVersion;
+        }
+
         private readonly MsrConsoleContext _ctx;
         private readonly IMsrConsoleTab[] _tabs;
         private readonly Dictionary<MsrConsoleTabId, IMsrConsoleTab> _tabById = new Dictionary<MsrConsoleTabId, IMsrConsoleTab>();
         private readonly List<IMsrPopupWindow> _popupWindows = new List<IMsrPopupWindow>();
+        private readonly Dictionary<IMsrPopupWindow, PopupFocusState> _popupFocusStates = new Dictionary<IMsrPopupWindow, PopupFocusState>(8);
         private readonly MsrLaptopConnectionView _laptopView = new MsrLaptopConnectionView();
         private readonly MsrPerfPopupWindow _perfPopup = new MsrPerfPopupWindow();
 
@@ -201,6 +196,7 @@ namespace ModularServerRack.UI
             _popupWindows.Add(_ctx.HardwareAssignPopup);
             _popupWindows.Add(_ctx.ContractDeployPopup);
             _popupWindows.Add(_ctx.HostMigratePopup);
+            _popupWindows.Add(_ctx.NetworkMergePopup);
         }
 
         public static void Open(MsrRackControlMotherboard motherboard)
@@ -218,6 +214,8 @@ namespace ModularServerRack.UI
         public static void Close()
         {
             if (!Instance._isOpen) return;
+            if (Instance._ctx.NetworkMergePopup.TryHandleEscape())
+                return;
             if (Instance._ctx.HostMigratePopup.TryHandleEscape())
                 return;
             if (Instance._ctx.ContractDeployPopup.TryHandleEscape())
@@ -324,6 +322,8 @@ namespace ModularServerRack.UI
             _ctx.TelemetryPopup?.Close();
             _ctx.HardwareAssignPopup?.Close();
             _ctx.ContractDeployPopup?.Close();
+            _ctx.HostMigratePopup?.Close();
+            _ctx.NetworkMergePopup?.Close();
 
             for (int i = 0; i < _tabs.Length; i++)
                 _tabs[i].OnClose(_ctx);
@@ -420,6 +420,8 @@ namespace ModularServerRack.UI
                 float minH = Mathf.Min(600f, maxH);
 
                 ImGuiWindowFlags winFlags = ImGuiWindowFlags.NoSavedSettings;
+                if (HasAnyOpenPopup())
+                    winFlags |= ImGuiWindowFlags.NoBringToFrontOnFocus;
                 if (_isFullscreen)
                 {
                     float padX = Mathf.Round(MsrUiRuntime.ScreenWidth * FullscreenPadFrac);
@@ -452,7 +454,10 @@ namespace ModularServerRack.UI
                 ImGui.SetNextWindowSizeConstraints(new Vector2(minW, minH), new Vector2(maxW, maxH));
 
                 string prefix = isLaptop ? "Laptop Datacenter Console" : "Datacenter Console";
-                string title = $"{prefix}  —  {snap.NetworkName}###MsrDatacenterConsoleV2";
+                string termSuffix = !isLaptop && !string.IsNullOrEmpty(snap.TerminalLabel)
+                    ? $"  ·  {snap.TerminalLabel}"
+                    : string.Empty;
+                string title = $"{prefix}  —  {snap.NetworkName}{termSuffix}###MsrDatacenterConsoleV2";
                 bool keepOpen = _isOpen;
                 bool closeAfterEnd = false;
 
@@ -543,20 +548,54 @@ namespace ModularServerRack.UI
                 if (!_isOpen)
                     return;
 
-                for (int p = 0; p < _popupWindows.Count; p++)
+                DrawOpenPopups();
+            }
+        }
+
+        private bool HasAnyOpenPopup()
+        {
+            for (int p = 0; p < _popupWindows.Count; p++)
+            {
+                if (_popupWindows[p] != null && _popupWindows[p].IsOpen)
+                    return true;
+            }
+            return false;
+        }
+
+        private void DrawOpenPopups()
+        {
+            for (int p = 0; p < _popupWindows.Count; p++)
+            {
+                IMsrPopupWindow popup = _popupWindows[p];
+                if (popup == null) continue;
+
+                bool isOpen = popup.IsOpen;
+                int curVer = popup.FocusVersion;
+                _popupFocusStates.TryGetValue(popup, out PopupFocusState prev);
+
+                if (!isOpen)
                 {
-                    IMsrPopupWindow popup = _popupWindows[p];
-                    if (popup != null && popup.IsOpen)
-                    {
-                        try
-                        {
-                            popup.Draw(_ctx);
-                        }
-                        catch (Exception ex)
-                        {
-                            MsrUiRuntime.LogException(ex);
-                        }
-                    }
+                    if (prev.WasOpen || prev.LastFocusVersion != curVer)
+                        _popupFocusStates[popup] = new PopupFocusState { WasOpen = false, LastFocusVersion = curVer };
+                    continue;
+                }
+
+                bool needsFocus = !prev.WasOpen || prev.LastFocusVersion != curVer;
+                _popupFocusStates[popup] = new PopupFocusState { WasOpen = true, LastFocusVersion = curVer };
+
+                if (needsFocus)
+                {
+                    ImGui.SetNextWindowCollapsed(false, ImGuiCond.Always);
+                    ImGui.SetNextWindowFocus();
+                }
+
+                try
+                {
+                    popup.Draw(_ctx);
+                }
+                catch (Exception ex)
+                {
+                    MsrUiRuntime.LogException(ex);
                 }
             }
         }
@@ -678,9 +717,19 @@ namespace ModularServerRack.UI
             }
             float rightBlockW = tierTotalW + resizeGripClearance;
 
-            string secTag = snap.HasFirewall
-                ? (snap.HasPin ? $"FW:{snap.SecurityNetworkId} (PIN)" : $"FW:{snap.SecurityNetworkId}")
-                : "Air-Gapped";
+            string secTag;
+            if (!snap.HasFirewall)
+            {
+                secTag = "Air-Gapped";
+            }
+            else if (string.Equals(snap.SecurityNetworkId, snap.NetworkName, StringComparison.OrdinalIgnoreCase))
+            {
+                secTag = snap.HasPin ? "FW: PIN" : "FW: Open";
+            }
+            else
+            {
+                secTag = snap.HasPin ? $"FW:{snap.SecurityNetworkId} (PIN)" : $"FW:{snap.SecurityNetworkId}";
+            }
             List<MsrActiveContract> barContracts = MsrHypervisorEngine.GetContractsForSnapshot(snap);
             int barVms = MsrHypervisorEngine.GetRdVmsForSnapshot(snap).Count;
             for (int i = 0; i < barContracts.Count; i++) barVms += barContracts[i].Vms.Count;
@@ -692,6 +741,14 @@ namespace ModularServerRack.UI
             float availW = ImGui.GetContentRegionAvail().x;
             float leftBudget = Mathf.Max(140f, availW - rightBlockW - 20f);
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, MsrImGuiWidgets.TruncateToWidth(leftFull, leftBudget));
+            if (ImGui.IsItemHovered() && snap.CableNetworkId > 0L)
+            {
+                string defCode = snap.SiteNumber > 0 ? $" ({MsrSiteNetworkConfig.FormatDefaultNetworkCode(snap.SiteNumber)})" : string.Empty;
+                MsrImGuiWidgets.SetHoverHint(
+                    $"Network '{snap.NetworkName}'{defCode} — Stationeers Cable Wire #{snap.CableNetworkId}. Rename anytime in MSR-VE -> Network & SDN.",
+                    MsrHintTone.Info,
+                    "NET");
+            }
 
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(rightBlockW, minGap: 12f);

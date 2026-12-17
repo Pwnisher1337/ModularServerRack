@@ -1460,7 +1460,7 @@ namespace ModularServerRack.Simulation
                 if (r == null || r.IsBeingDestroyed || r.IsCursor) continue;
                 bool sameNet = net != null ? r.DataCableNetwork == net : r.ReferenceId == rack.ReferenceId;
                 if (!sameNet) continue;
-                if (!r.IsStructureCompleted || !r.OnOff || !r.Powered || r.Thermal.IsHalted) continue;
+                if (!r.IsEffectivelyOnline) continue;
                 var structs = r.RailBoard?.Structures;
                 if (structs == null) continue;
                 for (int i = 0; i < structs.Count; i++)

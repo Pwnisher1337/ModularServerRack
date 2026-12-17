@@ -742,7 +742,7 @@ namespace ModularServerRack.Simulation
         /// </summary>
         public static void TickClusterAutoDrs(MsrNetworkBucket net, List<MsrActiveContract> netContracts, float dt)
         {
-            if (net == null || netContracts == null || netContracts.Count == 0) return;
+            if (net == null || net.HasPendingBridgeMerge || netContracts == null || netContracts.Count == 0) return;
             bool drsUnlocked = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.AutoDrs);
 
             bool contractsMapped = false;

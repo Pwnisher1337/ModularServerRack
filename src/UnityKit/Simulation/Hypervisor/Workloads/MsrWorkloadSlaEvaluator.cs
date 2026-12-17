@@ -415,7 +415,7 @@ namespace ModularServerRack.Simulation
                 bool pinOk = !c.RequiresPinFirewall || (net.PrimaryFirewall != null && net.PrimaryFirewall.HasPin && net.PrimaryFirewallOnline);
                 bool blackBoxOk = !c.RequiresBlackBoxL2 || net.SecurityLevel == MsrSecurityLevel.HardenedBlackBox;
                 int cVlanId = MsrVlanConfig.ClampVlanId(c.VlanId);
-                MsrVlanConfig vlanCfg = MsrHypervisorContext.GetSiteVlan(net.ScopeId, cVlanId);
+                MsrVlanConfig vlanCfg = MsrNetworkBridgeMergeService.GetEffectiveSiteVlanForContract(net, c);
                 bool vlanInternalBlocked = vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.InternalSanOnly && c.TotalWanGbps > 0.01f;
                 if (vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.FirewallPin &&
                     !(net.PrimaryFirewall != null && net.PrimaryFirewall.HasPin && net.PrimaryFirewallOnline))
@@ -1199,6 +1199,7 @@ namespace ModularServerRack.Simulation
                     if (c.Phase == MsrContractPhase.Migrating && vmSev == 0)
                     {
                         vm.Status = MsrVmStatus.Migrating;
+                        vm._cachedRunNoteCpuPct = -1;
                         vm.StatusNote = h != null && h.IsDraining
                             ? "vMotion evacuating (Maintenance)..."
                             : (c.MigratingToScopeId != 0L ? $"Tunnel migrating -> {c.MigratingToGroup}" : $"Migrating -> {c.MigratingToGroup}");
@@ -1207,6 +1208,7 @@ namespace ModularServerRack.Simulation
                     else if (vmSev > 0)
                     {
                         vm.Status = MsrVmStatus.Degraded;
+                        vm._cachedRunNoteCpuPct = -1;
                         string clkTag = (vm.IsCpuClockCapped || vm.IsGpuClockCapped) ? "CLOCK CAP" : string.Empty;
                         vm.StatusNote = eval.SanFull ? (vm.CompactionBurstRemainingSec > 0f ? "SAN FULL — compacting vDisk" : "SAN FULL — writes stalled")
                                       : eval.VlanIsolationViolation ? $"VLAN {c.VlanId} Isolation Breach!"
@@ -1227,14 +1229,38 @@ namespace ModularServerRack.Simulation
                         vm.Status = MsrVmStatus.Running;
                         if (h != null && h.IsDraining)
                         {
+                            vm._cachedRunNoteCpuPct = -1;
                             bool peerFits = CanHostFitOnAnyActivePeer(net, c.GroupName, h.Host.HostRefId, vm);
                             vm.StatusNote = peerFits ? "vMotion evacuating (Maintenance)..." : "Graceful Maintenance shutdown...";
                         }
                         else
                         {
-                            vm.StatusNote = vm.GpuCores > 0
-                                ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz + vm.LiveGpuMhz)} ({vm.LiveCpuDuty * 100f:F0}% CPU · {vm.LiveGpuDuty * 100f:F0}% GPU)"
-                                : $"{MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)} ({vm.LiveCpuDuty * 100f:F0}% busy)";
+                            bool isGpu = vm.GpuCores > 0;
+                            float dispMhz = isGpu ? (vm.LiveCpuMhz + vm.LiveGpuMhz) : vm.LiveCpuMhz;
+                            int freqBucket = dispMhz >= 1_000_000f
+                                ? (300_000_000 + Mathf.RoundToInt(dispMhz / 10_000f))
+                                : dispMhz >= 10_000f
+                                    ? (200_000_000 + Mathf.RoundToInt(dispMhz / 100f))
+                                    : dispMhz >= 1000f
+                                        ? (100_000_000 + Mathf.RoundToInt(dispMhz / 10f))
+                                        : Mathf.RoundToInt(dispMhz);
+                            int cpuPct = Mathf.RoundToInt(vm.LiveCpuDuty * 100f);
+                            int gpuPct = isGpu ? Mathf.RoundToInt(vm.LiveGpuDuty * 100f) : 0;
+
+                            if (vm._cachedRunNoteCpuPct != cpuPct ||
+                                vm._cachedRunNoteGpuPct != gpuPct ||
+                                vm._cachedRunNoteFreqBucket != freqBucket ||
+                                vm._cachedRunNoteIsGpu != isGpu ||
+                                string.IsNullOrEmpty(vm.StatusNote))
+                            {
+                                vm.StatusNote = isGpu
+                                    ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(dispMhz)} ({vm.LiveCpuDuty * 100f:F0}% CPU · {vm.LiveGpuDuty * 100f:F0}% GPU)"
+                                    : $"{MsrHardwareSpecs.FormatCpuFreqMhz(dispMhz)} ({vm.LiveCpuDuty * 100f:F0}% busy)";
+                                vm._cachedRunNoteIsGpu = isGpu;
+                                vm._cachedRunNoteFreqBucket = freqBucket;
+                                vm._cachedRunNoteCpuPct = cpuPct;
+                                vm._cachedRunNoteGpuPct = gpuPct;
+                            }
                         }
                         runningVms++;
                     }

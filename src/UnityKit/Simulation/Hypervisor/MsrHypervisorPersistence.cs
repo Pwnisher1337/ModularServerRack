@@ -270,6 +270,11 @@ namespace ModularServerRack.Simulation
             {
                 MsrSiteNetworkConfig siteCfg = kv.Value;
                 if (siteCfg == null) continue;
+                if (kv.Key > 0L && (siteCfg.SiteNumber > 0 || !string.IsNullOrEmpty(siteCfg.CustomSiteName)))
+                {
+                    sb.AppendLine(string.Format(inv, "SITE|{0}|{1}|{2}",
+                        kv.Key, siteCfg.SiteNumber, Esc(siteCfg.CustomSiteName)));
+                }
                 for (int vi = 0; vi < siteCfg.Vlans.Count; vi++)
                 {
                     MsrVlanConfig vlan = siteCfg.Vlans[vi];
@@ -878,6 +883,25 @@ namespace ModularServerRack.Simulation
                                 cfg.Role = (p.Length >= 8 && ParseInt(p[7]) == (int)MsrClusterRole.ResearchLab)
                                     ? MsrClusterRole.ResearchLab
                                     : MsrClusterRole.Production;
+                            }
+                        }
+                        break;
+
+                    case "SITE":
+                        if (p.Length >= 4)
+                        {
+                            long siteScope = ParseLong(p[1]);
+                            MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(siteScope);
+                            if (siteCfg != null)
+                            {
+                                int siteNum = ParseInt(p[2], 0);
+                                if (siteNum > 0)
+                                {
+                                    siteCfg.SiteNumber = siteNum;
+                                    if (siteNum >= MsrHypervisorContext.NextSiteNumber)
+                                        MsrHypervisorContext.NextSiteNumber = siteNum + 1;
+                                }
+                                siteCfg.CustomSiteName = MsrSiteNetworkConfig.SanitizeSiteName(Unesc(p[3]));
                             }
                         }
                         break;

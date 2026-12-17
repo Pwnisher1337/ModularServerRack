@@ -14,6 +14,7 @@ namespace ModularServerRack.UI
     {
         private readonly MsrTelemetrySampler _sampler;
         private bool _isOpen;
+        private int _focusVersion;
         private MsrTelemetryChartCategory _category = MsrTelemetryChartCategory.All;
 
         public MsrTelemetryPopupWindow(MsrTelemetrySampler sampler)
@@ -23,10 +24,21 @@ namespace ModularServerRack.UI
 
         public string WindowId => "MsrTelemetryPopup";
         public bool IsOpen => _isOpen;
+        public int FocusVersion => _focusVersion;
 
-        public void Open() => _isOpen = true;
+        public void Open()
+        {
+            _isOpen = true;
+            _focusVersion++;
+        }
+
         public void Close() => _isOpen = false;
-        public void Toggle() => _isOpen = !_isOpen;
+
+        public void Toggle()
+        {
+            _isOpen = !_isOpen;
+            if (_isOpen) _focusVersion++;
+        }
 
         public void Draw(MsrConsoleContext ctx)
         {

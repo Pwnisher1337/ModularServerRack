@@ -140,6 +140,25 @@ namespace ModularServerRack.Simulation
         public string ScaleOutAdvice = string.Empty;
         public readonly List<MsrResearchQueuedVm> QueuedVms = new List<MsrResearchQueuedVm>(8);
 
+        // Transient dirty-key caches so steady ticks avoid re-allocating identical status / advice strings
+        internal bool _hasAdviceCache;
+        internal int _cachedAdvCtrlDelay;
+        internal int _cachedAdvContended;
+        internal int _cachedAdvAvgDelay;
+        internal int _cachedAdvClockCap;
+        internal int _cachedAdvSweep;
+        internal int _cachedAdvCoreRun;
+        internal int _cachedAdvCoreTot;
+        internal bool _cachedAdvAnyGpu;
+
+        internal int _cachedPhaseStage = -1;
+        internal int _cachedPhasePctTenths = -1;
+        internal int _cachedPhaseAccTenths = -1;
+        internal int _cachedPhaseEffTenths = -1;
+
+        internal void InvalidateAdviceCache() => _hasAdviceCache = false;
+        internal void InvalidatePhaseNoteCache() => _cachedPhaseStage = -1;
+
         public float EffectiveStorageTb =>
             Math.Max(0.5f, RequiredStorageTb * MsrResearchEngine.GetSanMultiplier(FundingTier));
 
@@ -248,6 +267,11 @@ namespace ModularServerRack.Simulation
             new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
 
         private static readonly List<MsrResearchNode> _activeNodesScratch = new List<MsrResearchNode>(2);
+        private static readonly List<string> _distKeysScratch = new List<string>(16);
+        private static readonly HashSet<long> _minLabComputeNetsScratch = new HashSet<long>();
+        private static readonly HashSet<long> _minLabStorageNetsScratch = new HashSet<long>();
+        private static readonly HashSet<long> _minLabWanNetsScratch = new HashSet<long>();
+        private static readonly List<IMsrComputeHost> _minLabBladesScratch = new List<IMsrComputeHost>(8);
 
         public static float TotalWorldRpPerSec { get; private set; }
         public static float TotalWorldRdFreeStorageTb { get; private set; }
@@ -702,6 +726,8 @@ namespace ModularServerRack.Simulation
                 n.ContendedVmCount = 0;
                 n.ScaleOutAdvice = string.Empty;
                 n.QueuedVms.Clear();
+                n.InvalidateAdviceCache();
+                n.InvalidatePhaseNoteCache();
             }
             ActiveHwNodeId = MsrResearchNodeId.None;
             ActiveSwNodeId = MsrResearchNodeId.None;
@@ -1000,14 +1026,17 @@ namespace ModularServerRack.Simulation
             bool hasComputeAndStorageOnSameNetWithWan = false;
 
             // Group active racks by DataCableNetwork (or standalone) to inspect live hardware on R&D Lab clusters
-            var labComputeNets = new HashSet<long>();
-            var labStorageNets = new HashSet<long>();
-            var wanNets = new HashSet<long>();
+            var labComputeNets = _minLabComputeNetsScratch;
+            var labStorageNets = _minLabStorageNetsScratch;
+            var wanNets = _minLabWanNetsScratch;
+            labComputeNets.Clear();
+            labStorageNets.Clear();
+            wanNets.Clear();
 
             foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
             {
                 if (rack == null || rack.IsBeingDestroyed || rack.IsCursor) continue;
-                if (!rack.IsStructureCompleted || !rack.OnOff || !rack.Powered || rack.Thermal.IsHalted) continue;
+                if (!rack.IsEffectivelyOnline) continue;
 
                 long scopeId = MsrHypervisorContext.GetNetworkScopeId(rack.DataCableNetwork, rack);
                 var structs = rack.RailBoard?.Structures;
@@ -1027,7 +1056,8 @@ namespace ModularServerRack.Simulation
                     }
                     else if (unit is IMsrComputeHostContainer container)
                     {
-                        var blades = new List<IMsrComputeHost>(8);
+                        var blades = _minLabBladesScratch;
+                        blades.Clear();
                         container.CollectComputeHosts(blades);
                         for (int b = 0; b < blades.Count; b++)
                         {
@@ -1287,6 +1317,8 @@ namespace ModularServerRack.Simulation
             n.ContendedVmCount = 0;
             n.ScaleOutAdvice = string.Empty;
             n.QueuedVms.Clear();
+            n.InvalidateAdviceCache();
+            n.InvalidatePhaseNoteCache();
 
             if (ActiveHwNodeId == n.Id) ActiveHwNodeId = MsrResearchNodeId.None;
             if (ActiveSwNodeId == n.Id) ActiveSwNodeId = MsrResearchNodeId.None;
@@ -1317,6 +1349,8 @@ namespace ModularServerRack.Simulation
                 n.PhaseStatusNote = string.Empty;
                 n.LiveRpPerSec = 0f;
                 n.QueuedVms.Clear();
+                n.InvalidateAdviceCache();
+                n.InvalidatePhaseNoteCache();
                 if (!unlockAll)
                 {
                     n.FundingTier = MsrResearchFundingTier.Standard;
@@ -1611,7 +1645,23 @@ namespace ModularServerRack.Simulation
 
                 active.ProgressRp = nextRp;
                 active.AccumulatedStorageTb = Math.Max(active.AccumulatedStorageTb, neededTb);
-                active.PhaseStatusNote = $"Stage {(active.ComputeStageIndex == 0 ? "A Model" : active.ComputeStageIndex == 1 ? "B Sweep" : "C Validate")} {active.ComputeFraction * 100f:F1}% · {MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(effStorageTb)}";
+
+                int stageNow = active.ComputeStageIndex;
+                int pctTenths = Mathf.RoundToInt(active.ComputeFraction * 1000f);
+                int accTenths = Mathf.RoundToInt(active.AccumulatedStorageTb * 10f);
+                int effTenths = Mathf.RoundToInt(effStorageTb * 10f);
+                if (active._cachedPhaseStage != stageNow ||
+                    active._cachedPhasePctTenths != pctTenths ||
+                    active._cachedPhaseAccTenths != accTenths ||
+                    active._cachedPhaseEffTenths != effTenths ||
+                    string.IsNullOrEmpty(active.PhaseStatusNote))
+                {
+                    active.PhaseStatusNote = $"Stage {(stageNow == 0 ? "A Model" : stageNow == 1 ? "B Sweep" : "C Validate")} {active.ComputeFraction * 100f:F1}% · {MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(effStorageTb)}";
+                    active._cachedPhaseStage = stageNow;
+                    active._cachedPhasePctTenths = pctTenths;
+                    active._cachedPhaseAccTenths = accTenths;
+                    active._cachedPhaseEffTenths = effTenths;
+                }
 
                 if (active.ProgressRp >= active.RequiredRp - 0.01)
                 {
@@ -1622,6 +1672,7 @@ namespace ModularServerRack.Simulation
                     active.IsStorageStalled = false;
                     active.LiveRpPerSec = 0f;
                     active.QueuedVms.Clear();
+                    active.InvalidatePhaseNoteCache();
                     active.PhaseStatusNote = "Compute complete — uploading telemetry to Orbital Lab";
                     ResearchRevision++;
                 }
@@ -1673,7 +1724,10 @@ namespace ModularServerRack.Simulation
             float totalRdTb = GetTotalAccumulatedRdStorageTb();
             if (totalRdTb <= 0.01f) return;
 
-            var keys = new List<string>(GroupTelemetry.Keys);
+            var keys = _distKeysScratch;
+            keys.Clear();
+            foreach (string k in GroupTelemetry.Keys)
+                keys.Add(k);
             float assignedTotal = 0f;
             float enabledPhysicalSum = 0f;
             int enabledCount = 0;

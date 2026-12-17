@@ -49,6 +49,12 @@ namespace ModularServerRack.Simulation
             public float EffectiveDelayMs;
             public bool IsClockBottlenecked;
             public bool DesiredThisTick;
+
+            // Cached status-note inputs so identical rounded RP/s & delay strings are never re-allocated
+            public byte CachedNoteKind;
+            public int CachedNoteRpTenths;
+            public int CachedNoteDelayInt;
+            public int CachedNoteTier;
         }
 
         public static long AccountCredits => MsrHypervisorContext.AccountCredits;
@@ -416,6 +422,12 @@ namespace ModularServerRack.Simulation
 
         internal static MsrSiteNetworkConfig GetOrCreateSiteNetworkConfig(long scopeId) =>
             MsrHypervisorContext.GetOrCreateSiteNetworkConfig(scopeId);
+
+        internal static MsrSiteNetworkConfig EnsureSiteIdentity(long scopeId) =>
+            MsrHypervisorContext.EnsureSiteIdentity(scopeId);
+
+        internal static bool RenameSiteNetwork(long scopeId, string newName) =>
+            MsrHypervisorContext.RenameSiteNetwork(scopeId, newName);
 
         internal static MsrVlanConfig GetSiteVlan(long scopeId, int vlanId) =>
             MsrHypervisorContext.GetSiteVlan(scopeId, vlanId);

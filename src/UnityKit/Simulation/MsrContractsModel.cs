@@ -211,6 +211,12 @@ namespace ModularServerRack.Simulation
         internal MsrHostingPathKind _cachedProfilePath;
         internal bool _hasCachedProfile;
 
+        // Transient running status-note cache so unchanged MHz/duty% never re-allocates strings every 0.5 s
+        internal bool _cachedRunNoteIsGpu;
+        internal int _cachedRunNoteFreqBucket;
+        internal int _cachedRunNoteCpuPct = -1;
+        internal int _cachedRunNoteGpuPct = -1;
+
         public bool IsDownloadingExpansion => Status == MsrVmStatus.Downloading && DownloadTotalGb > 0.01f && DownloadDoneGb < DownloadTotalGb;
         public float DownloadFraction => DownloadTotalGb > 0.01f ? Math.Min(1f, Math.Max(0f, DownloadDoneGb / DownloadTotalGb)) : 1f;
 

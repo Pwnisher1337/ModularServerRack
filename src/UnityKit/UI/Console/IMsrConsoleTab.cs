@@ -92,6 +92,14 @@ namespace ModularServerRack.UI
     {
         string WindowId { get; }
         bool IsOpen { get; }
+
+        /// <summary>
+        /// Monotonic counter incremented whenever this popup is opened or re-requested while already open.
+        /// <see cref="MsrDatacenterConsole"/> watches this globally to focus, un-collapse, and bring the popup
+        /// to the front automatically without per-button boilerplate.
+        /// </summary>
+        int FocusVersion { get; }
+
         void Draw(MsrConsoleContext ctx);
     }
 }

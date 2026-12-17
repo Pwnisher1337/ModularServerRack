@@ -165,6 +165,12 @@ namespace ModularServerRack.Simulation
         public float ActiveLanTrafficGBps;
         public bool LanShortfall => ManagedServers > 0 && ManagedServers > TotalLanMaxServers;
 
+        public readonly List<long> BridgedEstablishedScopes = new List<long>(4);
+        public bool HasPendingBridgeMerge => BridgedEstablishedScopes.Count >= 2;
+
+        // Per-tick unit & blade capacity cache populated in BuildNetworkBuckets and reused in ApplyRackLoads (zero stale risk)
+        public readonly Dictionary<long, MsrUnitCapacity> UnitCapByRefId = new Dictionary<long, MsrUnitCapacity>(128);
+
         public void Reset(Stack<MsrComputeHostSlot> slotPool, Stack<List<MsrComputeHostSlot>> slotListPool, Stack<List<IMsrStorageHost>> storListPool)
         {
             ScopeId = 0L;
@@ -225,6 +231,8 @@ namespace ModularServerRack.Simulation
             SecurityLevel = MsrSecurityLevel.AirGappedUnprotected;
             ActiveWanTrafficGBps = 0f;
             ActiveLanTrafficGBps = 0f;
+            BridgedEstablishedScopes.Clear();
+            UnitCapByRefId.Clear();
         }
     }
 
@@ -294,12 +302,18 @@ namespace ModularServerRack.Simulation
                     bucket.ScopeId = rack.ReferenceId;
             }
 
-            // Pass 1.5: Auto-rebind crossed/bridged network policies onto the resolved ScopeId before reading caps
+            // Pass 1.5: Evaluate Bridge Hold (2+ established networks on one wire stay non-destructively preserved;
+            // 0 or 1 established network silently absorbs newly added / empty racks).
+            for (int bi = 0; bi < all.Count; bi++)
+                MsrNetworkBridgeMergeService.EvaluateBucketBridgeState(all[bi]);
+
+            // Pass 1.6: Assign deterministic persistent SiteNumbers (NET-01, NET-02, ...) in ascending ScopeId order
+            if (all.Count > 1)
+                all.Sort((a, b) => a.ScopeId.CompareTo(b.ScopeId));
             for (int bi = 0; bi < all.Count; bi++)
             {
-                MsrNetworkBucket bucket = all[bi];
-                if (bucket.ScopeId > 0L && bucket.RackIds.Count > 1)
-                    MsrHypervisorContext.RebindBridgedNetworkPolicies(bucket.ScopeId, bucket.RackIds);
+                if (all[bi].ScopeId > 0L && !all[bi].HasPendingBridgeMerge)
+                    MsrHypervisorContext.EnsureSiteIdentity(all[bi].ScopeId);
             }
 
             // V1/V2 -> V3 one-time migration guard: runs AFTER RebindBridgedNetworkPolicies so an explicit
@@ -409,7 +423,7 @@ namespace ModularServerRack.Simulation
                 for (int ri = 0; ri < bucket.Racks.Count; ri++)
                 {
                     MsrRack12U rack = bucket.Racks[ri];
-                    bool rackActive = rack.IsStructureCompleted && rack.OnOff && rack.Powered && !rack.Thermal.IsHalted;
+                    bool rackActive = rack.IsEffectivelyOnline;
                     var structs = rack.RailBoard?.Structures;
                     if (structs == null) continue;
 
@@ -420,26 +434,54 @@ namespace ModularServerRack.Simulation
                         if (unit is IMsrComputeHost compHost)
                         {
                             MsrUnitCapacity cap = compHost.ComputeHostCapacity();
+                            bucket.UnitCapByRefId[compHost.HostRefId] = cap;
                             bucket.ManagedServers++;
                             RegisterComputeHostInBucket(bucket, rack, rackActive, compHost, cap);
                         }
                         else if (unit is IMsrComputeHostContainer container)
                         {
-                            int lanDemand = container.LanPortDemand;
-                            if (lanDemand > 0)
-                                bucket.ManagedServers += lanDemand;
                             _bladeScratch.Clear();
                             container.CollectComputeHosts(_bladeScratch);
-                            for (int b = 0; b < _bladeScratch.Count; b++)
+                            int seatedCount = _bladeScratch.Count;
+                            if (seatedCount > 0)
                             {
-                                IMsrComputeHost blade = _bladeScratch[b];
-                                MsrUnitCapacity cap = blade.ComputeHostCapacity();
-                                RegisterComputeHostInBucket(bucket, rack, rackActive, blade, cap);
+                                bucket.ManagedServers += (unit is MsrBladeChassis4U) ? 4 : container.LanPortDemand;
+                                var encCap = new MsrUnitCapacity
+                                {
+                                    IdleWatts = MsrHardwareSpecs.BladeChassis4UIdleWatts,
+                                    PeakLoadWatts = MsrHardwareSpecs.BladeChassis4UIdleWatts
+                                };
+                                for (int b = 0; b < seatedCount; b++)
+                                {
+                                    IMsrComputeHost blade = _bladeScratch[b];
+                                    MsrUnitCapacity cap = blade.ComputeHostCapacity();
+                                    bucket.UnitCapByRefId[blade.HostRefId] = cap;
+                                    encCap.CpuCores += cap.CpuCores;
+                                    encCap.CpuMhz += cap.CpuMhz;
+                                    if (cap.MaxCpuClockGhz > encCap.MaxCpuClockGhz) encCap.MaxCpuClockGhz = cap.MaxCpuClockGhz;
+                                    encCap.RamGb += cap.RamGb;
+                                    encCap.GpuCores += cap.GpuCores;
+                                    encCap.GpuMhz += cap.GpuMhz;
+                                    if (cap.MaxGpuClockGhz > encCap.MaxGpuClockGhz) encCap.MaxGpuClockGhz = cap.MaxGpuClockGhz;
+                                    encCap.GpuVramGb += cap.GpuVramGb;
+                                    encCap.IdleWatts += cap.IdleWatts;
+                                    encCap.PeakLoadWatts += cap.PeakLoadWatts;
+                                    encCap.CpuDeltaWatts += cap.CpuDeltaWatts;
+                                    encCap.RamDeltaWatts += cap.RamDeltaWatts;
+                                    encCap.GpuDeltaWatts += cap.GpuDeltaWatts;
+                                    RegisterComputeHostInBucket(bucket, rack, rackActive, blade, cap);
+                                }
+                                bucket.UnitCapByRefId[unit.ReferenceId] = encCap;
+                            }
+                            else
+                            {
+                                bucket.UnitCapByRefId[unit.ReferenceId] = default;
                             }
                         }
                         else if (unit is IMsrStorageHost storHost)
                         {
                             MsrUnitCapacity cap = storHost.ComputeHostCapacity();
+                            bucket.UnitCapByRefId[storHost.HostRefId] = cap;
                             bucket.ManagedServers++;
                             string g = MsrServerGroups.SanitizeGroupName(storHost.HostGroupName);
                             if (!string.IsNullOrEmpty(g))
@@ -463,6 +505,7 @@ namespace ModularServerRack.Simulation
                             if (rackActive)
                             {
                                 MsrUnitCapacity cap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+                                bucket.UnitCapByRefId[unit.ReferenceId] = cap;
                                 bucket.TotalLanMaxServers += cap.LanMaxServers;
                                 bucket.TotalLanFabricGbps += cap.LanFabricGbps;
                                 rawWanGbps += cap.WanBandwidthGbps;
@@ -585,7 +628,10 @@ namespace ModularServerRack.Simulation
                 list = _slotListPool.Count > 0 ? _slotListPool.Pop() : new List<MsrComputeHostSlot>(8);
                 bucket.ComputeByGroup[g] = list;
             }
-            int ovcCap = MsrHypervisorContext.GetGroupOvercommitRatio(bucket.ScopeId, g);
+            long hostScopeId = bucket.HasPendingBridgeMerge
+                ? MsrNetworkBridgeMergeService.ResolveOriginalScopeForRack(rack.ReferenceId, bucket.BridgedEstablishedScopes)
+                : bucket.ScopeId;
+            int ovcCap = MsrHypervisorContext.GetGroupOvercommitRatio(hostScopeId, g);
             float hostPerf = Mathf.Clamp01(rack.Thermal.PerformanceScale);
             MsrComputeHostSlot slot = _slotPool.Count > 0 ? _slotPool.Pop() : new MsrComputeHostSlot();
             slot.Host = compHost;

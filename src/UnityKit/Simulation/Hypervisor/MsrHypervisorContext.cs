@@ -31,6 +31,10 @@ namespace ModularServerRack.Simulation
 
         // Authoritative site-wide network & VLAN store keyed by Data Cable Network ScopeId
         public static readonly Dictionary<long, MsrSiteNetworkConfig> SiteNetworkConfigs = new Dictionary<long, MsrSiteNetworkConfig>();
+        public static int NextSiteNumber = 1;
+
+        // Runtime rack -> last non-bridged ScopeId map so accidental cable bridges remember original ownership
+        public static readonly Dictionary<long, long> LastKnownScopeByRackId = new Dictionary<long, long>();
 
         // Federated Firewall-to-Firewall inter-site tunnels ordered by CreatedOrder
         public static readonly List<MsrSiteTunnelRecord> SiteTunnels = new List<MsrSiteTunnelRecord>();
@@ -63,6 +67,38 @@ namespace ModularServerRack.Simulation
         public static readonly HashSet<long> RackHasSlaIssueByRefId = new HashSet<long>();
         public static double SimClockSeconds;
         public static float MarketRateMultiplier = 1.0f;
+
+        private readonly struct ScopedGroupCacheKey : IEquatable<ScopedGroupCacheKey>
+        {
+            public readonly long ScopeId;
+            public readonly string GroupName;
+
+            public ScopedGroupCacheKey(long scopeId, string groupName)
+            {
+                ScopeId = scopeId;
+                GroupName = groupName;
+            }
+
+            public bool Equals(ScopedGroupCacheKey other) =>
+                ScopeId == other.ScopeId &&
+                string.Equals(GroupName, other.GroupName, StringComparison.OrdinalIgnoreCase);
+
+            public override bool Equals(object obj) => obj is ScopedGroupCacheKey other && Equals(other);
+
+            public override int GetHashCode()
+            {
+                int h = ScopeId.GetHashCode();
+                return (h * 397) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(GroupName);
+            }
+        }
+
+        private const int MaxScopedKeyCacheEntries = 2048;
+        private static readonly Dictionary<ScopedGroupCacheKey, string> _scopedKeyCache =
+            new Dictionary<ScopedGroupCacheKey, string>(64);
+        private static readonly List<(string oldKey, string newKey, MsrVeClusterConfig cfg)> _rebindCfgScratch =
+            new List<(string oldKey, string newKey, MsrVeClusterConfig cfg)>(8);
+        private static readonly List<(long oldScope, MsrSiteNetworkConfig cfg)> _rebindSiteScratch =
+            new List<(long oldScope, MsrSiteNetworkConfig cfg)>(8);
 
         private static readonly Stack<List<MsrVmInstance>> _vmHostListPool = new Stack<List<MsrVmInstance>>(64);
         private static readonly Stack<List<MsrHypervisorEngine.MsrRdVmEntry>> _rdGroupListPool = new Stack<List<MsrHypervisorEngine.MsrRdVmEntry>>(16);
@@ -244,6 +280,9 @@ namespace ModularServerRack.Simulation
             RecentHistory.Clear();
             ClusterConfigs.Clear();
             SiteNetworkConfigs.Clear();
+            _scopedKeyCache.Clear();
+            NextSiteNumber = 1;
+            LastKnownScopeByRackId.Clear();
             SiteTunnels.Clear();
             NextTunnelCreatedOrder = 1;
             MaintenanceHosts.Clear();
@@ -564,7 +603,55 @@ namespace ModularServerRack.Simulation
         {
             string clean = MsrServerGroups.SanitizeGroupName(groupName);
             if (string.IsNullOrEmpty(clean)) return string.Empty;
-            return scopeId > 0L ? $"#{scopeId.ToString(CultureInfo.InvariantCulture)}:{clean}" : clean;
+            if (scopeId <= 0L) return clean;
+
+            var cacheKey = new ScopedGroupCacheKey(scopeId, clean);
+            if (_scopedKeyCache.TryGetValue(cacheKey, out string cached))
+                return cached;
+
+            string built = "#" + scopeId.ToString(CultureInfo.InvariantCulture) + ":" + clean;
+            if (_scopedKeyCache.Count < MaxScopedKeyCacheEntries)
+                _scopedKeyCache[cacheKey] = built;
+            return built;
+        }
+
+        /// <summary>
+        /// Zero-allocation fast path extracting the leading positive ScopeId from a scoped key ("#&lt;scopeId&gt;:&lt;group&gt;").
+        /// Returns false for unscoped/legacy keys or malformed strings without allocating any substrings.
+        /// </summary>
+        public static bool TryExtractScopeIdFromKey(string rawKey, out long scopeId)
+        {
+            scopeId = 0L;
+            if (string.IsNullOrEmpty(rawKey)) return false;
+
+            int start = 0;
+            int len = rawKey.Length;
+            while (start < len && char.IsWhiteSpace(rawKey[start])) start++;
+            if (start + 2 >= len || rawKey[start] != '#') return false;
+
+            int pos = start + 1;
+            long acc = 0L;
+            int digits = 0;
+            while (pos < len)
+            {
+                char c = rawKey[pos];
+                if (c == ':')
+                {
+                    if (digits == 0 || acc <= 0L || pos + 1 >= len)
+                        return false;
+                    scopeId = acc;
+                    return true;
+                }
+                if (c < '0' || c > '9')
+                    return false;
+                int d = c - '0';
+                if (acc > (long.MaxValue - d) / 10L)
+                    return false;
+                acc = acc * 10L + d;
+                digits++;
+                pos++;
+            }
+            return false;
         }
 
         public static bool TryParseScopedGroupKey(string rawKey, out long scopeId, out string cleanGroupName)
@@ -572,18 +659,50 @@ namespace ModularServerRack.Simulation
             scopeId = 0L;
             cleanGroupName = string.Empty;
             if (string.IsNullOrWhiteSpace(rawKey)) return false;
-            string trimmed = rawKey.Trim();
-            if (trimmed.Length > 2 && trimmed[0] == '#')
+
+            int start = 0;
+            int end = rawKey.Length - 1;
+            while (start <= end && char.IsWhiteSpace(rawKey[start])) start++;
+            while (end >= start && char.IsWhiteSpace(rawKey[end])) end--;
+            if (start > end) return false;
+
+            if (end - start >= 2 && rawKey[start] == '#')
             {
-                int colon = trimmed.IndexOf(':');
-                if (colon > 1 && long.TryParse(trimmed.Substring(1, colon - 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed) && parsed > 0L)
+                int pos = start + 1;
+                long acc = 0L;
+                int digits = 0;
+                bool validDigits = true;
+                while (pos <= end && rawKey[pos] != ':')
                 {
-                    cleanGroupName = MsrServerGroups.SanitizeGroupName(trimmed.Substring(colon + 1));
+                    char c = rawKey[pos];
+                    if (c < '0' || c > '9')
+                    {
+                        validDigits = false;
+                        break;
+                    }
+                    int d = c - '0';
+                    if (acc > (long.MaxValue - d) / 10L)
+                    {
+                        validDigits = false;
+                        break;
+                    }
+                    acc = acc * 10L + d;
+                    digits++;
+                    pos++;
+                }
+
+                if (validDigits && digits > 0 && acc > 0L && pos < end && rawKey[pos] == ':')
+                {
+                    cleanGroupName = MsrServerGroups.SanitizeGroupName(rawKey.Substring(pos + 1, end - pos));
                     if (string.IsNullOrEmpty(cleanGroupName)) return false;
-                    scopeId = parsed;
+                    scopeId = acc;
                     return true;
                 }
             }
+
+            string trimmed = (start == 0 && end == rawKey.Length - 1)
+                ? rawKey
+                : rawKey.Substring(start, end - start + 1);
             cleanGroupName = MsrServerGroups.SanitizeGroupName(trimmed);
             return !string.IsNullOrEmpty(cleanGroupName);
         }
@@ -655,42 +774,47 @@ namespace ModularServerRack.Simulation
 
             bool changed = false;
 
-            var cfgToMove = new List<(string oldKey, string newKey, MsrVeClusterConfig cfg)>();
+            _rebindCfgScratch.Clear();
             foreach (var kv in ClusterConfigs)
             {
-                if (TryParseScopedGroupKey(kv.Key, out long ks, out string grp) &&
-                    ks > 0L && ks != resolvedScopeId && memberRackIds.Contains(ks))
+                if (TryExtractScopeIdFromKey(kv.Key, out long ks) &&
+                    ks > 0L && ks != resolvedScopeId && memberRackIds.Contains(ks) &&
+                    TryParseScopedGroupKey(kv.Key, out _, out string grp))
                 {
                     string newKey = MakeScopedGroupKey(resolvedScopeId, grp);
                     if (!string.IsNullOrEmpty(newKey) && !string.Equals(kv.Key, newKey, StringComparison.OrdinalIgnoreCase))
-                        cfgToMove.Add((kv.Key, newKey, kv.Value));
+                        _rebindCfgScratch.Add((kv.Key, newKey, kv.Value));
                 }
             }
-            for (int i = 0; i < cfgToMove.Count; i++)
+            for (int i = 0; i < _rebindCfgScratch.Count; i++)
             {
-                ClusterConfigs.Remove(cfgToMove[i].oldKey);
-                if (ClusterConfigs.TryGetValue(cfgToMove[i].newKey, out MsrVeClusterConfig existingCfg))
-                    MergeClusterConfigsStrict(existingCfg, cfgToMove[i].cfg);
+                var move = _rebindCfgScratch[i];
+                ClusterConfigs.Remove(move.oldKey);
+                if (ClusterConfigs.TryGetValue(move.newKey, out MsrVeClusterConfig existingCfg))
+                    MergeClusterConfigsStrict(existingCfg, move.cfg);
                 else
-                    ClusterConfigs[cfgToMove[i].newKey] = cfgToMove[i].cfg;
+                    ClusterConfigs[move.newKey] = move.cfg;
                 changed = true;
             }
+            _rebindCfgScratch.Clear();
 
-            var siteToMove = new List<(long oldScope, MsrSiteNetworkConfig cfg)>();
+            _rebindSiteScratch.Clear();
             foreach (var kv in SiteNetworkConfigs)
             {
                 if (kv.Key > 0L && kv.Key != resolvedScopeId && memberRackIds.Contains(kv.Key))
-                    siteToMove.Add((kv.Key, kv.Value));
+                    _rebindSiteScratch.Add((kv.Key, kv.Value));
             }
-            for (int i = 0; i < siteToMove.Count; i++)
+            for (int i = 0; i < _rebindSiteScratch.Count; i++)
             {
-                SiteNetworkConfigs.Remove(siteToMove[i].oldScope);
+                var move = _rebindSiteScratch[i];
+                SiteNetworkConfigs.Remove(move.oldScope);
                 if (SiteNetworkConfigs.TryGetValue(resolvedScopeId, out MsrSiteNetworkConfig dstSite))
-                    MergeSiteNetworkConfigs(dstSite, siteToMove[i].cfg);
+                    MergeSiteNetworkConfigs(dstSite, move.cfg);
                 else
-                    SiteNetworkConfigs[resolvedScopeId] = siteToMove[i].cfg;
+                    SiteNetworkConfigs[resolvedScopeId] = move.cfg;
                 changed = true;
             }
+            _rebindSiteScratch.Clear();
 
             if (changed) StateRevision++;
         }
@@ -698,6 +822,10 @@ namespace ModularServerRack.Simulation
         private static void MergeSiteNetworkConfigs(MsrSiteNetworkConfig dst, MsrSiteNetworkConfig src)
         {
             if (dst == null || src == null) return;
+            if (src.SiteNumber > 0 && (dst.SiteNumber <= 0 || src.SiteNumber < dst.SiteNumber))
+                dst.SiteNumber = src.SiteNumber;
+            if (string.IsNullOrWhiteSpace(dst.CustomSiteName) && !string.IsNullOrWhiteSpace(src.CustomSiteName))
+                dst.CustomSiteName = src.CustomSiteName;
             for (int i = 0; i < src.Vlans.Count; i++)
             {
                 MsrVlanConfig sv = src.Vlans[i];
@@ -707,7 +835,7 @@ namespace ModularServerRack.Simulation
             }
         }
 
-        private static void MergeClusterConfigsStrict(MsrVeClusterConfig dst, MsrVeClusterConfig src)
+        internal static void MergeClusterConfigsStrict(MsrVeClusterConfig dst, MsrVeClusterConfig src)
         {
             if (dst == null || src == null) return;
             dst.OvercommitRatio = Math.Min(NormalizeOvercommitRatio(dst.OvercommitRatio), NormalizeOvercommitRatio(src.OvercommitRatio));
@@ -887,6 +1015,56 @@ namespace ModularServerRack.Simulation
                 MergeSiteNetworkConfigs(cfg, legacy);
             SiteNetworkConfigs[scopeId] = cfg;
             return cfg;
+        }
+
+        internal static int AllocateNextSiteNumber()
+        {
+            int candidate = Math.Max(1, NextSiteNumber);
+            bool used;
+            do
+            {
+                used = false;
+                foreach (var kv in SiteNetworkConfigs)
+                {
+                    if (kv.Value != null && kv.Value.SiteNumber == candidate)
+                    {
+                        used = true;
+                        candidate++;
+                        break;
+                    }
+                }
+            } while (used);
+
+            NextSiteNumber = candidate + 1;
+            return candidate;
+        }
+
+        internal static MsrSiteNetworkConfig EnsureSiteIdentity(long scopeId)
+        {
+            if (scopeId <= 0L) return null;
+            MsrSiteNetworkConfig cfg = GetOrCreateSiteNetworkConfig(scopeId);
+            if (cfg != null && cfg.SiteNumber <= 0)
+            {
+                cfg.SiteNumber = AllocateNextSiteNumber();
+                StateRevision++;
+            }
+            return cfg;
+        }
+
+        internal static bool RenameSiteNetwork(long scopeId, string newName)
+        {
+            if (scopeId <= 0L) return false;
+            MsrSiteNetworkConfig cfg = EnsureSiteIdentity(scopeId);
+            if (cfg == null) return false;
+            string clean = MsrSiteNetworkConfig.SanitizeSiteName(newName);
+            if (string.Equals(clean, MsrSiteNetworkConfig.FormatDefaultNetworkCode(cfg.SiteNumber), StringComparison.OrdinalIgnoreCase))
+                clean = string.Empty;
+            if (string.Equals(cfg.CustomSiteName ?? string.Empty, clean, StringComparison.Ordinal))
+                return true;
+            cfg.CustomSiteName = clean;
+            StateRevision++;
+            RequestImmediateNetworkSync();
+            return true;
         }
 
         internal static MsrVlanConfig GetSiteVlan(long scopeId, int vlanId)

@@ -95,6 +95,25 @@ namespace ModularServerRack.Simulation
 
         public static string SanitizeGroupName(string raw)
         {
+            if (string.IsNullOrEmpty(raw)) return string.Empty;
+
+            // Zero-allocation fast path: already trimmed, <= MaxGroupNameLength, and free of control/'|' chars
+            int len = raw.Length;
+            if (len <= MaxGroupNameLength && !char.IsWhiteSpace(raw[0]) && !char.IsWhiteSpace(raw[len - 1]))
+            {
+                bool clean = true;
+                for (int i = 0; i < len; i++)
+                {
+                    char c = raw[i];
+                    if (char.IsControl(c) || c == '|' || c == '\r' || c == '\n')
+                    {
+                        clean = false;
+                        break;
+                    }
+                }
+                if (clean) return raw;
+            }
+
             if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
             var sb = new StringBuilder(MaxGroupNameLength);
             string trimmed = raw.Trim();

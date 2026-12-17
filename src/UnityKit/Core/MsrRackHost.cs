@@ -59,6 +59,33 @@ namespace ModularServerRack
         private bool _wasLocateRack;
         private bool _lastLocateBlink;
 
+        // Built-in PSU Hold-Up Capacitors (3.0 s ride-through): absorbs Stationeers' 1-3 tick
+        // CableNetwork.Merge / power-grid rebuild blips while OnOff == true without acting as a free UPS.
+        internal const float PowerHoldupMaxSec = 3.0f;
+        private const float PowerHoldupRechargeRate = 0.5f; // 6.0 s steady power to recharge 3.0 s (anti-flicker)
+        private volatile float _powerHoldupSec;
+        private CableNetwork _lastPowerNetwork;
+        private bool _wasEffectivelyPowered;
+
+        /// <summary>
+        /// True when the rack is completed, switched ON, and either has live electrical power or is
+        /// riding through a brief (&lt;= 3.0 s) Stationeers CableNetwork merge/rebuild power blip on
+        /// its internal PSU hold-up capacitors. Immediately false when switched OFF (<see cref="OnOff"/> == false).
+        /// </summary>
+        public bool IsEffectivelyPowered =>
+            IsStructureCompleted && OnOff && (Powered || _powerHoldupSec > 0f);
+
+        /// <summary>
+        /// True when the rack is completed, switched ON, effectively powered (including &lt;= 3.0 s PSU
+        /// capacitor hold-up across cable-network merges), and not halted by overheating or low pressure.
+        /// </summary>
+        public bool IsEffectivelyOnline =>
+            IsEffectivelyPowered && !Thermal.IsHalted;
+
+        /// <summary>True specifically while riding through a momentary power blip on PSU hold-up capacitors.</summary>
+        public bool IsRidingThroughPowerBlip =>
+            IsStructureCompleted && OnOff && !Powered && _powerHoldupSec > 0f;
+
         public void MarkLedsDirty()
         {
             _ledsDirty = true;
@@ -246,9 +273,68 @@ namespace ModularServerRack
             }
         }
 
+        private void StepPowerHoldup(float dt)
+        {
+            CableNetwork curPowerNet = PowerCable?.CableNetwork;
+
+            if (!IsStructureCompleted || !OnOff)
+            {
+                _powerHoldupSec = 0f;
+                _lastPowerNetwork = curPowerNet;
+                if (_wasEffectivelyPowered)
+                {
+                    _wasEffectivelyPowered = false;
+                    _ledsDirty = true;
+                    _thermalNetDirty = true;
+                }
+                return;
+            }
+
+            if (Powered)
+            {
+                float next = _powerHoldupSec + dt * PowerHoldupRechargeRate;
+                _powerHoldupSec = next > PowerHoldupMaxSec ? PowerHoldupMaxSec : next;
+                _lastPowerNetwork = curPowerNet;
+                if (!_wasEffectivelyPowered)
+                {
+                    _wasEffectivelyPowered = true;
+                    _ledsDirty = true;
+                    _thermalNetDirty = true;
+                }
+                return;
+            }
+
+            // Unexpected power dip while switched ON: if Stationeers just merged/rebuilt the CableNetwork
+            // on a live running rack, top up the 3.0 s PSU hold-up window so multi-tick grid recalculation
+            // never drops VMs or corrupts Strict Batch runs (requires >0.1 s charge so dead racks can't cheese it).
+            if (curPowerNet != _lastPowerNetwork)
+            {
+                if (_powerHoldupSec > 0.1f)
+                    _powerHoldupSec = PowerHoldupMaxSec;
+                _lastPowerNetwork = curPowerNet;
+            }
+
+            if (_powerHoldupSec > 0f)
+            {
+                float rem = _powerHoldupSec - dt;
+                _powerHoldupSec = rem > 0f ? rem : 0f;
+            }
+
+            bool effNow = _powerHoldupSec > 0f;
+            if (effNow != _wasEffectivelyPowered)
+            {
+                _wasEffectivelyPowered = effNow;
+                _ledsDirty = true;
+                _thermalNetDirty = true;
+            }
+        }
+
         private void Update()
         {
             if (IsCursor) return;
+
+            if (GameManager.GameState == GameState.Running && Time.deltaTime > 0f)
+                StepPowerHoldup(Mathf.Clamp(Time.deltaTime, 0f, 0.25f));
 
             bool isLocateRack = MsrLocateBeacon.IsTargetRack(ReferenceId);
             if (isLocateRack)
@@ -303,7 +389,7 @@ namespace ModularServerRack
 
         private int ComputeLedMask()
         {
-            bool online = !IsCursor && IsStructureCompleted && OnOff && Powered;
+            bool online = !IsCursor && IsEffectivelyPowered;
             if (!online) return 0;
 
             bool halted = Thermal.IsHalted;
@@ -346,6 +432,12 @@ namespace ModularServerRack
             }
             BoardHostHooks.OnFinishedLoadBoard(this, ref _railBoardRef, RailOrigin);
             VanillaKitbash.ApplyMatteHullToThing(this);
+            _lastPowerNetwork = PowerCable?.CableNetwork;
+            if (IsStructureCompleted && OnOff && Powered)
+            {
+                _powerHoldupSec = PowerHoldupMaxSec;
+                _wasEffectivelyPowered = true;
+            }
             RefreshAnimState(skipAnimation: true);
             RefreshRackPowerVisuals();
         }
@@ -378,7 +470,7 @@ namespace ModularServerRack
 
         public void RefreshRackPowerVisuals()
         {
-            bool online = !IsCursor && IsStructureCompleted && OnOff && Powered;
+            bool online = !IsCursor && IsEffectivelyPowered;
             Thermal.EvaluateStatus(online);
             Thermal.RecalculatePower(this);
 
@@ -657,7 +749,7 @@ namespace ModularServerRack
             if (logicType == LogicType.PowerActual) return OnOff && Powered ? Thermal.CurrentWatts : 0.0;
             if (logicType == LogicType.RequiredPower) return OnOff && IsStructureCompleted ? Thermal.CurrentWatts : 0.0;
             if (logicType == LogicType.Temperature) return Thermal.ChassisTempC + 273.15;
-            if (logicType == LogicType.Ratio) return (OnOff && Powered && !Thermal.IsHalted) ? Mathf.Clamp01(Thermal.LoadFactor) : 0.0;
+            if (logicType == LogicType.Ratio) return IsEffectivelyOnline ? Mathf.Clamp01(Thermal.LoadFactor) : 0.0;
             if (logicType == LogicType.Setting)
             {
                 float worstSla = MsrHypervisorEngine.GetRackWorstSlaHealth(ReferenceId);
@@ -665,7 +757,7 @@ namespace ModularServerRack
             }
             if (logicType == LogicType.Mode)
             {
-                if (!IsStructureCompleted || !OnOff || !Powered) return 1.0;
+                if (!IsEffectivelyPowered) return 1.0;
                 if (Thermal.Status == MsrThermalStatus.Shutdown) return 4.0;
                 if (Thermal.IsHalted) return 2.0; // No Room / Low Pressure (<20 kPa)
                 if (Thermal.Status == MsrThermalStatus.Throttling) return 3.0;
@@ -676,7 +768,7 @@ namespace ModularServerRack
             {
                 bool fault = Thermal.IsHalted ||
                              Thermal.Status == MsrThermalStatus.Throttling ||
-                             (IsStructureCompleted && OnOff && !Powered) ||
+                             (IsStructureCompleted && OnOff && !IsEffectivelyPowered) ||
                              MsrHypervisorEngine.HasRackSlaFault(ReferenceId);
                 return fault ? 1.0 : 0.0;
             }
@@ -779,8 +871,7 @@ namespace ModularServerRack
 
         internal bool IsHostedRackOnline()
         {
-            return TryGetMountedRack(out MsrRack12U rack) &&
-                   rack.IsStructureCompleted && rack.OnOff && rack.Powered && !rack.Thermal.IsHalted;
+            return TryGetMountedRack(out MsrRack12U rack) && rack.IsEffectivelyOnline;
         }
 
         public virtual void SetPowerVisual(bool lit)
@@ -941,7 +1032,7 @@ namespace ModularServerRack
             MsrRack12U rack = board is RackRailBoard && board.Origin != null
                 ? board.Origin.GetComponentInParent<MsrRack12U>()
                 : null;
-            bool lit = rack != null && rack.IsStructureCompleted && rack.OnOff && rack.Powered && !rack.Thermal.IsHalted;
+            bool lit = rack != null && rack.IsEffectivelyOnline;
             SetStatusVisuals(powerLit: lit, busyLit: false, warnLit: false);
             rack?.MarkLedsDirty();
         }

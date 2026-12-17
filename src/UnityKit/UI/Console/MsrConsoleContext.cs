@@ -41,6 +41,7 @@ namespace ModularServerRack.UI
         public MsrHardwareAssignPopup HardwareAssignPopup { get; } = new MsrHardwareAssignPopup();
         public MsrContractDeployPopup ContractDeployPopup { get; } = new MsrContractDeployPopup();
         public MsrHostMigratePopup HostMigratePopup { get; } = new MsrHostMigratePopup();
+        public MsrNetworkMergePopup NetworkMergePopup { get; } = new MsrNetworkMergePopup();
 
         public MsrRackControlMotherboard Motherboard { get; internal set; }
         public MsrNetworkSnapshot Snapshot { get; internal set; }

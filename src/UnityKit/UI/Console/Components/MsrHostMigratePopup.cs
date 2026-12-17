@@ -14,6 +14,7 @@ namespace ModularServerRack.UI
     internal sealed class MsrHostMigratePopup : IMsrPopupWindow
     {
         private bool _isOpen;
+        private int _focusVersion;
         private long _scopeId;
         private long _rackRefId;
         private long _hostRefId;
@@ -25,6 +26,7 @@ namespace ModularServerRack.UI
 
         public string WindowId => "MsrHostMigratePopup";
         public bool IsOpen => _isOpen;
+        public int FocusVersion => _focusVersion;
 
         public void Open(MsrNetworkSnapshot snap, MsrRackSnapshot rack, MsrUnitSnapshot hostUnit)
         {
@@ -36,6 +38,7 @@ namespace ModularServerRack.UI
             _pinOnTarget = false;
             _feedback.Clear();
             _isOpen = true;
+            _focusVersion++;
         }
 
         public void Close()

@@ -374,6 +374,11 @@ namespace ModularServerRack.Simulation
                 reason = "No network snapshot";
                 return false;
             }
+            if (snap.SdnDiagnostics.HasPendingBridgeMerge)
+            {
+                reason = "Bridged networks detected — cut the accidental cable or merge networks in MSR-VE -> Network & SDN first";
+                return false;
+            }
             string cleanGroup = MsrServerGroups.SanitizeGroupName(groupName);
             if (string.IsNullOrEmpty(cleanGroup))
             {
@@ -462,6 +467,11 @@ namespace ModularServerRack.Simulation
             if (snap == null)
             {
                 reason = "No network snapshot";
+                return false;
+            }
+            if (snap.SdnDiagnostics.HasPendingBridgeMerge)
+            {
+                reason = "Bridged networks detected — cut the accidental cable or merge networks in MSR-VE -> Network & SDN first";
                 return false;
             }
 

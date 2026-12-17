@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Non-Destructive Bridged Network Hold & Explicit Network Merge Wizard (`MsrNetworkBridgeMergeService`, `MsrNetworkMergePopup`, `MsrOverviewIncidentsView`, `MsrVeSiteSecurityView`):**
+  - Replaced destructive tick-1 network merging with **Non-Destructive Bridge Hold** whenever 2+ established networks (`NET-01` ↔ `NET-02`) touch the same Stationeers Data Cable — keeping both networks' names, Site VLANs, cluster policies, and `R&D Lab` roles untouched, pausing Auto-DRS & new contract onboarding, and keeping running contracts on their original VLAN policies so snipping an accidental bridge cable gives instant 100% lossless recovery (while brand-new/empty racks still auto-join silently).
+  - Added a **`BRIDGED NET`** incident banner on Overview, a **`BRIDGED NETWORKS — HOLD ACTIVE`** banner in `MSR-VE -> Network & SDN`, and a centered **`Merge Networks...`** modal (`CmdMergeBridgedNetworks`) previewing surviving name selection, automatic colliding VLAN ID remapping (+ automatic active contract re-tagging), colliding cluster resolution (**Auto-Rename** vs **Combine**), and duplicate Firewall air-gap warnings before committing atomically.
+- **Auto-Numbered Network Identity (`NET-01`, `NET-02`, …), Safe Cosmetic Renaming & Live Wire ID (`MsrSiteNetworkConfig`, `MsrNetworkSnapshot`, `MsrVeSiteSecurityView`, `MsrDatacenterConsole`):**
+  - Assigned every Data Cable network a persistent, unique auto-ID (`NET-01`, `NET-02`, …) persisted via `SITE|` records across saves, multiplayer sync, cable bridges, and rack dismantling — replacing generic `"Computer (Modern)"` computer names across the Console title bar, bottom bar, `MSR-VE` Explorer tree, Datacenter Overview, Hardware site switcher, and Tunnels.
+  - Added an inline **Network Name** rename & reset bar inside **`MSR-VE -> Network & SDN`** (backed by `CmdRenameSiteNetwork`, works before crafting a Firewall, and never disconnects wireless laptops or active tunnels) alongside a compact **`WIRE #<CableNetworkId>`** badge matching Stationeers' Network Analyzer tablet.
+  - Auto-initialized newly slotted untouched Firewall modules to their host network's code (`NET-01`, `NET-02`, …) instead of colliding on `"MSR-NET"`, while preserving all existing saved Firewall IDs and only appending a Computer's name to the Console title when explicitly labelled with a Labeller.
+
+### Changed
+- **0.5 s Simulation Tick & Snapshot Capture GC-Diet / Hot-Path Optimization (`MsrServerGroups`, `MsrHypervisorContext`, `MsrNetworkBridgeMergeService`, `MsrHypervisorNetworkTopology`, `MsrPowerTelemetryPublisher`, `MsrResearchWorkerScheduler`, `MsrResearchEngine`, `MsrResearchLabFleet`, `MsrWorkloadSlaEvaluator`, `MsrNetworkSnapshot`):**
+  - Added a zero-allocation fast path to `MsrServerGroups.SanitizeGroupName`, cached `MakeScopedGroupKey(...)` lookups (cleared on reset), pre-cached `NET-01`..`NET-64` site codes, added zero-substring `TryExtractScopeIdFromKey(...)` for bridge/rebind checks, and replaced per-tick `RebindBridgedNetworkPolicies` lists with static scratch buffers.
+  - Eliminated O(N²) worker scanning and per-tick string churn in `MsrResearchWorkerScheduler` / `MsrResearchEngine` / `MsrResearchLabFleet` (O(1) slot-map worker reuse without re-formatting `vmName`, pre-cached `ext`/`extc`/`extd` slot keys, per-host cached display names, dirty-value cached `StringBuilder` VM/cluster/node status notes & scale-out advice, reusable scratch buffers in `DistributeRdStorageToGroups` & `CheckHasMinimalLabOnline`, and skipped shutdown host-map rebuilds & redundant sorts on steady ticks).
+  - Reused per-tick `UnitCapByRefId` capacity structs from `BuildNetworkBuckets` inside `ApplyRackLoads`, added dirty-value caching for running Contract VM status notes in `MsrWorkloadSlaEvaluator`, and eliminated triple/quadruple unit/rack capacity recomputations, slot-label string churn, and redundant `Animator.StringToHash` display-name lookups inside `MsrNetworkSnapshot.CaptureRack`.
+
+### Fixed
+- **Global Always-On-Top Popup Z-Order & Auto-Refocus (`MsrDatacenterConsole`, `IMsrPopupWindow`):**
+  - Applied `ImGuiWindowFlags.NoBringToFrontOnFocus` to the main Datacenter Console whenever any `IMsrPopupWindow` (`Assign Hardware`, `Onboard Client`, `Migrate VMs`, `Merge Networks`, `Telemetry Monitor`, `Perf Diagnostics`) is open, and added global `FocusVersion` tracking with automatic `SetNextWindowCollapsed(false)` + `SetNextWindowFocus()`.
+  - Prevents popups from ever slipping behind the Console when clicking Console tabs to inspect racks or re-clicking a popup's trigger button while keeping the Console fully interactive underneath.
+- **Cable-Merge Power Blip Immunity via Built-In Rack PSU Hold-Up (`MsrRack12U`, `MsrHypervisorNetworkTopology`, `MsrRackThermalSim`, `MsrRackAudioSystem`, `MsrNetworkSnapshot`, `MsrTabletDiagScreenView`):**
+  - Added a built-in **`3.0 s` PSU Capacitor Hold-Up** (`IsEffectivelyPowered` / `IsEffectivelyOnline`) with `PowerCable.CableNetwork` merge detection on every `12U Server Rack` so Stationeers' 1–3 tick `CableNetwork.Merge` / grid-rebuild power dips while switched ON no longer knock VMs offline, unbind unpinned VMs, trigger SLA decay, corrupt Strict Batch runs, churn HA failover, or false-alarm audio/IC10/wireless links.
+  - Flipping `OnOff` OFF (or thermal/low-pressure halts) still cuts power immediately (`0 s`), and capacitors recharge at `0.5×` speed (`6.0 s` steady power for `3.0 s` hold-up) so genuine outages still require real Stationeers Batteries & APCs.
+
+---
+
 ## [0.6.1] — 2026-12-17
 
 ### Added

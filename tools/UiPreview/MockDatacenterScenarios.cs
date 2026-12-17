@@ -187,11 +187,14 @@ namespace ModularServerRack.UiPreview
 
             // Configure Site-Wide VLANs & Cluster Policies before FinalizePreviewSnapshot
             MsrSiteNetworkConfig localNetCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(localScopeId);
+            localNetCfg.SiteNumber = 1;
+            localNetCfg.CustomSiteName = "Main Hall";
             localNetCfg.UpsertVlan(10, "Fin-Pin-Enclave", MsrVlanRoutingMode.FirewallPin, MsrVlanTenancyMode.SingleClientIsolated, 60);
             localNetCfg.UpsertVlan(20, "Batch-Bulk", MsrVlanRoutingMode.PublicWan, MsrVlanTenancyMode.SharedMultiTenant, 40);
             localNetCfg.UpsertVlan(100, "Enclave-Iso", MsrVlanRoutingMode.AirGapEnclave, MsrVlanTenancyMode.SingleClientIsolated, 100);
 
             MsrSiteNetworkConfig remoteNetCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(remoteScopeId);
+            remoteNetCfg.SiteNumber = 2;
             remoteNetCfg.UpsertVlan(20, "Cold-Archive", MsrVlanRoutingMode.FirewallPin, MsrVlanTenancyMode.SharedMultiTenant, 90);
 
             ConfigureCluster(localScopeId, "COM-NOGPU", ovc: 2, thin: 1.5f,
@@ -206,12 +209,15 @@ namespace ModularServerRack.UiPreview
             // Build Local Site Snapshot
             var localSnap = new MsrNetworkSnapshot
             {
-                NetworkName = "MSR-CORE-01",
+                NetworkName = "Main Hall",
                 ScopeId = localScopeId,
+                CableNetworkId = 17429L,
+                SiteNumber = 1,
+                CustomSiteName = "Main Hall",
                 HasDataNetwork = true,
                 PrimaryFirewallRackOnline = true,
                 PreviewHasFirewall = true,
-                PreviewSecurityNetworkId = "MSR-NET",
+                PreviewSecurityNetworkId = "NET-01",
                 PreviewHasPin = true,
                 PreviewWirelessEnabled = true,
                 PreviewHideNetworkId = false,

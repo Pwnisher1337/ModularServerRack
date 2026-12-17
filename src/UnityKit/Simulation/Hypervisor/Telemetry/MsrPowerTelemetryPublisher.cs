@@ -91,7 +91,9 @@ namespace ModularServerRack.Simulation
                 for (int i = 0; i < kv.Value.Count; i++)
                 {
                     IMsrStorageHost sHost = kv.Value[i];
-                    MsrUnitCapacity sCap = sHost.ComputeHostCapacity();
+                    MsrUnitCapacity sCap = net.UnitCapByRefId.TryGetValue(sHost.HostRefId, out MsrUnitCapacity cachedStorCap)
+                        ? cachedStorCap
+                        : sHost.ComputeHostCapacity();
                     float unitWatts = sCap.IdleWatts + sCap.SsdDeltaWatts * liveSanIoRatio;
                     float unitDeltaPeak = sCap.PeakLoadWatts - sCap.IdleWatts;
                     float storLoad = unitDeltaPeak > 0.01f
@@ -120,7 +122,7 @@ namespace ModularServerRack.Simulation
                 MsrRack12U rack = net.Racks[r];
                 var structs = rack.RailBoard?.Structures;
                 bool prevRackBusy = rack.Thermal.LoadFactor > 0.01f;
-                bool rackActive = rack.IsStructureCompleted && rack.OnOff && rack.Powered && !rack.Thermal.IsHalted;
+                bool rackActive = rack.IsEffectivelyOnline;
 
                 if (!rackActive || structs == null || structs.Count == 0)
                 {
@@ -137,7 +139,9 @@ namespace ModularServerRack.Simulation
                 for (int i = 0; i < structs.Count; i++)
                 {
                     if (!(structs[i] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
-                    MsrUnitCapacity uCap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+                    MsrUnitCapacity uCap = net.UnitCapByRefId.TryGetValue(unit.ReferenceId, out MsrUnitCapacity cachedCap)
+                        ? cachedCap
+                        : MsrHardwareSpecs.ComputeUnitCapacity(unit);
                     float unitWatts;
 
                     if (unit is MsrNetworkChassis)
@@ -159,7 +163,7 @@ namespace ModularServerRack.Simulation
                     }
                     else if (unit is MsrBladeChassis4U enclosure)
                     {
-                        if (enclosure.SeatedHostCount == 0)
+                        if (uCap.IdleWatts <= 0.01f && enclosure.SeatedHostCount == 0)
                         {
                             unitWatts = 0f;
                             MsrHypervisorContext.UnitLoadByRefId[enclosure.ReferenceId] = 0f;
@@ -175,7 +179,9 @@ namespace ModularServerRack.Simulation
                             {
                                 MsrComputeBladeItem blade = enclosure.GetBladeInBay(b);
                                 if (blade == null || blade.IsBeingDestroyed) continue;
-                                MsrUnitCapacity bCap = blade.ComputeHostCapacity();
+                                MsrUnitCapacity bCap = net.UnitCapByRefId.TryGetValue(blade.ReferenceId, out MsrUnitCapacity cachedBladeCap)
+                                    ? cachedBladeCap
+                                    : blade.ComputeHostCapacity();
                                 float bLoad = MsrHypervisorContext.GetUnitLoad(blade.ReferenceId);
                                 encCurrWatts += Mathf.Lerp(bCap.IdleWatts, bCap.PeakLoadWatts, Mathf.Clamp01(bLoad));
 

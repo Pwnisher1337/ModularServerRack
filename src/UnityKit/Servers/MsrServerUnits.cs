@@ -581,7 +581,7 @@ namespace ModularServerRack
             DelayedActionInstance res = HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
             if (res != null && !doAction && slot >= 0 && Slots != null && slot < Slots.Count &&
                 Slots[slot]?.Get() is MsrComponentItem ssd && ssd.Kind == MsrComponentKind.Drive &&
-                TryGetMountedRack(out MsrRack12U rack) && rack.IsStructureCompleted && rack.OnOff && rack.Powered && !rack.Thermal.IsHalted &&
+                TryGetMountedRack(out MsrRack12U rack) && rack.IsEffectivelyOnline &&
                 Simulation.MsrHypervisorEngine.TryCheckSsdHotPullSanFull(rack, GroupName, ssd.Tier))
             {
                 res.ActionMessage = "<color=#ff5533>HOT-PULL SSD (Exceeds Live SAN TB -> SAN FULL!)</color>";
@@ -644,9 +644,30 @@ namespace ModularServerRack
         public override void OnChildEnterInventory(DynamicThing newChild)
         {
             base.OnChildEnterInventory(newChild);
+            if (newChild is MsrFirewallModuleItem fw)
+                TryAssignDefaultFirewallIdForSite(fw);
             if (newChild is MsrComponentItem mod)
                 ApplyModuleLedState(mod, _isPowerLit, locateOverride: false);
             NotifyParentRackHardwareChanged();
+        }
+
+        private void TryAssignDefaultFirewallIdForSite(MsrFirewallModuleItem fw)
+        {
+            if (fw == null || fw.IsCursor || fw.IsBeingDestroyed) return;
+            if (Simulation.MsrHypervisorContext.WorldLoadGraceRemainingSec > 0f) return;
+            if (fw.AuthEpoch != 1 || fw.HasPin) return;
+            if (!string.Equals(fw.MgmtNetworkId, MsrFirewallModuleItem.DefaultNetworkId, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            MsrRack12U rack = Board is RackRailBoard rb && rb.Origin != null
+                ? rb.Origin.GetComponentInParent<MsrRack12U>()
+                : null;
+            if (rack == null || rack.IsCursor || rack.IsBeingDestroyed) return;
+
+            long scopeId = Simulation.MsrHypervisorContext.GetNetworkScopeId(rack.DataCableNetwork, rack);
+            Simulation.MsrSiteNetworkConfig siteCfg = Simulation.MsrHypervisorContext.EnsureSiteIdentity(scopeId);
+            if (siteCfg != null && siteCfg.SiteNumber > 0)
+                fw.MgmtNetworkId = Simulation.MsrSiteNetworkConfig.FormatDefaultNetworkCode(siteCfg.SiteNumber);
         }
 
         public override void OnChildExitInventory(DynamicThing previousChild)
@@ -802,7 +823,7 @@ namespace ModularServerRack
         public bool IsSeatedInOnlineRack(out MsrRack12U rack)
         {
             rack = GetParentRack();
-            return rack != null && !rack.IsBeingDestroyed && rack.IsStructureCompleted && rack.OnOff && rack.Powered;
+            return rack != null && !rack.IsBeingDestroyed && rack.IsEffectivelyPowered;
         }
 
         public static string SanitizeNetworkId(string raw)

@@ -557,6 +557,65 @@ namespace ModularServerRack.UiPreview
                 {
                     FileName = "13_Research_Labs.png",
                     Configure = (c, s) => c.OpenResearch(MsrResearchSubTab.Clusters)
+                },
+                new CaptureShot
+                {
+                    FileName = "14_MsrVe_BridgeHold.png",
+                    Configure = (c, s) =>
+                    {
+                        if (s.PrimarySnapshot.Racks.Count >= 2)
+                        {
+                            long scA = s.PrimarySnapshot.ScopeId;
+                            long scB = s.PrimarySnapshot.Racks[s.PrimarySnapshot.Racks.Count - 1].ReferenceId;
+                            MsrSiteNetworkConfig cfgB = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(scB);
+                            cfgB.SiteNumber = 2;
+                            cfgB.CustomSiteName = "Vault B";
+                            cfgB.UpsertVlan(10, "Vault-Enclave", MsrVlanRoutingMode.AirGapEnclave, MsrVlanTenancyMode.SingleClientIsolated, 100);
+                            MsrVeClusterConfig clB = MsrHypervisorContext.GetOrCreateClusterConfig(scB, "msr-01");
+                            clB.Role = MsrClusterRole.ResearchLab;
+                            clB.OvercommitRatio = 1;
+                            MsrHypervisorContext.LastKnownScopeByRackId[scB] = scB;
+                            for (int ri = 0; ri < s.PrimarySnapshot.Racks.Count - 1; ri++)
+                                MsrHypervisorContext.LastKnownScopeByRackId[s.PrimarySnapshot.Racks[ri].ReferenceId] = scA;
+                            s.PrimarySnapshot.SdnDiagnostics.OnlineFirewallCount = 2;
+                            s.PrimarySnapshot.SdnDiagnostics.BridgedEstablishedScopes.Clear();
+                            s.PrimarySnapshot.SdnDiagnostics.BridgedEstablishedScopes.Add(scA);
+                            s.PrimarySnapshot.SdnDiagnostics.BridgedEstablishedScopes.Add(scB);
+                            s.PrimarySnapshot.SdnDiagnostics.BridgedNetworksSummary =
+                                MsrNetworkBridgeMergeService.BuildBridgedSummaryString(s.PrimarySnapshot.SdnDiagnostics.BridgedEstablishedScopes, s.PrimarySnapshot);
+                        }
+                        c.OpenSiteNetwork(s.PrimarySnapshot.ScopeId, MsrSiteNetworkSubTab.VlansAndTraffic);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "15_Popup_NetworkMerge.png",
+                    Configure = (c, s) =>
+                    {
+                        if (!s.PrimarySnapshot.SdnDiagnostics.HasPendingBridgeMerge && s.PrimarySnapshot.Racks.Count >= 2)
+                        {
+                            long scA = s.PrimarySnapshot.ScopeId;
+                            long scB = s.PrimarySnapshot.Racks[s.PrimarySnapshot.Racks.Count - 1].ReferenceId;
+                            MsrSiteNetworkConfig cfgB = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(scB);
+                            cfgB.SiteNumber = 2;
+                            cfgB.CustomSiteName = "Vault B";
+                            cfgB.UpsertVlan(10, "Vault-Enclave", MsrVlanRoutingMode.AirGapEnclave, MsrVlanTenancyMode.SingleClientIsolated, 100);
+                            MsrVeClusterConfig clB = MsrHypervisorContext.GetOrCreateClusterConfig(scB, "msr-01");
+                            clB.Role = MsrClusterRole.ResearchLab;
+                            clB.OvercommitRatio = 1;
+                            MsrHypervisorContext.LastKnownScopeByRackId[scB] = scB;
+                            for (int ri = 0; ri < s.PrimarySnapshot.Racks.Count - 1; ri++)
+                                MsrHypervisorContext.LastKnownScopeByRackId[s.PrimarySnapshot.Racks[ri].ReferenceId] = scA;
+                            s.PrimarySnapshot.SdnDiagnostics.OnlineFirewallCount = 2;
+                            s.PrimarySnapshot.SdnDiagnostics.BridgedEstablishedScopes.Clear();
+                            s.PrimarySnapshot.SdnDiagnostics.BridgedEstablishedScopes.Add(scA);
+                            s.PrimarySnapshot.SdnDiagnostics.BridgedEstablishedScopes.Add(scB);
+                            s.PrimarySnapshot.SdnDiagnostics.BridgedNetworksSummary =
+                                MsrNetworkBridgeMergeService.BuildBridgedSummaryString(s.PrimarySnapshot.SdnDiagnostics.BridgedEstablishedScopes, s.PrimarySnapshot);
+                        }
+                        c.OpenSiteNetwork(s.PrimarySnapshot.ScopeId, MsrSiteNetworkSubTab.VlansAndTraffic);
+                        c.NetworkMergePopup.Open(s.PrimarySnapshot);
+                    }
                 }
             };
 

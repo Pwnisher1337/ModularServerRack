@@ -42,6 +42,11 @@ namespace ModularServerRack.UI
         private bool _editHideId;
         private bool _showPin;
 
+        // Inline Site / Network display name rename buffer (cosmetic — does not alter Firewall auth)
+        private long _editSiteScopeId;
+        private string _editSiteName = string.Empty;
+        private string _editSiteLoadedName = string.Empty;
+
         // Multi-Site Tunnel pairing state
         private readonly List<MsrDiscoverableFirewallInfo> _discoverable = new List<MsrDiscoverableFirewallInfo>();
         private long _selectedRemoteFwId;
@@ -58,6 +63,9 @@ namespace ModularServerRack.UI
         public void Reset(MsrConsoleContext ctx)
         {
             _editFirewallId = 0L;
+            _editSiteScopeId = 0L;
+            _editSiteName = string.Empty;
+            _editSiteLoadedName = string.Empty;
             _selectedRemoteFwId = 0L;
             _manualStealthEntry = false;
             _pairNetworkId = string.Empty;
@@ -91,6 +99,9 @@ namespace ModularServerRack.UI
             if (fw == null)
             {
                 _editFirewallId = 0L;
+            _editSiteScopeId = 0L;
+            _editSiteName = string.Empty;
+            _editSiteLoadedName = string.Empty;
                 return;
             }
             if (_editFirewallId != fw.ReferenceId)
@@ -108,24 +119,39 @@ namespace ModularServerRack.UI
 
             bool isLocalSite = ctx.Snapshot != null && snap.ScopeId == ctx.Snapshot.ScopeId;
             SiteSecuritySummary summary = BuildSummary(snap);
-            MsrSiteNetworkConfig siteCfg = MsrHypervisorEngine.FindSiteNetworkConfig(snap.ScopeId);
+            long displayScopeId = snap.SdnDiagnostics.HasPendingBridgeMerge
+                ? snap.SdnDiagnostics.BridgedEstablishedScopes[0]
+                : snap.ScopeId;
+            MsrSiteNetworkConfig siteCfg = MsrHypervisorEngine.FindSiteNetworkConfig(displayScopeId);
             int vlanCount = siteCfg != null && siteCfg.Vlans.Count > 0 ? siteCfg.Vlans.Count : 1;
 
+            string wireSuffix = snap.CableNetworkId > 0L ? $"Cable Wire #{snap.CableNetworkId} · " : string.Empty;
             MsrImGuiWidgets.BadgedSectionHeader(
-                $"SITE NETWORK & SDN — {snap.NetworkName}",
+                $"NETWORK & SDN — {snap.NetworkName}",
                 isLocalSite
-                    ? "Site-wide LAN fabric, WAN uplinks, Firewall perimeter, VLANs & Multi-Site Tunnels"
-                    : "Federated remote site over WAN Tunnel",
-                isLocalSite ? "LOCAL SITE" : "LINKED SITE",
+                    ? $"{wireSuffix}LAN fabric, WAN uplinks, Firewall perimeter, VLANs & Multi-Site Tunnels"
+                    : $"{wireSuffix}Federated remote network over WAN Tunnel",
+                isLocalSite ? "LOCAL NET" : "LINKED NET",
                 isLocalSite ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan,
                 null,
                 MsrImGuiStyle.UnitNetwork);
             ImGui.Spacing();
 
+            if (snap.SdnDiagnostics.HasPendingBridgeMerge)
+            {
+                DrawPendingBridgeMergeBanner(ctx, snap);
+                ImGui.Spacing();
+            }
+
+            DrawNetworkIdentityBar(ctx, snap, anchorRack, siteCfg, ref feedback);
+            ImGui.Spacing();
+
             DrawKpiStrip(ctx, snap, summary, siteCfg, isLocalSite);
             ImGui.Spacing();
 
-            if (snap.SdnDiagnostics.HasBridgedFault)
+            if (snap.SdnDiagnostics.IsBridgedAirGapBroken ||
+                snap.SdnDiagnostics.HasConflictingNetworkIds ||
+                snap.SdnDiagnostics.HasMultipleOnlineFirewalls)
             {
                 DrawBridgedSdnDiagnosticsBanner(ctx, snap, summary, ref feedback);
                 ImGui.Spacing();
@@ -271,6 +297,141 @@ namespace ModularServerRack.UI
                 DrawPolicyColumn(ctx, snap, anchorRack, summary, ref feedback);
                 ImGui.Spacing();
                 DrawPostureAndInventoryColumn(ctx, snap, summary);
+            }
+        }
+
+        private static void DrawPendingBridgeMergeBanner(MsrConsoleContext ctx, MsrNetworkSnapshot snap)
+        {
+            MsrImGuiWidgets.FramedCard(
+                $"VeBridgeHoldBanner_{snap.ScopeId}",
+                MsrImGuiStyle.CardBg,
+                MsrImGuiStyle.StatusWarn,
+                MsrImGuiStyle.StatusWarn,
+                4f,
+                padR =>
+                {
+                    float availW = Mathf.Max(220f, ImGui.GetContentRegionAvail().x - padR);
+                    string mergeBtn = "Merge Networks...##VeOpenBridgeMerge";
+                    float btnW = MsrImGuiWidgets.MeasureButtonWidth(mergeBtn) + 8f;
+
+                    MsrImGuiWidgets.Badge("BRIDGED NETWORKS — HOLD ACTIVE", MsrImGuiStyle.StatusWarn);
+                    ImGui.SameLine();
+                    string sumTxt = !string.IsNullOrEmpty(snap.SdnDiagnostics.BridgedNetworksSummary)
+                        ? snap.SdnDiagnostics.BridgedNetworksSummary
+                        : $"{snap.SdnDiagnostics.BridgedEstablishedScopes.Count} established networks share this cable";
+                    float txtBudget = Mathf.Max(100f, availW - MsrImGuiWidgets.MeasureBadgeWidth("BRIDGED NETWORKS — HOLD ACTIVE") - btnW - 18f);
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, sumTxt, txtBudget);
+
+                    if (!ctx.ViewOnly)
+                    {
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 8f);
+                        if (MsrImGuiWidgets.Button(mergeBtn, MsrImGuiStyle.ToneOrange))
+                            ctx.NetworkMergePopup.Open(snap);
+                    }
+
+                    ImGui.Spacing();
+                    ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + availW);
+                    MsrImGuiWidgets.TextColored(
+                        MsrImGuiStyle.TextSecondary,
+                        "Zero configs were overwritten (Auto-DRS & new contract onboarding paused). Accidental touch? Cut the bridging wire to restore both networks instantly — or click Merge Networks... to combine them safely.");
+                    ImGui.PopTextWrapPos();
+                });
+        }
+
+        private void DrawNetworkIdentityBar(
+            MsrConsoleContext ctx,
+            MsrNetworkSnapshot snap,
+            MsrRack12U anchorRack,
+            MsrSiteNetworkConfig siteCfg,
+            ref MsrTimedBanner feedback)
+        {
+            string currentDisplay = snap.NetworkName ?? "NET-01";
+            int siteNum = siteCfg != null && siteCfg.SiteNumber > 0
+                ? siteCfg.SiteNumber
+                : (snap.SiteNumber > 0 ? snap.SiteNumber : 1);
+            string defaultCode = MsrSiteNetworkConfig.FormatDefaultNetworkCode(siteNum);
+            string savedCustom = siteCfg != null ? (siteCfg.CustomSiteName ?? string.Empty) : (snap.CustomSiteName ?? string.Empty);
+
+            if (_editSiteScopeId != snap.ScopeId || !string.Equals(_editSiteLoadedName, currentDisplay, StringComparison.Ordinal))
+            {
+                _editSiteScopeId = snap.ScopeId;
+                _editSiteLoadedName = currentDisplay;
+                _editSiteName = currentDisplay;
+            }
+
+            string wireBadge = snap.CableNetworkId > 0L ? $"WIRE #{snap.CableNetworkId}" : string.Empty;
+            float wireW = !string.IsNullOrEmpty(wireBadge) ? (MsrImGuiWidgets.MeasureBadgeWidth(wireBadge) + 8f) : 0f;
+
+            ImGui.AlignTextToFramePadding();
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Network Name:");
+            ImGui.SameLine();
+
+            if (!ctx.ViewOnly && snap.ScopeId > 0L && !snap.SdnDiagnostics.HasPendingBridgeMerge)
+            {
+                string sanitizedEdit = MsrSiteNetworkConfig.SanitizeSiteName(_editSiteName);
+                bool isDirty = !string.Equals(sanitizedEdit, currentDisplay, StringComparison.Ordinal) &&
+                               !(string.IsNullOrEmpty(sanitizedEdit) && string.IsNullOrEmpty(savedCustom));
+                bool hasCustom = !string.IsNullOrEmpty(savedCustom);
+                float sp = ImGui.GetStyle().ItemSpacing.x;
+                float saveW = MsrImGuiWidgets.MeasureButtonWidth("Save Name");
+                float resetW = hasCustom ? (MsrImGuiWidgets.MeasureButtonWidth($"Reset ({defaultCode})") + sp) : 0f;
+                float avail = ImGui.GetContentRegionAvail().x;
+                float inputW = Mathf.Clamp(avail - saveW - resetW - wireW - sp * 3f - 10f, 130f, 230f);
+
+                ImGui.SetNextItemWidth(inputW);
+                bool enterPressed = ImGui.InputText("##VeNetNameInput", ref _editSiteName, (uint)MsrSiteNetworkConfig.MaxSiteNameLength, ImGuiInputTextFlags.EnterReturnsTrue);
+                if (ImGui.IsItemHovered())
+                {
+                    MsrImGuiWidgets.SetHoverHint(
+                        $"Cosmetic label for this Data Cable network (default: {defaultCode}). Renaming never disconnects wireless laptops or tunnels.",
+                        MsrHintTone.Info,
+                        "NET");
+                }
+
+                ImGui.SameLine();
+                bool clickedSave = ctx.ControlButton("Save Name##VeNetNameSave", isDirty ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark, disabled: !isDirty);
+                if ((clickedSave || (enterPressed && isDirty)) && !ctx.GuardPreviewMutation("Rename network"))
+                {
+                    ctx.Motherboard.SendRenameSiteNetwork(anchorRack, sanitizedEdit);
+                    string shown = string.IsNullOrEmpty(sanitizedEdit) ? defaultCode : sanitizedEdit;
+                    _editSiteLoadedName = shown;
+                    _editSiteName = shown;
+                    feedback.Show($"Renamed network to '{shown}'.", 3.5f, MsrImGuiStyle.StatusOk);
+                    ctx.RequestRefresh();
+                }
+
+                if (hasCustom)
+                {
+                    ImGui.SameLine();
+                    if (ctx.ControlButton($"Reset ({defaultCode})##VeNetNameReset", MsrImGuiStyle.ToneDark) &&
+                        !ctx.GuardPreviewMutation("Reset network name"))
+                    {
+                        ctx.Motherboard.SendRenameSiteNetwork(anchorRack, string.Empty);
+                        _editSiteLoadedName = defaultCode;
+                        _editSiteName = defaultCode;
+                        feedback.Show($"Reset network name to '{defaultCode}'.", 3.5f);
+                        ctx.RequestRefresh();
+                    }
+                }
+            }
+            else
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, currentDisplay);
+            }
+
+            if (!string.IsNullOrEmpty(wireBadge))
+            {
+                ImGui.SameLine();
+                MsrImGuiWidgets.AlignRight(wireW, minGap: 8f);
+                MsrImGuiWidgets.Badge(wireBadge, MsrImGuiStyle.TextMuted);
+                if (ImGui.IsItemHovered())
+                {
+                    MsrImGuiWidgets.SetHoverHint(
+                        $"Stationeers live CableNetwork ID (#{snap.CableNetworkId}) — matches the Network Analyzer tablet. Stable ID for this network is {defaultCode}.",
+                        MsrHintTone.Info,
+                        "WIRE");
+                }
             }
         }
 

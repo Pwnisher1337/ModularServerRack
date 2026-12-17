@@ -102,6 +102,11 @@ namespace ModularServerRack.Simulation
         public void RecalculatePower(MsrRack12U rack)
         {
             MsrRackCapacity cap = MsrHardwareSpecs.ComputeRackCapacity(rack);
+            ApplyPowerFromCapacity(rack, in cap);
+        }
+
+        internal void ApplyPowerFromCapacity(MsrRack12U rack, in MsrRackCapacity cap)
+        {
             IdleWatts = cap.IdleWatts;
             PeakLoadWatts = cap.PeakLoadWatts;
             MountedServerCount = cap.ManagedServerCount + cap.NetworkChassisCount;
@@ -150,7 +155,7 @@ namespace ModularServerRack.Simulation
                 IsLowPressureShutdown = true;
             }
 
-            bool isOnline = rack.IsStructureCompleted && rack.OnOff && rack.Powered;
+            bool isOnline = rack.IsEffectivelyPowered;
             float activeHeatWatts = isOnline ? CurrentWatts : 0f;
 
             // Punishing convective airflow curve:

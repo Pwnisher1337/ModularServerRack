@@ -655,7 +655,7 @@ namespace ModularServerRack.UI
 
                 // Bar 4: Power & Rack Thermal
                 float uLoad = (online && !halted) ? vmStats.UnitLoad : 0f;
-                float estWatts = (rack != null && (!rack.IsStructureCompleted || !rack.OnOff || !rack.Powered))
+                float estWatts = (rack != null && !rack.IsEffectivelyPowered)
                     ? 0f
                     : Mathf.Lerp(cap.IdleWatts, cap.PeakLoadWatts, Mathf.Clamp01(uLoad));
                 float rackTemp = rack != null ? rack.Thermal.ChassisTempC : 20f;
@@ -1330,7 +1330,7 @@ namespace ModularServerRack.UI
                 string line1 = $"Compute {cap.CpuCores} pCPU · {cap.RamGb}G RAM · {cap.GpuCores} pGPU  |  SAN {cap.StorageTb:F0} TB ({cap.StorageThroughputGbps:F1} GB/s)";
                 string line2 = !rack.IsStructureCompleted ? "Incomplete Rack Frame — Weld Iron Sheets with Angle Grinder"
                              : !rack.OnOff ? "Power Switch OFF — Flip Breaker on Rack Top Bezel"
-                             : !rack.Powered ? "NO ELECTRICAL POWER — Connect Power Cable Grid"
+                             : !rack.IsEffectivelyPowered ? "NO ELECTRICAL POWER — Connect Power Cable Grid"
                              : !rack.Thermal.IsInSealedRoom ? "FAULT: NO SEALED ROOM — Enclose rack in airtight room >= 20 kPa"
                              : rack.Thermal.IsLowPressureShutdown ? $"FAULT: LOW AIR ({kpa:F1} kPa < 20 kPa safety interlock)"
                              : rack.Thermal.IsThermalShutdown ? $"FAULT: OVERHEAT SHUTDOWN (>{MsrRackThermalState.ShutdownTempC:F0}C — cool <60C)"
@@ -1783,7 +1783,7 @@ namespace ModularServerRack.UI
             for (int r = 0; r < _netRacksScratch.Count; r++)
             {
                 MsrRack12U rk = _netRacksScratch[r];
-                bool rkActive = rk.IsStructureCompleted && rk.OnOff && rk.Powered && !rk.Thermal.IsHalted;
+                bool rkActive = rk.IsEffectivelyOnline;
                 var structs = rk.RailBoard?.Structures;
                 if (!rkActive || structs == null) continue;
                 for (int i = 0; i < structs.Count; i++)
@@ -1835,7 +1835,7 @@ namespace ModularServerRack.UI
             for (int r = 0; r < _netRacksScratch.Count; r++)
             {
                 MsrRack12U rk = _netRacksScratch[r];
-                bool rkActive = rk.IsStructureCompleted && rk.OnOff && rk.Powered && !rk.Thermal.IsHalted;
+                bool rkActive = rk.IsEffectivelyOnline;
                 var structs = rk.RailBoard?.Structures;
                 if (structs == null) continue;
                 for (int i = 0; i < structs.Count; i++)
@@ -1939,7 +1939,7 @@ namespace ModularServerRack.UI
                 if (r == null || r.IsBeingDestroyed || r.IsCursor) continue;
                 bool same = net != null ? r.DataCableNetwork == net : r == peerRack;
                 if (!same) continue;
-                bool rkActive = r.IsStructureCompleted && r.OnOff && r.Powered && !r.Thermal.IsHalted;
+                bool rkActive = r.IsEffectivelyOnline;
                 var structs = r.RailBoard?.Structures;
                 if (!rkActive || structs == null) continue;
                 for (int i = 0; i < structs.Count; i++)
@@ -2254,7 +2254,7 @@ namespace ModularServerRack.UI
                 statusTxt = "UNMOUNTED"; statusBg = MsrUiTheme.StatusOffBg; statusCol = MsrUiTheme.TextSecondary;
                 return;
             }
-            online = rack.IsStructureCompleted && rack.OnOff && rack.Powered;
+            online = rack.IsEffectivelyPowered;
             halted = !online || rack.Thermal.IsHalted;
             perfScale = online && !rack.Thermal.IsHalted ? Mathf.Clamp01(rack.Thermal.PerformanceScale) : 0f;
 
@@ -2275,7 +2275,7 @@ namespace ModularServerRack.UI
             {
                 statusTxt = "STANDBY"; statusBg = MsrUiTheme.StatusOffBg; statusCol = MsrUiTheme.StatusOff; return;
             }
-            if (!rack.Powered)
+            if (!rack.IsEffectivelyPowered)
             {
                 statusTxt = "NO PWR"; statusBg = MsrUiTheme.StatusErrBg; statusCol = MsrUiTheme.StatusErr; return;
             }

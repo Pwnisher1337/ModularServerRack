@@ -172,9 +172,14 @@ namespace ModularServerRack.UI
 
             ImGui.TableSetColumnIndex(0);
             string siteName = snap != null
-                ? MsrVeExplorerTreeView.FormatSiteDisplayName(snap, isLocal ? "Local Site" : "Remote Site")
-                : (linked?.SiteName ?? "Remote Site");
+                ? MsrVeExplorerTreeView.FormatSiteDisplayName(snap, isLocal ? "NET-01" : "Remote Net")
+                : (linked?.SiteName ?? "Remote Net");
             MsrImGuiWidgets.TextEllipsis(isLocal ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextPrimary, siteName);
+            if (snap != null && snap.CableNetworkId > 0L && ImGui.IsItemHovered())
+            {
+                string defCode = snap.SiteNumber > 0 ? $" · Auto ID: {MsrSiteNetworkConfig.FormatDefaultNetworkCode(snap.SiteNumber)}" : string.Empty;
+                MsrImGuiWidgets.SetHoverHint($"Stationeers Cable Wire #{snap.CableNetworkId}{defCode}", MsrHintTone.Info, "NET");
+            }
 
             ImGui.TableSetColumnIndex(1);
             MsrImGuiWidgets.Badge(isLocal ? "LOCAL" : "TUNNEL", isLocal ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan);

@@ -492,7 +492,7 @@ namespace ModularServerRack
             foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
             {
                 if (rack == null || rack.IsBeingDestroyed || rack.IsCursor) continue;
-                bool isOnline = rack.IsStructureCompleted && rack.OnOff && rack.Powered && !rack.Thermal.IsHalted;
+                bool isOnline = rack.IsEffectivelyOnline;
                 if (!isOnline) continue;
 
                 // Empty racks (0 mounted hardware units) are silent and excluded from voice/bed/cue counts

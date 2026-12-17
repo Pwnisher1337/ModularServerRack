@@ -26,12 +26,14 @@ namespace ModularServerRack.UI
             _collapsedKeys.Clear();
         }
 
-        internal static string FormatSiteDisplayName(MsrNetworkSnapshot snap, string fallback = "Local Site")
+        internal static string FormatSiteDisplayName(MsrNetworkSnapshot snap, string fallback = "NET-01")
         {
             if (snap == null) return fallback;
+            if (!string.IsNullOrWhiteSpace(snap.NetworkName))
+                return snap.NetworkName;
             if (!string.IsNullOrWhiteSpace(snap.SecurityNetworkId))
                 return snap.SecurityNetworkId;
-            return string.IsNullOrWhiteSpace(snap.NetworkName) ? fallback : snap.NetworkName;
+            return fallback;
         }
 
         public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback)

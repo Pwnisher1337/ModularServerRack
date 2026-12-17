@@ -89,6 +89,8 @@ namespace ModularServerRack.UI
         private const int CmdSetHostAffinity         = 1041;
         private const int CmdMigrateHostVms          = 1042;
         private const int CmdUnpinHostVms            = 1043;
+        private const int CmdRenameSiteNetwork       = 1044;
+        private const int CmdMergeBridgedNetworks    = 1045;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -610,6 +612,22 @@ namespace ModularServerRack.UI
             if (!CanControl(out _) || vlanId <= 1) return;
             long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
             UseComputer(CmdUpsertClusterVlan, ReferenceId, anchorId, -vlanId, sendToAll: true, text: "SITE");
+        }
+
+        internal void SendRenameSiteNetwork(MsrRack12U anchorRack, string customName)
+        {
+            if (!CanControl(out _)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            string clean = MsrSiteNetworkConfig.SanitizeSiteName(customName);
+            UseComputer(CmdRenameSiteNetwork, ReferenceId, anchorId, 0, sendToAll: true, text: clean);
+        }
+
+        internal void SendMergeBridgedNetworks(MsrRack12U anchorRack, string chosenName, bool autoRenameCollidingClusters)
+        {
+            if (!CanControl(out _)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            string clean = MsrSiteNetworkConfig.SanitizeSiteName(chosenName);
+            UseComputer(CmdMergeBridgedNetworks, ReferenceId, anchorId, autoRenameCollidingClusters ? 1 : 0, sendToAll: true, text: clean);
         }
 
         internal void SendSetHostMaintenance(MsrRack12U anchorRack, long hostUnitRefId, bool enter)
@@ -1587,6 +1605,51 @@ namespace ModularServerRack.UI
                     return;
                 }
 
+                case CmdRenameSiteNetwork:
+                {
+                    if (GameManager.RunSimulation)
+                    {
+                        if (reference is MsrRack12U anchor && !IsAuthorizedTargetRack(anchor)) return;
+                        ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
+                        if (scopeId > 0L)
+                            MsrHypervisorEngine.RenameSiteNetwork(scopeId, text);
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdMergeBridgedNetworks:
+                {
+                    if (GameManager.RunSimulation)
+                    {
+                        MsrRack12U anchor = reference as MsrRack12U;
+                        if (anchor != null && !IsAuthorizedTargetRack(anchor)) return;
+
+                        CableNetwork net = anchor != null ? anchor.DataCableNetwork : ParentComputer?.DataCableNetwork;
+                        var wireRacks = new List<MsrRack12U>(8);
+                        if (net != null)
+                        {
+                            foreach (MsrRack12U r in MsrRack12U.ActiveRacks)
+                            {
+                                if (r != null && !r.IsBeingDestroyed && !r.IsCursor && r.DataCableNetwork == net)
+                                    wireRacks.Add(r);
+                            }
+                        }
+                        else if (anchor != null && !anchor.IsBeingDestroyed)
+                        {
+                            wireRacks.Add(anchor);
+                        }
+
+                        MsrNetworkBridgeMergeService.ExecuteBridgedNetworkMerge(
+                            wireRacks,
+                            chosenNetworkName: text ?? string.Empty,
+                            autoRenameCollidingClusters: referenceInt != 0,
+                            out _);
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
                 case CmdSetClusterHaAndDrs:
                 {
                     if (GameManager.RunSimulation && !string.IsNullOrEmpty(text))
@@ -2171,7 +2234,7 @@ namespace ModularServerRack.UI
                     IsWirelessOutOfRange = true;
                     if (!WirelessFirewall.WirelessEnabled)
                         LaptopLinkWarning = "Wireless management was disabled on this Firewall.";
-                    else if (hostRack == null || !hostRack.IsStructureCompleted || !hostRack.OnOff || !hostRack.Powered)
+                    else if (hostRack == null || !hostRack.IsEffectivelyPowered)
                         LaptopLinkWarning = "Firewall host rack is offline or unpowered.";
                     else
                         LaptopLinkWarning = $"Out of wireless range ({dist:F0}m / {MsrLaptopBridge.WirelessRangeMeters:F0}m max). Move closer to the datacenter.";

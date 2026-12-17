@@ -11,12 +11,14 @@ namespace ModularServerRack.UI
     {
         private readonly MsrHardwareAssignView _view = new MsrHardwareAssignView();
         private bool _isOpen;
+        private int _focusVersion;
         private long _targetScopeId;
         private string _titleSuffix = "Assign Hardware to VE Pool";
         private MsrTimedBanner _feedback;
 
         public string WindowId => "MsrHardwareAssignPopup";
         public bool IsOpen => _isOpen;
+        public int FocusVersion => _focusVersion;
 
         public void Close()
         {
@@ -40,6 +42,7 @@ namespace ModularServerRack.UI
             _view.ConfigureForCluster(snap, clusterName, typeFilter);
             _feedback.Clear();
             _isOpen = true;
+            _focusVersion++;
         }
 
         public void OpenForRack(MsrNetworkSnapshot snap, MsrRackSnapshot rack)
@@ -50,6 +53,7 @@ namespace ModularServerRack.UI
             _view.ConfigureForRack(snap, rack.ReferenceId);
             _feedback.Clear();
             _isOpen = true;
+            _focusVersion++;
         }
 
         public void OpenForEnclosure(MsrNetworkSnapshot snap, MsrRackSnapshot rack, MsrUnitSnapshot enclosure)
@@ -60,6 +64,7 @@ namespace ModularServerRack.UI
             _view.ConfigureForRack(snap, rack.ReferenceId, enclosure.ReferenceId);
             _feedback.Clear();
             _isOpen = true;
+            _focusVersion++;
         }
 
         public void Draw(MsrConsoleContext ctx)

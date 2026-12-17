@@ -14,6 +14,7 @@ namespace ModularServerRack.UI
     {
         private readonly MsrDeploymentMatrixView _matrix = new MsrDeploymentMatrixView();
         private bool _isOpen;
+        private int _focusVersion;
         private int _offerId;
         private string _offerTitle = "Onboard Client";
         private Action<string> _onDeployed;
@@ -21,6 +22,7 @@ namespace ModularServerRack.UI
 
         public string WindowId => "MsrContractDeployPopup";
         public bool IsOpen => _isOpen;
+        public int FocusVersion => _focusVersion;
 
         public void Close()
         {
@@ -55,6 +57,7 @@ namespace ModularServerRack.UI
             _feedback.Clear();
             _matrix.ClearChoice(offer.OfferId);
             _isOpen = true;
+            _focusVersion++;
         }
 
         /// <summary>
@@ -75,6 +78,7 @@ namespace ModularServerRack.UI
             _feedback.Clear();
             _matrix.SeedChoice(offer.OfferId, scopeId, clusterName, vlanId, openNewVlan);
             _isOpen = true;
+            _focusVersion++;
         }
 
         public void Draw(MsrConsoleContext ctx)
