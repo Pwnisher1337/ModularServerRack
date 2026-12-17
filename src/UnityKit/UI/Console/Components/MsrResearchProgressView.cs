@@ -13,10 +13,11 @@ namespace ModularServerRack.UI
         {
             switch (branch)
             {
-                case MsrResearchBranch.Compute:    return MsrImGuiStyle.UnitCompute;
-                case MsrResearchBranch.Storage:    return MsrImGuiStyle.UnitStorage;
-                case MsrResearchBranch.Networking: return MsrImGuiStyle.UnitNetwork;
-                default:                           return MsrImGuiStyle.AccentOrange;
+                case MsrResearchBranch.Silicon:      return MsrImGuiStyle.UnitCompute;
+                case MsrResearchBranch.Chassis:      return MsrImGuiStyle.AccentOrange;
+                case MsrResearchBranch.SanAndFabric: return MsrImGuiStyle.UnitStorage;
+                case MsrResearchBranch.Firmware:     return MsrImGuiStyle.AccentCyan;
+                default:                             return MsrImGuiStyle.AccentOrange;
             }
         }
 
@@ -24,10 +25,11 @@ namespace ModularServerRack.UI
         {
             switch (branch)
             {
-                case MsrResearchBranch.Compute:    return "COMPUTE ARCHITECTURE";
-                case MsrResearchBranch.Storage:    return "ALL-FLASH STORAGE";
-                case MsrResearchBranch.Networking: return "SPINE NETWORKING";
-                default:                           return "RESEARCH";
+                case MsrResearchBranch.Silicon:      return "SILICON & COMPUTE";
+                case MsrResearchBranch.Chassis:      return "CHASSIS & BLADES";
+                case MsrResearchBranch.SanAndFabric: return "SAN & CARRIER FABRIC";
+                case MsrResearchBranch.Firmware:     return "MSR-VE FIRMWARE";
+                default:                             return "RESEARCH";
             }
         }
 
@@ -42,7 +44,7 @@ namespace ModularServerRack.UI
             out bool canStart,
             out string lockReason)
         {
-            isActive = node != null && MsrResearchEngine.ActiveNodeId == node.Id;
+            isActive = node != null && MsrResearchEngine.IsNodeActive(node.Id);
             isVerifying = node != null && !node.Unlocked && node.Phase == MsrResearchPhase.Verifying;
             bool isCancelable = node != null && MsrResearchEngine.CanCancelNode(node.Id);
             isPausedInProgress = !isActive && isCancelable;
@@ -135,7 +137,7 @@ namespace ModularServerRack.UI
                 ? MsrPipelineStepState.Done
                 : (node.Phase == MsrResearchPhase.Verifying ? MsrPipelineStepState.Active : MsrPipelineStepState.Pending);
 
-            float verifyScaled = speedMult > 0.01f ? node.VerificationSeconds / speedMult : node.VerificationSeconds;
+            float verifyScaled = speedMult > 0.01f ? node.EffectiveVerifySeconds / speedMult : node.EffectiveVerifySeconds;
             string sub1 = s1 == MsrPipelineStepState.Active
                 ? $"{node.DownloadFraction * 100f:F0}% · {node.DownloadDatasetGb:F0} GB"
                 : $"{node.DownloadDatasetGb:F0} GB WAN";
@@ -143,7 +145,7 @@ namespace ModularServerRack.UI
                 ? "SAN FULL!"
                 : s2 == MsrPipelineStepState.Active
                     ? $"{node.ComputeFraction * 100f:F1}% · {MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)}"
-                    : $"{MsrResearchEngine.FormatRp(node.RequiredRp)} · {MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb)}";
+                    : $"{MsrResearchEngine.FormatRp(node.RequiredRp)} · {MsrHardwareSpecs.FormatStorageTb(node.EffectiveStorageTb)}";
             string sub3 = s3 == MsrPipelineStepState.Active
                 ? $"{node.UploadFraction * 100f:F0}% · {node.UploadTelemetryGb:F0} GB"
                 : $"{node.UploadTelemetryGb:F0} GB Lab";
@@ -213,12 +215,13 @@ namespace ModularServerRack.UI
         public static void DrawSanAccumulationBar(MsrResearchNode node, float totalRdPoolTb)
         {
             if (node == null) return;
-            float sanFrac = node.RequiredStorageTb > 0.01f ? node.AccumulatedStorageTb / node.RequiredStorageTb : 0f;
+            float effTb = node.EffectiveStorageTb;
+            float sanFrac = effTb > 0.01f ? node.AccumulatedStorageTb / effTb : 0f;
             Vector4 sanCol = node.IsStorageStalled ? MsrImGuiStyle.StatusErr
                            : (totalRdPoolTb > 0.01f && node.AccumulatedStorageTb > totalRdPoolTb * 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitStorage);
             MsrImGuiWidgets.UsageBar(
                 sanFrac,
-                $"Accumulated SAN Dataset: {MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb)}  (World R&D SAN Pool: {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)})",
+                $"Accumulated SAN Dataset: {MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(effTb)}  (World R&D SAN Pool: {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)})",
                 sanCol);
         }
     }

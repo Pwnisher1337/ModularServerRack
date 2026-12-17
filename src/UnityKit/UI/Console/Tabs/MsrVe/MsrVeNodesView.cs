@@ -61,6 +61,7 @@ namespace ModularServerRack.UI
 
             ImGuiStylePtr st = ImGui.GetStyle();
             float stW = Mathf.Max(98f, MsrImGuiWidgets.MeasureBadgeWidth("DRAINING") + st.CellPadding.x * 2f);
+            float roleW = Mathf.Max(104f, MsrImGuiWidgets.MeasureComboWidth("Compute", minWidth: 96f) + st.CellPadding.x * 2f);
             float delayW = Mathf.Max(78f, ImGui.CalcTextSize("+99.9 ms").x + st.CellPadding.x * 2f + 6f);
             float vmsW = Mathf.Max(56f, ImGui.CalcTextSize("99 VM").x + st.CellPadding.x * 2f + 6f);
             float maintW = MsrImGuiWidgets.MeasureButtonWidth("Resume");
@@ -71,14 +72,15 @@ namespace ModularServerRack.UI
 
             ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable($"##MsrVeNodesTbl_{grp.GroupName}", 8, flags))
+            if (ImGui.BeginTable($"##MsrVeNodesTbl_{grp.GroupName}", 9, flags))
             {
                 ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stW);
                 ImGui.TableSetupColumn("Compute Host & Rack", ImGuiTableColumnFlags.WidthStretch, 1.2f);
+                ImGui.TableSetupColumn("Role Affinity", ImGuiTableColumnFlags.WidthFixed, roleW);
                 ImGui.TableSetupColumn("VMs", ImGuiTableColumnFlags.WidthFixed, vmsW);
-                ImGui.TableSetupColumn("CPU Load", ImGuiTableColumnFlags.WidthStretch, 0.9f);
-                ImGui.TableSetupColumn("RAM (1:1)", ImGuiTableColumnFlags.WidthStretch, 0.85f);
-                ImGui.TableSetupColumn("GPU Pool", ImGuiTableColumnFlags.WidthStretch, 0.8f);
+                ImGui.TableSetupColumn("CPU Load", ImGuiTableColumnFlags.WidthStretch, 0.85f);
+                ImGui.TableSetupColumn("RAM (1:1)", ImGuiTableColumnFlags.WidthStretch, 0.8f);
+                ImGui.TableSetupColumn("GPU Pool", ImGuiTableColumnFlags.WidthStretch, 0.75f);
                 ImGui.TableSetupColumn("Delay", ImGuiTableColumnFlags.WidthFixed, delayW);
                 ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
                 ImGui.TableHeadersRow();
@@ -114,33 +116,72 @@ namespace ModularServerRack.UI
                     if (ImGui.IsItemHovered() && Cursor.visible)
                         MsrConsoleFormatters.DrawUnitHoverTooltip(u);
 
+                    MsrRack12U hostAnchor = m.Rack?.RackRef ?? anchorRack;
+
                     ImGui.TableSetColumnIndex(2);
+                    MsrHostAffinityRole curAff = u.AffinityRole;
+                    string affShort = MsrHostAffinityHelper.FormatShort(curAff);
+                    Vector4 affCol = curAff == MsrHostAffinityRole.ControlAndLatency ? MsrImGuiStyle.AccentCyan
+                                   : curAff == MsrHostAffinityRole.DataAndDb ? MsrImGuiStyle.UnitStorage
+                                   : curAff == MsrHostAffinityRole.ComputeAndBatch ? MsrImGuiStyle.AccentOrange
+                                   : MsrImGuiStyle.TextSecondary;
+                    if (ctx.ViewOnly)
+                    {
+                        MsrImGuiWidgets.Badge(affShort, affCol);
+                    }
+                    else
+                    {
+                        ImGui.SetNextItemWidth(-1f);
+                        if (ImGui.BeginCombo($"##nrole_{i}", affShort))
+                        {
+                            try
+                            {
+                                for (int r = 0; r <= 3; r++)
+                                {
+                                    var opt = (MsrHostAffinityRole)r;
+                                    if (ImGui.Selectable(MsrHostAffinityHelper.FormatLabel(opt), opt == curAff))
+                                    {
+                                        ctx.Motherboard.SendSetHostAffinity(hostAnchor, u.ReferenceId, opt);
+                                        feedback.Show($"Host '{u.DisplayName}' role affinity set to {MsrHostAffinityHelper.FormatLabel(opt)}.", 3.5f, affCol);
+                                        ctx.RequestRefresh();
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                ImGui.EndCombo();
+                            }
+                        }
+                    }
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.ShowTooltip("Host Role Affinity: guides Manual, Auto-DRS, and R&D Lab placement without locking capacity.\n- Any (General): hosts any VM role\n- Control & Latency: attracts [CTL], [NET], [LAT], and Lab Coordinators\n- Data & DB: attracts [MEM], [STO], and Lab DB/Meta Shards\n- Compute & Batch: attracts [CMP], [GPU], Batch, and Lab Sweep Workers");
+
+                    ImGui.TableSetColumnIndex(3);
                     MsrImGuiWidgets.TextColored(hs.AnyDegradedVm ? MsrImGuiStyle.StatusWarn : hs.VmCount > 0 ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextMuted,
                         hs.VmCount > 0 ? $"{hs.VmCount} VM" : "Idle");
 
-                    ImGui.TableSetColumnIndex(3);
+                    ImGui.TableSetColumnIndex(4);
                     MsrImGuiWidgets.UsageBar(cpuFrac,
                         u.Specs.CpuMhz > 1f ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveCpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(u.Specs.CpuMhz)}" : "No CPU",
                         hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr : cpuFrac > 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute);
 
-                    ImGui.TableSetColumnIndex(4);
+                    ImGui.TableSetColumnIndex(5);
                     MsrImGuiWidgets.UsageBar(ramFrac,
                         u.Specs.RamGb > 0 ? $"{MsrHardwareSpecs.FormatCapacityGb(hs.AllocRamGb)} / {MsrHardwareSpecs.FormatCapacityGb(u.Specs.RamGb)}" : "No RAM",
                         ramFrac > 0.92f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan);
 
-                    ImGui.TableSetColumnIndex(5);
+                    ImGui.TableSetColumnIndex(6);
                     if (u.Specs.GpuCores > 0)
                         MsrImGuiWidgets.UsageBar(gpuFrac, $"{MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveGpuMhz)} · {hs.AllocVgpu}/{maxVgpu}v", gpuFrac > 0.92f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentOrange);
                     else
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "—");
 
-                    ImGui.TableSetColumnIndex(6);
+                    ImGui.TableSetColumnIndex(7);
                     float worstDelay = Math.Max(hs.HostCpuDelayMs, hs.HostGpuDelayMs);
                     Vector4 dCol = worstDelay > 25f ? MsrImGuiStyle.StatusErr : worstDelay > 10f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextSecondary;
                     MsrImGuiWidgets.TextColored(dCol, worstDelay > 0.1f ? $"+{worstDelay:F0} ms" : "0 ms");
 
-                    ImGui.TableSetColumnIndex(7);
-                    MsrRack12U hostAnchor = m.Rack?.RackRef ?? anchorRack;
+                    ImGui.TableSetColumnIndex(8);
                     if (u.IsDraining || u.IsInMaintenance)
                     {
                         string lbl = u.IsDraining ? "Cancel" : "Resume";

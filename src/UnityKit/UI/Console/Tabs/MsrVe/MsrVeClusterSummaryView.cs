@@ -60,8 +60,9 @@ namespace ModularServerRack.UI
             int curOvc = MsrHypervisorEngine.GetGroupOvercommitRatio(scopeId, grp.GroupName);
             MsrPlacementPolicy curPol = MsrHypervisorEngine.GetGroupPlacementPolicy(scopeId, grp.GroupName);
             float curSanThin = MsrHypervisorEngine.GetGroupSanThinRatio(scopeId, grp.GroupName);
-            bool rdOn = MsrResearchEngine.IsGroupRdEnabled(scopeId, grp.GroupName);
-            bool rdLocked = MsrHypervisorEngine.IsGroupBlackBoxDedicatedLocked(snap, grp.GroupName);
+            bool rdOn = MsrHypervisorEngine.IsClusterResearchLab(scopeId, grp.GroupName);
+            int blockingContracts = MsrHypervisorEngine.CountContractsBlockingResearchRole(scopeId, grp.GroupName);
+            bool rdLocked = MsrHypervisorEngine.IsGroupBlackBoxDedicatedLocked(snap, grp.GroupName) || blockingContracts > 0;
             MsrActiveContract dedLease = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, grp.GroupName);
             MsrGroupAllocation grpAlloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName);
 
@@ -234,7 +235,7 @@ namespace ModularServerRack.UI
                             grpAlloc.IsSanFull ? MsrImGuiStyle.StatusErr : grpAlloc.IsSanHigh ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentOrange);
                     }
                     if (dedLease != null) { ImGui.SameLine(); MsrImGuiWidgets.Badge("LEASED", MsrImGuiStyle.GetTierVec(4)); }
-                    if (rdActive) { ImGui.SameLine(); MsrImGuiWidgets.Badge("R&D ON", MsrImGuiStyle.AccentOrange); }
+                    if (rdActive) { ImGui.SameLine(); MsrImGuiWidgets.Badge("R&D LAB", MsrImGuiStyle.AccentCyan); }
                 });
 
             feedback = localFeedback;
@@ -516,38 +517,49 @@ namespace ModularServerRack.UI
             ref MsrTimedBanner feedback)
         {
             MsrTimedBanner localFeedback = feedback;
-            Vector4 rdAccent = rdLocked ? MsrImGuiStyle.StatusWarn : rdOn ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted;
+            int blockingContracts = MsrHypervisorEngine.CountContractsBlockingResearchRole(snap.ScopeId, grp.GroupName);
+            Vector4 roleAccent = rdOn ? MsrImGuiStyle.AccentCyan : (rdLocked ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute);
 
             MsrImGuiWidgets.FramedCard(
                 $"VeRdCard_{grp.GroupName}",
                 MsrImGuiStyle.CardBg,
                 MsrImGuiStyle.Border,
-                rdAccent,
+                roleAccent,
                 4f,
                 padR =>
                 {
-                    MsrImGuiWidgets.Badge(rdLocked ? "R&D AIR-GAP LOCKED" : rdOn ? "R&D ENABLED" : "R&D DISABLED", rdAccent);
+                    MsrImGuiWidgets.Badge("CLUSTER ROLE", MsrImGuiStyle.TextSecondary);
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.Badge(rdOn ? "R&D LAB" : "PRODUCTION", roleAccent);
                     ImGui.SameLine();
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary,
-                        rdLocked
-                            ? "Air-gapped Black-Box lease prohibits R&D on this cluster."
-                            : rdOn
-                                ? $"{grpAlloc.RdVmCount} preemptible R&D worker(s) · {MsrHardwareSpecs.FormatStorageTb(grpAlloc.RdStorageTb)} scratch"
-                                : "Enable to put idle Compute GHz & free SAN space onto active Research.",
+                        rdOn
+                            ? $"Dedicated Research Lab ({grpAlloc.RdVmCount} Lab VM(s) · {MsrHardwareSpecs.FormatStorageTb(grpAlloc.RdStorageTb)} SAN · Contracts disabled)"
+                            : (rdLocked
+                                ? $"Locked in Production ({blockingContracts} active/migrating contract(s) in cluster)."
+                                : "Hosts Production Contracts. Switch empty cluster to R&D Lab for Research."),
                         Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
                     ImGui.Spacing();
 
-                    if (rdLocked)
-                        MsrImGuiWidgets.ControlButton("Locked by Black-Box Lease##VeRdLock", MsrImGuiStyle.ToneDark, disabled: true);
-                    else if (ctx.ControlButton(rdOn ? "Disable R&D on Cluster##VeRdTog" : "Enable R&D on Cluster##VeRdTog",
-                            rdOn ? MsrImGuiStyle.ToneDark : MsrImGuiStyle.ToneOrange))
+                    bool canToProd = rdOn;
+                    bool canToLab = !rdOn && !rdLocked;
+                    if (MsrImGuiWidgets.ControlButton("Production##VeRoleProd", !rdOn ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark, ctx.ViewOnly || !canToProd) && canToProd)
                     {
-                        ctx.Motherboard.SendSetGroupRd(anchorRack, grp.GroupName, !rdOn);
-                        localFeedback.Show(!rdOn ? $"Enabled R&D on '{grp.GroupName}'." : $"Disabled R&D on '{grp.GroupName}'.", 4.0f, MsrImGuiStyle.AccentOrange);
+                        ctx.Motherboard.SendSetGroupRd(anchorRack, grp.GroupName, false);
+                        localFeedback.Show($"Switched '{grp.GroupName}' to Production Role.", 4.0f, MsrImGuiStyle.TextSecondary);
                     }
                     ImGui.SameLine();
+                    if (MsrImGuiWidgets.ControlButton("R&D Lab##VeRoleLab", rdOn ? MsrImGuiStyle.ToneOk : (canToLab ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark), ctx.ViewOnly || !canToLab) && canToLab)
+                    {
+                        ctx.Motherboard.SendSetGroupRd(anchorRack, grp.GroupName, true);
+                        localFeedback.Show($"Dedicated '{grp.GroupName}' as an R&D Lab cluster.", 4.0f, MsrImGuiStyle.AccentCyan);
+                    }
+                    if (!canToLab && !rdOn && ImGui.IsItemHovered())
+                        MsrImGuiWidgets.ShowTooltip($"Locked in Production while {blockingContracts} active or migrating contract(s) exist on this cluster.");
+
+                    ImGui.SameLine();
                     if (MsrImGuiWidgets.Button("Open Research Tab##VeToRes", MsrImGuiStyle.ToneDark))
-                        ctx.OpenResearch();
+                        ctx.OpenResearch(rdOn ? MsrResearchSubTab.Clusters : MsrResearchSubTab.TechTree);
                 });
 
             ImGui.Spacing();

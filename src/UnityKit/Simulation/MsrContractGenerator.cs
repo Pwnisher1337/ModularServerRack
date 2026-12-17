@@ -1029,9 +1029,7 @@ namespace ModularServerRack.Simulation
             int slotIdx = forcedSlotIndex >= 0 ? forcedSlotIndex : Math.Max(0, c.NextVmSequence - 1);
             if (forcedSlotIndex < 0) c.NextVmSequence++;
 
-            string role = slotIdx < coreRoles.Length
-                ? coreRoles[slotIdx]
-                : scaleRoles[(slotIdx - coreRoles.Length) % scaleRoles.Length];
+            string role = ResolveTopologyRoleForSlot(coreRoles, scaleRoles, slotIdx);
 
             // Pick lowest unused per-role instance number (01, 02, 03...) across this Contract's VMs
             string rolePrefix = $"{deployPrefix}-{role}-";
@@ -1242,10 +1240,48 @@ namespace ModularServerRack.Simulation
         public static string GetRoleForSlot(MsrHostingPathKind path, string title, int slotIndex)
         {
             GetTopologyRoles(path, title, out string[] coreRoles, out string[] scaleRoles);
-            int idx = Math.Max(0, slotIndex);
-            if (idx < coreRoles.Length)
-                return coreRoles[idx];
-            return scaleRoles[(idx - coreRoles.Length) % scaleRoles.Length];
+            return ResolveTopologyRoleForSlot(coreRoles, scaleRoles, Math.Max(0, slotIndex));
+        }
+
+        private static string ResolveTopologyRoleForSlot(string[] coreRoles, string[] scaleRoles, int slotIndex)
+        {
+            if (slotIndex < coreRoles.Length)
+                return coreRoles[slotIndex];
+
+            int extraIdx = slotIndex - coreRoles.Length;
+            if (extraIdx > 0 && extraIdx % 8 == 0)
+            {
+                string dataRole = FindCoreRoleForClasses(coreRoles, scaleRoles, MsrVmClass.Memory, MsrVmClass.Storage);
+                if (!string.IsNullOrEmpty(dataRole)) return dataRole;
+            }
+            if (extraIdx > 0 && extraIdx % 6 == 0)
+            {
+                string ctrlRole = FindCoreRoleForClasses(coreRoles, scaleRoles, MsrVmClass.Control, MsrVmClass.EdgeNet);
+                if (!string.IsNullOrEmpty(ctrlRole)) return ctrlRole;
+            }
+
+            return scaleRoles[extraIdx % scaleRoles.Length];
+        }
+
+        private static string FindCoreRoleForClasses(string[] coreRoles, string[] scaleRoles, MsrVmClass c1, MsrVmClass c2)
+        {
+            for (int i = 0; i < coreRoles.Length; i++)
+            {
+                string cand = coreRoles[i];
+                MsrVmClass cls = GetBaseVmClassForRole(cand);
+                if (cls != c1 && cls != c2) continue;
+                bool inScale = false;
+                for (int s = 0; s < scaleRoles.Length; s++)
+                {
+                    if (string.Equals(scaleRoles[s], cand, StringComparison.OrdinalIgnoreCase))
+                    {
+                        inScale = true;
+                        break;
+                    }
+                }
+                if (!inScale) return cand;
+            }
+            return null;
         }
 
         /// <summary>

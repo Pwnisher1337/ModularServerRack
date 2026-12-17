@@ -636,6 +636,9 @@ namespace ModularServerRack.UI
                 canAccept, rejectReason,
                 evalClusterFitLabel: (evSnap, evOffer, evGrp, evVlan, evAutoIso) =>
                 {
+                    MsrGroupSnapshot evGs = MsrConsoleContext.FindGroup(evSnap, evGrp);
+                    if (evGs != null && evGs.Role == MsrClusterRole.ResearchLab)
+                        return "  [R&D LAB]";
                     bool f = CheckOfferFitCached(evSnap, evOffer, evGrp, evVlan, evAutoIso, out string r);
                     return f ? "  (READY)" : $"  [{r}]";
                 },
@@ -768,6 +771,13 @@ namespace ModularServerRack.UI
 
             if (grp != null)
             {
+                // 0. Cluster Role check (Production vs R&D Lab)
+                if (grp.Role == MsrClusterRole.ResearchLab)
+                {
+                    AddCheck(false, "R&D LAB", "Cluster Role", "Production Cluster",
+                        $"Cluster '{grp.GroupName}' is dedicated to R&D Lab — switch role in Research or pick a Production cluster.");
+                }
+
                 // 1. Cluster Exclusivity check
                 MsrActiveContract existingDed = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, grp.GroupName);
                 int activeInGroup = CountActiveContractsInGroup(snap, grp.GroupName);
@@ -1080,6 +1090,7 @@ namespace ModularServerRack.UI
             if (snap == null || offer == null || snap.Groups.Count == 0) return false;
             for (int g = 0; g < snap.Groups.Count; g++)
             {
+                if (snap.Groups[g].Role == MsrClusterRole.ResearchLab) continue;
                 string gn = snap.Groups[g].GroupName;
                 MsrDeploymentMatrixView.FindBestVlanForCluster(snap, offer, gn, out int vid, out bool aIso);
                 if (CheckOfferFitCached(snap, offer, gn, vid, aIso, out _))

@@ -672,11 +672,16 @@ namespace ModularServerRack.UI
                     thmRight, pwrFrac, thmCol);
 
                 // Root-cause summary box
-                MsrHypervisorContext.RdWorkerByHostRefId.TryGetValue(hostRefId, out var rdWorker);
-                int custVmCnt = vmStats.VmCount - (rdWorker != null && rdWorker.Vm != null ? 1 : 0);
-                if (custVmCnt < 0) custVmCnt = vmStats.VmCount;
-                string wlSummary = rdWorker != null && rdWorker.Vm != null
-                    ? $"Hosted: {custVmCnt} Customer VM{(custVmCnt == 1 ? "" : "s")} + 1 R&D Worker"
+                int rdWorkerCount = 0;
+                for (int ri = 0; ri < MsrHypervisorContext.ActiveRdVms.Count; ri++)
+                {
+                    var rdE = MsrHypervisorContext.ActiveRdVms[ri];
+                    if (rdE?.Vm != null && rdE.Vm.HostComputeRefId == hostRefId)
+                        rdWorkerCount++;
+                }
+                int custVmCnt = Math.Max(0, vmStats.VmCount - rdWorkerCount);
+                string wlSummary = rdWorkerCount > 0
+                    ? $"Hosted: {custVmCnt} Customer VM{(custVmCnt == 1 ? "" : "s")} + {rdWorkerCount} R&D Lab VM{(rdWorkerCount == 1 ? "" : "s")}"
                     : $"Hosted: {custVmCnt} Customer VM{(custVmCnt == 1 ? "" : "s")} · OVC {ovc}:1";
 
                 DiagnoseComputeHostFault(rack, hostRefId, cleanGrp, in cap, in vmStats, online, halted, perfScale,
@@ -699,14 +704,24 @@ namespace ModularServerRack.UI
                     if (r < directRows)
                     {
                         MsrVmInstance vm = vms[r];
-                        bool isRd = MsrHypervisorContext.RdWorkerByHostRefId.TryGetValue(hostRefId, out var rdEntry) &&
-                                    rdEntry != null && ReferenceEquals(rdEntry.Vm, vm);
-                        if (isRd)
+                        MsrHypervisorEngine.MsrRdVmEntry rdEntry = null;
+                        for (int ri = 0; ri < MsrHypervisorContext.ActiveRdVms.Count; ri++)
                         {
+                            var cand = MsrHypervisorContext.ActiveRdVms[ri];
+                            if (cand != null && ReferenceEquals(cand.Vm, vm))
+                            {
+                                rdEntry = cand;
+                                break;
+                            }
+                        }
+                        if (rdEntry != null)
+                        {
+                            string roleTag = rdEntry.IsTransferWorker ? "Transfer" : (rdEntry.IsSweepWorker ? "Sweep" : "Core");
+                            string rdFlags = (vm.IsCpuClockCapped || vm.IsGpuClockCapped) ? " [CAP]" : string.Empty;
                             SetCompactRow(ref _workloadRows[r], true, MsrUiTheme.AccentCyan,
                                 $"[R&D] {vm.Name}",
-                                $"Research Worker ({cleanGrp}) · Preemptible",
-                                $"{vm.LiveCpuMhz / 1000f:F1} GHz",
+                                $"{rdEntry.ProjectTitle} ({roleTag})",
+                                $"{vm.LiveCpuMhz / 1000f:F1}G · {vm.EffectiveDelayMs:F0}ms{rdFlags}",
                                 MsrUiTheme.AccentCyan);
                         }
                         else
@@ -1701,8 +1716,15 @@ namespace ModularServerRack.UI
                     }
                     if (vm.IsCpuClockCapped || vm.IsGpuClockCapped)
                     {
-                        float need = con != null ? MsrComputePhysics.GetRefCpuClockGhz(con.Tier) : 0f;
-                        diagMsg = $"CLOCK CAP: {cap.AvgCpuClockGhz:F2} GHz host < {need:F2} GHz T{(con != null ? con.Tier : 1)} target";
+                        int targetTier = con != null
+                            ? con.Tier
+                            : (vm.VmId < 0 ? MsrResearchWorkerScheduler.ResolveExpectedLabSiliconTierForRdVm(vm.VmId) : 1);
+                        bool gpuOnly = vm.IsGpuClockCapped && !vm.IsCpuClockCapped;
+                        float hostGhz = gpuOnly ? cap.AvgGpuClockGhz : cap.AvgCpuClockGhz;
+                        float need = gpuOnly
+                            ? MsrComputePhysics.GetRefGpuClockGhz(targetTier)
+                            : MsrComputePhysics.GetRefCpuClockGhz(targetTier);
+                        diagMsg = $"CLOCK CAP: {hostGhz:F2} GHz host < {need:F2} GHz T{targetTier} {(gpuOnly ? "GPU" : "CPU")} ref";
                         diagCol = MsrUiTheme.StatusWarn;
                         boxBg = MsrUiTheme.BgPanel;
                         return;

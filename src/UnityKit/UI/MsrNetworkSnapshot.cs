@@ -75,6 +75,7 @@ namespace ModularServerRack.UI
         public MsrHostMaintenanceState MaintenanceState = MsrHostMaintenanceState.Active;
         public float MaintenanceDrainProgress01;
         public int HostedLiveCustVms;
+        public MsrHostAffinityRole AffinityRole = MsrHostAffinityRole.Any;
         public bool IsDraining => MaintenanceState == MsrHostMaintenanceState.Draining;
         public bool IsInMaintenance => MaintenanceState == MsrHostMaintenanceState.InMaintenance;
 
@@ -112,6 +113,7 @@ namespace ModularServerRack.UI
         public int SplitQuorumOfflineVms;
         public MsrClusterHaPolicy HaPolicy = MsrClusterHaPolicy.AutoQuorum;
         public MsrClusterDrsMode DrsMode = MsrClusterDrsMode.Manual;
+        public MsrClusterRole Role = MsrClusterRole.Production;
 
         public int StorageCount;
         public int OnlineStorageCount;
@@ -632,6 +634,7 @@ namespace ModularServerRack.UI
                     : null;
                 grp.HaPolicy = cfg != null ? cfg.HaPolicy : MsrClusterHaPolicy.AutoQuorum;
                 grp.DrsMode = cfg != null ? cfg.DrsMode : MsrClusterDrsMode.Manual;
+                grp.Role = cfg != null ? cfg.Role : MsrClusterRole.Production;
 
                 _scratchRackIds.Clear();
                 _scratchRackCounts.Clear();
@@ -814,7 +817,7 @@ namespace ModularServerRack.UI
                 {
                     MsrGroupSnapshot gs = Groups[g];
                     h = h * 31 + (gs.GroupName != null ? StringComparer.Ordinal.GetHashCode(gs.GroupName) : 0);
-                    h = h * 31 + ((int)gs.HaPolicy * 8 + (int)gs.DrsMode * 4 + (gs.HasQuorum ? 2 : 0) + (gs.IsSplitQuorumFault ? 1 : 0));
+                    h = h * 31 + ((int)gs.Role * 16 + (int)gs.HaPolicy * 8 + (int)gs.DrsMode * 4 + (gs.HasQuorum ? 2 : 0) + (gs.IsSplitQuorumFault ? 1 : 0));
                     h = h * 31 + (gs.HasSingleRackQuorumRisk ? 64 : 0) + gs.PlannedMaintComputeHosts;
                 }
                 for (int i = 0; i < InstalledFirewalls.Count; i++)
@@ -847,7 +850,7 @@ namespace ModularServerRack.UI
                         h = h * 31 + (us.DisplayName != null ? StringComparer.Ordinal.GetHashCode(us.DisplayName) : 0);
                         h = h * 31 + (us.GroupName != null ? StringComparer.Ordinal.GetHashCode(us.GroupName) : 0);
                         h = h * 31 + ((int)us.Kind * 32 + us.BottomU * 4 + us.SpanU);
-                        h = h * 31 + ((int)us.MaintenanceState * 16 + (us.HostedLiveCustVms > 0 ? 1 : 0));
+                        h = h * 31 + ((int)us.MaintenanceState * 16 + (int)us.AffinityRole * 4 + (us.HostedLiveCustVms > 0 ? 1 : 0));
                         for (int s = 0; s < us.Slots.Count; s++)
                         {
                             MsrSlotSnapshot ss = us.Slots[s];
@@ -863,7 +866,7 @@ namespace ModularServerRack.UI
                                 h = h * 31 + (bs.DisplayName != null ? StringComparer.Ordinal.GetHashCode(bs.DisplayName) : 0);
                                 h = h * 31 + (bs.GroupName != null ? StringComparer.Ordinal.GetHashCode(bs.GroupName) : 0);
                                 h = h * 31 + ((int)bs.BladeKind * 16 + bs.PopulatedSlots);
-                                h = h * 31 + ((int)bs.MaintenanceState * 16 + (bs.HostedLiveCustVms > 0 ? 1 : 0));
+                                h = h * 31 + ((int)bs.MaintenanceState * 16 + (int)bs.AffinityRole * 4 + (bs.HostedLiveCustVms > 0 ? 1 : 0));
                             }
                         }
                     }
@@ -957,6 +960,7 @@ namespace ModularServerRack.UI
                 us.MaintenanceState = mRec != null ? mRec.State : MsrHostMaintenanceState.Active;
                 us.MaintenanceDrainProgress01 = mRec != null ? mRec.DrainFraction : 0f;
                 us.HostedLiveCustVms = MsrHypervisorEngine.GetHostedLiveCustVms(compute.ReferenceId);
+                us.AffinityRole = MsrHypervisorEngine.GetHostAffinityRole(compute.ReferenceId);
                 CaptureComputeSlots(compute, us, agg);
             }
             else if (unit is MsrBladeChassis4U enclosure)
@@ -1022,7 +1026,8 @@ namespace ModularServerRack.UI
                     Specs = MsrHardwareSpecs.ComputeBladeCapacity(blade),
                     MaintenanceState = bladeMaint != null ? bladeMaint.State : MsrHostMaintenanceState.Active,
                     MaintenanceDrainProgress01 = bladeMaint != null ? bladeMaint.DrainFraction : 0f,
-                    HostedLiveCustVms = MsrHypervisorEngine.GetHostedLiveCustVms(blade.ReferenceId)
+                    HostedLiveCustVms = MsrHypervisorEngine.GetHostedLiveCustVms(blade.ReferenceId),
+                    AffinityRole = MsrHypervisorEngine.GetHostAffinityRole(blade.ReferenceId)
                 };
 
                 int[] hashes = blade.NormalizeHashes(blade.InstalledComponentHashes);

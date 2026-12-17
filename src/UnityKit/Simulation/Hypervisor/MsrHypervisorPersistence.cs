@@ -131,15 +131,20 @@ namespace ModularServerRack.Simulation
                 MsrHypervisorEngine.MsrRdVmEntry e = MsrHypervisorContext.ActiveRdVms[i];
                 MsrVmInstance vm = e.Vm;
                 sb.AppendLine(string.Format(inv,
-                    "RDVM|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16:R}|{17:R}|{18:R}|{19:R}|{20:R}|{21}|{22:R}|{23:R}|{24:R}|{25:R}|{26:R}",
+                    "RDVM|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}|{15}|{16:R}|{17:R}|{18:R}|{19:R}|{20:R}|{21}|{22:R}|{23:R}|{24:R}|{25:R}|{26:R}|{27}|{28}|{29}|{30}|{31:R}|{32}|{33}|{34:R}",
                     vm.VmId, Esc(vm.Name), vm.CpuCores, vm.RamGb, vm.GpuCores, vm.GpuVramGb,
                     (int)vm.Status, vm.HostComputeRefId, Esc(vm.HostComputeName), Esc(vm.HostRackName),
                     e.HostRackRefId, e.ScopeId, Esc(e.GroupName), Esc(e.ProjectTitle), (int)e.NodeId,
                     e.IsTransferWorker ? 1 : 0, vm.LifecycleProgress, vm.LifecycleDurationSec,
                     vm.DemandCpuMhz, vm.LiveCpuMhz, vm.LiveCpuDuty, Esc(vm.StatusNote),
                     vm.LiveRamGb, vm.LiveGpuMhz,
-                    vm.LiveStorageIoGbps, vm.LiveWanGbps, vm.LiveLanGbps));
+                    vm.LiveStorageIoGbps, vm.LiveWanGbps, vm.LiveLanGbps,
+                    Esc(e.SlotKey), (int)e.RoleKind, e.IsCoreFleet ? 1 : 0, e.IsSweepWorker ? 1 : 0,
+                    vm.EffectiveDelayMs, vm.IsCpuClockCapped ? 1 : 0, vm.IsGpuClockCapped ? 1 : 0, vm.DemandGpuMhz));
             }
+
+            if (!string.IsNullOrEmpty(MsrHypervisorContext.LegacyRdMigrationNotice))
+                sb.AppendLine($"MIGR|{Esc(MsrHypervisorContext.LegacyRdMigrationNotice)}");
 
             MsrResearchEngine.AppendNetworkTelemetryLines(sb);
             return sb.ToString();
@@ -148,7 +153,7 @@ namespace ModularServerRack.Simulation
         private static void AppendCoreSerializedLines(StringBuilder sb)
         {
             var inv = CultureInfo.InvariantCulture;
-            sb.AppendLine($"V6|{MsrHypervisorContext.AccountCredits}|{MsrHypervisorContext.NextOfferId}|{MsrHypervisorContext.NextContractId}|{MsrHypervisorContext.NextVmId}|{MsrHypervisorContext.NextOrderId}|{MsrHypervisorContext.NextTunnelCreatedOrder}");
+            sb.AppendLine($"V7|{MsrHypervisorContext.AccountCredits}|{MsrHypervisorContext.NextOfferId}|{MsrHypervisorContext.NextContractId}|{MsrHypervisorContext.NextVmId}|{MsrHypervisorContext.NextOrderId}|{MsrHypervisorContext.NextTunnelCreatedOrder}");
             sb.AppendLine(string.Format(inv, "MKT|{0:R}|{1}|{2:R}|{3}",
                 MsrGlobalMarketEngine.WorldCalendarSeconds,
                 MsrGlobalMarketEngine.WorldMarketSeed,
@@ -251,13 +256,14 @@ namespace ModularServerRack.Simulation
             {
                 MsrVeClusterConfig cfg = kv.Value;
                 if (cfg == null) continue;
-                sb.AppendLine(string.Format(inv, "CLST|{0}|{1}|{2}|{3:R}|{4}|{5}",
+                sb.AppendLine(string.Format(inv, "CLST|{0}|{1}|{2}|{3:R}|{4}|{5}|{6}",
                     Esc(kv.Key),
                     MsrHypervisorContext.NormalizeOvercommitRatio(cfg.OvercommitRatio),
                     (int)cfg.PlacementPolicy,
                     MsrHypervisorContext.NormalizeSanThinRatio(cfg.SanThinRatio),
                     (int)cfg.HaPolicy,
-                    (int)cfg.DrsMode));
+                    (int)cfg.DrsMode,
+                    (int)cfg.Role));
                 for (int vi = 0; vi < cfg.Vlans.Count; vi++)
                 {
                     MsrVlanConfig vlan = cfg.Vlans[vi];
@@ -281,6 +287,12 @@ namespace ModularServerRack.Simulation
                 if (m == null || m.HostRefId == 0L || m.State == MsrHostMaintenanceState.Active) continue;
                 sb.AppendLine(string.Format(inv, "MAINT|{0}|{1}|{2:R}|{3:R}",
                     m.HostRefId, (int)m.State, m.DrainElapsedSec, m.DrainDurationSec));
+            }
+
+            foreach (var kv in MsrHypervisorContext.HostAffinityByRefId)
+            {
+                if (kv.Key == 0L || kv.Value == MsrHostAffinityRole.Any) continue;
+                sb.AppendLine(string.Format(inv, "HAFF|{0}|{1}", kv.Key, (int)kv.Value));
             }
 
             if (MsrHypervisorContext.OnboardingDismissed)
@@ -323,6 +335,7 @@ namespace ModularServerRack.Simulation
                 MsrHypervisorContext.SwapUnitLedBuffers();
                 MsrHypervisorContext.ResetStateInternal(preservePrevLedsAndBeacon: true);
                 MsrResearchEngine.ResetForNetworkSync();
+                MsrResearchEngine.ClearTransientTelemetryForSync();
 
                 string[] lines = payload.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 ImportCoreSerializedLines(lines, allowTelemetry: true);
@@ -406,6 +419,7 @@ namespace ModularServerRack.Simulation
             bool isPreV4Save = false;
             bool isPreV5Save = false;
             bool isPreV6Save = false;
+            bool isPreV7Save = false;
             bool sawMktLine = false;
             bool sawMkthLine = false;
             if (allowTelemetry)
@@ -447,6 +461,10 @@ namespace ModularServerRack.Simulation
                         goto case "V6";
 
                     case "V6":
+                        isPreV7Save = true;
+                        goto case "V7";
+
+                    case "V7":
                         if (p.Length >= 6)
                         {
                             MsrHypervisorContext.AccountCredits = ParseLong(p[1]);
@@ -851,6 +869,9 @@ namespace ModularServerRack.Simulation
                                 cfg.SanThinRatio = MsrHypervisorContext.NormalizeSanThinRatio(ParseFloat(p[4], MsrHypervisorEngine.DefaultSanThinRatio));
                                 cfg.HaPolicy = (MsrClusterHaPolicy)Mathf.Clamp(ParseInt(p[5], (int)MsrClusterHaPolicy.AutoQuorum), 0, 1);
                                 cfg.DrsMode = (MsrClusterDrsMode)Mathf.Clamp(ParseInt(p[6], (int)MsrClusterDrsMode.Manual), 0, 1);
+                                cfg.Role = (p.Length >= 8 && ParseInt(p[7]) == (int)MsrClusterRole.ResearchLab)
+                                    ? MsrClusterRole.ResearchLab
+                                    : MsrClusterRole.Production;
                             }
                         }
                         break;
@@ -916,6 +937,19 @@ namespace ModularServerRack.Simulation
                         }
                         break;
 
+                    case "HAFF":
+                        if (p.Length >= 3)
+                        {
+                            long affHostId = ParseLong(p[1]);
+                            if (affHostId != 0L)
+                            {
+                                var affRole = (MsrHostAffinityRole)Mathf.Clamp(ParseInt(p[2]), 0, 3);
+                                if (affRole != MsrHostAffinityRole.Any)
+                                    MsrHypervisorContext.HostAffinityByRefId[affHostId] = affRole;
+                            }
+                        }
+                        break;
+
                     case "ONBD":
                         MsrHypervisorContext.OnboardingDismissed = ParseInt(p[1]) != 0;
                         break;
@@ -923,7 +957,7 @@ namespace ModularServerRack.Simulation
                     case "RACT":
                     case "RNOD":
                     case "RGRP":
-                        MsrResearchEngine.ImportSerializedLine(p);
+                        MsrResearchEngine.ImportSerializedLine(p, isPreV7Save);
                         break;
 
                     case "CTEL":
@@ -1062,7 +1096,11 @@ namespace ModularServerRack.Simulation
                                 LiveGpuMhz = p.Length >= 25 ? ParseFloat(p[24]) : 0f,
                                 LiveStorageIoGbps = p.Length >= 28 ? ParseFloat(p[25]) : 0f,
                                 LiveWanGbps = p.Length >= 28 ? ParseFloat(p[26]) : 0f,
-                                LiveLanGbps = p.Length >= 28 ? ParseFloat(p[27]) : 0f
+                                LiveLanGbps = p.Length >= 28 ? ParseFloat(p[27]) : 0f,
+                                EffectiveDelayMs = p.Length >= 36 ? Math.Max(0f, ParseFloat(p[32])) : 0f,
+                                IsCpuClockCapped = p.Length >= 36 && ParseInt(p[33]) != 0,
+                                IsGpuClockCapped = p.Length >= 36 && ParseInt(p[34]) != 0,
+                                DemandGpuMhz = p.Length >= 36 ? Math.Max(0f, ParseFloat(p[35])) : 0f
                             };
                             if (rdVm.GpuCores > 0 && rdVm.LiveGpuMhz > 1f)
                                 rdVm.LiveGpuDuty = Mathf.Clamp01(rdVm.LiveGpuMhz / (rdVm.GpuCores * 1500f));
@@ -1074,14 +1112,26 @@ namespace ModularServerRack.Simulation
                                 GroupName = Unesc(p[13]),
                                 ProjectTitle = Unesc(p[14]),
                                 NodeId = (MsrResearchNodeId)Mathf.Clamp(ParseInt(p[15]), -1, MsrResearchEngine.Nodes.Length - 1),
-                                IsTransferWorker = ParseInt(p[16]) != 0
+                                IsTransferWorker = ParseInt(p[16]) != 0,
+                                SlotKey = p.Length >= 36 ? Unesc(p[28]) : string.Empty,
+                                RoleKind = p.Length >= 36 ? (MsrResearchRoleKind)Mathf.Clamp(ParseInt(p[29]), 0, 9) : MsrResearchRoleKind.Control,
+                                IsCoreFleet = p.Length >= 36 && ParseInt(p[30]) != 0,
+                                IsSweepWorker = p.Length >= 36 && ParseInt(p[31]) != 0,
+                                EffectiveDelayMs = rdVm.EffectiveDelayMs,
+                                IsClockBottlenecked = rdVm.IsCpuClockCapped || rdVm.IsGpuClockCapped
                             };
                             MsrHypervisorContext.RegisterRdVm(rdEntry);
                         }
                         break;
 
+                    case "MIGR":
+                        if (allowTelemetry)
+                            MsrHypervisorContext.LegacyRdMigrationNotice = Unesc(p[1]);
+                        break;
+
                     case "RWLD":
                     case "RNTEL":
+                    case "RQVM":
                     case "RGTEL":
                         if (allowTelemetry)
                             MsrResearchEngine.ImportNetworkTelemetryLine(p);
@@ -1130,6 +1180,11 @@ namespace ModularServerRack.Simulation
             if (isPreV5Save && !allowTelemetry)
             {
                 MigrateLegacyPreV5ContractIsolation();
+            }
+
+            if (isPreV7Save && !allowTelemetry)
+            {
+                MigrateLegacyPreV7ResearchGroups();
             }
 
             // One-time seamless migration for legacy V1 saves (SLA switched from Cr/min -> Cr/hr at 90x lower, Batch / 15)
@@ -1204,6 +1259,40 @@ namespace ModularServerRack.Simulation
 
                 c.NextVmSequence = Math.Max(c.NextVmSequence, c.Vms.Count + 1);
             }
+        }
+
+        private static void MigrateLegacyPreV7ResearchGroups()
+        {
+            if (MsrResearchEngine.RdEnabledGroups.Count == 0) return;
+
+            List<string> skippedContractsClusters = null;
+            foreach (string rawKey in MsrResearchEngine.RdEnabledGroups)
+            {
+                if (!MsrHypervisorContext.TryParseScopedGroupKey(rawKey, out long scopeId, out string grp))
+                    continue;
+
+                MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(scopeId, grp, allowAutoDrsDefault: false);
+                if (cfg == null) continue;
+
+                if (MsrHypervisorContext.CountContractsBlockingResearchRole(scopeId, grp) == 0)
+                {
+                    cfg.Role = MsrClusterRole.ResearchLab;
+                }
+                else
+                {
+                    cfg.Role = MsrClusterRole.Production;
+                    if (skippedContractsClusters == null) skippedContractsClusters = new List<string>();
+                    skippedContractsClusters.Add(grp);
+                }
+            }
+
+            if (skippedContractsClusters != null && skippedContractsClusters.Count > 0)
+            {
+                MsrHypervisorContext.LegacyRdMigrationNotice =
+                    $"Legacy save migrated to Living R&D Labs: {string.Join(", ", skippedContractsClusters)} kept as Production due to active/migrating Contracts. Open Research -> R&D Lab Clusters to dedicate an idle cluster.";
+            }
+
+            MsrResearchEngine.RdEnabledGroups.Clear();
         }
 
         public static string Esc(string s)

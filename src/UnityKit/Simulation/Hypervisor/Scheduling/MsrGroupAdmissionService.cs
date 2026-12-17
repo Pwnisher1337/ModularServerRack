@@ -389,6 +389,13 @@ namespace ModularServerRack.Simulation
                 return false;
             }
 
+            long clusterScopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            if (MsrHypervisorContext.GetClusterRole(clusterScopeId, grp.GroupName) == MsrClusterRole.ResearchLab)
+            {
+                reason = $"Cluster '{grp.GroupName}' is dedicated to R&D Lab (switch role to Production in MSR-VE)";
+                return false;
+            }
+
             // Dedicated Group Exclusivity Gate (single-tenant cluster isolation!)
             MsrActiveContract existingDedicated = FindDedicatedContractForGroup(snap, grp.GroupName, excludeContractId);
             if (existingDedicated != null)

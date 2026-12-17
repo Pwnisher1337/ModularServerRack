@@ -88,6 +88,10 @@ namespace ModularServerRack.UI
 
             if (MsrImGuiWidgets.Button("+ Pair Remote Site Tunnel ->##DcPairTun", MsrImGuiStyle.ToneOrange))
                 ctx.OpenSiteSecurity(localSnap.ScopeId, focusTunnels: true);
+
+            ImGui.Spacing();
+            ImGui.Spacing();
+            DrawClusterDirectorySection(ctx, localSnap, totalClusters);
         }
 
         private static void DrawSitesMatrixTable(MsrConsoleContext ctx, MsrNetworkSnapshot localSnap)
@@ -136,7 +140,9 @@ namespace ModularServerRack.UI
             ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
 
             ImGui.TableSetColumnIndex(0);
-            string siteName = snap != null ? snap.NetworkName : (linked?.SiteName ?? "Remote Site");
+            string siteName = snap != null
+                ? MsrVeExplorerTreeView.FormatSiteDisplayName(snap, isLocal ? "Local Site" : "Remote Site")
+                : (linked?.SiteName ?? "Remote Site");
             MsrImGuiWidgets.TextEllipsis(isLocal ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextPrimary, siteName);
 
             ImGui.TableSetColumnIndex(1);
@@ -215,6 +221,154 @@ namespace ModularServerRack.UI
             }
 
             ImGui.PopID();
+        }
+
+        private static void DrawClusterDirectorySection(MsrConsoleContext ctx, MsrNetworkSnapshot localSnap, int totalClusters)
+        {
+            MsrImGuiWidgets.BadgedSectionHeader(
+                $"MSR-VE CLUSTER DIRECTORY ({totalClusters})",
+                "Click any cluster to inspect nodes, SAN storage, VLANs, and hosted workloads",
+                totalClusters > 0 ? $"{totalClusters} ACTIVE" : "NONE",
+                totalClusters > 0 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted,
+                null,
+                MsrImGuiStyle.TextPrimary);
+            ImGui.Spacing();
+
+            if (totalClusters == 0)
+            {
+                MsrImGuiWidgets.InfoBox(
+                    "DcNoClustersInfo",
+                    "No MSR-VE Clusters defined yet",
+                    "Use the '+ Cluster' bar in the left MSR-VE Explorer to create your first cluster, then assign Compute and Storage servers to it.",
+                    MsrImGuiStyle.TextSecondary,
+                    badgeText: "SETUP");
+                return;
+            }
+
+            bool multiSite = ctx.LinkedSites.Count > 0;
+            ImGuiStylePtr st = ImGui.GetStyle();
+            float haW = Mathf.Max(104f, MsrImGuiWidgets.MeasureBadgeWidth("HA QUORUM") + st.CellPadding.x * 2f + 4f);
+            float nodeW = Mathf.Max(78f, ImGui.CalcTextSize("99/99 · 9M").x + st.CellPadding.x * 2f + 4f);
+            float vlanW = Mathf.Max(66f, ImGui.CalcTextSize("99 VLAN").x + st.CellPadding.x * 2f + 4f);
+            float wkW = Mathf.Max(102f, ImGui.CalcTextSize("99 Con · 99 VM").x + st.CellPadding.x * 2f + 4f);
+            float actW = MsrImGuiWidgets.MeasureButtonWidth("Inspect") + st.CellPadding.x * 2f + 10f;
+
+            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                                    ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+            int finalCols = multiSite ? 9 : 8;
+            if (ImGui.BeginTable("##MsrVeDcClustersTbl", finalCols, flags))
+            {
+                if (multiSite)
+                    ImGui.TableSetupColumn("Site", ImGuiTableColumnFlags.WidthStretch, 0.78f);
+                ImGui.TableSetupColumn("Cluster", ImGuiTableColumnFlags.WidthStretch, 1.05f);
+                ImGui.TableSetupColumn("HA / Mode", ImGuiTableColumnFlags.WidthFixed, haW);
+                ImGui.TableSetupColumn("Nodes", ImGuiTableColumnFlags.WidthFixed, nodeW);
+                ImGui.TableSetupColumn("Compute & RAM", ImGuiTableColumnFlags.WidthStretch, 1.15f);
+                ImGui.TableSetupColumn("SAN Storage", ImGuiTableColumnFlags.WidthStretch, 0.85f);
+                ImGui.TableSetupColumn("VLANs", ImGuiTableColumnFlags.WidthFixed, vlanW);
+                ImGui.TableSetupColumn("Workloads", ImGuiTableColumnFlags.WidthFixed, wkW);
+                ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
+                ImGui.TableHeadersRow();
+
+                float rH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 10f);
+                DrawSiteClustersRows(ctx, localSnap, multiSite, rH);
+                for (int s = 0; s < ctx.LinkedSites.Count; s++)
+                {
+                    MsrLinkedSiteSnapshot ls = ctx.LinkedSites[s];
+                    if (ls != null && ls.IsUp && ls.Snapshot != null)
+                        DrawSiteClustersRows(ctx, ls.Snapshot, multiSite, rH);
+                }
+
+                ImGui.EndTable();
+            }
+        }
+
+        private static void DrawSiteClustersRows(
+            MsrConsoleContext ctx,
+            MsrNetworkSnapshot snap,
+            bool multiSite,
+            float rowH)
+        {
+            if (snap == null) return;
+            string siteName = MsrVeExplorerTreeView.FormatSiteDisplayName(snap);
+            for (int i = 0; i < snap.Groups.Count; i++)
+            {
+                MsrGroupSnapshot grp = snap.Groups[i];
+                MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName);
+                MsrVeClusterConfig cfg = MsrHypervisorEngine.FindClusterConfig(snap.ScopeId, grp.GroupName);
+                int vlanCnt = cfg != null ? cfg.Vlans.Count : 1;
+
+                bool isFault = grp.IsSplitQuorumFault || grp.HasOverheatMember || alloc.IsSanFull;
+                bool isWarn = grp.HasOfflineMember || grp.HasSingleRackQuorumRisk || alloc.IsSanHigh;
+                Vector4 haCol = isFault ? MsrImGuiStyle.StatusErr
+                              : isWarn ? MsrImGuiStyle.StatusWarn
+                              : grp.HasQuorum ? MsrImGuiStyle.StatusOk
+                              : MsrImGuiStyle.TextSecondary;
+                string haTxt = grp.IsSplitQuorumFault ? "SPLIT HA"
+                             : grp.HasOverheatMember ? "OVERHEAT"
+                             : alloc.IsSanFull ? "SAN FULL"
+                             : grp.HasQuorum ? "HA QUORUM"
+                             : grp.TotalRegisteredComputeHosts == 2 ? "2-NODE"
+                             : $"{grp.TotalRegisteredComputeHosts} HOST";
+
+                ImGui.PushID($"dccl_{snap.ScopeId}_{grp.GroupName}");
+                ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
+
+                int c = 0;
+                if (multiSite)
+                {
+                    ImGui.TableSetColumnIndex(c++);
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, siteName);
+                }
+
+                ImGui.TableSetColumnIndex(c++);
+                MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, grp.GroupName);
+
+                ImGui.TableSetColumnIndex(c++);
+                MsrImGuiWidgets.Badge(haTxt, haCol);
+
+                ImGui.TableSetColumnIndex(c++);
+                string nodeStr = grp.PlannedMaintComputeHosts > 0
+                    ? $"{grp.OnlineActiveComputeHosts}/{grp.TotalRegisteredComputeHosts} · {grp.PlannedMaintComputeHosts}M"
+                    : $"{grp.OnlineActiveComputeHosts}/{grp.TotalRegisteredComputeHosts}";
+                MsrImGuiWidgets.TextColored(grp.PlannedMaintComputeHosts > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextPrimary, nodeStr);
+
+                ImGui.TableSetColumnIndex(c++);
+                string gpuPart = grp.OnlineGpuCores > 0 ? $" · {grp.OnlineGpuCores} GPU" : string.Empty;
+                MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary,
+                    $"{grp.OnlineCpuCores} pCPU · {MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb)}{gpuPart}");
+
+                ImGui.TableSetColumnIndex(c++);
+                Vector4 sanCol = alloc.IsSanFull ? MsrImGuiStyle.StatusErr
+                               : alloc.IsSanHigh ? MsrImGuiStyle.StatusWarn
+                               : MsrImGuiStyle.TextSecondary;
+                string sanStr = grp.OnlineStorageTb > 0.01f
+                    ? $"{MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}"
+                    : "No SAN";
+                MsrImGuiWidgets.TextEllipsis(sanCol, sanStr);
+
+                ImGui.TableSetColumnIndex(c++);
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"{vlanCnt} VLAN");
+
+                ImGui.TableSetColumnIndex(c++);
+                bool isLab = grp.Role == MsrClusterRole.ResearchLab;
+                int totalVms = alloc.TotalVmCount + alloc.RdVmCount;
+                string wkStr = alloc.ActiveContractCount > 0
+                    ? $"{alloc.ActiveContractCount} Con · {totalVms} VM"
+                    : isLab
+                        ? (alloc.RdVmCount > 0 ? $"R&D LAB · {alloc.RdVmCount} VM" : "R&D LAB (Idle)")
+                        : "Idle";
+                Vector4 wkCol = alloc.ActiveContractCount > 0 ? MsrImGuiStyle.AccentOrange
+                              : isLab ? MsrImGuiStyle.AccentCyan
+                              : MsrImGuiStyle.TextMuted;
+                MsrImGuiWidgets.TextColored(wkCol, wkStr);
+
+                ImGui.TableSetColumnIndex(c);
+                if (MsrImGuiWidgets.Button($"Inspect##dccl_ins_{i}", MsrImGuiStyle.TonePrimary))
+                    ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterRoot, snap.ScopeId);
+
+                ImGui.PopID();
+            }
         }
     }
 }

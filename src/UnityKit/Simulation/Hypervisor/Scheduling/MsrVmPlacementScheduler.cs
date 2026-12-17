@@ -28,6 +28,7 @@ namespace ModularServerRack.Simulation
             public int CapGpuVram;
             public int FreeGpuVram;
             public int AssignedVmCount;
+            public MsrHostAffinityRole AffinityRole;
         }
 
         private struct SimPackVm
@@ -35,6 +36,7 @@ namespace ModularServerRack.Simulation
             public long PinnedHostRefId;
             public bool IsHardPinned;
             public MsrVmClass Class;
+            public MsrHostAffinityRole AffinityRole;
             public int CpuCores;
             public int RamGb;
             public int GpuCores;
@@ -170,7 +172,8 @@ namespace ModularServerRack.Simulation
                     MaxVgpu = mg,
                     FreeGpuCores = mg,
                     CapGpuVram = m.Unit.Specs.GpuVramGb,
-                    FreeGpuVram = m.Unit.Specs.GpuVramGb
+                    FreeGpuVram = m.Unit.Specs.GpuVramGb,
+                    AffinityRole = m.Unit.AffinityRole
                 });
             }
 
@@ -238,11 +241,13 @@ namespace ModularServerRack.Simulation
                 {
                     MsrVmInstance vm = c.Vms[vi];
                     if (vm.Status == MsrVmStatus.ShuttingDown) continue;
+                    var pCls = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores);
                     allVms.Add(new SimPackVm
                     {
                         PinnedHostRefId = inGrp ? vm.HostComputeRefId : 0L,
                         IsHardPinned = inGrp && vm.IsHostPinned,
-                        Class = MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores),
+                        Class = pCls,
+                        AffinityRole = MsrHostAffinityHelper.ClassifyVmAffinity(pCls, c.Archetype),
                         CpuCores = vm.CpuCores,
                         RamGb = vm.RamGb,
                         GpuCores = vm.GpuCores,
@@ -253,6 +258,7 @@ namespace ModularServerRack.Simulation
                 }
             }
 
+            MsrWorkloadArchetype incomingArch = MsrComputePhysics.ResolveWorkloadArchetype(incomingPath, MsrWorkloadMode.SlaContinuous, false);
             for (int i = 0; i < incomingSpecs.Count; i++)
             {
                 MsrVmSpec s = incomingSpecs[i];
@@ -261,6 +267,7 @@ namespace ModularServerRack.Simulation
                     PinnedHostRefId = 0L,
                     IsHardPinned = false,
                     Class = s.Class,
+                    AffinityRole = MsrHostAffinityHelper.ClassifyVmAffinity(s.Class, incomingArch),
                     CpuCores = s.CpuCores,
                     RamGb = s.RamGb,
                     GpuCores = s.GpuCores,
@@ -315,7 +322,8 @@ namespace ModularServerRack.Simulation
                     FreeGpuCores = t.MaxVgpu,
                     CapGpuVram = t.CapGpuVram,
                     FreeGpuVram = t.CapGpuVram,
-                    AssignedVmCount = 0
+                    AssignedVmCount = 0,
+                    AffinityRole = t.AffinityRole
                 });
             }
 
@@ -384,7 +392,7 @@ namespace ModularServerRack.Simulation
                         cand.MaxVgpu, cand.FreeGpuCores, cand.CapGpuVram, cand.FreeGpuVram,
                         cand.CapCpuMhz, cand.UsedEstMhz, v.EstMhz,
                         cand.AssignedVmCount, v.CpuCores, v.RamGb, v.GpuCores, v.GpuVramGb,
-                        policy, ignoreMhzSoftCap);
+                        policy, ignoreMhzSoftCap, cand.AffinityRole, v.AffinityRole);
                     if (sc > bestScore)
                     {
                         bestScore = sc;
@@ -426,15 +434,18 @@ namespace ModularServerRack.Simulation
             int assignedVmCount,
             int vmCpu, int vmRam, int vmGpuCores, int vmGpuVram,
             MsrPlacementPolicy policy,
-            bool ignoreMhzSoftCap = false)
+            bool ignoreMhzSoftCap = false,
+            MsrHostAffinityRole hostAffinityRole = MsrHostAffinityRole.Any,
+            MsrHostAffinityRole vmAffinityRole = MsrHostAffinityRole.Any)
         {
             bool needsGpu = vmGpuCores > 0;
+            float roleAffinity = MsrHostAffinityHelper.ComputeAffinityScoreDelta(hostAffinityRole, vmAffinityRole);
 
             // Strong hardware-affinity rule (applies in BOTH policies):
             // CPU-only VMs (CTL/APP/MEM/STO/NET) strongly avoid GPU-equipped servers whenever CPU-only servers exist!
-            float gpuAffinity = 0f;
+            float gpuAffinity = roleAffinity;
             if (!needsGpu && maxVgpu > 0)
-                gpuAffinity = -1000f - maxVgpu * 2f;
+                gpuAffinity -= 1000f + maxVgpu * 2f;
 
             // Compute normalized free headroom fraction across the relevant physical dimensions AFTER placing vm
             float postCpuFrac = maxVcpu > 0 ? Mathf.Clamp01((float)(freeCpu - vmCpu) / maxVcpu) : 0f;
@@ -651,12 +662,15 @@ namespace ModularServerRack.Simulation
                         continue;
 
                     MsrComputeHostSlot slot = hosts[h];
+                    MsrHostAffinityRole vmRole = MsrHostAffinityHelper.ClassifyVmAffinity(
+                        MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores),
+                        MsrWorkloadArchetype.InteractiveBurst);
                     float sc = ScoreHostPlacement(
                         slot.MaxVcpu, _freeCpu[h], slot.Cap.RamGb, _freeRam[h],
                         slot.MaxVgpu, _freeGpu[h], slot.Cap.GpuVramGb, _freeVram[h],
                         slot.TotalCpuMhz, _usedEstMhz[h], vmEstMhz,
                         _vmCnt[h], vm.CpuCores, vm.RamGb, vm.GpuCores, vm.GpuVramGb,
-                        policy, ignoreMhzSoftCap);
+                        policy, ignoreMhzSoftCap, slot.AffinityRole, vmRole);
                     if (sc > bestScore)
                     {
                         bestScore = sc;
@@ -805,12 +819,16 @@ namespace ModularServerRack.Simulation
                         bool batchCoHost = arch == MsrWorkloadArchetype.ThroughputBatch && hasDelayedLatCrit;
                         bool clockCapTrouble = (vm.IsCpuClockCapped && maxActiveCpuGhz > src.Cap.AvgCpuClockGhz + 0.1f) ||
                                                (vm.GpuCores > 0 && vm.IsGpuClockCapped && maxActiveGpuGhz > src.Cap.AvgGpuClockGhz + 0.1f);
-                        if (!latTrouble && !burstTrouble && !batchCoHost && !clockCapTrouble) continue;
+                        MsrHostAffinityRole vmRole = MsrHostAffinityHelper.ClassifyVmAffinity(
+                            MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores), arch);
+                        bool affMismatch = src.AffinityRole != MsrHostAffinityRole.Any && src.AffinityRole != vmRole;
+                        if (!latTrouble && !burstTrouble && !batchCoHost && !clockCapTrouble && !affMismatch) continue;
 
                         float urgency = latTrouble ? (200f + vm.EffectiveDelayMs)
                                       : burstTrouble ? (120f + vm.EffectiveDelayMs)
                                       : batchCoHost ? (90f + src.HostCpuDelayMs)
-                                      : 60f;
+                                      : clockCapTrouble ? 60f
+                                      : 35f;
                         if (urgency > bestUrgency)
                         {
                             bestUrgency = urgency;
@@ -863,14 +881,20 @@ namespace ModularServerRack.Simulation
                     }
                     if (targetHasLatCrit && candPostDelay > 10.0f) continue;
 
+                    MsrHostAffinityRole movingRole = MsrHostAffinityHelper.ClassifyVmAffinity(
+                        MsrContractGenerator.GetEffectiveVmClass(bestMoveVm.Name, bestMoveVm.GpuCores),
+                        bestMoveCon.Archetype);
+                    bool affImprove = bestSrcSlot.AffinityRole != MsrHostAffinityRole.Any &&
+                                      cand.AffinityRole == movingRole;
                     bool delayGain = (srcDelay - candPostDelay) >= 8.0f;
                     bool clockGain = isMovingClockCapped &&
                                      ((bestMoveVm.IsCpuClockCapped && cand.Cap.AvgCpuClockGhz > bestSrcSlot.Cap.AvgCpuClockGhz + 0.1f) ||
                                       (bestMoveVm.GpuCores > 0 && bestMoveVm.IsGpuClockCapped && cand.Cap.AvgGpuClockGhz > bestSrcSlot.Cap.AvgGpuClockGhz + 0.1f));
-                    if (!delayGain && !clockGain) continue;
+                    if (!delayGain && !clockGain && !(affImprove && candPostDelay <= srcDelay + 4.0f)) continue;
 
                     float gpuAffinity = (bestMoveVm.GpuCores == 0 && cand.Cap.GpuCores > 0) ? -25f : 0f;
-                    float sc = (srcDelay - candPostDelay) * 4f + (clockGain ? 40f : 0f) + gpuAffinity - candPostDelay;
+                    float roleBonus = MsrHostAffinityHelper.ComputeAffinityScoreDelta(cand.AffinityRole, movingRole);
+                    float sc = (srcDelay - candPostDelay) * 4f + (clockGain ? 40f : 0f) + gpuAffinity + roleBonus - candPostDelay;
                     if (sc > bestTargetScore)
                     {
                         bestTargetScore = sc;
@@ -934,7 +958,8 @@ namespace ModularServerRack.Simulation
                     MaxVgpu = maxVgpu,
                     FreeGpuCores = maxVgpu,
                     CapGpuVram = m.Unit.Specs.GpuVramGb,
-                    FreeGpuVram = m.Unit.Specs.GpuVramGb
+                    FreeGpuVram = m.Unit.Specs.GpuVramGb,
+                    AffinityRole = m.Unit.AffinityRole
                 };
                 hosts.Add(sh);
                 hostCpuGhz[hid] = m.Unit.Specs.AvgCpuClockGhz;
@@ -980,7 +1005,8 @@ namespace ModularServerRack.Simulation
                         cand.FreeGpuCores < spec.GpuCores || cand.FreeGpuVram < spec.GpuVramGb)
                         continue;
 
-                    float sc = 0f;
+                    MsrHostAffinityRole specRole = MsrHostAffinityHelper.ClassifyVmAffinity(spec.Class, offerArch);
+                    float sc = MsrHostAffinityHelper.ComputeAffinityScoreDelta(cand.AffinityRole, specRole);
                     if (spec.GpuCores == 0 && cand.MaxVgpu > 0) sc -= 300f;
                     if (offerArch == MsrWorkloadArchetype.LatencyCritical && hostHasBatch.Contains(cand.HostRefId)) sc -= 120f;
                     if (offerArch == MsrWorkloadArchetype.ThroughputBatch && hostHasLatCrit.Contains(cand.HostRefId)) sc -= 120f;

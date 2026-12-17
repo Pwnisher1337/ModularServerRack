@@ -131,7 +131,7 @@ namespace ModularServerRack.UI
             }
 
             float totalAvailW = ImGui.GetContentRegionAvail().x;
-            float leftW = Mathf.Clamp(Mathf.Floor(totalAvailW * 0.26f), 265f, 360f);
+            float leftW = Mathf.Clamp(Mathf.Floor(totalAvailW * 0.23f), 300f, 430f);
 
             // --- LEFT PANE: MSR-VE Hierarchical Explorer Tree ---
             if (ImGui.BeginChild("##MsrVeTreePane", new Vector2(leftW, 0f), true))

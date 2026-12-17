@@ -237,7 +237,18 @@ namespace ModularServerRack.UI
                 }
                 else
                 {
-                    ch.ClusterName = resolvedSnap.Groups.Count > 0 ? resolvedSnap.Groups[0].GroupName : string.Empty;
+                    string picked = string.Empty;
+                    for (int g = 0; g < resolvedSnap.Groups.Count; g++)
+                    {
+                        if (resolvedSnap.Groups[g].Role != MsrClusterRole.ResearchLab)
+                        {
+                            picked = resolvedSnap.Groups[g].GroupName;
+                            break;
+                        }
+                    }
+                    ch.ClusterName = !string.IsNullOrEmpty(picked)
+                        ? picked
+                        : (resolvedSnap.Groups.Count > 0 ? resolvedSnap.Groups[0].GroupName : string.Empty);
                 }
 
                 if (!string.IsNullOrEmpty(ch.ClusterName))

@@ -14,34 +14,74 @@ namespace ModularServerRack.Simulation
 {
     public enum MsrResearchBranch
     {
-        Compute    = 0,
-        Storage    = 1,
-        Networking = 2
+        Silicon      = 0,
+        Chassis      = 1,
+        SanAndFabric = 2,
+        Firmware     = 3
     }
 
     public enum MsrResearchNodeId
     {
-        None       = -1,
-        ComputeT2  = 0,
-        ComputeT3  = 1,
-        ComputeT4  = 2,
-        StorageT2  = 3,
-        StorageT3  = 4,
-        StorageT4  = 5,
-        NetworkT2  = 6,
-        NetworkT3  = 7,
-        NetworkT4  = 8,
-        AutoDrs    = 9
+        None          = -1,
+        SiliconCpuT2  = 0,
+        SiliconGpuT2  = 1,
+        SiliconT3     = 2,
+        SiliconT4     = 3,
+        BladesT2      = 4,
+        BladeGpuT2    = 5,
+        BladeHeavyT3  = 6,
+        StorageT2     = 7,
+        NetworkT2     = 8,
+        StorageT3     = 9,
+        NetworkT3     = 10,
+        StorageT4     = 11,
+        NetworkT4     = 12,
+        AutoDrs       = 13,
+        SanDedupT2    = 14,
+        SchedTuningT3 = 15,
+        TunnelCompT4  = 16
     }
 
     public enum MsrResearchPhase
     {
-        Idle        = 0, // Not started
-        Downloading = 1, // Phase 1: Downloading reference schematics & datasets (WAN -> R&D SAN)
-        Computing   = 2, // Phase 2: Crunching RP & accumulating research telemetry on R&D SAN
-        Uploading   = 3, // Phase 3: Uploading final research dataset to Orbital Verification Lab (SAN -> WAN)
-        Verifying   = 4, // Phase 4: Off-world Lab verification & blueprint signing (runs independently!)
-        Unlocked    = 5  // Certified & live in every Electronics Printer
+        Idle        = 0,
+        Downloading = 1,
+        Computing   = 2,
+        Uploading   = 3,
+        Verifying   = 4,
+        Unlocked    = 5
+    }
+
+    public enum MsrResearchFundingTier : byte
+    {
+        Standard    = 0,
+        Funded      = 1,
+        Accelerated = 2
+    }
+
+    public enum MsrResearchRoleKind : byte
+    {
+        Control      = 0,
+        Database     = 1,
+        CpuSim       = 2,
+        GpuAccel     = 3,
+        SanBench     = 4,
+        SanMeta      = 5,
+        NetPacket    = 6,
+        LatencyProbe = 7,
+        ThermalSim   = 8,
+        HeavyMem     = 9
+    }
+
+    public struct MsrResearchQueuedVm
+    {
+        public string Name;
+        public MsrResearchRoleKind RoleKind;
+        public int CpuCores;
+        public int RamGb;
+        public int GpuCores;
+        public int GpuVramGb;
+        public string MissingReason;
     }
 
     public sealed class MsrResearchNode
@@ -49,33 +89,65 @@ namespace ModularServerRack.Simulation
         public MsrResearchNodeId Id;
         public MsrResearchBranch Branch;
         public int TargetTier; // 2, 3, 4
+        /// <summary>
+        /// Baseline silicon tier expected to run this research project without a Clock Cap warning.
+        /// Researching Tier T (2, 3, 4) is balanced for Tier T-1 (1, 2, 3) hardware.
+        /// </summary>
+        public int ExpectedLabSiliconTier => Math.Max(1, TargetTier - 1);
         public bool IsSoftwareNode;
-        public MsrResearchNodeId Prerequisite;
+        public MsrResearchNodeId Prerequisite  = MsrResearchNodeId.None;
+        public MsrResearchNodeId Prerequisite2 = MsrResearchNodeId.None;
         public string Title = string.Empty;
+        public string ShortLabel = string.Empty;
         public string UnlocksSummary = string.Empty;
         public string AlloyHint = string.Empty;
+        public string LabProfileSummary = string.Empty;
 
-        // 4-Phase Requirements
-        public float DownloadDatasetGb;     // Phase 1: WAN -> SAN ingest payload
-        public double RequiredRp;           // Phase 2: Exponential compute work
-        public float RequiredStorageTb;     // Phase 2: Peak SAN storage accumulated from 0 -> 100% compute!
-        public float UploadTelemetryGb;     // Phase 3: Compressed dataset uploaded SAN -> WAN to Lab
-        public float VerificationSeconds;   // Phase 4: Off-world Lab verification & blueprint certification
+        // 4-Phase Baseline Requirements & Seed Grant
+        public int BaseGrantCredits;
+        public float DownloadDatasetGb;     // Phase 1: WAN -> Lab SAN ingest
+        public double RequiredRp;           // Phase 2: Compute work
+        public float RequiredStorageTb;     // Phase 2: Baseline peak SAN scratch
+        public float UploadTelemetryGb;     // Phase 3: Uploaded SAN -> WAN to Lab
+        public float VerificationSeconds;   // Phase 4: Baseline Orbital Lab verify
 
-        // Live Persisted Progress
+        // Live Persisted Progress & Funding
         public MsrResearchPhase Phase = MsrResearchPhase.Idle;
         public float DownloadDoneGb;
         public double ProgressRp;
-        public float AccumulatedStorageTb;  // Grows live as Compute progresses; freed when Upload completes!
+        public float AccumulatedStorageTb;
         public float UploadDoneGb;
         public float VerificationDoneSec;
         public bool Unlocked;
+        public MsrResearchFundingTier FundingTier = MsrResearchFundingTier.Standard;
+        public int PaidGrantCredits;
+        public float CleanScaleWeightedSum;
+        public float CleanScaleSampleSec;
 
-        // Live Transient Telemetry (updated every 0.5 s tick)
+        // Live Transient Telemetry (updated every 0.5 s tick & synced to MP clients)
         public float LastTransferRateGBps;
         public string TransferBottleneck = string.Empty;
         public bool IsStorageStalled;
         public string PhaseStatusNote = string.Empty;
+        public float LiveRpPerSec;
+        public int CoreFleetTotal;
+        public int CoreFleetRunning;
+        public int SweepWorkerCount;
+        public float AvgLabHostDelayMs;
+        public float CtrlDbAvgDelayMs;
+        public int ClockCappedVmCount;
+        public int ContendedVmCount;
+        public string ScaleOutAdvice = string.Empty;
+        public readonly List<MsrResearchQueuedVm> QueuedVms = new List<MsrResearchQueuedVm>(8);
+
+        public float EffectiveStorageTb =>
+            Math.Max(0.5f, RequiredStorageTb * MsrResearchEngine.GetSanMultiplier(FundingTier));
+
+        public float EffectiveVerifySeconds =>
+            Math.Max(10f, VerificationSeconds * MsrResearchEngine.GetVerifyTimeMultiplier(FundingTier));
+
+        public float CleanScaleScore =>
+            CleanScaleSampleSec > 0.5f ? Mathf.Clamp01(CleanScaleWeightedSum / CleanScaleSampleSec) : 1f;
 
         public float DownloadFraction => DownloadDatasetGb > 0.01f
             ? Mathf.Clamp01(DownloadDoneGb / DownloadDatasetGb) : 1f;
@@ -84,11 +156,14 @@ namespace ModularServerRack.Simulation
             ? (Unlocked ? 1f : (float)Math.Min(1.0, Math.Max(0.0, ProgressRp / RequiredRp)))
             : (Unlocked ? 1f : 0f);
 
+        public int ComputeStageIndex =>
+            ComputeFraction < 0.25f ? 0 : (ComputeFraction < 0.70f ? 1 : 2);
+
         public float UploadFraction => UploadTelemetryGb > 0.01f
             ? Mathf.Clamp01(UploadDoneGb / UploadTelemetryGb) : 1f;
 
-        public float VerifyFraction => VerificationSeconds > 0.01f
-            ? Mathf.Clamp01(VerificationDoneSec / VerificationSeconds) : 1f;
+        public float VerifyFraction => EffectiveVerifySeconds > 0.01f
+            ? Mathf.Clamp01(VerificationDoneSec / EffectiveVerifySeconds) : 1f;
 
         public float OverallFraction
         {
@@ -106,14 +181,24 @@ namespace ModularServerRack.Simulation
             }
         }
 
-        public double RemainingRp => (Unlocked || Phase >= MsrResearchPhase.Uploading) ? 0.0 : Math.Max(0.0, RequiredRp - ProgressRp);
-        public float RemainingVerifySec => Phase == MsrResearchPhase.Verifying ? Math.Max(0f, VerificationSeconds - VerificationDoneSec) : 0f;
+        public double RemainingRp => (Unlocked || Phase >= MsrResearchPhase.Uploading)
+            ? 0.0
+            : Math.Max(0.0, RequiredRp - ProgressRp);
+
+        public float RemainingVerifySec => Phase == MsrResearchPhase.Verifying
+            ? Math.Max(0f, EffectiveVerifySeconds - VerificationDoneSec)
+            : 0f;
+
         public bool HoldsSanData => !Unlocked && AccumulatedStorageTb > 0.01f &&
-                                    (Phase == MsrResearchPhase.Downloading || Phase == MsrResearchPhase.Computing || Phase == MsrResearchPhase.Uploading);
+                                    (Phase == MsrResearchPhase.Downloading ||
+                                     Phase == MsrResearchPhase.Computing ||
+                                     Phase == MsrResearchPhase.Uploading);
     }
 
     public struct MsrGroupRdTelemetry
     {
+        public long ScopeId;
+        public string SiteName;
         public string GroupName;
         public bool RdEnabled;
         public float RpPerSec;
@@ -126,30 +211,51 @@ namespace ModularServerRack.Simulation
         public float PhysicalStorageTb;
         public float FreeStorageIoGbps;
         public float ReservedRdStorageTb;
+        public int RunningVmCount;
+        public int QueuedVmCount;
+        public float AvgDelayMs;
         public string StatusNote;
     }
 
     /// <summary>
-    /// World-wide 4-Phase Server R&amp;D Tech Tree (3 Branches x 3 Tiers: T2, T3, T4) with live Electronics Printer gating:
-    ///   1. DOWNLOADING (WAN -> R&amp;D SAN): Ingest reference schematics &amp; seed datasets.
-    ///   2. COMPUTING   (CPU/GPU + Accumulating SAN TB): Crunch exponential RP while writing live datasets onto R&amp;D SAN!
-    ///   3. UPLOADING   (R&amp;D SAN -> WAN): Transmit final telemetry bundle to the Orbital Verification Lab (frees SAN on 100%).
-    ///   4. VERIFYING   (Off-World Lab): Independent peer review &amp; blueprint signing (servers are freed immediately to start next node!).
+    /// 4-Track, 17-Node Living R&amp;D Engine with Dedicated R&amp;D Lab Clusters, Scale-Out VM Fleets,
+    /// Credit Grant Funding Tiers, Clean Certification Rebates + Standing Yield XP, Zero-Rob WAN,
+    /// Optional 2nd Concurrent Lab Slot (Low-Jitter Kernel), and Live Electronics Printer Gating.
     /// </summary>
     public static class MsrResearchEngine
     {
-        public static readonly MsrResearchNode[] Nodes = CreateDefaultNodes();
-        public static MsrResearchNodeId ActiveNodeId { get; private set; } = MsrResearchNodeId.None;
+        public const int MinLabWanCapPct = 10;
+        public const int MaxLabWanCapPct = 75;
+        public const int DefaultLabWanCapPct = 25;
 
+        public static readonly MsrResearchNode[] Nodes = CreateDefaultNodes();
+
+        public static MsrResearchNodeId ActiveHwNodeId { get; private set; } = MsrResearchNodeId.None;
+        public static MsrResearchNodeId ActiveSwNodeId { get; private set; } = MsrResearchNodeId.None;
+        public static MsrResearchNodeId ActiveNodeId =>
+            ActiveHwNodeId != MsrResearchNodeId.None ? ActiveHwNodeId : ActiveSwNodeId;
+
+        public static int LabWanCapPct { get; private set; } = DefaultLabWanCapPct;
+        public static float LabWanCapFraction => Mathf.Clamp(LabWanCapPct, MinLabWanCapPct, MaxLabWanCapPct) * 0.01f;
+        public static bool HasParallelLabSlot => IsUnlocked(MsrResearchNodeId.SchedTuningT3);
+
+        // Temporary set populated only while importing legacy (<V7) RGRP save lines before contract role migration
         public static readonly HashSet<string> RdEnabledGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        public static readonly Dictionary<string, MsrGroupRdTelemetry> GroupTelemetry = new Dictionary<string, MsrGroupRdTelemetry>(StringComparer.OrdinalIgnoreCase);
-        public static readonly Dictionary<string, float> RdStorageUsedByGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+
+        public static readonly Dictionary<string, MsrGroupRdTelemetry> GroupTelemetry =
+            new Dictionary<string, MsrGroupRdTelemetry>(StringComparer.OrdinalIgnoreCase);
+        public static readonly Dictionary<string, float> RdStorageUsedByGroup =
+            new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly List<MsrResearchNode> _activeNodesScratch = new List<MsrResearchNode>(2);
 
         public static float TotalWorldRpPerSec { get; private set; }
         public static float TotalWorldRdFreeStorageTb { get; private set; }
         public static float TotalWorldRdStorageIoGBps { get; private set; }
         public static float TotalWorldRdWanGBps { get; private set; }
         public static int ContributingGroupCount { get; private set; }
+        public static int TotalLabRunningVms { get; private set; }
+        public static int TotalLabQueuedVms { get; private set; }
         public static string LastUnlockBanner { get; private set; } = string.Empty;
         public static float LastUnlockBannerExpireTime { get; private set; }
         public static int ResearchRevision { get; private set; }
@@ -158,144 +264,404 @@ namespace ModularServerRack.Simulation
         {
             return new[]
             {
-                // Branch 1: Compute Architecture (50% of each tier's compute cost; ~2 full Storage Racks of SAN scratch)
-                // Late-game calibrated: 5 full T1 Compute Racks (30 servers = 1,380 RP/s) take ~5.5h real-time for all of Tier 2!
+                // =====================================================================
+                // Track 1: Silicon & Compute (CPU, ECC RAM & GPU Accelerators)
+                // =====================================================================
                 new MsrResearchNode
                 {
-                    Id = MsrResearchNodeId.ComputeT2, Branch = MsrResearchBranch.Compute, TargetTier = 2,
+                    Id = MsrResearchNodeId.SiliconCpuT2, Branch = MsrResearchBranch.Silicon, TargetTier = 2,
                     Prerequisite = MsrResearchNodeId.None,
-                    Title = "Tier 2 Compute Architecture",
-                    UnlocksSummary = "CPU/RAM/GPU T2 · 4U Blade Enclosure · Blade Workbench · Blades S1 & G1",
+                    Title = "Tier 2 Compute Silicon",
+                    ShortLabel = "CPU + RAM T2",
+                    UnlocksSummary = "CPU T2 (16C @ 3.0 GHz) · ECC RAM T2 (32 GB)",
                     AlloyHint = "Steel & Electrum",
+                    LabProfileSummary = "CPU + High RAM (rd-sim, rd-db)",
+                    BaseGrantCredits = 1500,
+                    DownloadDatasetGb = 4f,
+                    RequiredRp = 5_000_000.0,
+                    RequiredStorageTb = 120f,
+                    UploadTelemetryGb = 4f,
+                    VerificationSeconds = 150f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.SiliconGpuT2, Branch = MsrResearchBranch.Silicon, TargetTier = 2,
+                    Prerequisite = MsrResearchNodeId.SiliconCpuT2,
+                    Title = "Tier 2 GPU Accelerators",
+                    ShortLabel = "GPU T2",
+                    UnlocksSummary = "GPU T2 (16 pGPU @ 2.2 GHz / 24 GB VRAM)",
+                    AlloyHint = "Steel & Electrum",
+                    LabProfileSummary = "GPU + VRAM Compute (rd-gpu, rd-sim)",
+                    BaseGrantCredits = 2200,
+                    DownloadDatasetGb = 4f,
+                    RequiredRp = 4_500_000.0,
+                    RequiredStorageTb = 100f,
+                    UploadTelemetryGb = 4f,
+                    VerificationSeconds = 150f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.SiliconT3, Branch = MsrResearchBranch.Silicon, TargetTier = 3,
+                    Prerequisite = MsrResearchNodeId.SiliconGpuT2,
+                    Title = "Tier 3 Enterprise Silicon",
+                    ShortLabel = "CPU/RAM/GPU T3",
+                    UnlocksSummary = "CPU T3 (32C @ 3.7G) · RAM T3 (64 GB) · GPU T3 (32p @ 3.0G / 48 GB)",
+                    AlloyHint = "Invar, Constantan & Solder",
+                    LabProfileSummary = "High-Clock CPU + GPU + RAM",
+                    BaseGrantCredits = 14000,
+                    DownloadDatasetGb = 24f,
+                    RequiredRp = 95_000_000.0,
+                    RequiredStorageTb = 680f,
+                    UploadTelemetryGb = 20f,
+                    VerificationSeconds = 360f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.SiliconT4, Branch = MsrResearchBranch.Silicon, TargetTier = 4,
+                    Prerequisite = MsrResearchNodeId.SiliconT3,
+                    Title = "Tier 4 Flagship Silicon",
+                    ShortLabel = "CPU/RAM/GPU T4",
+                    UnlocksSummary = "CPU T4 (64C @ 4.4G) · RAM T4 (128 GB) · GPU T4 (64p @ 3.8G / 96 GB)",
+                    AlloyHint = "Astroloy, Stellite & Waspaloy",
+                    LabProfileSummary = "Flagship Multi-Rack CPU + GPU + RAM",
+                    BaseGrantCredits = 65000,
+                    DownloadDatasetGb = 110f,
+                    RequiredRp = 1_150_000_000.0,
+                    RequiredStorageTb = 1900f,
+                    UploadTelemetryGb = 75f,
+                    VerificationSeconds = 600f
+                },
+
+                // =====================================================================
+                // Track 2: High-Density Chassis (4U Twin-Node Blades)
+                // =====================================================================
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.BladesT2, Branch = MsrResearchBranch.Chassis, TargetTier = 2,
+                    Prerequisite = MsrResearchNodeId.SiliconCpuT2,
+                    Title = "4U Blade Ecosystem & S1",
+                    ShortLabel = "4U Blades + S1",
+                    UnlocksSummary = "4U Blade Enclosure · Blade Workbench · Compute Blade S1 (1C / 8R)",
+                    AlloyHint = "Steel & Electrum",
+                    LabProfileSummary = "High-Density Thermal & CPU (rd-therm, rd-sim)",
+                    BaseGrantCredits = 2000,
+                    DownloadDatasetGb = 3f,
+                    RequiredRp = 3_000_000.0,
+                    RequiredStorageTb = 65f,
+                    UploadTelemetryGb = 3f,
+                    VerificationSeconds = 120f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.BladeGpuT2, Branch = MsrResearchBranch.Chassis, TargetTier = 2,
+                    Prerequisite = MsrResearchNodeId.BladesT2,
+                    Prerequisite2 = MsrResearchNodeId.SiliconGpuT2,
+                    Title = "Compute Blade G1",
+                    ShortLabel = "Blade G1 (GPU)",
+                    UnlocksSummary = "Compute Blade G1 (1C / 4R / 1G flat 90° PCIe riser)",
+                    AlloyHint = "Steel & Electrum",
+                    LabProfileSummary = "Single-GPU Thermal Duct (rd-gpu, rd-therm)",
+                    BaseGrantCredits = 1800,
+                    DownloadDatasetGb = 2.5f,
+                    RequiredRp = 2_000_000.0,
+                    RequiredStorageTb = 45f,
+                    UploadTelemetryGb = 2.5f,
+                    VerificationSeconds = 120f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.BladeHeavyT3, Branch = MsrResearchBranch.Chassis, TargetTier = 3,
+                    Prerequisite = MsrResearchNodeId.BladesT2,
+                    Prerequisite2 = MsrResearchNodeId.SiliconT3,
+                    Title = "Compute Blade H2",
+                    ShortLabel = "Blade H2 (2C/16R)",
+                    UnlocksSummary = "Compute Blade H2 (2C / 16R tandem dual-socket)",
+                    AlloyHint = "Invar, Constantan & Solder",
+                    LabProfileSummary = "Heavy RAM + Dual-Socket Thermal (rd-sim, rd-mem)",
+                    BaseGrantCredits = 12000,
+                    DownloadDatasetGb = 14f,
+                    RequiredRp = 45_000_000.0,
+                    RequiredStorageTb = 280f,
+                    UploadTelemetryGb = 12f,
+                    VerificationSeconds = 300f
+                },
+
+                // =====================================================================
+                // Track 3: All-Flash SAN & Optical Fabric (Storage & Networking)
+                // =====================================================================
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.StorageT2, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 2,
+                    Prerequisite = MsrResearchNodeId.None,
+                    Title = "Tier 2 All-Flash SAN",
+                    ShortLabel = "SSD T2",
+                    UnlocksSummary = "Enterprise SSD T2 (12 TB · 2.5 GB/s)",
+                    AlloyHint = "Steel & Gold",
+                    LabProfileSummary = "SAN I/O + RAM Metadata (rd-bench, rd-meta)",
+                    BaseGrantCredits = 1400,
                     DownloadDatasetGb = 6f,
-                    RequiredRp = 14_000_000.0,
-                    RequiredStorageTb = 320f,
+                    RequiredRp = 7_000_000.0,
+                    RequiredStorageTb = 180f,
+                    UploadTelemetryGb = 6f,
+                    VerificationSeconds = 150f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.NetworkT2, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 2,
+                    Prerequisite = MsrResearchNodeId.None,
+                    Title = "Tier 2 Spine Networking",
+                    ShortLabel = "LAN + WAN T2",
+                    UnlocksSummary = "LAN T2 (14 Srv / 80 Gbps) · WAN T2 (5 Gbps / 20 ms)",
+                    AlloyHint = "Steel & Electrum",
+                    LabProfileSummary = "High-GHz Fabric + Probe (rd-pkt, rd-lat)",
+                    BaseGrantCredits = 1400,
+                    DownloadDatasetGb = 6f,
+                    RequiredRp = 7_000_000.0,
+                    RequiredStorageTb = 140f,
+                    UploadTelemetryGb = 6f,
+                    VerificationSeconds = 150f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.StorageT3, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 3,
+                    Prerequisite = MsrResearchNodeId.StorageT2,
+                    Title = "Tier 3 Enterprise SAN",
+                    ShortLabel = "SSD T3",
+                    UnlocksSummary = "Enterprise SSD T3 (32 TB · 6.0 GB/s)",
+                    AlloyHint = "Invar, Constantan & Solder",
+                    LabProfileSummary = "Heavy SAN I/O + Endurance Scrub (rd-bench, rd-meta)",
+                    BaseGrantCredits = 11000,
+                    DownloadDatasetGb = 32f,
+                    RequiredRp = 70_000_000.0,
+                    RequiredStorageTb = 900f,
+                    UploadTelemetryGb = 28f,
+                    VerificationSeconds = 360f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.NetworkT3, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 3,
+                    Prerequisite = MsrResearchNodeId.NetworkT2,
+                    Title = "Tier 3 Optical Carrier Fabric",
+                    ShortLabel = "LAN + WAN T3",
+                    UnlocksSummary = "LAN T3 (30 Srv / 250 Gbps) · WAN T3 (20 Gbps / 8 ms)",
+                    AlloyHint = "Invar, Constantan & Solder",
+                    LabProfileSummary = "Carrier Packet + [LAT] Probe (rd-pkt, rd-lat)",
+                    BaseGrantCredits = 11000,
+                    DownloadDatasetGb = 36f,
+                    RequiredRp = 70_000_000.0,
+                    RequiredStorageTb = 720f,
+                    UploadTelemetryGb = 28f,
+                    VerificationSeconds = 360f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.StorageT4, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 4,
+                    Prerequisite = MsrResearchNodeId.StorageT3,
+                    Title = "Tier 4 Flagship NVMe",
+                    ShortLabel = "SSD T4",
+                    UnlocksSummary = "Enterprise SSD T4 (80 TB · 14.0 GB/s)",
+                    AlloyHint = "Astroloy & Stellite",
+                    LabProfileSummary = "Petabyte-Class SAN Bench (rd-bench, rd-meta)",
+                    BaseGrantCredits = 55000,
+                    DownloadDatasetGb = 150f,
+                    RequiredRp = 800_000_000.0,
+                    RequiredStorageTb = 2600f,
+                    UploadTelemetryGb = 95f,
+                    VerificationSeconds = 600f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.NetworkT4, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 4,
+                    Prerequisite = MsrResearchNodeId.NetworkT3,
+                    Title = "Tier 4 Quantum-Sync Fabric",
+                    ShortLabel = "LAN + WAN T4",
+                    UnlocksSummary = "LAN T4 (64 Srv / 800 Gbps) · WAN T4 (80 Gbps / 2 ms)",
+                    AlloyHint = "Astroloy, Stellite & Waspaloy",
+                    LabProfileSummary = "Quantum-Sync Optical Fabric (rd-pkt, rd-lat)",
+                    BaseGrantCredits = 55000,
+                    DownloadDatasetGb = 160f,
+                    RequiredRp = 800_000_000.0,
+                    RequiredStorageTb = 2200f,
+                    UploadTelemetryGb = 100f,
+                    VerificationSeconds = 600f
+                },
+
+                // =====================================================================
+                // Track 4: MSR-VE Hypervisor & Firmware (Permanent ROI Software!)
+                // =====================================================================
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.AutoDrs, Branch = MsrResearchBranch.Firmware, TargetTier = 2,
+                    IsSoftwareNode = true,
+                    Prerequisite = MsrResearchNodeId.None,
+                    Title = "Auto-DRS & Latency Scheduler",
+                    ShortLabel = "Auto-DRS T2",
+                    UnlocksSummary = "Software: Auto-DRS (15s scheduler) + latency-aware offer placement",
+                    AlloyHint = "No Blueprints — Pure Hypervisor Firmware",
+                    LabProfileSummary = "Lightweight CPU Sandbox (2–3 VMs, 0 GPU)",
+                    BaseGrantCredits = 600,
+                    DownloadDatasetGb = 2.5f,
+                    RequiredRp = 180_000.0,
+                    RequiredStorageTb = 8f,
+                    UploadTelemetryGb = 2f,
+                    VerificationSeconds = 60f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.SanDedupT2, Branch = MsrResearchBranch.Firmware, TargetTier = 2,
+                    IsSoftwareNode = true,
+                    Prerequisite = MsrResearchNodeId.AutoDrs,
+                    Title = "Live SAN Deduplication",
+                    ShortLabel = "SAN Dedup T2",
+                    UnlocksSummary = "Firmware: -12% live vDisk growth & +25% compaction speed on all clusters",
+                    AlloyHint = "No Blueprints — Permanent SAN Efficiency ROI",
+                    LabProfileSummary = "RAM + SAN Metadata Sandbox (rd-meta)",
+                    BaseGrantCredits = 3500,
+                    DownloadDatasetGb = 3f,
+                    RequiredRp = 1_800_000.0,
+                    RequiredStorageTb = 24f,
+                    UploadTelemetryGb = 2.5f,
+                    VerificationSeconds = 90f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.SchedTuningT3, Branch = MsrResearchBranch.Firmware, TargetTier = 3,
+                    IsSoftwareNode = true,
+                    Prerequisite = MsrResearchNodeId.SanDedupT2,
+                    Title = "Low-Jitter Kernel",
+                    ShortLabel = "Kernel + 2nd Lab",
+                    UnlocksSummary = "Firmware: -20% Host CPU/GPU Delay (ms) + 2nd Parallel Lab Slot (1 HW + 1 SW)",
+                    AlloyHint = "No Blueprints — Unlocks Concurrent HW + SW Research",
+                    LabProfileSummary = "High-GHz [LAT] Timing Sandbox (rd-lat)",
+                    BaseGrantCredits = 16000,
+                    DownloadDatasetGb = 8f,
+                    RequiredRp = 18_000_000.0,
+                    RequiredStorageTb = 90f,
                     UploadTelemetryGb = 6f,
                     VerificationSeconds = 180f
                 },
                 new MsrResearchNode
                 {
-                    Id = MsrResearchNodeId.ComputeT3, Branch = MsrResearchBranch.Compute, TargetTier = 3,
-                    Prerequisite = MsrResearchNodeId.ComputeT2,
-                    Title = "Tier 3 Enterprise Compute",
-                    UnlocksSummary = "CPU/RAM/GPU T3 · Heavy Dual-Socket Blade H2 (2C / 16R)",
-                    AlloyHint = "Invar, Constantan & Solder",
-                    DownloadDatasetGb = 28f,
-                    RequiredRp = 140_000_000.0,
-                    RequiredStorageTb = 960f,
-                    UploadTelemetryGb = 24f,
-                    VerificationSeconds = 360f
-                },
-                new MsrResearchNode
-                {
-                    Id = MsrResearchNodeId.ComputeT4, Branch = MsrResearchBranch.Compute, TargetTier = 4,
-                    Prerequisite = MsrResearchNodeId.ComputeT3,
-                    Title = "Tier 4 Flagship Compute",
-                    UnlocksSummary = "CPU T4 (64 pCPU @ 4.4 GHz) · RAM T4 (128 GB) · GPU T4 (64 pGPU @ 3.8 GHz / 96 GB)",
-                    AlloyHint = "Astroloy, Stellite & Waspaloy",
-                    DownloadDatasetGb = 120f,
-                    RequiredRp = 1_600_000_000.0,
-                    RequiredStorageTb = 2600f,
-                    UploadTelemetryGb = 80f,
-                    VerificationSeconds = 600f
-                },
-
-                // Branch 2: All-Flash Storage (25% compute cost, heaviest SAN accumulation: >2 full Storage Racks!)
-                new MsrResearchNode
-                {
-                    Id = MsrResearchNodeId.StorageT2, Branch = MsrResearchBranch.Storage, TargetTier = 2,
-                    Prerequisite = MsrResearchNodeId.None,
-                    Title = "Tier 2 All-Flash SAN",
-                    UnlocksSummary = "Enterprise SSD T2 (12 TB · 2.5 GB/s)",
-                    AlloyHint = "Steel & Gold",
-                    DownloadDatasetGb = 8f,
-                    RequiredRp = 7_000_000.0,
-                    RequiredStorageTb = 360f,
-                    UploadTelemetryGb = 8f,
-                    VerificationSeconds = 180f
-                },
-                new MsrResearchNode
-                {
-                    Id = MsrResearchNodeId.StorageT3, Branch = MsrResearchBranch.Storage, TargetTier = 3,
-                    Prerequisite = MsrResearchNodeId.StorageT2,
-                    Title = "Tier 3 Enterprise SAN",
-                    UnlocksSummary = "Enterprise SSD T3 (32 TB · 6.0 GB/s)",
-                    AlloyHint = "Invar, Constantan & Solder",
-                    DownloadDatasetGb = 36f,
-                    RequiredRp = 70_000_000.0,
-                    RequiredStorageTb = 1100f,
-                    UploadTelemetryGb = 30f,
-                    VerificationSeconds = 360f
-                },
-                new MsrResearchNode
-                {
-                    Id = MsrResearchNodeId.StorageT4, Branch = MsrResearchBranch.Storage, TargetTier = 4,
-                    Prerequisite = MsrResearchNodeId.StorageT3,
-                    Title = "Tier 4 Flagship NVMe",
-                    UnlocksSummary = "Enterprise SSD T4 (80 TB · 14.0 GB/s)",
-                    AlloyHint = "Astroloy & Stellite",
-                    DownloadDatasetGb = 160f,
-                    RequiredRp = 800_000_000.0,
-                    RequiredStorageTb = 3000f,
-                    UploadTelemetryGb = 100f,
-                    VerificationSeconds = 600f
-                },
-
-                // Branch 3: Spine Networking (25% compute cost, ~2 Storage Racks + compact Lab Upload!)
-                new MsrResearchNode
-                {
-                    Id = MsrResearchNodeId.NetworkT2, Branch = MsrResearchBranch.Networking, TargetTier = 2,
-                    Prerequisite = MsrResearchNodeId.None,
-                    Title = "Tier 2 Spine Networking",
-                    UnlocksSummary = "LAN T2 (14 Srv / 80 Gbps) · WAN T2 (5 Gbps / 20ms)",
-                    AlloyHint = "Steel & Electrum",
-                    DownloadDatasetGb = 9f,
-                    RequiredRp = 7_000_000.0,
-                    RequiredStorageTb = 280f,
-                    UploadTelemetryGb = 8f,
-                    VerificationSeconds = 180f
-                },
-                new MsrResearchNode
-                {
-                    Id = MsrResearchNodeId.NetworkT3, Branch = MsrResearchBranch.Networking, TargetTier = 3,
-                    Prerequisite = MsrResearchNodeId.NetworkT2,
-                    Title = "Tier 3 Optical Carrier Fabric",
-                    UnlocksSummary = "LAN T3 (30 Srv / 250 Gbps) · WAN T3 (20 Gbps / 8ms)",
-                    AlloyHint = "Invar, Constantan & Solder",
-                    DownloadDatasetGb = 42f,
-                    RequiredRp = 70_000_000.0,
-                    RequiredStorageTb = 900f,
-                    UploadTelemetryGb = 32f,
-                    VerificationSeconds = 360f
-                },
-                new MsrResearchNode
-                {
-                    Id = MsrResearchNodeId.NetworkT4, Branch = MsrResearchBranch.Networking, TargetTier = 4,
-                    Prerequisite = MsrResearchNodeId.NetworkT3,
-                    Title = "Tier 4 Quantum-Sync Fabric",
-                    UnlocksSummary = "LAN T4 (64 Srv / 800 Gbps) · WAN T4 (80 Gbps / 2ms)",
-                    AlloyHint = "Astroloy, Stellite & Waspaloy",
-                    DownloadDatasetGb = 180f,
-                    RequiredRp = 800_000_000.0,
-                    RequiredStorageTb = 2400f,
-                    UploadTelemetryGb = 110f,
-                    VerificationSeconds = 600f
-                },
-                new MsrResearchNode
-                {
-                    Id = MsrResearchNodeId.AutoDrs, Branch = MsrResearchBranch.Compute, TargetTier = 2,
+                    Id = MsrResearchNodeId.TunnelCompT4, Branch = MsrResearchBranch.Firmware, TargetTier = 4,
                     IsSoftwareNode = true,
-                    Prerequisite = MsrResearchNodeId.None,
-                    Title = "MSR-VE Auto-DRS & Latency Scheduler",
-                    UnlocksSummary = "Software: Auto-DRS rebalancing (15s cooldown) + latency-aware offer placement",
-                    AlloyHint = "No Blueprints - Pure Hypervisor Firmware",
-                    DownloadDatasetGb = 2.5f,
-                    RequiredRp = 180_000.0,
-                    RequiredStorageTb = 8.0f,
-                    UploadTelemetryGb = 2.0f,
-                    VerificationSeconds = 60f
+                    Prerequisite = MsrResearchNodeId.SchedTuningT3,
+                    Title = "Optical Tunnel Compression",
+                    ShortLabel = "Tunnel +5% Yield",
+                    UnlocksSummary = "Firmware: +50% Cross-Site WAN Migration speed + +5% Standing Yield bonus",
+                    AlloyHint = "No Blueprints — Permanent Global Contract Yield Boost",
+                    LabProfileSummary = "Multi-Node Fabric Sandbox (rd-pkt, rd-lat)",
+                    BaseGrantCredits = 45000,
+                    DownloadDatasetGb = 24f,
+                    RequiredRp = 120_000_000.0,
+                    RequiredStorageTb = 240f,
+                    UploadTelemetryGb = 18f,
+                    VerificationSeconds = 300f
                 }
             };
+        }
+
+        // =====================================================================
+        // FUNDING TIER CURVES
+        // =====================================================================
+        public static float GetGrantCostMultiplier(MsrResearchFundingTier tier)
+        {
+            switch (tier)
+            {
+                case MsrResearchFundingTier.Funded:      return 1.6f;
+                case MsrResearchFundingTier.Accelerated: return 2.4f;
+                default:                                 return 1.0f;
+            }
+        }
+
+        public static float GetRpMultiplier(MsrResearchFundingTier tier)
+        {
+            switch (tier)
+            {
+                case MsrResearchFundingTier.Funded:      return 1.30f;
+                case MsrResearchFundingTier.Accelerated: return 1.65f;
+                default:                                 return 1.00f;
+            }
+        }
+
+        public static float GetSanMultiplier(MsrResearchFundingTier tier)
+        {
+            switch (tier)
+            {
+                case MsrResearchFundingTier.Funded:      return 0.80f;
+                case MsrResearchFundingTier.Accelerated: return 0.65f;
+                default:                                 return 1.00f;
+            }
+        }
+
+        public static float GetVerifyTimeMultiplier(MsrResearchFundingTier tier)
+        {
+            switch (tier)
+            {
+                case MsrResearchFundingTier.Funded:      return 0.65f;
+                case MsrResearchFundingTier.Accelerated: return 0.40f;
+                default:                                 return 1.00f;
+            }
+        }
+
+        public static string GetFundingTierLabel(MsrResearchFundingTier tier)
+        {
+            switch (tier)
+            {
+                case MsrResearchFundingTier.Funded:      return "Funded (1.30x RP · -20% SAN)";
+                case MsrResearchFundingTier.Accelerated: return "Accelerated (1.65x RP · -35% SAN)";
+                default:                                 return "Standard (1.00x)";
+            }
+        }
+
+        public static string GetFundingTierShort(MsrResearchFundingTier tier)
+        {
+            switch (tier)
+            {
+                case MsrResearchFundingTier.Funded:      return "Funded";
+                case MsrResearchFundingTier.Accelerated: return "Accelerated";
+                default:                                 return "Standard";
+            }
+        }
+
+        public static int ComputeGrantCost(MsrResearchNode node, MsrResearchFundingTier tier)
+        {
+            if (node == null || node.BaseGrantCredits <= 0) return 0;
+            return Math.Max(50, Mathf.RoundToInt(node.BaseGrantCredits * GetGrantCostMultiplier(tier)));
+        }
+
+        public static void SetLabWanCapPercent(int pct)
+        {
+            int clamped = ((Mathf.Clamp(pct, MinLabWanCapPct, MaxLabWanCapPct) + 2) / 5) * 5;
+            if (clamped != LabWanCapPct)
+            {
+                LabWanCapPct = clamped;
+                ResearchRevision++;
+            }
+        }
+
+        public static bool IsNodeActive(MsrResearchNodeId id)
+        {
+            return id != MsrResearchNodeId.None && (ActiveHwNodeId == id || ActiveSwNodeId == id);
+        }
+
+        public static List<MsrResearchNode> FillActiveNodes(List<MsrResearchNode> dst = null)
+        {
+            var list = dst ?? _activeNodesScratch;
+            list.Clear();
+            MsrResearchNode hw = GetNode(ActiveHwNodeId);
+            if (hw != null && !hw.Unlocked) list.Add(hw);
+            MsrResearchNode sw = GetNode(ActiveSwNodeId);
+            if (sw != null && !sw.Unlocked && sw != hw) list.Add(sw);
+            return list;
+        }
+
+        public static bool AnyActiveStorageStalled()
+        {
+            MsrResearchNode hw = GetNode(ActiveHwNodeId);
+            if (hw != null && !hw.Unlocked && hw.IsStorageStalled) return true;
+            MsrResearchNode sw = GetNode(ActiveSwNodeId);
+            if (sw != null && !sw.Unlocked && sw.IsStorageStalled) return true;
+            return false;
         }
 
         public static void ResetAll()
@@ -319,12 +685,27 @@ namespace ModularServerRack.Simulation
                 n.UploadDoneGb = 0f;
                 n.VerificationDoneSec = 0f;
                 n.Unlocked = false;
+                n.FundingTier = MsrResearchFundingTier.Standard;
+                n.PaidGrantCredits = 0;
+                n.CleanScaleWeightedSum = 0f;
+                n.CleanScaleSampleSec = 0f;
                 n.LastTransferRateGBps = 0f;
                 n.TransferBottleneck = string.Empty;
                 n.IsStorageStalled = false;
                 n.PhaseStatusNote = string.Empty;
+                n.LiveRpPerSec = 0f;
+                n.CoreFleetTotal = 0;
+                n.CoreFleetRunning = 0;
+                n.SweepWorkerCount = 0;
+                n.AvgLabHostDelayMs = 0f;
+                n.ClockCappedVmCount = 0;
+                n.ContendedVmCount = 0;
+                n.ScaleOutAdvice = string.Empty;
+                n.QueuedVms.Clear();
             }
-            ActiveNodeId = MsrResearchNodeId.None;
+            ActiveHwNodeId = MsrResearchNodeId.None;
+            ActiveSwNodeId = MsrResearchNodeId.None;
+            LabWanCapPct = DefaultLabWanCapPct;
             RdEnabledGroups.Clear();
             GroupTelemetry.Clear();
             RdStorageUsedByGroup.Clear();
@@ -333,6 +714,8 @@ namespace ModularServerRack.Simulation
             TotalWorldRdStorageIoGBps = 0f;
             TotalWorldRdWanGBps = 0f;
             ContributingGroupCount = 0;
+            TotalLabRunningVms = 0;
+            TotalLabQueuedVms = 0;
             ResearchRevision++;
         }
 
@@ -403,7 +786,13 @@ namespace ModularServerRack.Simulation
             if (n.Prerequisite != MsrResearchNodeId.None && !IsUnlocked(n.Prerequisite))
             {
                 MsrResearchNode pre = GetNode(n.Prerequisite);
-                reason = $"Requires {pre?.Title ?? n.Prerequisite.ToString()}";
+                reason = $"Requires {pre?.ShortLabel ?? n.Prerequisite.ToString()}";
+                return false;
+            }
+            if (n.Prerequisite2 != MsrResearchNodeId.None && !IsUnlocked(n.Prerequisite2))
+            {
+                MsrResearchNode pre2 = GetNode(n.Prerequisite2);
+                reason = $"Requires {pre2?.ShortLabel ?? n.Prerequisite2.ToString()}";
                 return false;
             }
             return true;
@@ -467,10 +856,14 @@ namespace ModularServerRack.Simulation
             {
                 case MsrComponentKind.Cpu:
                 case MsrComponentKind.Ram:
+                    if (tier == 2) return IsUnlocked(MsrResearchNodeId.SiliconCpuT2);
+                    if (tier == 3) return IsUnlocked(MsrResearchNodeId.SiliconT3);
+                    return IsUnlocked(MsrResearchNodeId.SiliconT4);
+
                 case MsrComponentKind.Gpu:
-                    if (tier == 2) return IsUnlocked(MsrResearchNodeId.ComputeT2);
-                    if (tier == 3) return IsUnlocked(MsrResearchNodeId.ComputeT3);
-                    return IsUnlocked(MsrResearchNodeId.ComputeT4);
+                    if (tier == 2) return IsUnlocked(MsrResearchNodeId.SiliconGpuT2);
+                    if (tier == 3) return IsUnlocked(MsrResearchNodeId.SiliconT3);
+                    return IsUnlocked(MsrResearchNodeId.SiliconT4);
 
                 case MsrComponentKind.Drive:
                     if (tier == 2) return IsUnlocked(MsrResearchNodeId.StorageT2);
@@ -496,11 +889,30 @@ namespace ModularServerRack.Simulation
             return c;
         }
 
+        public static int GetHighestUnlockedStorageTier()
+        {
+            if (IsUnlocked(MsrResearchNodeId.StorageT4)) return 4;
+            if (IsUnlocked(MsrResearchNodeId.StorageT3)) return 3;
+            if (IsUnlocked(MsrResearchNodeId.StorageT2)) return 2;
+            return 1;
+        }
+
+        public static int GetHighestUnlockedNetworkTier()
+        {
+            if (IsUnlocked(MsrResearchNodeId.NetworkT4)) return 4;
+            if (IsUnlocked(MsrResearchNodeId.NetworkT3)) return 3;
+            if (IsUnlocked(MsrResearchNodeId.NetworkT2)) return 2;
+            return 1;
+        }
+
         public static int GetHighestUnlockedTier(MsrResearchBranch branch)
         {
+            if (branch == MsrResearchBranch.SanAndFabric)
+                return Math.Max(GetHighestUnlockedStorageTier(), GetHighestUnlockedNetworkTier());
+
             int highest = 1;
             for (int i = 0; i < Nodes.Length; i++)
-                if (Nodes[i].Branch == branch && !Nodes[i].IsSoftwareNode && Nodes[i].Unlocked && Nodes[i].TargetTier > highest)
+                if (Nodes[i].Branch == branch && Nodes[i].Unlocked && Nodes[i].TargetTier > highest)
                     highest = Nodes[i].TargetTier;
             return highest;
         }
@@ -509,40 +921,15 @@ namespace ModularServerRack.Simulation
 
         public static bool IsGroupRdEnabled(long scopeId, string groupName)
         {
-            string scoped = MsrHypervisorEngine.MakeScopedGroupKey(scopeId, groupName);
-            if (string.IsNullOrEmpty(scoped)) return false;
-            if (RdEnabledGroups.Contains(scoped)) return true;
-            if (scopeId > 0L)
-            {
-                string legacy = MsrHypervisorEngine.MakeScopedGroupKey(0L, groupName);
-                if (!string.IsNullOrEmpty(legacy) && RdEnabledGroups.Contains(legacy))
-                    return true;
-            }
-            return false;
+            return MsrHypervisorContext.GetClusterRole(scopeId, groupName) == MsrClusterRole.ResearchLab;
         }
 
         public static void SetGroupRdEnabled(string groupName, bool enabled) => SetGroupRdEnabled(0L, groupName, enabled);
 
         public static void SetGroupRdEnabled(long scopeId, string groupName, bool enabled)
         {
-            string clean = MsrServerGroups.SanitizeGroupName(groupName);
-            if (string.IsNullOrEmpty(clean)) return;
-            string scoped = MsrHypervisorEngine.MakeScopedGroupKey(scopeId, clean);
-            string legacy = MsrHypervisorEngine.MakeScopedGroupKey(0L, clean);
-            if (enabled)
-            {
-                RdEnabledGroups.Add(scoped);
-            }
-            else
-            {
-                RdEnabledGroups.Remove(scoped);
-                if (scopeId > 0L && RdEnabledGroups.Remove(legacy))
-                {
-                    var otherScopes = MsrHypervisorEngine.CollectActiveNetworkScopeIdsWithGroup(scopeId, clean);
-                    for (int i = 0; i < otherScopes.Count; i++)
-                        RdEnabledGroups.Add(MsrHypervisorEngine.MakeScopedGroupKey(otherScopes[i], clean));
-                }
-            }
+            MsrHypervisorContext.SetClusterRole(
+                scopeId, groupName, enabled ? MsrClusterRole.ResearchLab : MsrClusterRole.Production, out _);
             ResearchRevision++;
         }
 
@@ -550,54 +937,160 @@ namespace ModularServerRack.Simulation
 
         public static void OnGroupRenamed(long scopeId, string oldName, string newName)
         {
-            string cleanOld = MsrServerGroups.SanitizeGroupName(oldName);
-            string cleanNew = MsrServerGroups.SanitizeGroupName(newName);
-            if (string.IsNullOrEmpty(cleanOld) || string.IsNullOrEmpty(cleanNew)) return;
-            string oldScoped = MsrHypervisorEngine.MakeScopedGroupKey(scopeId, cleanOld);
-            string newScoped = MsrHypervisorEngine.MakeScopedGroupKey(scopeId, cleanNew);
-            bool changed = false;
-            if (RdEnabledGroups.Remove(oldScoped))
-            {
-                RdEnabledGroups.Add(newScoped);
-                changed = true;
-            }
-            string legacyOld = MsrHypervisorEngine.MakeScopedGroupKey(0L, cleanOld);
-            if (scopeId > 0L && RdEnabledGroups.Remove(legacyOld))
-            {
-                RdEnabledGroups.Add(newScoped);
-                var otherScopes = MsrHypervisorEngine.CollectActiveNetworkScopeIdsWithGroup(scopeId, cleanOld);
-                for (int i = 0; i < otherScopes.Count; i++)
-                    RdEnabledGroups.Add(MsrHypervisorEngine.MakeScopedGroupKey(otherScopes[i], cleanOld));
-                changed = true;
-            }
-            if (changed) ResearchRevision++;
+            // Cluster Role is stored inside MsrVeClusterConfig, which MsrHypervisorContext rebinds on rename.
+            ResearchRevision++;
         }
 
         public static void OnGroupDeleted(string groupName) => OnGroupDeleted(0L, groupName);
 
         public static void OnGroupDeleted(long scopeId, string groupName)
         {
-            string clean = MsrServerGroups.SanitizeGroupName(groupName);
-            if (string.IsNullOrEmpty(clean)) return;
-            bool changed = RdEnabledGroups.Remove(MsrHypervisorEngine.MakeScopedGroupKey(scopeId, clean));
-            string legacy = MsrHypervisorEngine.MakeScopedGroupKey(0L, clean);
-            if (scopeId > 0L && RdEnabledGroups.Remove(legacy))
+            ResearchRevision++;
+        }
+
+        /// <summary>
+        /// Checks Goal 2 minimal requirement: at least 1 R&amp;D Lab cluster with &gt;= 1 online Compute Host,
+        /// &gt;= 1 online Storage Server, and online WAN access. Never gates on host count, RAM/GPU fit, or peak SAN!
+        /// </summary>
+        public static bool CheckHasMinimalLabOnline(out string missingReason)
+        {
+            missingReason = string.Empty;
+            if (WorldManager.IsCreative()) return true;
+
+            bool hasAnyLabCluster = false;
+            foreach (var kv in MsrHypervisorContext.ClusterConfigs)
             {
-                var otherScopes = MsrHypervisorEngine.CollectActiveNetworkScopeIdsWithGroup(scopeId, clean);
-                for (int i = 0; i < otherScopes.Count; i++)
-                    RdEnabledGroups.Add(MsrHypervisorEngine.MakeScopedGroupKey(otherScopes[i], clean));
-                changed = true;
+                if (kv.Value != null && kv.Value.Role == MsrClusterRole.ResearchLab)
+                {
+                    hasAnyLabCluster = true;
+                    break;
+                }
             }
-            if (changed) ResearchRevision++;
+            if (!hasAnyLabCluster)
+            {
+                missingReason = "No R&D Lab cluster configured — switch an empty cluster to R&D Lab in Research -> Clusters or MSR-VE.";
+                return false;
+            }
+
+            bool hasCompute = false;
+            bool hasStorage = false;
+            bool hasWan = false;
+            bool hasComputeAndStorageOnSameNetWithWan = false;
+
+            // Group active racks by DataCableNetwork (or standalone) to inspect live hardware on R&D Lab clusters
+            var labComputeNets = new HashSet<long>();
+            var labStorageNets = new HashSet<long>();
+            var wanNets = new HashSet<long>();
+
+            foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
+            {
+                if (rack == null || rack.IsBeingDestroyed || rack.IsCursor) continue;
+                if (!rack.IsStructureCompleted || !rack.OnOff || !rack.Powered || rack.Thermal.IsHalted) continue;
+
+                long scopeId = MsrHypervisorContext.GetNetworkScopeId(rack.DataCableNetwork, rack);
+                var structs = rack.RailBoard?.Structures;
+                if (structs == null) continue;
+
+                for (int i = 0; i < structs.Count; i++)
+                {
+                    if (!(structs[i] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
+                    if (unit is MsrNetworkChassis netCh)
+                    {
+                        MsrUnitCapacity ncap = MsrHardwareSpecs.ComputeUnitCapacity(netCh);
+                        if (ncap.WanBandwidthGbps > 0.01f)
+                        {
+                            hasWan = true;
+                            wanNets.Add(scopeId);
+                        }
+                    }
+                    else if (unit is IMsrComputeHostContainer container)
+                    {
+                        var blades = new List<IMsrComputeHost>(8);
+                        container.CollectComputeHosts(blades);
+                        for (int b = 0; b < blades.Count; b++)
+                        {
+                            IMsrComputeHost blade = blades[b];
+                            if (MsrHypervisorContext.GetHostMaintenanceState(blade.HostRefId) != MsrHostMaintenanceState.Active) continue;
+                            if (MsrHypervisorContext.GetClusterRole(scopeId, blade.HostGroupName) == MsrClusterRole.ResearchLab)
+                            {
+                                MsrUnitCapacity bCap = blade.ComputeHostCapacity();
+                                if (bCap.CpuCores > 0 && bCap.RamGb > 0)
+                                {
+                                    hasCompute = true;
+                                    labComputeNets.Add(scopeId);
+                                }
+                            }
+                        }
+                    }
+                    else if (unit is IMsrComputeHost ch)
+                    {
+                        if (MsrHypervisorContext.GetHostMaintenanceState(ch.HostRefId) != MsrHostMaintenanceState.Active) continue;
+                        if (MsrHypervisorContext.GetClusterRole(scopeId, ch.HostGroupName) == MsrClusterRole.ResearchLab)
+                        {
+                            MsrUnitCapacity cCap = ch.ComputeHostCapacity();
+                            if (cCap.CpuCores > 0 && cCap.RamGb > 0)
+                            {
+                                hasCompute = true;
+                                labComputeNets.Add(scopeId);
+                            }
+                        }
+                    }
+                    else if (unit is IMsrStorageHost sh)
+                    {
+                        if (MsrHypervisorContext.GetClusterRole(scopeId, sh.HostGroupName) == MsrClusterRole.ResearchLab)
+                        {
+                            MsrUnitCapacity sCap = sh.ComputeHostCapacity();
+                            if (sCap.StorageTb > 0.01f)
+                            {
+                                hasStorage = true;
+                                labStorageNets.Add(scopeId);
+                            }
+                        }
+                    }
+                }
+            }
+
+            foreach (long sid in labStorageNets)
+            {
+                if (wanNets.Contains(sid))
+                {
+                    hasComputeAndStorageOnSameNetWithWan = labComputeNets.Count > 0;
+                    break;
+                }
+            }
+
+            if (!hasCompute)
+            {
+                missingReason = "R&D Lab cluster needs >= 1 online Compute Host (CPU + RAM) in a pressurized active Rack.";
+                return false;
+            }
+            if (!hasStorage)
+            {
+                missingReason = "R&D Lab cluster needs >= 1 online 2U Storage Server with >= 1 SSD.";
+                return false;
+            }
+            if (!hasWan || !hasComputeAndStorageOnSameNetWithWan)
+            {
+                missingReason = "R&D Lab Storage network needs >= 1 online WAN Uplink Module to download & upload datasets.";
+                return false;
+            }
+
+            return true;
         }
 
         public static bool SelectActiveNode(MsrResearchNodeId id, out string feedback)
         {
+            return SelectActiveNode(id, MsrResearchFundingTier.Standard, out feedback);
+        }
+
+        public static bool SelectActiveNode(MsrResearchNodeId id, MsrResearchFundingTier fundingTier, out string feedback)
+        {
             if (id == MsrResearchNodeId.None)
             {
-                ActiveNodeId = MsrResearchNodeId.None;
+                ActiveHwNodeId = MsrResearchNodeId.None;
+                ActiveSwNodeId = MsrResearchNodeId.None;
                 ResearchRevision++;
-                feedback = "Paused active Research project (all progress & SAN data preserved).";
+                feedback = "Paused active Research project(s) (all progress, credit grant & SAN data preserved).";
                 return true;
             }
 
@@ -608,12 +1101,118 @@ namespace ModularServerRack.Simulation
             }
 
             MsrResearchNode n = GetNode(id);
+
+            // Upfront minimal Lab validation (only required when starting or resuming onto lab)
+            if (!CheckHasMinimalLabOnline(out string labReason))
+            {
+                feedback = labReason;
+                return false;
+            }
+
+            // Deduct Grant cost if starting from Idle (paid once per project)
+            bool creativeFree = WorldManager.IsCreative();
+            int neededCost = 0;
+            if (n.Phase == MsrResearchPhase.Idle && n.PaidGrantCredits <= 0)
+            {
+                neededCost = creativeFree ? 0 : ComputeGrantCost(n, fundingTier);
+                if (neededCost > 0 && MsrHypervisorContext.AccountCredits < neededCost)
+                {
+                    feedback = $"Insufficient Account Credits: need {neededCost:N0} Cr Seed Grant (currently {MsrHypervisorContext.AccountCredits:N0} Cr).";
+                    return false;
+                }
+                n.FundingTier = fundingTier;
+                if (neededCost > 0)
+                {
+                    MsrHypervisorContext.AccountCredits -= neededCost;
+                    n.PaidGrantCredits = neededCost;
+                }
+            }
+            else if (fundingTier > n.FundingTier)
+            {
+                if (!UpgradeNodeFunding(id, fundingTier, out string upErr))
+                {
+                    feedback = upErr;
+                    return false;
+                }
+            }
+
             if (n.Phase == MsrResearchPhase.Idle)
                 n.Phase = MsrResearchPhase.Downloading;
 
-            ActiveNodeId = id;
+            // Assign to HW or SW active slot
+            if (n.IsSoftwareNode)
+            {
+                if (!HasParallelLabSlot)
+                    ActiveHwNodeId = MsrResearchNodeId.None;
+                ActiveSwNodeId = id;
+            }
+            else
+            {
+                if (!HasParallelLabSlot)
+                    ActiveSwNodeId = MsrResearchNodeId.None;
+                ActiveHwNodeId = id;
+            }
+
             ResearchRevision++;
-            feedback = $"Active Research set to '{n.Title}' ({GetPhaseLabel(n.Phase)}).";
+            feedback = neededCost > 0
+                ? $"Started '{n.Title}' ({GetFundingTierShort(n.FundingTier)}, -{neededCost:N0} Cr Seed Grant)."
+                : $"Active Research set to '{n.Title}' ({GetPhaseLabel(n.Phase)}).";
+            return true;
+        }
+
+        public static bool PauseActiveNode(MsrResearchNodeId id, out string feedback)
+        {
+            if (id == MsrResearchNodeId.None)
+                return SelectActiveNode(MsrResearchNodeId.None, out feedback);
+
+            bool changed = false;
+            if (ActiveHwNodeId == id) { ActiveHwNodeId = MsrResearchNodeId.None; changed = true; }
+            if (ActiveSwNodeId == id) { ActiveSwNodeId = MsrResearchNodeId.None; changed = true; }
+
+            if (!changed)
+            {
+                feedback = "Project is not currently running.";
+                return false;
+            }
+
+            MsrResearchNode n = GetNode(id);
+            ResearchRevision++;
+            feedback = $"Paused '{n?.Title ?? id.ToString()}' (progress, grant & SAN data preserved).";
+            return true;
+        }
+
+        public static bool UpgradeNodeFunding(MsrResearchNodeId id, MsrResearchFundingTier newTier, out string feedback)
+        {
+            MsrResearchNode n = GetNode(id);
+            if (n == null || n.Unlocked)
+            {
+                feedback = "Project already unlocked.";
+                return false;
+            }
+            if (newTier <= n.FundingTier)
+            {
+                feedback = "Choose a higher Funding Tier to upgrade.";
+                return false;
+            }
+
+            int targetCost = WorldManager.IsCreative() ? 0 : ComputeGrantCost(n, newTier);
+            int deltaCost = Math.Max(0, targetCost - n.PaidGrantCredits);
+            if (deltaCost > 0 && MsrHypervisorContext.AccountCredits < deltaCost)
+            {
+                feedback = $"Insufficient Account Credits for funding upgrade: need +{deltaCost:N0} Cr ({MsrHypervisorContext.AccountCredits:N0} Cr available).";
+                return false;
+            }
+
+            if (deltaCost > 0)
+            {
+                MsrHypervisorContext.AccountCredits -= deltaCost;
+                n.PaidGrantCredits += deltaCost;
+            }
+            n.FundingTier = newTier;
+            ResearchRevision++;
+            feedback = deltaCost > 0
+                ? $"Upgraded '{n.Title}' to {GetFundingTierShort(newTier)} (-{deltaCost:N0} Cr)."
+                : $"Upgraded '{n.Title}' to {GetFundingTierShort(newTier)}.";
             return true;
         }
 
@@ -635,6 +1234,12 @@ namespace ModularServerRack.Simulation
                 return false;
             }
 
+            int refundCr = (n.Phase < MsrResearchPhase.Uploading && n.PaidGrantCredits > 0)
+                ? n.PaidGrantCredits / 2
+                : 0;
+            if (refundCr > 0)
+                MsrHypervisorContext.AccountCredits += refundCr;
+
             float freedTb = n.AccumulatedStorageTb;
             n.Phase = MsrResearchPhase.Idle;
             n.DownloadDoneGb = 0f;
@@ -642,19 +1247,34 @@ namespace ModularServerRack.Simulation
             n.AccumulatedStorageTb = 0f;
             n.UploadDoneGb = 0f;
             n.VerificationDoneSec = 0f;
+            n.FundingTier = MsrResearchFundingTier.Standard;
+            n.PaidGrantCredits = 0;
+            n.CleanScaleWeightedSum = 0f;
+            n.CleanScaleSampleSec = 0f;
             n.LastTransferRateGBps = 0f;
             n.TransferBottleneck = string.Empty;
             n.IsStorageStalled = false;
             n.PhaseStatusNote = string.Empty;
+            n.LiveRpPerSec = 0f;
+            n.CoreFleetTotal = 0;
+            n.CoreFleetRunning = 0;
+            n.SweepWorkerCount = 0;
+            n.AvgLabHostDelayMs = 0f;
+            n.CtrlDbAvgDelayMs = 0f;
+            n.ClockCappedVmCount = 0;
+            n.ContendedVmCount = 0;
+            n.ScaleOutAdvice = string.Empty;
+            n.QueuedVms.Clear();
 
-            if (ActiveNodeId == n.Id)
-                ActiveNodeId = MsrResearchNodeId.None;
+            if (ActiveHwNodeId == n.Id) ActiveHwNodeId = MsrResearchNodeId.None;
+            if (ActiveSwNodeId == n.Id) ActiveSwNodeId = MsrResearchNodeId.None;
 
             DistributeRdStorageToGroups();
             ResearchRevision++;
+            string refundNote = refundCr > 0 ? $" · +{refundCr:N0} Cr (50% Grant refund)" : string.Empty;
             feedback = freedTb > 0.05f
-                ? $"Cancelled '{n.Title}' — all progress wiped and {MsrHardwareSpecs.FormatStorageTb(freedTb)} SAN freed."
-                : $"Cancelled '{n.Title}' — all progress wiped.";
+                ? $"Cancelled '{n.Title}' — {MsrHardwareSpecs.FormatStorageTb(freedTb)} SAN freed{refundNote}."
+                : $"Cancelled '{n.Title}'{refundNote}.";
             return true;
         }
 
@@ -670,14 +1290,24 @@ namespace ModularServerRack.Simulation
                 n.ProgressRp = unlockAll ? n.RequiredRp : 0.0;
                 n.AccumulatedStorageTb = 0f;
                 n.UploadDoneGb = unlockAll ? n.UploadTelemetryGb : 0f;
-                n.VerificationDoneSec = unlockAll ? n.VerificationSeconds : 0f;
+                n.VerificationDoneSec = unlockAll ? n.EffectiveVerifySeconds : 0f;
                 n.IsStorageStalled = false;
                 n.PhaseStatusNote = string.Empty;
+                n.LiveRpPerSec = 0f;
+                n.QueuedVms.Clear();
+                if (!unlockAll)
+                {
+                    n.FundingTier = MsrResearchFundingTier.Standard;
+                    n.PaidGrantCredits = 0;
+                    n.CleanScaleWeightedSum = 0f;
+                    n.CleanScaleSampleSec = 0f;
+                }
             }
-            ActiveNodeId = MsrResearchNodeId.None;
+            ActiveHwNodeId = MsrResearchNodeId.None;
+            ActiveSwNodeId = MsrResearchNodeId.None;
             LastUnlockBanner = unlockAll
-                ? "Creative Mode: All Tier 2, Tier 3, and Tier 4 blueprints unlocked!"
-                : "Creative Mode: Research reset to Tier 1 only.";
+                ? "Creative Mode: All Tier 2–4 hardware & Firmware upgrades unlocked!"
+                : "Creative Mode: Research reset to Tier 1 baseline.";
             LastUnlockBannerExpireTime = Time.unscaledTime + 6f;
             ResearchRevision++;
             RefreshAllElectronicsPrinters();
@@ -697,7 +1327,7 @@ namespace ModularServerRack.Simulation
         }
 
         // =====================================================================
-        // LIVE 4-PHASE R&D TICK INTERFACE (Called by MsrHypervisorEngine)
+        // LIVE 4-PHASE R&D TICK INTERFACE (Called by MsrResearchWorkerScheduler / MsrHypervisorEngine)
         // =====================================================================
         internal static void BeginTickTelemetry()
         {
@@ -707,6 +1337,8 @@ namespace ModularServerRack.Simulation
             TotalWorldRdStorageIoGBps = 0f;
             TotalWorldRdWanGBps = 0f;
             ContributingGroupCount = 0;
+            TotalLabRunningVms = 0;
+            TotalLabQueuedVms = 0;
         }
 
         internal static void AddWorldRdWanGBps(float wanGBps)
@@ -720,40 +1352,85 @@ namespace ModularServerRack.Simulation
             if (string.IsNullOrEmpty(tel.GroupName)) return;
             string key = MsrHypervisorEngine.MakeScopedGroupKey(scopeId, tel.GroupName);
             if (string.IsNullOrEmpty(key)) return;
-            if (GroupTelemetry.TryGetValue(key, out MsrGroupRdTelemetry prev))
-            {
-                tel.RpPerSec += prev.RpPerSec;
-                tel.FreeCpuCores += prev.FreeCpuCores;
-                tel.FreeRamGb += prev.FreeRamGb;
-                tel.FreeGpuCores += prev.FreeGpuCores;
-                tel.FreeGpuMhz += prev.FreeGpuMhz;
-                tel.FreeStorageTb += prev.FreeStorageTb;
-                tel.PhysicalStorageTb += prev.PhysicalStorageTb;
-                tel.FreeStorageIoGbps += prev.FreeStorageIoGbps;
-            }
-            else if (tel.RdEnabled && (tel.RpPerSec > 0.01f || tel.FreeStorageTb > 0.01f))
-            {
-                ContributingGroupCount++;
-            }
+            tel.ScopeId = scopeId;
             GroupTelemetry[key] = tel;
 
-            // Recompute world-wide R&D pool across all R&D-enabled groups
             float rpSum = 0f, tbSum = 0f, ioSum = 0f;
+            int contrib = 0, runSum = 0, qSum = 0;
             foreach (var kv in GroupTelemetry)
             {
                 if (!kv.Value.RdEnabled) continue;
                 rpSum += kv.Value.RpPerSec;
                 tbSum += kv.Value.FreeStorageTb;
                 ioSum += kv.Value.FreeStorageIoGbps;
+                runSum += kv.Value.RunningVmCount;
+                qSum += kv.Value.QueuedVmCount;
+                contrib++;
             }
             TotalWorldRpPerSec = rpSum;
             TotalWorldRdFreeStorageTb = tbSum;
             TotalWorldRdStorageIoGBps = ioSum;
+            ContributingGroupCount = contrib;
+            TotalLabRunningVms = runSum;
+            TotalLabQueuedVms = qSum;
+        }
+
+        private static void AwardCleanCertificationRoi(MsrResearchNode n, out int rebateCr, out int xpPerPath)
+        {
+            rebateCr = 0;
+            xpPerPath = 0;
+            if (n == null || n.CleanScaleScore < 0.75f) return;
+
+            if (n.PaidGrantCredits > 0)
+            {
+                rebateCr = Math.Max(25, Mathf.RoundToInt(n.PaidGrantCredits * 0.20f));
+                MsrHypervisorContext.AccountCredits += rebateCr;
+            }
+
+            xpPerPath = n.TargetTier == 2 ? 20 : (n.TargetTier == 3 ? 55 : 130);
+            if (n.IsSoftwareNode) xpPerPath = Math.Max(10, xpPerPath / 2);
+
+            switch (n.Branch)
+            {
+                case MsrResearchBranch.Silicon:
+                    AddPathStandingXp(MsrHostingPathKind.CloudVms, xpPerPath);
+                    AddPathStandingXp(MsrHostingPathKind.ScientificSims, xpPerPath);
+                    AddPathStandingXp(MsrHostingPathKind.AiTrainingHosting, xpPerPath);
+                    break;
+                case MsrResearchBranch.Chassis:
+                    AddPathStandingXp(MsrHostingPathKind.CloudVms, xpPerPath);
+                    AddPathStandingXp(MsrHostingPathKind.CadRendering, xpPerPath);
+                    break;
+                case MsrResearchBranch.SanAndFabric:
+                    if (n.Id == MsrResearchNodeId.StorageT2 || n.Id == MsrResearchNodeId.StorageT3 || n.Id == MsrResearchNodeId.StorageT4)
+                    {
+                        AddPathStandingXp(MsrHostingPathKind.ColdStorage, xpPerPath);
+                        AddPathStandingXp(MsrHostingPathKind.BlackBoxDefense, xpPerPath);
+                    }
+                    else
+                    {
+                        AddPathStandingXp(MsrHostingPathKind.FinancialTrading, xpPerPath);
+                        AddPathStandingXp(MsrHostingPathKind.MediaEntertainment, xpPerPath);
+                    }
+                    break;
+                case MsrResearchBranch.Firmware:
+                    AddPathStandingXp(MsrHostingPathKind.CloudVms, xpPerPath);
+                    AddPathStandingXp(MsrHostingPathKind.FinancialTrading, xpPerPath);
+                    break;
+            }
+        }
+
+        private static void AddPathStandingXp(MsrHostingPathKind path, int addXp)
+        {
+            int idx = (int)path;
+            if (idx < 0 || idx >= MsrHypervisorContext.Reputations.Length || addXp <= 0) return;
+            MsrPathReputation rep = MsrHypervisorContext.Reputations[idx];
+            rep.Xp = Math.Min(1000, rep.Xp + addXp);
         }
 
         /// <summary>
-        /// Distributes accumulated R&amp;D SAN storage across all R&amp;D-enabled Groups proportionally
-        /// to their available free Storage TB, and advances all 4 phases (including background Lab Verification!).
+        /// Advances background Orbital Verification (Phase 4) AND up to 2 concurrent active Lab projects
+        /// (1 Hardware Track 1-3 + 1 Firmware Track 4 when Low-Jitter Kernel is unlocked).
         /// </summary>
         internal static void AdvanceActiveResearch(float dt)
         {
@@ -766,25 +1443,37 @@ namespace ModularServerRack.Simulation
                 MsrResearchNode n = Nodes[i];
                 if (n.Unlocked || n.Phase != MsrResearchPhase.Verifying) continue;
 
-                n.VerificationDoneSec = Math.Min(n.VerificationSeconds, n.VerificationDoneSec + dt * speedMult);
-                n.PhaseStatusNote = $"Orbital Lab peer-reviewing blueprints ({n.VerifyFraction * 100f:F0}%)";
-                if (n.VerificationDoneSec >= n.VerificationSeconds - 0.01f)
+                float effVerifySec = n.EffectiveVerifySeconds;
+                n.VerificationDoneSec = Math.Min(effVerifySec, n.VerificationDoneSec + dt * speedMult);
+                n.PhaseStatusNote = $"Orbital Lab peer-reviewing ({n.VerifyFraction * 100f:F0}%)";
+                if (n.VerificationDoneSec >= effVerifySec - 0.01f)
                 {
-                    n.VerificationDoneSec = n.VerificationSeconds;
+                    n.VerificationDoneSec = effVerifySec;
                     n.Phase = MsrResearchPhase.Unlocked;
                     n.Unlocked = true;
                     n.AccumulatedStorageTb = 0f;
                     n.IsStorageStalled = false;
-                    n.PhaseStatusNote = n.IsSoftwareNode
+                    n.LiveRpPerSec = 0f;
+                    n.QueuedVms.Clear();
+
+                    AwardCleanCertificationRoi(n, out int rebateCr, out int bonusXp);
+                    string roiSuffix = rebateCr > 0
+                        ? $" (Clean Lab Rebate: +{rebateCr:N0} Cr & +{bonusXp} Standing XP!)"
+                        : (bonusXp > 0 ? $" (Clean Lab: +{bonusXp} Standing XP!)" : string.Empty);
+
+                    n.PhaseStatusNote = (n.IsSoftwareNode
                         ? "Certified & active across all MSR-VE clusters"
-                        : "Certified & unlocked in Electronics Printer";
-                    if (ActiveNodeId == n.Id) ActiveNodeId = MsrResearchNodeId.None;
-                    LastUnlockBanner = n.IsSoftwareNode
+                        : "Certified & unlocked in Electronics Printer") + roiSuffix;
+
+                    if (ActiveHwNodeId == n.Id) ActiveHwNodeId = MsrResearchNodeId.None;
+                    if (ActiveSwNodeId == n.Id) ActiveSwNodeId = MsrResearchNodeId.None;
+
+                    LastUnlockBanner = (n.IsSoftwareNode
                         ? $"LAB VERIFIED: {n.Title} activated across all MSR-VE clusters!"
-                        : $"LAB VERIFIED: {n.Title} unlocked in all Electronics Printers!";
+                        : $"LAB VERIFIED: {n.Title} unlocked in all Electronics Printers!") + roiSuffix;
                     LastUnlockBannerExpireTime = Time.unscaledTime + 12f;
                     anyUnlockedNow = true;
-                    Debug.Log($"[ModularServerRack] Research verified & unlocked: {n.Title}");
+                    Debug.Log($"[ModularServerRack] Research verified & unlocked: {n.Title}{roiSuffix}");
                 }
             }
             if (anyUnlockedNow)
@@ -793,11 +1482,21 @@ namespace ModularServerRack.Simulation
                 RefreshAllElectronicsPrinters();
             }
 
-            // 2. Allocate currently stored R&D SAN telemetry across R&D-enabled groups
+            // 2. Allocate currently stored R&D SAN telemetry across R&D Lab clusters
             DistributeRdStorageToGroups();
 
-            // 3. Advance the active local-datacenter Research node (Phase 1 -> 2 -> 3 -> handoff to Phase 4!)
-            MsrResearchNode active = GetActiveNode();
+            // 3. Advance up to 2 concurrent Active Research nodes
+            var activeList = FillActiveNodes();
+            for (int ai = 0; ai < activeList.Count; ai++)
+            {
+                AdvanceSingleActiveNode(activeList[ai], dt, speedMult);
+            }
+
+            DistributeRdStorageToGroups();
+        }
+
+        private static void AdvanceSingleActiveNode(MsrResearchNode active, float dt, float speedMult)
+        {
             if (active == null || active.Unlocked) return;
 
             if (active.Phase == MsrResearchPhase.Idle)
@@ -805,36 +1504,42 @@ namespace ModularServerRack.Simulation
 
             float totalOtherRdTb = Math.Max(0f, GetTotalAccumulatedRdStorageTb() - active.AccumulatedStorageTb);
             float availTbForActive = Math.Max(0f, TotalWorldRdFreeStorageTb - totalOtherRdTb);
+            float effStorageTb = active.EffectiveStorageTb;
 
             if (active.Phase == MsrResearchPhase.Downloading)
             {
-                // Phase 1: Download reference schematics & seed dataset (WAN -> R&D SAN)
                 active.IsStorageStalled = false;
+                if (ContributingGroupCount <= 0)
+                {
+                    active.LastTransferRateGBps = 0f;
+                    active.TransferBottleneck = "No R&D Lab cluster online";
+                    active.PhaseStatusNote = "Paused — designate & power an R&D Lab cluster";
+                    return;
+                }
                 if (TotalWorldRdWanGBps <= 0.001f)
                 {
                     active.LastTransferRateGBps = 0f;
-                    active.TransferBottleneck = "No online WAN Uplink on R&D network";
-                    active.PhaseStatusNote = "Paused — install/power WAN Uplink on an R&D network";
+                    active.TransferBottleneck = "Yielding WAN to Production Contracts";
+                    active.PhaseStatusNote = "Yielding WAN to Production Contracts (or no WAN Uplink)";
                     return;
                 }
                 if (TotalWorldRdStorageIoGBps <= 0.001f || availTbForActive < 0.5f)
                 {
                     active.LastTransferRateGBps = 0f;
                     active.IsStorageStalled = true;
-                    active.TransferBottleneck = "Need free SAN Storage in R&D Group";
-                    active.PhaseStatusNote = "Paused — add Storage Server to an R&D Group";
+                    active.TransferBottleneck = "Need free SAN Storage in R&D Lab";
+                    active.PhaseStatusNote = "Paused — add Storage Server to an R&D Lab cluster";
                     return;
                 }
 
                 float rate = Math.Min(TotalWorldRdWanGBps, TotalWorldRdStorageIoGBps) * speedMult;
                 active.LastTransferRateGBps = rate;
                 active.TransferBottleneck = TotalWorldRdWanGBps <= TotalWorldRdStorageIoGBps
-                    ? $"WAN ({rate:F2} GB/s)"
-                    : $"SAN Write ({rate:F2} GB/s)";
+                    ? $"Lab WAN ({rate:F2} GB/s)"
+                    : $"Lab SAN Write ({rate:F2} GB/s)";
                 active.DownloadDoneGb = Math.Min(active.DownloadDatasetGb, active.DownloadDoneGb + rate * dt);
 
-                // Seed dataset occupies ~5% of total storage during ingest
-                float seedTb = Math.Min(availTbForActive, active.RequiredStorageTb * 0.05f * active.DownloadFraction);
+                float seedTb = Math.Min(availTbForActive, effStorageTb * 0.05f * active.DownloadFraction);
                 if (seedTb > active.AccumulatedStorageTb) active.AccumulatedStorageTb = seedTb;
 
                 active.PhaseStatusNote = $"Downloading schematics {active.DownloadFraction * 100f:F0}% via {active.TransferBottleneck}";
@@ -843,104 +1548,101 @@ namespace ModularServerRack.Simulation
                     active.DownloadDoneGb = active.DownloadDatasetGb;
                     active.Phase = MsrResearchPhase.Computing;
                     active.LastTransferRateGBps = 0f;
-                    active.PhaseStatusNote = "Computing & writing simulation telemetry to SAN";
+                    active.PhaseStatusNote = "Computing & writing simulation telemetry to Lab SAN";
                     ResearchRevision++;
                 }
             }
             else if (active.Phase == MsrResearchPhase.Computing)
             {
-                // Phase 2: Compute RP & accumulate growing dataset on R&D SAN Storage (0% -> RequiredStorageTb!)
-                float targetTbAtNow = active.RequiredStorageTb * Mathf.Max(0.05f, active.ComputeFraction);
+                float targetTbAtNow = effStorageTb * Mathf.Max(0.05f, active.ComputeFraction);
                 if (availTbForActive + 0.05f < targetTbAtNow && active.AccumulatedStorageTb >= availTbForActive - 0.05f)
                 {
-                    // SAN FULL! Stall cleanly until player adds more Storage Servers / SSDs to R&D Groups
                     active.IsStorageStalled = true;
-                    active.PhaseStatusNote = $"SAN FULL (R&D): ({MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(active.RequiredStorageTb)} needed) — add Storage to R&D Group!";
+                    active.PhaseStatusNote = $"SAN FULL (R&D): ({MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(effStorageTb)}) — add Storage to an R&D Lab!";
                     return;
                 }
 
                 active.IsStorageStalled = false;
-                if (TotalWorldRpPerSec <= 0.001f)
+                float nodeRp = active.LiveRpPerSec > 0.001f ? active.LiveRpPerSec : 0f;
+                if (nodeRp <= 0.001f)
                 {
-                    active.PhaseStatusNote = "Waiting for free Compute headroom in an R&D-enabled Group";
+                    active.PhaseStatusNote = ContributingGroupCount <= 0
+                        ? "Waiting for an online R&D Lab cluster"
+                        : (!string.IsNullOrEmpty(active.ScaleOutAdvice) ? active.ScaleOutAdvice : "Waiting for Compute hosts in R&D Lab");
                     return;
                 }
 
-                double gain = (double)TotalWorldRpPerSec * dt * speedMult;
+                double gain = (double)nodeRp * dt * speedMult;
                 double nextRp = Math.Min(active.RequiredRp, active.ProgressRp + gain);
                 float nextFraction = (float)Math.Min(1.0, nextRp / Math.Max(1.0, active.RequiredRp));
-                float neededTb = active.RequiredStorageTb * Mathf.Max(0.05f, nextFraction);
+                float neededTb = effStorageTb * Mathf.Max(0.05f, nextFraction);
 
                 if (neededTb > availTbForActive + 0.05f)
                 {
-                    // Cap progress right at the exact SAN ceiling so player sees real filling up to 100% of their SAN!
-                    float maxFrac = Mathf.Clamp01(availTbForActive / Math.Max(0.1f, active.RequiredStorageTb));
+                    float maxFrac = Mathf.Clamp01(availTbForActive / Math.Max(0.1f, effStorageTb));
                     active.ProgressRp = Math.Max(active.ProgressRp, active.RequiredRp * maxFrac);
                     active.AccumulatedStorageTb = Math.Max(active.AccumulatedStorageTb, availTbForActive);
                     active.IsStorageStalled = true;
-                    active.PhaseStatusNote = $"SAN FULL (R&D): ({MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(active.RequiredStorageTb)}) — add Storage Servers to continue!";
-                    DistributeRdStorageToGroups();
+                    active.PhaseStatusNote = $"SAN FULL (R&D): ({MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(effStorageTb)}) — add Storage to R&D Lab!";
                     return;
                 }
 
                 active.ProgressRp = nextRp;
                 active.AccumulatedStorageTb = Math.Max(active.AccumulatedStorageTb, neededTb);
-                active.PhaseStatusNote = $"Computing {active.ComputeFraction * 100f:F1}% · Dataset {MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(active.RequiredStorageTb)} on SAN";
+                active.PhaseStatusNote = $"Stage {(active.ComputeStageIndex == 0 ? "A Model" : active.ComputeStageIndex == 1 ? "B Sweep" : "C Validate")} {active.ComputeFraction * 100f:F1}% · {MsrHardwareSpecs.FormatStorageTb(active.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(effStorageTb)}";
 
                 if (active.ProgressRp >= active.RequiredRp - 0.01)
                 {
                     active.ProgressRp = active.RequiredRp;
-                    active.AccumulatedStorageTb = active.RequiredStorageTb;
+                    active.AccumulatedStorageTb = effStorageTb;
                     active.Phase = MsrResearchPhase.Uploading;
                     active.UploadDoneGb = 0f;
                     active.IsStorageStalled = false;
-                    active.PhaseStatusNote = "Compute complete — uploading dataset to Orbital Lab";
+                    active.LiveRpPerSec = 0f;
+                    active.QueuedVms.Clear();
+                    active.PhaseStatusNote = "Compute complete — uploading telemetry to Orbital Lab";
                     ResearchRevision++;
                 }
             }
             else if (active.Phase == MsrResearchPhase.Uploading)
             {
-                // Phase 3: Upload final research telemetry (R&D SAN -> WAN to Orbital Lab)
                 active.IsStorageStalled = false;
                 if (TotalWorldRdWanGBps <= 0.001f)
                 {
                     active.LastTransferRateGBps = 0f;
-                    active.TransferBottleneck = "No online WAN Uplink on R&D network";
-                    active.PhaseStatusNote = "Paused — power WAN Uplink to transmit to Orbital Lab";
+                    active.TransferBottleneck = "Yielding WAN to Production Contracts";
+                    active.PhaseStatusNote = "Yielding WAN to Production Contracts (all compute & SAN intact)";
                     return;
                 }
                 if (TotalWorldRdStorageIoGBps <= 0.001f)
                 {
                     active.LastTransferRateGBps = 0f;
-                    active.TransferBottleneck = "R&D SAN Offline";
-                    active.PhaseStatusNote = "Paused — bring R&D Storage Server online to read dataset";
+                    active.TransferBottleneck = "R&D Lab SAN Offline";
+                    active.PhaseStatusNote = "Paused — bring R&D Lab Storage Server online";
                     return;
                 }
 
                 float rate = Math.Min(TotalWorldRdWanGBps, TotalWorldRdStorageIoGBps) * speedMult;
                 active.LastTransferRateGBps = rate;
                 active.TransferBottleneck = TotalWorldRdWanGBps <= TotalWorldRdStorageIoGBps
-                    ? $"WAN ({rate:F2} GB/s)"
-                    : $"SAN Read ({rate:F2} GB/s)";
+                    ? $"Lab WAN ({rate:F2} GB/s)"
+                    : $"Lab SAN Read ({rate:F2} GB/s)";
                 active.UploadDoneGb = Math.Min(active.UploadTelemetryGb, active.UploadDoneGb + rate * dt);
                 active.PhaseStatusNote = $"Uploading to Lab {active.UploadFraction * 100f:F0}% via {active.TransferBottleneck}";
 
                 if (active.UploadDoneGb >= active.UploadTelemetryGb - 0.001f)
                 {
-                    // Upload finished! Purge local SAN telemetry & hand off to off-world Lab Verification!
                     active.UploadDoneGb = active.UploadTelemetryGb;
                     active.AccumulatedStorageTb = 0f;
                     active.LastTransferRateGBps = 0f;
                     active.Phase = MsrResearchPhase.Verifying;
                     active.VerificationDoneSec = 0f;
-                    active.PhaseStatusNote = "Uploaded! Orbital Lab verifying blueprints (servers freed)";
-                    // Free local R&D servers immediately so player can start the next branch right away!
-                    ActiveNodeId = MsrResearchNodeId.None;
+                    active.PhaseStatusNote = "Uploaded! Orbital Lab verifying (Lab servers freed)";
+                    if (ActiveHwNodeId == active.Id) ActiveHwNodeId = MsrResearchNodeId.None;
+                    if (ActiveSwNodeId == active.Id) ActiveSwNodeId = MsrResearchNodeId.None;
                     ResearchRevision++;
                 }
             }
-
-            DistributeRdStorageToGroups();
         }
 
         private static void DistributeRdStorageToGroups()
@@ -973,8 +1675,6 @@ namespace ModularServerRack.Simulation
                 }
             }
 
-            // If customer growth under Thin Provisioning shrunk MaxRdSanTb below already-accumulated R&D data,
-            // keep the existing R&D dataset accounted against physical SAN across participating R&D groups.
             float remaining = totalRdTb - assignedTotal;
             if (remaining > 0.01f && enabledCount > 0)
             {
@@ -1017,53 +1717,98 @@ namespace ModularServerRack.Simulation
         }
 
         // =====================================================================
-        // SERIALIZATION HELPERS (100% Backward Compatible with Earlier Saves!)
+        // SERIALIZATION (V7 + Clean V6 -> V7 10-Node Migration) & MULTIPLAYER TELEMETRY
         // =====================================================================
         internal static void AppendSerializedLines(StringBuilder sb)
         {
             var inv = CultureInfo.InvariantCulture;
-            sb.AppendLine($"RACT|{(int)ActiveNodeId}");
+            sb.AppendLine($"RACT|{(int)ActiveHwNodeId}|{(int)ActiveSwNodeId}|{LabWanCapPct}");
             for (int i = 0; i < Nodes.Length; i++)
             {
                 MsrResearchNode n = Nodes[i];
-                sb.AppendLine(string.Format(inv, "RNOD|{0}|{1:R}|{2}|{3}|{4:R}|{5:R}|{6:R}|{7:R}",
+                sb.AppendLine(string.Format(inv, "RNOD|{0}|{1:R}|{2}|{3}|{4:R}|{5:R}|{6:R}|{7:R}|{8}|{9}|{10:R}|{11:R}",
                     (int)n.Id, n.ProgressRp, n.Unlocked ? 1 : 0, (int)n.Phase,
-                    n.DownloadDoneGb, n.AccumulatedStorageTb, n.UploadDoneGb, n.VerificationDoneSec));
-            }
-            foreach (string grp in RdEnabledGroups)
-            {
-                string esc = MsrHypervisorEngine.Esc(grp);
-                sb.AppendLine($"RGRP|{esc}");
+                    n.DownloadDoneGb, n.AccumulatedStorageTb, n.UploadDoneGb, n.VerificationDoneSec,
+                    (int)n.FundingTier, n.PaidGrantCredits, n.CleanScaleWeightedSum, n.CleanScaleSampleSec));
             }
         }
 
         internal static void AppendNetworkTelemetryLines(StringBuilder sb)
         {
             var inv = CultureInfo.InvariantCulture;
-            sb.AppendLine(string.Format(inv, "RWLD|{0:R}|{1:R}|{2:R}|{3:R}|{4}",
+            sb.AppendLine(string.Format(inv, "RWLD|{0:R}|{1:R}|{2:R}|{3:R}|{4}|{5}|{6}",
                 TotalWorldRpPerSec, TotalWorldRdFreeStorageTb, TotalWorldRdStorageIoGBps,
-                TotalWorldRdWanGBps, ContributingGroupCount));
+                TotalWorldRdWanGBps, ContributingGroupCount, TotalLabRunningVms, TotalLabQueuedVms));
 
             for (int i = 0; i < Nodes.Length; i++)
             {
                 MsrResearchNode n = Nodes[i];
-                if (!n.Unlocked && n.Phase != MsrResearchPhase.Idle)
+                if (!n.Unlocked && (n.Phase != MsrResearchPhase.Idle || IsNodeActive(n.Id)))
                 {
-                    sb.AppendLine(string.Format(inv, "RNTEL|{0}|{1:R}|{2}|{3}|{4}",
-                        (int)n.Id, n.LastTransferRateGBps, MsrHypervisorEngine.Esc(n.TransferBottleneck),
-                        n.IsStorageStalled ? 1 : 0, MsrHypervisorEngine.Esc(n.PhaseStatusNote)));
+                    sb.AppendLine(string.Format(inv,
+                        "RNTEL|{0}|{1:R}|{2}|{3}|{4}|{5:R}|{6}|{7}|{8}|{9:R}|{10}|{11}|{12}|{13:R}",
+                        (int)n.Id,
+                        n.LastTransferRateGBps,
+                        MsrHypervisorEngine.Esc(n.TransferBottleneck),
+                        n.IsStorageStalled ? 1 : 0,
+                        MsrHypervisorEngine.Esc(n.PhaseStatusNote),
+                        n.LiveRpPerSec,
+                        n.CoreFleetTotal,
+                        n.CoreFleetRunning,
+                        n.SweepWorkerCount,
+                        n.AvgLabHostDelayMs,
+                        n.ClockCappedVmCount,
+                        n.ContendedVmCount,
+                        MsrHypervisorEngine.Esc(n.ScaleOutAdvice),
+                        n.CtrlDbAvgDelayMs));
+
+                    for (int q = 0; q < n.QueuedVms.Count; q++)
+                    {
+                        MsrResearchQueuedVm qv = n.QueuedVms[q];
+                        sb.AppendLine(string.Format(inv, "RQVM|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}",
+                            (int)n.Id,
+                            MsrHypervisorEngine.Esc(qv.Name),
+                            (int)qv.RoleKind,
+                            qv.CpuCores,
+                            qv.RamGb,
+                            qv.GpuCores,
+                            qv.GpuVramGb,
+                            MsrHypervisorEngine.Esc(qv.MissingReason)));
+                    }
                 }
             }
 
             foreach (var kv in GroupTelemetry)
             {
                 MsrGroupRdTelemetry t = kv.Value;
-                sb.AppendLine(string.Format(inv, "RGTEL|{0}|{1}|{2}|{3:R}|{4:R}|{5}|{6}|{7}|{8:R}|{9:R}|{10:R}|{11}|{12:R}",
-                    MsrHypervisorEngine.Esc(kv.Key), MsrHypervisorEngine.Esc(t.GroupName), t.RdEnabled ? 1 : 0,
-                    t.RpPerSec, t.Efficiency, t.FreeCpuCores, t.FreeRamGb, t.FreeGpuCores,
-                    t.FreeStorageTb, t.FreeStorageIoGbps, t.ReservedRdStorageTb,
-                    MsrHypervisorEngine.Esc(t.StatusNote), t.FreeGpuMhz));
+                sb.AppendLine(string.Format(inv, "RGTEL|{0}|{1}|{2}|{3:R}|{4:R}|{5}|{6}|{7}|{8:R}|{9:R}|{10:R}|{11}|{12:R}|{13}|{14}|{15}|{16}|{17:R}",
+                    MsrHypervisorEngine.Esc(kv.Key),
+                    MsrHypervisorEngine.Esc(t.GroupName),
+                    t.RdEnabled ? 1 : 0,
+                    t.RpPerSec,
+                    t.Efficiency,
+                    t.FreeCpuCores,
+                    t.FreeRamGb,
+                    t.FreeGpuCores,
+                    t.FreeStorageTb,
+                    t.FreeStorageIoGbps,
+                    t.ReservedRdStorageTb,
+                    MsrHypervisorEngine.Esc(t.StatusNote),
+                    t.FreeGpuMhz,
+                    t.ScopeId,
+                    MsrHypervisorEngine.Esc(t.SiteName),
+                    t.RunningVmCount,
+                    t.QueuedVmCount,
+                    t.AvgDelayMs));
             }
+        }
+
+        internal static void ClearTransientTelemetryForSync()
+        {
+            for (int i = 0; i < Nodes.Length; i++)
+                Nodes[i].QueuedVms.Clear();
+            GroupTelemetry.Clear();
+            RdStorageUsedByGroup.Clear();
         }
 
         internal static void ImportNetworkTelemetryLine(string[] p)
@@ -1080,6 +1825,11 @@ namespace ModularServerRack.Simulation
                         if (float.TryParse(p[3], NumberStyles.Float, inv, out float sio)) TotalWorldRdStorageIoGBps = sio;
                         if (float.TryParse(p[4], NumberStyles.Float, inv, out float wan)) TotalWorldRdWanGBps = wan;
                         if (int.TryParse(p[5], NumberStyles.Integer, inv, out int cnt)) ContributingGroupCount = cnt;
+                        if (p.Length >= 8)
+                        {
+                            if (int.TryParse(p[6], NumberStyles.Integer, inv, out int rv)) TotalLabRunningVms = rv;
+                            if (int.TryParse(p[7], NumberStyles.Integer, inv, out int qv)) TotalLabQueuedVms = qv;
+                        }
                     }
                     break;
 
@@ -1091,6 +1841,40 @@ namespace ModularServerRack.Simulation
                         n.TransferBottleneck = MsrHypervisorEngine.Unesc(p[3]);
                         if (int.TryParse(p[4], NumberStyles.Integer, inv, out int stalled)) n.IsStorageStalled = stalled != 0;
                         n.PhaseStatusNote = MsrHypervisorEngine.Unesc(p[5]);
+                        if (p.Length >= 14)
+                        {
+                            float.TryParse(p[6], NumberStyles.Float, inv, out n.LiveRpPerSec);
+                            int.TryParse(p[7], NumberStyles.Integer, inv, out n.CoreFleetTotal);
+                            int.TryParse(p[8], NumberStyles.Integer, inv, out n.CoreFleetRunning);
+                            int.TryParse(p[9], NumberStyles.Integer, inv, out n.SweepWorkerCount);
+                            float.TryParse(p[10], NumberStyles.Float, inv, out n.AvgLabHostDelayMs);
+                            int.TryParse(p[11], NumberStyles.Integer, inv, out n.ClockCappedVmCount);
+                            int.TryParse(p[12], NumberStyles.Integer, inv, out n.ContendedVmCount);
+                            n.ScaleOutAdvice = MsrHypervisorEngine.Unesc(p[13]);
+                            if (p.Length >= 15)
+                                float.TryParse(p[14], NumberStyles.Float, inv, out n.CtrlDbAvgDelayMs);
+                        }
+                    }
+                    break;
+
+                case "RQVM":
+                    if (p.Length >= 9 && int.TryParse(p[1], NumberStyles.Integer, inv, out int qnid) && qnid >= 0 && qnid < Nodes.Length)
+                    {
+                        int.TryParse(p[3], NumberStyles.Integer, inv, out int rk);
+                        int.TryParse(p[4], NumberStyles.Integer, inv, out int cpu);
+                        int.TryParse(p[5], NumberStyles.Integer, inv, out int ram);
+                        int.TryParse(p[6], NumberStyles.Integer, inv, out int gpu);
+                        int.TryParse(p[7], NumberStyles.Integer, inv, out int vram);
+                        Nodes[qnid].QueuedVms.Add(new MsrResearchQueuedVm
+                        {
+                            Name = MsrHypervisorEngine.Unesc(p[2]),
+                            RoleKind = (MsrResearchRoleKind)Mathf.Clamp(rk, 0, 9),
+                            CpuCores = cpu,
+                            RamGb = ram,
+                            GpuCores = gpu,
+                            GpuVramGb = vram,
+                            MissingReason = MsrHypervisorEngine.Unesc(p[8])
+                        });
                     }
                     break;
 
@@ -1111,8 +1895,23 @@ namespace ModularServerRack.Simulation
                         float.TryParse(p[11], NumberStyles.Float, inv, out float rTb);
                         int.TryParse(p[3], NumberStyles.Integer, inv, out int rdEn);
 
+                        long scopeId = 0L;
+                        string siteName = string.Empty;
+                        int runVm = 0, qVm = 0;
+                        float avgDelay = 0f;
+                        if (p.Length >= 19)
+                        {
+                            long.TryParse(p[14], NumberStyles.Integer, inv, out scopeId);
+                            siteName = MsrHypervisorEngine.Unesc(p[15]);
+                            int.TryParse(p[16], NumberStyles.Integer, inv, out runVm);
+                            int.TryParse(p[17], NumberStyles.Integer, inv, out qVm);
+                            float.TryParse(p[18], NumberStyles.Float, inv, out avgDelay);
+                        }
+
                         GroupTelemetry[key] = new MsrGroupRdTelemetry
                         {
+                            ScopeId = scopeId,
+                            SiteName = siteName,
                             GroupName = MsrHypervisorEngine.Unesc(p[2]),
                             RdEnabled = rdEn != 0,
                             RpPerSec = rp,
@@ -1124,6 +1923,9 @@ namespace ModularServerRack.Simulation
                             FreeStorageTb = fTb,
                             FreeStorageIoGbps = fIo,
                             ReservedRdStorageTb = rTb,
+                            RunningVmCount = runVm,
+                            QueuedVmCount = qVm,
+                            AvgDelayMs = avgDelay,
                             StatusNote = MsrHypervisorEngine.Unesc(p[12])
                         };
                         if (rTb > 0.001f)
@@ -1133,56 +1935,202 @@ namespace ModularServerRack.Simulation
             }
         }
 
-        internal static void ImportSerializedLine(string[] p)
+        private static MsrResearchNodeId MapLegacyActiveId(int legacyId)
+        {
+            switch (legacyId)
+            {
+                case 0: return MsrResearchNodeId.SiliconCpuT2;
+                case 1: return MsrResearchNodeId.SiliconT3;
+                case 2: return MsrResearchNodeId.SiliconT4;
+                case 3: return MsrResearchNodeId.StorageT2;
+                case 4: return MsrResearchNodeId.StorageT3;
+                case 5: return MsrResearchNodeId.StorageT4;
+                case 6: return MsrResearchNodeId.NetworkT2;
+                case 7: return MsrResearchNodeId.NetworkT3;
+                case 8: return MsrResearchNodeId.NetworkT4;
+                case 9: return MsrResearchNodeId.AutoDrs;
+                default: return MsrResearchNodeId.None;
+            }
+        }
+
+        private static void UnlockLegacyTarget(MsrResearchNodeId id)
+        {
+            MsrResearchNode n = GetNode(id);
+            if (n == null) return;
+            n.Unlocked = true;
+            n.Phase = MsrResearchPhase.Unlocked;
+            n.ProgressRp = n.RequiredRp;
+            n.DownloadDoneGb = n.DownloadDatasetGb;
+            n.UploadDoneGb = n.UploadTelemetryGb;
+            n.VerificationDoneSec = n.EffectiveVerifySeconds;
+            n.AccumulatedStorageTb = 0f;
+        }
+
+        private static void ApplyV7NodeValues(
+            MsrResearchNode n, double progRp, bool unlocked, int phaseInt, float dlDone, float accTb, float ulDone, float verifyDone,
+            int fundingInt, int paidGrant, float cleanSum, float cleanSec)
+        {
+            if (n == null) return;
+            n.Unlocked = unlocked;
+            n.Phase = (MsrResearchPhase)Mathf.Clamp(phaseInt, 0, 5);
+            n.ProgressRp = Math.Max(0.0, Math.Min(n.RequiredRp, progRp));
+            n.DownloadDoneGb = Mathf.Clamp(dlDone, 0f, n.DownloadDatasetGb);
+            n.AccumulatedStorageTb = Mathf.Clamp(accTb, 0f, n.EffectiveStorageTb);
+            n.UploadDoneGb = Mathf.Clamp(ulDone, 0f, n.UploadTelemetryGb);
+            n.FundingTier = (MsrResearchFundingTier)Mathf.Clamp(fundingInt, 0, 2);
+            n.PaidGrantCredits = Math.Max(0, paidGrant);
+            n.CleanScaleWeightedSum = Math.Max(0f, cleanSum);
+            n.CleanScaleSampleSec = Math.Max(0f, cleanSec);
+            n.VerificationDoneSec = Mathf.Clamp(verifyDone, 0f, n.EffectiveVerifySeconds);
+
+            if (n.Unlocked)
+            {
+                n.Phase = MsrResearchPhase.Unlocked;
+                n.ProgressRp = n.RequiredRp;
+                n.AccumulatedStorageTb = 0f;
+            }
+        }
+
+        internal static void ImportSerializedLine(string[] p, bool isPreV7Save = false)
         {
             if (p == null || p.Length < 2) return;
             var inv = CultureInfo.InvariantCulture;
             switch (p[0])
             {
                 case "RACT":
-                    if (int.TryParse(p[1], NumberStyles.Integer, inv, out int aid) && aid >= -1 && aid < Nodes.Length)
-                        ActiveNodeId = (MsrResearchNodeId)aid;
+                    if (isPreV7Save || p.Length <= 2)
+                    {
+                        if (int.TryParse(p[1], NumberStyles.Integer, inv, out int aid) && aid >= 0)
+                        {
+                            MsrResearchNodeId mapped = MapLegacyActiveId(aid);
+                            if (mapped == MsrResearchNodeId.AutoDrs)
+                                ActiveSwNodeId = mapped;
+                            else if (mapped != MsrResearchNodeId.None)
+                                ActiveHwNodeId = mapped;
+                        }
+                    }
+                    else
+                    {
+                        if (int.TryParse(p[1], NumberStyles.Integer, inv, out int hw) && hw >= -1 && hw < Nodes.Length)
+                            ActiveHwNodeId = (MsrResearchNodeId)hw;
+                        if (int.TryParse(p[2], NumberStyles.Integer, inv, out int sw) && sw >= -1 && sw < Nodes.Length)
+                            ActiveSwNodeId = (MsrResearchNodeId)sw;
+                        if (p.Length >= 4 && int.TryParse(p[3], NumberStyles.Integer, inv, out int wanCap))
+                            LabWanCapPct = ((Mathf.Clamp(wanCap, MinLabWanCapPct, MaxLabWanCapPct) + 2) / 5) * 5;
+                    }
                     break;
 
                 case "RNOD":
-                    if (p.Length >= 4 &&
-                        int.TryParse(p[1], NumberStyles.Integer, inv, out int nid) &&
-                        nid >= 0 && nid < Nodes.Length)
+                    if (p.Length >= 4 && int.TryParse(p[1], NumberStyles.Integer, inv, out int nid))
                     {
-                        MsrResearchNode n = Nodes[nid];
-                        if (double.TryParse(p[2], NumberStyles.Float, inv, out double prog))
-                            n.ProgressRp = Math.Max(0.0, Math.Min(n.RequiredRp, prog));
-                        if (int.TryParse(p[3], NumberStyles.Integer, inv, out int unl))
-                            n.Unlocked = unl != 0;
+                        double.TryParse(p[2], NumberStyles.Float, inv, out double prog);
+                        int.TryParse(p[3], NumberStyles.Integer, inv, out int unl);
+                        bool unlocked = unl != 0;
+
+                        int ph = unlocked ? 5 : (prog > 0.5 ? 2 : 0);
+                        float dl = 0f, accTb = 0f, ul = 0f, vf = 0f;
+                        int fundInt = 0, paidGrant = 0;
+                        float cleanSum = 0f, cleanSec = 0f;
 
                         if (p.Length >= 9)
                         {
-                            if (int.TryParse(p[4], NumberStyles.Integer, inv, out int ph))
-                                n.Phase = (MsrResearchPhase)Mathf.Clamp(ph, 0, 5);
-                            if (float.TryParse(p[5], NumberStyles.Float, inv, out float dl))
-                                n.DownloadDoneGb = Mathf.Clamp(dl, 0f, n.DownloadDatasetGb);
-                            if (float.TryParse(p[6], NumberStyles.Float, inv, out float accTb))
-                                n.AccumulatedStorageTb = Mathf.Clamp(accTb, 0f, n.RequiredStorageTb);
-                            if (float.TryParse(p[7], NumberStyles.Float, inv, out float ul))
-                                n.UploadDoneGb = Mathf.Clamp(ul, 0f, n.UploadTelemetryGb);
-                            if (float.TryParse(p[8], NumberStyles.Float, inv, out float vf))
-                                n.VerificationDoneSec = Mathf.Clamp(vf, 0f, n.VerificationSeconds);
+                            int.TryParse(p[4], NumberStyles.Integer, inv, out ph);
+                            float.TryParse(p[5], NumberStyles.Float, inv, out dl);
+                            float.TryParse(p[6], NumberStyles.Float, inv, out accTb);
+                            float.TryParse(p[7], NumberStyles.Float, inv, out ul);
+                            float.TryParse(p[8], NumberStyles.Float, inv, out vf);
                         }
-                        else
+                        if (p.Length >= 13)
                         {
-                            // Upgrade smoothly from pre-4-phase saves
-                            n.Phase = n.Unlocked ? MsrResearchPhase.Unlocked
-                                    : n.ProgressRp > 0.5 ? MsrResearchPhase.Computing
-                                    : MsrResearchPhase.Idle;
-                            n.DownloadDoneGb = n.Phase >= MsrResearchPhase.Computing ? n.DownloadDatasetGb : 0f;
-                            n.AccumulatedStorageTb = n.Phase == MsrResearchPhase.Computing ? n.RequiredStorageTb * n.ComputeFraction : 0f;
+                            int.TryParse(p[9], NumberStyles.Integer, inv, out fundInt);
+                            int.TryParse(p[10], NumberStyles.Integer, inv, out paidGrant);
+                            float.TryParse(p[11], NumberStyles.Float, inv, out cleanSum);
+                            float.TryParse(p[12], NumberStyles.Float, inv, out cleanSec);
                         }
 
-                        if (n.Unlocked)
+                        if (!isPreV7Save && nid >= 0 && nid < Nodes.Length)
                         {
-                            n.Phase = MsrResearchPhase.Unlocked;
-                            n.ProgressRp = n.RequiredRp;
-                            n.AccumulatedStorageTb = 0f;
+                            MsrResearchNode n = Nodes[nid];
+                            if (p.Length < 9)
+                            {
+                                ph = unlocked ? 5 : (prog > 0.5 ? 2 : 0);
+                                dl = ph >= 2 ? n.DownloadDatasetGb : 0f;
+                                accTb = ph == 2 ? n.RequiredStorageTb * (float)Math.Min(1.0, prog / Math.Max(1.0, n.RequiredRp)) : 0f;
+                            }
+                            ApplyV7NodeValues(n, prog, unlocked, ph, dl, accTb, ul, vf, fundInt, paidGrant, cleanSum, cleanSec);
+                        }
+                        else if (isPreV7Save)
+                        {
+                            // Legacy 10-node V1..V6 -> V7 17-node mapping
+                            double legacyReqRp = (nid == 0) ? 14_000_000.0
+                                               : (nid == 1) ? 140_000_000.0
+                                               : (nid == 2) ? 1_600_000_000.0
+                                               : (nid == 3) ? 7_000_000.0
+                                               : (nid == 4) ? 70_000_000.0
+                                               : (nid == 5) ? 800_000_000.0
+                                               : (nid == 6) ? 7_000_000.0
+                                               : (nid == 7) ? 70_000_000.0
+                                               : (nid == 8) ? 800_000_000.0
+                                               : 180_000.0;
+                            float frac = unlocked ? 1f : (float)Math.Max(0.0, Math.Min(1.0, prog / legacyReqRp));
+
+                            if (nid == 0) // ComputeT2 -> SiliconCpuT2 (+ SiliconGpuT2, BladesT2, BladeGpuT2 if unlocked)
+                            {
+                                if (unlocked)
+                                {
+                                    UnlockLegacyTarget(MsrResearchNodeId.SiliconCpuT2);
+                                    UnlockLegacyTarget(MsrResearchNodeId.SiliconGpuT2);
+                                    UnlockLegacyTarget(MsrResearchNodeId.BladesT2);
+                                    UnlockLegacyTarget(MsrResearchNodeId.BladeGpuT2);
+                                }
+                                else
+                                {
+                                    MsrResearchNode n = GetNode(MsrResearchNodeId.SiliconCpuT2);
+                                    ApplyV7NodeValues(n, n.RequiredRp * frac, false, ph,
+                                        Mathf.Clamp(dl, 0f, n.DownloadDatasetGb),
+                                        Mathf.Clamp(accTb, 0f, n.RequiredStorageTb),
+                                        Mathf.Clamp(ul, 0f, n.UploadTelemetryGb),
+                                        Mathf.Clamp(vf, 0f, n.VerificationSeconds), 0, 0, 0f, 0f);
+                                }
+                            }
+                            else if (nid == 1) // ComputeT3 -> SiliconT3 + BladeHeavyT3
+                            {
+                                if (unlocked)
+                                {
+                                    UnlockLegacyTarget(MsrResearchNodeId.SiliconT3);
+                                    UnlockLegacyTarget(MsrResearchNodeId.BladeHeavyT3);
+                                }
+                                else
+                                {
+                                    MsrResearchNode n = GetNode(MsrResearchNodeId.SiliconT3);
+                                    ApplyV7NodeValues(n, n.RequiredRp * frac, false, ph,
+                                        Mathf.Clamp(dl, 0f, n.DownloadDatasetGb),
+                                        Mathf.Clamp(accTb, 0f, n.RequiredStorageTb),
+                                        Mathf.Clamp(ul, 0f, n.UploadTelemetryGb),
+                                        Mathf.Clamp(vf, 0f, n.VerificationSeconds), 0, 0, 0f, 0f);
+                                }
+                            }
+                            else if (nid == 2) // ComputeT4 -> SiliconT4
+                            {
+                                if (unlocked)
+                                    UnlockLegacyTarget(MsrResearchNodeId.SiliconT4);
+                                else
+                                {
+                                    MsrResearchNode n = GetNode(MsrResearchNodeId.SiliconT4);
+                                    ApplyV7NodeValues(n, n.RequiredRp * frac, false, ph,
+                                        Mathf.Clamp(dl, 0f, n.DownloadDatasetGb),
+                                        Mathf.Clamp(accTb, 0f, n.RequiredStorageTb),
+                                        Mathf.Clamp(ul, 0f, n.UploadTelemetryGb),
+                                        Mathf.Clamp(vf, 0f, n.VerificationSeconds), 0, 0, 0f, 0f);
+                                }
+                            }
+                            else
+                            {
+                                MsrResearchNodeId mapped = MapLegacyActiveId(nid);
+                                MsrResearchNode n = GetNode(mapped);
+                                if (n != null)
+                                    ApplyV7NodeValues(n, n.RequiredRp * frac, unlocked, ph, dl, accTb, ul, vf, 0, 0, 0f, 0f);
+                            }
                         }
                     }
                     break;
@@ -1212,14 +2160,16 @@ namespace ModularServerRack.Simulation
 
             if (pName == MsrPrefabNames.KitBladeChassis4U ||
                 pName == MsrPrefabNames.KitBladeWorkbench ||
-                pName == MsrPrefabNames.BladeStandard ||
-                pName == MsrPrefabNames.BladeGpu)
+                pName == MsrPrefabNames.BladeStandard)
             {
-                return IsUnlocked(MsrResearchNodeId.ComputeT2);
+                return IsUnlocked(MsrResearchNodeId.BladesT2);
             }
 
+            if (pName == MsrPrefabNames.BladeGpu)
+                return IsUnlocked(MsrResearchNodeId.BladeGpuT2);
+
             if (pName == MsrPrefabNames.BladeHeavy)
-                return IsUnlocked(MsrResearchNodeId.ComputeT3);
+                return IsUnlocked(MsrResearchNodeId.BladeHeavyT3);
 
             return true;
         }

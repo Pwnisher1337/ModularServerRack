@@ -405,8 +405,10 @@ namespace ModularServerRack.UI
                 {
                     const string rdKey = "HRD";
                     bool isCollapsed = state.CollapsedBuckets.Contains(rdKey);
-                    MsrResearchNode activeRd = MsrResearchEngine.GetActiveNode();
-                    string rdTitle = activeRd != null ? $"R&D Workers — {activeRd.Title}" : "R&D Workers";
+                    var activeRds = MsrResearchEngine.FillActiveNodes();
+                    string rdTitle = activeRds.Count == 1
+                        ? $"R&D Lab — {activeRds[0].Title}"
+                        : (activeRds.Count > 1 ? $"R&D Lab — {activeRds.Count} Concurrent Projects" : "R&D Lab Workers");
                     bool expanded = MsrImGuiWidgets.CollapsibleGroupHeader(
                         $"{tableId}_hrdh",
                         rdTitle,
@@ -478,8 +480,22 @@ namespace ModularServerRack.UI
             ImGui.TableSetColumnIndex(2);
             if (vm.VmId < 0)
             {
-                MsrResearchNode activeRd = MsrResearchEngine.GetActiveNode();
-                string rdLabel = activeRd != null ? $"R&D: {activeRd.Title}" : "R&D Worker";
+                MsrResearchNode vmRdNode = null;
+                string roleNote = string.Empty;
+                for (int ri = 0; ri < MsrHypervisorContext.ActiveRdVms.Count; ri++)
+                {
+                    var re = MsrHypervisorContext.ActiveRdVms[ri];
+                    if (re?.Vm != null && (ReferenceEquals(re.Vm, vm) || re.Vm.VmId == vm.VmId))
+                    {
+                        vmRdNode = MsrResearchEngine.GetNode(re.NodeId);
+                        roleNote = re.IsTransferWorker ? "Transfer" : (re.IsSweepWorker ? "Sweep" : "Core");
+                        break;
+                    }
+                }
+                if (vmRdNode == null) vmRdNode = MsrResearchEngine.GetActiveNode();
+                string rdLabel = vmRdNode != null
+                    ? (string.IsNullOrEmpty(roleNote) ? $"R&D: {vmRdNode.Title}" : $"R&D ({roleNote}): {vmRdNode.Title}")
+                    : "R&D Lab VM";
                 MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.AccentOrange, rdLabel, Mathf.Max(50f, ImGui.GetContentRegionAvail().x));
                 if (ctx != null && ImGui.IsItemHovered())
                 {

@@ -79,24 +79,34 @@ namespace ModularServerRack.UI
 
         private static void DrawResearchSection(MsrConsoleContext ctx)
         {
-            MsrResearchNode active = MsrResearchEngine.GetActiveNode();
+            var activeList = MsrResearchEngine.FillActiveNodes();
+            MsrResearchNode primary = activeList.Count > 0 ? activeList[0] : null;
+            int totalNodes = MsrResearchEngine.Nodes.Length;
             int unlocked = MsrResearchEngine.CountUnlockedNodes();
             int verifying = MsrResearchEngine.CountVerifyingNodes();
             float speedMult = MsrConfig.ResearchSpeedMultiplier;
             float worldRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * speedMult;
 
+            bool anyStalled = MsrResearchEngine.AnyActiveStorageStalled();
+            string statusText = primary != null
+                ? (anyStalled ? "SAN FULL" : MsrResearchEngine.GetPhaseLabel(primary.Phase))
+                : (verifying > 0 ? $"LAB {verifying}" : "IDLE");
+            Vector4 statusCol = primary != null
+                ? (anyStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange)
+                : (verifying > 0 ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted);
+
             MsrImGuiWidgets.BadgedSectionHeader(
                 "RESEARCH PIPELINE",
-                $"{unlocked} / 9 Unlocked · {worldRpPerSec:F1} RP/s",
-                active != null ? (active.IsStorageStalled ? "SAN FULL" : MsrResearchEngine.GetPhaseLabel(active.Phase)) : (verifying > 0 ? $"LAB {verifying}" : "IDLE"),
-                active != null ? (active.IsStorageStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange) : (verifying > 0 ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted),
+                $"{unlocked} / {totalNodes} Unlocked · {worldRpPerSec:F1} RP/s",
+                statusText,
+                statusCol,
                 null,
                 MsrImGuiStyle.AccentCyan);
             ImGui.Spacing();
 
-            if (active != null)
+            if (activeList.Count > 0)
             {
-                Vector4 accent = active.IsStorageStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange;
+                Vector4 accent = anyStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange;
                 MsrImGuiWidgets.FramedCard(
                     "OvRdActiveCard",
                     MsrImGuiStyle.CardBg,
@@ -105,19 +115,36 @@ namespace ModularServerRack.UI
                     4f,
                     padR =>
                     {
-                        const string btnLbl = "Research ->##OvRdJump";
-                        float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
-                        MsrImGuiWidgets.TextEllipsis(
-                            MsrImGuiStyle.TextPrimary,
-                            active.Title,
-                            Mathf.Max(100f, ImGui.GetContentRegionAvail().x - btnW - padR - 10f));
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 6f);
-                        if (MsrImGuiWidgets.Button(btnLbl, MsrImGuiStyle.TonePrimary))
-                            ctx.OpenResearch();
+                        for (int ai = 0; ai < activeList.Count; ai++)
+                        {
+                            MsrResearchNode active = activeList[ai];
+                            if (ai > 0) ImGui.Spacing();
 
-                        ImGui.Spacing();
-                        MsrResearchProgressView.DrawNodePhaseBar(active, worldRpPerSec, speedMult, compact: true);
+                            if (ai == 0)
+                            {
+                                const string btnLbl = "Research ->##OvRdJump";
+                                float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
+                                MsrImGuiWidgets.TextEllipsis(
+                                    MsrImGuiStyle.TextPrimary,
+                                    activeList.Count > 1 ? $"[Slot {ai + 1}] {active.Title}" : active.Title,
+                                    Mathf.Max(100f, ImGui.GetContentRegionAvail().x - btnW - padR - 10f));
+                                ImGui.SameLine();
+                                MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 6f);
+                                if (MsrImGuiWidgets.Button(btnLbl, MsrImGuiStyle.TonePrimary))
+                                    ctx.OpenResearch();
+                            }
+                            else
+                            {
+                                MsrImGuiWidgets.TextEllipsis(
+                                    MsrImGuiStyle.TextPrimary,
+                                    $"[Slot {ai + 1}] {active.Title}",
+                                    Mathf.Max(100f, ImGui.GetContentRegionAvail().x - padR - 10f));
+                            }
+
+                            ImGui.Spacing();
+                            float nodeRp = (active.LiveRpPerSec > 0.001f ? active.LiveRpPerSec : MsrResearchEngine.TotalWorldRpPerSec) * speedMult;
+                            MsrResearchProgressView.DrawNodePhaseBar(active, nodeRp, speedMult, compact: true);
+                        }
                     });
             }
             else
@@ -130,9 +157,9 @@ namespace ModularServerRack.UI
                     4f,
                     padR =>
                     {
-                        string btnLbl = unlocked >= 9 ? "View Tree ->##OvRdJump" : "Start Project ->##OvRdJump";
+                        string btnLbl = unlocked >= totalNodes ? "View Tree ->##OvRdJump" : "Start Project ->##OvRdJump";
                         float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
-                        string techStr = $"Compute T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Compute)} · SAN T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Storage)} · Net T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Networking)}";
+                        string techStr = $"Sil T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Silicon)} · Chs T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Chassis)} · SAN T{MsrResearchEngine.GetHighestUnlockedStorageTier()} · Net T{MsrResearchEngine.GetHighestUnlockedNetworkTier()}";
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.TextSecondary,
                             verifying > 0 ? $"{verifying} project(s) verifying at Orbital Lab · {techStr}" : techStr,

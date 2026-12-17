@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using ImGuiNET;
 using ModularServerRack.Simulation;
 using UnityEngine;
@@ -5,239 +7,299 @@ using UnityEngine;
 namespace ModularServerRack.UI
 {
     /// <summary>
-    /// Research Sub-Tab 2: Multi-Room World R&amp;D Pool summary and per-Cluster R&amp;D allocation
-    /// table with clickable Cluster links, Black-Box Dedicated air-gap lock enforcement, and batch toggles.
+    /// Sub-tab 2 of RESEARCH: Federated R&amp;D Lab Cluster manager across Local Site + Tunneled Linked Sites.
+    /// Enforces dedicated cluster role separation (Production vs R&amp;D Lab) with 1-click role switches.
     /// </summary>
     internal sealed class MsrResearchClustersView
     {
-        public void Draw(
-            MsrConsoleContext ctx,
-            float speedMult,
-            float worldRpPerSec,
-            float totalRdStoredTb,
-            float totalRdPoolTb,
-            ref MsrTimedBanner feedback)
+        private readonly struct FederatedClusterRow
         {
-            MsrNetworkSnapshot snap = ctx.Snapshot;
-            if (snap == null) return;
+            public readonly MsrNetworkSnapshot SiteSnap;
+            public readonly MsrGroupSnapshot Group;
+            public readonly string SiteLabel;
+            public readonly bool IsLocal;
+            public readonly bool IsTunnelUp;
+            public readonly MsrRack12U AnchorRack;
 
-            long rdScopeId = MsrHypervisorEngine.GetNetworkScopeId(snap);
-
-            int eligibleCount = 0;
-            int enabledCount = 0;
-            int airGapLockedCount = 0;
-            for (int i = 0; i < snap.Groups.Count; i++)
+            public FederatedClusterRow(
+                MsrNetworkSnapshot siteSnap,
+                MsrGroupSnapshot group,
+                string siteLabel,
+                bool isLocal,
+                bool isTunnelUp,
+                MsrRack12U anchorRack)
             {
-                string gn = snap.Groups[i].GroupName;
-                if (MsrHypervisorEngine.IsGroupBlackBoxDedicatedLocked(snap, gn))
-                {
-                    airGapLockedCount++;
-                    continue;
-                }
-                eligibleCount++;
-                if (MsrResearchEngine.IsGroupRdEnabled(rdScopeId, gn))
-                    enabledCount++;
+                SiteSnap = siteSnap;
+                Group = group;
+                SiteLabel = siteLabel;
+                IsLocal = isLocal;
+                IsTunnelUp = isTunnelUp;
+                AnchorRack = anchorRack;
             }
+        }
 
-            // 1. World R&D Pool Overview Card + Batch Controls
-            MsrTimedBanner localFeedback = feedback;
-            MsrImGuiWidgets.FramedCard(
-                "RdWorldPoolOverview",
-                MsrImGuiStyle.CardBg,
-                MsrImGuiStyle.Border,
-                MsrImGuiStyle.AccentCyan,
-                4f,
-                padR =>
-                {
-                    float availW = Mathf.Max(140f, ImGui.GetContentRegionAvail().x - padR);
-                    MsrImGuiWidgets.Badge("MULTI-ROOM R&D POOL", MsrImGuiStyle.AccentCyan);
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.TextEllipsis(
-                        MsrImGuiStyle.TextPrimary,
-                        $"{MsrResearchEngine.ContributingGroupCount} Cluster(s) Contributing · {worldRpPerSec:F1} RP/s · SAN {MsrHardwareSpecs.FormatStorageTb(totalRdStoredTb)} / {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)}",
-                        Mathf.Max(100f, availW - MsrImGuiWidgets.MeasureBadgeWidth("MULTI-ROOM R&D POOL") - 16f));
+        private readonly List<FederatedClusterRow> _rows = new List<FederatedClusterRow>(16);
 
-                    ImGui.Spacing();
-                    ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + availW);
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                        "Preemptible R&D absorbs spare physical CPU/GPU GHz and free SAN headroom across every R&D-enabled MSR-VE Cluster (even across separate Datacenter rooms!), yielding automatically to live Client Contracts while pulling real Peak Watts & Heat.");
-                    ImGui.PopTextWrapPos();
+        public void Reset() => _rows.Clear();
 
-                    if (snap.Groups.Count > 0)
-                    {
-                        ImGui.Spacing();
-                        bool canEnableAny = eligibleCount > enabledCount;
-                        bool canDisableAny = enabledCount > 0;
+        public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback)
+        {
+            MsrNetworkSnapshot localSnap = ctx?.Snapshot;
+            if (localSnap == null) return;
 
-                        if (MsrImGuiWidgets.ControlButton("Enable All Eligible##RdEnAll", MsrImGuiStyle.ToneOk, ctx.ViewOnly || !canEnableAny))
-                        {
-                            MsrRack12U anchor = ctx.GetAnchorRackForGroupOps();
-                            for (int i = 0; i < snap.Groups.Count; i++)
-                            {
-                                string gn = snap.Groups[i].GroupName;
-                                if (!MsrHypervisorEngine.IsGroupBlackBoxDedicatedLocked(snap, gn) &&
-                                    !MsrResearchEngine.IsGroupRdEnabled(rdScopeId, gn))
-                                {
-                                    ctx.Motherboard.SendSetGroupRd(anchor, gn, true);
-                                }
-                            }
-                            localFeedback.Show($"Enabled R&D on all {eligibleCount} eligible MSR-VE Cluster(s) on this network.", 4.5f, MsrImGuiStyle.StatusOk);
-                        }
+            CollectFederatedRows(ctx, localSnap);
 
-                        ImGui.SameLine();
-                        if (MsrImGuiWidgets.ControlButton("Disable All on Network##RdDisAll", MsrImGuiStyle.ToneDark, ctx.ViewOnly || !canDisableAny))
-                        {
-                            MsrRack12U anchor = ctx.GetAnchorRackForGroupOps();
-                            for (int i = 0; i < snap.Groups.Count; i++)
-                            {
-                                string gn = snap.Groups[i].GroupName;
-                                if (MsrResearchEngine.IsGroupRdEnabled(rdScopeId, gn))
-                                    ctx.Motherboard.SendSetGroupRd(anchor, gn, false);
-                            }
-                            localFeedback.Show("Disabled R&D on all MSR-VE Clusters on this network.", 4.5f, MsrImGuiStyle.TextSecondary);
-                        }
+            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float worldRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * speedMult;
+            float totalRdStoredTb = MsrResearchEngine.GetTotalAccumulatedRdStorageTb();
+            float totalRdPoolTb = MsrResearchEngine.TotalWorldRdFreeStorageTb;
 
-                        if (airGapLockedCount > 0)
-                        {
-                            ImGui.SameLine();
-                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn,
-                                $"{airGapLockedCount} Black-Box Dedicated cluster(s) locked out of R&D.");
-                        }
-                    }
-                });
-            feedback = localFeedback;
+            int labClusters = 0;
+            for (int i = 0; i < _rows.Count; i++)
+                if (_rows[i].Group.Role == MsrClusterRole.ResearchLab) labClusters++;
 
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "FEDERATED R&D LAB CLUSTERS",
+                $"{labClusters} Lab / {_rows.Count} Cluster(s) · {worldRpPerSec:F1} RP/s · SAN {MsrHardwareSpecs.FormatStorageTb(totalRdStoredTb)} / {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)}",
+                labClusters > 0 ? $"{labClusters} R&D LAB{(labClusters == 1 ? "" : "S")}" : "NO LAB DESIGNATED",
+                labClusters > 0 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusWarn,
+                null,
+                MsrImGuiStyle.AccentOrange);
             ImGui.Spacing();
 
-            MsrImGuiWidgets.SectionHeader(
-                $"MSR-VE CLUSTERS ON THIS NETWORK — R&D ALLOCATION ({snap.Groups.Count})",
-                "Click any Cluster name to inspect hardware, HA & VLAN policy",
-                MsrImGuiStyle.AccentCyan);
-            ImGui.Spacing();
-
-            if (snap.Groups.Count == 0)
+            // Architecture + Mutual Exclusion Info Box
+            string minLabReason;
+            bool minLabOk = MsrResearchEngine.CheckHasMinimalLabOnline(out minLabReason);
+            if (!minLabOk)
             {
                 MsrImGuiWidgets.InfoBox(
-                    "RdNoGroupsInfo",
-                    "Create an MSR-VE Cluster to assign servers to R&D",
-                    "Build a Compute + Storage cluster in the MSR-VE tab and enable R&D. Free Compute/GPU/RAM/SAN headroom across all R&D-enabled Clusters feeds directly into your active Research project.",
+                    "RdClustersNeedLabBox",
+                    minLabReason,
+                    "Dedicate an empty cluster below to R&D Lab with >= 1 online Compute Host, >= 1 Storage Server, and WAN access. R&D Lab clusters reject Contracts and dedicate 100% of their resources to living Lab VM fleets.",
                     MsrImGuiStyle.StatusWarn,
-                    badgeText: "NO CLUSTERS",
-                    drawFooter: () =>
-                    {
-                        if (MsrImGuiWidgets.Button("Go to MSR-VE Tab##RdToGroups", MsrImGuiStyle.ToneOrange))
-                            ctx.SwitchTab(MsrConsoleTabId.MsrVe);
-                    });
+                    "DEDICATED R&D LAB REQUIRED");
+                ImGui.Spacing();
+            }
+            else
+            {
+                MsrImGuiWidgets.InfoBox(
+                    "RdClustersRuleBox",
+                    "Production vs R&D Lab Mutual Exclusion (Strict Zero-Rob WAN)",
+                    $"Clusters in R&D Lab role host living Core + Sweep VM fleets and are excluded from Production Contracts & Migrations. Any cluster with active or migrating Contracts stays locked in Production until idle. Lab WAN uses up to {MsrResearchEngine.LabWanCapPct}% of excess WAN after Contracts.",
+                    MsrImGuiStyle.AccentCyan,
+                    "CLUSTER ROLE ISOLATION");
+                ImGui.Spacing();
+            }
+
+            if (_rows.Count == 0)
+            {
+                MsrImGuiWidgets.InfoBox(
+                    "RdNoGroups",
+                    "No MSR-VE Clusters exist yet.",
+                    "Open MSR-VE -> create a cluster and assign >= 1 Compute + Storage Server to build an R&D Lab.",
+                    MsrImGuiStyle.StatusWarn,
+                    "NO CLUSTERS DEFINED");
+                ImGui.Spacing();
+                if (MsrImGuiWidgets.Button("Open MSR-VE ->##RdNoGrpVe", MsrImGuiStyle.TonePrimary))
+                    ctx.OpenGroup(string.Empty);
                 return;
             }
 
-            ImGuiStylePtr st = ImGui.GetStyle();
-            float stW  = Mathf.Max(108f, MsrImGuiWidgets.MeasureBadgeWidth("AIR-GAP LOCK") + st.CellPadding.x * 2f + 6f);
-            float rpW  = Mathf.Max(112f, ImGui.CalcTextSize("99,999 RP/s").x + st.CellPadding.x * 2f + 10f);
-            float actW = Mathf.Max(
-                MsrImGuiWidgets.MeasureButtonWidth("Disable R&D"),
-                Mathf.Max(MsrImGuiWidgets.MeasureButtonWidth("Enable R&D"), MsrImGuiWidgets.MeasureButtonWidth("Air-Gap Locked"))) + st.CellPadding.x * 2f + 8f;
-
+            MsrTimedBanner localFeedback = feedback;
+            ImGuiStylePtr style = ImGui.GetStyle();
             ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
 
-            if (ImGui.BeginTable("##RdGroupsTable", 6, flags))
+            if (ImGui.BeginTable("##RdFedClustersTbl", 6, flags))
             {
-                ImGui.TableSetupColumn("MSR-VE Cluster", ImGuiTableColumnFlags.WidthStretch, 1.0f);
-                ImGui.TableSetupColumn("R&D State", ImGuiTableColumnFlags.WidthFixed, stW);
-                ImGui.TableSetupColumn("Free Compute & SAN Pool", ImGuiTableColumnFlags.WidthStretch, 1.45f);
-                ImGui.TableSetupColumn("Output", ImGuiTableColumnFlags.WidthFixed, rpW);
-                ImGui.TableSetupColumn("Efficiency & Guidance", ImGuiTableColumnFlags.WidthStretch, 1.3f);
-                ImGui.TableSetupColumn("Control", ImGuiTableColumnFlags.WidthFixed, actW);
-                ImGui.TableHeadersRow();
-
-                float rH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 10f);
-                for (int i = 0; i < snap.Groups.Count; i++)
+                try
                 {
-                    MsrGroupSnapshot grp = snap.Groups[i];
-                    MsrActiveContract dedLease = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, grp.GroupName);
-                    bool airGapLocked = MsrHypervisorEngine.IsGroupBlackBoxDedicatedLocked(snap, grp.GroupName);
-                    bool rdOn = !airGapLocked && MsrResearchEngine.IsGroupRdEnabled(rdScopeId, grp.GroupName);
-                    bool hasTel = MsrResearchEngine.TryGetGroupTelemetry(rdScopeId, grp.GroupName, out MsrGroupRdTelemetry tel);
+                    float roleW = Mathf.Max(110f, MsrImGuiWidgets.MeasureBadgeWidth("PRODUCTION") + style.CellPadding.x * 2f);
+                    float actW = Mathf.Max(148f, MsrImGuiWidgets.MeasureButtonWidth("Switch to R&D Lab") + style.CellPadding.x * 2f);
 
-                    ImGui.PushID($"rdg_{i}_{grp.GroupName}");
-                    ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+                    ImGui.TableSetupColumn("Site & Role", ImGuiTableColumnFlags.WidthFixed, roleW + 58f);
+                    ImGui.TableSetupColumn("Cluster", ImGuiTableColumnFlags.WidthStretch, 0.90f);
+                    ImGui.TableSetupColumn("Hardware Pool", ImGuiTableColumnFlags.WidthStretch, 1.15f);
+                    ImGui.TableSetupColumn("Live Lab Fleet & Output", ImGuiTableColumnFlags.WidthStretch, 1.25f);
+                    ImGui.TableSetupColumn("Lab / Lock Status", ImGuiTableColumnFlags.WidthStretch, 1.25f);
+                    ImGui.TableSetupColumn("Role Control", ImGuiTableColumnFlags.WidthFixed, actW);
+                    ImGui.TableHeadersRow();
 
-                    // Col 0: Clickable Group name (+ DED badge if Dedicated leased)
-                    ImGui.TableSetColumnIndex(0);
-                    float dedW = dedLease != null ? (MsrImGuiWidgets.MeasureBadgeWidth("DED") + 6f) : 0f;
-                    Vector4 nameCol = dedLease != null ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentOrange;
-                    string fittedGrp = MsrImGuiWidgets.TruncateToWidth(grp.GroupName, Mathf.Max(56f, ImGui.GetContentRegionAvail().x - dedW));
-                    MsrImGuiWidgets.TextColored(nameCol, fittedGrp);
-                    if (ImGui.IsItemHovered())
+                    float rowH = Mathf.Max(MsrImGuiWidgets.FrameHeight + 12f, Mathf.Ceil(MsrImGuiWidgets.LineHeight * 2f + 10f));
+                    for (int i = 0; i < _rows.Count; i++)
                     {
-                        Vector2 min = ImGui.GetItemRectMin();
-                        Vector2 max = ImGui.GetItemRectMax();
-                        ImGui.GetWindowDrawList().AddLine(
-                            new Vector2(min.x, max.y), new Vector2(max.x, max.y),
-                            MsrImGuiStyle.WithAlpha(nameCol, 0.85f), 1f);
-                        MsrImGuiWidgets.ShowTooltip(dedLease != null
-                            ? $"{grp.GroupName} (Dedicated Lease: {dedLease.Title})\nClick to inspect MSR-VE Cluster."
-                            : $"{grp.GroupName}\nClick to inspect MSR-VE Cluster.");
-                        if (ImGui.IsItemClicked())
-                            ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterRoot, rdScopeId);
+                        DrawClusterRow(ctx, _rows[i], i, rowH, speedMult, ref localFeedback);
                     }
-                    if (dedLease != null)
-                    {
-                        ImGui.SameLine(0f, 5f);
-                        MsrImGuiWidgets.Badge("DED", MsrImGuiStyle.GetTierVec(4));
-                    }
+                }
+                finally
+                {
+                    ImGui.EndTable();
+                }
+            }
+            feedback = localFeedback;
 
-                    // Col 1: R&D State Badge
-                    ImGui.TableSetColumnIndex(1);
-                    if (airGapLocked)
-                        MsrImGuiWidgets.Badge("AIR-GAP LOCK", MsrImGuiStyle.StatusWarn);
-                    else
-                        MsrImGuiWidgets.Badge(rdOn ? "R&D ON" : "OFF", rdOn ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.StatusOff);
+            ImGui.Spacing();
+            if (MsrImGuiWidgets.Button("Back to Tech Tree##RdBackTree", MsrImGuiStyle.ToneDark))
+                ctx.ResearchSubTab = MsrResearchSubTab.TechTree;
+        }
 
-                    // Col 2: Free Compute & SAN Pool
-                    ImGui.TableSetColumnIndex(2);
-                    string freeStr = hasTel
-                        ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(tel.FreeCpuCores * MsrHardwareSpecs.ReferenceCoreClockMhz)} · {tel.FreeGpuCores} pGPU ({MsrHardwareSpecs.FormatCpuFreqMhz(tel.FreeGpuMhz)}) · SAN {tel.FreeStorageTb:F1} TB" +
-                          (tel.ReservedRdStorageTb > 0.01f ? $" ({tel.ReservedRdStorageTb:F1} TB R&D)" : string.Empty)
-                        : $"{MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineCpuMhz)} · {grp.OnlineGpuCores} pGPU ({MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineGpuMhz)}) · SAN {grp.OnlineStorageTb:F1} TB";
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, freeStr);
+        private void CollectFederatedRows(MsrConsoleContext ctx, MsrNetworkSnapshot localSnap)
+        {
+            _rows.Clear();
+            string localName = MsrVeExplorerTreeView.FormatSiteDisplayName(localSnap, "Local Site");
+            MsrRack12U localAnchor = localSnap.Racks.Count > 0 ? localSnap.Racks[0].RackRef : null;
+            for (int i = 0; i < localSnap.Groups.Count; i++)
+            {
+                _rows.Add(new FederatedClusterRow(localSnap, localSnap.Groups[i], localName, isLocal: true, isTunnelUp: true, localAnchor));
+            }
 
-                    // Col 3: Output RP/s
-                    ImGui.TableSetColumnIndex(3);
-                    float effRp = (!airGapLocked && hasTel) ? tel.RpPerSec * speedMult : 0f;
-                    MsrImGuiWidgets.TextColored(
-                        rdOn && effRp > 0.01f ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted,
-                        airGapLocked ? "0.0 RP/s" : (rdOn ? $"{effRp:F1} RP/s" : $"({effRp:F1} est.)"));
+            for (int s = 0; s < ctx.LinkedSites.Count; s++)
+            {
+                MsrLinkedSiteSnapshot ls = ctx.LinkedSites[s];
+                if (ls?.Snapshot == null) continue;
+                string siteName = !string.IsNullOrEmpty(ls.SiteName)
+                    ? ls.SiteName
+                    : MsrVeExplorerTreeView.FormatSiteDisplayName(ls.Snapshot, "Remote Site");
+                MsrRack12U remoteAnchor = ls.Snapshot.Racks.Count > 0 ? ls.Snapshot.Racks[0].RackRef : null;
+                for (int i = 0; i < ls.Snapshot.Groups.Count; i++)
+                {
+                    _rows.Add(new FederatedClusterRow(ls.Snapshot, ls.Snapshot.Groups[i], siteName, isLocal: false, isTunnelUp: ls.IsUp, remoteAnchor));
+                }
+            }
+        }
 
-                    // Col 4: Efficiency & Guidance
-                    ImGui.TableSetColumnIndex(4);
-                    string note = airGapLocked
-                        ? "Black-Box Dedicated air-gap prohibits background R&D"
-                        : (hasTel ? tel.StatusNote : "Waiting for online servers");
-                    Vector4 noteCol = airGapLocked ? MsrImGuiStyle.StatusWarn
-                                    : (hasTel && tel.Efficiency >= 0.99f ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn);
-                    MsrImGuiWidgets.TextEllipsis(noteCol, note);
+        private static void DrawClusterRow(
+            MsrConsoleContext ctx,
+            FederatedClusterRow row,
+            int index,
+            float rowH,
+            float speedMult,
+            ref MsrTimedBanner feedback)
+        {
+            MsrNetworkSnapshot snap = row.SiteSnap;
+            MsrGroupSnapshot grp = row.Group;
+            bool isLab = grp.Role == MsrClusterRole.ResearchLab;
+            int blockingContracts = MsrHypervisorEngine.CountContractsBlockingResearchRole(snap.ScopeId, grp.GroupName);
+            bool hasTel = MsrResearchEngine.TryGetGroupTelemetry(snap.ScopeId, grp.GroupName, out MsrGroupRdTelemetry tel);
 
-                    // Col 5: Control Button
-                    ImGui.TableSetColumnIndex(5);
-                    float btnW = actW - st.CellPadding.x * 2f - 4f;
-                    if (airGapLocked)
-                    {
-                        MsrImGuiWidgets.ControlButton("Air-Gap Locked##RdLockedBtn", MsrImGuiStyle.ToneDark, disabled: true, minWidth: btnW);
-                        if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip("Air-gapped Black-Box Dedicated leases prohibit background R&D workloads on this MSR-VE Cluster.");
-                    }
-                    else if (ctx.ControlButton(rdOn ? "Disable R&D" : "Enable R&D",
-                            rdOn ? MsrImGuiStyle.ToneDark : MsrImGuiStyle.ToneOk, minWidth: btnW))
-                    {
-                        ctx.Motherboard.SendSetGroupRd(ctx.GetAnchorRackForGroupOps(), grp.GroupName, !rdOn);
-                    }
+            ImGui.PushID($"RdClusRow_{snap.ScopeId}_{index}");
+            try
+            {
+                ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
 
-                    ImGui.PopID();
+                // Col 0: Site + Role Badge
+                ImGui.TableSetColumnIndex(0);
+                MsrImGuiWidgets.TextEllipsis(row.IsLocal ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.AccentCyan,
+                    row.IsLocal ? $"{row.SiteLabel} (Local)" : $"{row.SiteLabel} (Tunnel)");
+                if (isLab)
+                    MsrImGuiWidgets.Badge("R&D LAB", MsrImGuiStyle.AccentCyan);
+                else
+                    MsrImGuiWidgets.Badge("PRODUCTION", MsrImGuiStyle.TextSecondary);
+
+                // Col 1: Cluster Name (clickable -> MSR-VE) + Contract lock note
+                ImGui.TableSetColumnIndex(1);
+                MsrVmTableView.DrawClickableGroupPrefix(ctx, grp.GroupName, grp.GroupName);
+                if (ImGui.IsItemClicked())
+                    ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterRoot, snap.ScopeId);
+                if (blockingContracts > 0)
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"{blockingContracts} Active Contract(s)");
+                else if (isLab)
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "Dedicated to R&D");
+                else
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Idle Production Pool");
+
+                // Col 2: Hardware Pool
+                ImGui.TableSetColumnIndex(2);
+                string gpuPart = grp.OnlineGpuCores > 0 ? $" · {grp.OnlineGpuCores} GPU" : string.Empty;
+                MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary,
+                    $"{grp.OnlineActiveComputeHosts}/{grp.TotalRegisteredComputeHosts} Host · {grp.OnlineCpuCores} pCPU{gpuPart}");
+                MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted,
+                    grp.OnlineStorageCount > 0
+                        ? $"SAN {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} ({grp.OnlineStorageThroughputGbps:F1} GB/s)"
+                        : "No Storage Server");
+
+                // Col 3: Live Lab Fleet & Output
+                ImGui.TableSetColumnIndex(3);
+                if (isLab && hasTel)
+                {
+                    float rp = tel.RpPerSec * speedMult;
+                    string vmTxt = tel.QueuedVmCount > 0
+                        ? $"{tel.RunningVmCount} Run · {tel.QueuedVmCount} Queued"
+                        : $"{tel.RunningVmCount} Lab VM(s)";
+                    string outTxt = rp > 0.01f
+                        ? $"{rp:F1} RP/s · Delay {tel.AvgDelayMs:F0}ms · Eff {tel.Efficiency * 100f:F0}%"
+                        : $"Delay {tel.AvgDelayMs:F0}ms · SAN {MsrHardwareSpecs.FormatStorageTb(tel.ReservedRdStorageTb)}";
+                    MsrImGuiWidgets.TextColored(tel.QueuedVmCount > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute, vmTxt);
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, outTxt);
+                }
+                else if (isLab)
+                {
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Standby R&D Lab");
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Ready for active project");
+                }
+                else
+                {
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Production Mode");
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Switch role when idle for R&D");
                 }
 
-                ImGui.EndTable();
+                // Col 4: Status Note
+                ImGui.TableSetColumnIndex(4);
+                if (!row.IsTunnelUp)
+                {
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.StatusErr, "WAN Tunnel Down — control unreachable");
+                }
+                else if (isLab && hasTel && !string.IsNullOrEmpty(tel.StatusNote))
+                {
+                    Vector4 stCol = tel.QueuedVmCount > 0 || tel.FreeStorageIoGbps <= 0.01f
+                        ? MsrImGuiStyle.StatusWarn
+                        : (tel.RpPerSec > 0.01f ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextSecondary);
+                    MsrImGuiWidgets.TextEllipsis(stCol, tel.StatusNote);
+                }
+                else if (blockingContracts > 0)
+                {
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.StatusWarn,
+                        $"Locked: evacuate or finish {blockingContracts} contract(s) before converting to R&D Lab.");
+                }
+                else
+                {
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted,
+                        isLab ? "Hosts & SAN dedicated to Research" : "Available to convert to R&D Lab");
+                }
+
+                // Col 5: Action
+                ImGui.TableSetColumnIndex(5);
+                bool canMutate = row.IsTunnelUp && row.AnchorRack != null && (!isLab ? blockingContracts == 0 : true);
+                if (isLab)
+                {
+                    if (MsrImGuiWidgets.ControlButton($"-> Production##RdToProd_{snap.ScopeId}_{index}", MsrImGuiStyle.ToneDark, ctx.ViewOnly || !canMutate) && canMutate)
+                    {
+                        ctx.Motherboard.SendSetGroupRd(row.AnchorRack, grp.GroupName, false);
+                        feedback.Show($"Switched '{grp.GroupName}' ({row.SiteLabel}) to Production Role.", 4f, MsrImGuiStyle.TextSecondary);
+                    }
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.ShowTooltip("Retire active Lab VMs on this cluster and restore it for Production Contracts.");
+                }
+                else if (blockingContracts > 0)
+                {
+                    MsrImGuiWidgets.ControlButton($"Locked ({blockingContracts})##RdLock_{snap.ScopeId}_{index}", MsrImGuiStyle.ToneDark, disabled: true);
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.ShowTooltip($"Cannot become R&D Lab while {blockingContracts} Production Contract(s) are assigned or migrating here.");
+                }
+                else
+                {
+                    if (MsrImGuiWidgets.ControlButton($"-> R&D Lab##RdToLab_{snap.ScopeId}_{index}", MsrImGuiStyle.ToneOk, ctx.ViewOnly || !canMutate) && canMutate)
+                    {
+                        ctx.Motherboard.SendSetGroupRd(row.AnchorRack, grp.GroupName, true);
+                        feedback.Show($"Dedicated '{grp.GroupName}' ({row.SiteLabel}) as an R&D Lab cluster.", 4f, MsrImGuiStyle.AccentCyan);
+                    }
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.ShowTooltip("Dedicate this cluster 100% to Research. Contracts will not be scheduled here.");
+                }
+            }
+            finally
+            {
+                ImGui.PopID();
             }
         }
     }

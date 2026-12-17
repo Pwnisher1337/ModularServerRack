@@ -19,11 +19,13 @@ namespace ModularServerRack.UI
     {
         public static int GetHighestUnlockedTier()
         {
-            int t1 = MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Compute);
-            int t2 = MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Storage);
-            int t3 = MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Networking);
+            int t1 = MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Silicon);
+            int t2 = MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Chassis);
+            int t3 = MsrResearchEngine.GetHighestUnlockedStorageTier();
+            int t4 = MsrResearchEngine.GetHighestUnlockedNetworkTier();
             int best = t1 > t2 ? t1 : t2;
-            return t3 > best ? t3 : best;
+            if (t3 > best) best = t3;
+            return t4 > best ? t4 : best;
         }
 
         public static MsrProgressionStage EvaluateStage(MsrNetworkSnapshot snap)

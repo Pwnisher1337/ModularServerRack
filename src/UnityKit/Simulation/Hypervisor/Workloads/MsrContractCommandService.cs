@@ -590,6 +590,13 @@ namespace ModularServerRack.Simulation
                 return 0;
             }
 
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            if (MsrHypervisorContext.GetClusterRole(scopeId, cleanDst) == MsrClusterRole.ResearchLab)
+            {
+                feedback = $"Evacuation blocked: '{cleanDst}' is dedicated to R&D Lab.";
+                return 0;
+            }
+
             int started = 0;
             string lastErr = string.Empty;
             List<MsrActiveContract> list = MsrHypervisorContext.GetContractsForSnapshot(snap);

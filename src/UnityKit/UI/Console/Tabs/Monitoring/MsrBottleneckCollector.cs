@@ -379,10 +379,15 @@ namespace ModularServerRack.UI
                 for (int ri = 0; ri < rdVms.Count; ri++)
                 {
                     MsrVmInstance rvm = rdVms[ri].Vm;
-                    if (rvm != null && rvm.IsHoldingPoolResources)
+                    if (rvm != null)
                     {
-                        liveWan += rvm.LiveWanGbps;
-                        liveSanIo += rvm.LiveStorageIoGbps;
+                        if (rvm.IsCpuClockCapped || rvm.IsGpuClockCapped)
+                            ClockCappedVmCount++;
+                        if (rvm.IsHoldingPoolResources)
+                        {
+                            liveWan += rvm.LiveWanGbps;
+                            liveSanIo += rvm.LiveStorageIoGbps;
+                        }
                     }
                 }
             }
@@ -778,11 +783,36 @@ namespace ModularServerRack.UI
             bool critCap = false;
             int maxTargetTier = 1;
             float maxTargetGhz = 0f;
+            bool anyRdCpuCap = false;
+            bool anyRdGpuCap = false;
+            int rdVmCountOnHost = 0;
+            float worstRdDelay = 0f;
 
             for (int vi = 0; vi < hs.HostedVms.Count; vi++)
             {
                 MsrVmInstance vm = hs.HostedVms[vi];
-                if (vm == null || vm.VmId <= 0) continue;
+                if (vm == null) continue;
+                if (vm.VmId < 0)
+                {
+                    rdVmCountOnHost++;
+                    if (vm.Status == MsrVmStatus.Running)
+                    {
+                        if (vm.EffectiveDelayMs > worstRdDelay) worstRdDelay = vm.EffectiveDelayMs;
+                        if (vm.IsCpuClockCapped || vm.IsGpuClockCapped)
+                        {
+                            cappedCount++;
+                            int labTier = MsrResearchWorkerScheduler.ResolveExpectedLabSiliconTierForRdVm(vm.VmId);
+                            if (labTier > maxTargetTier) maxTargetTier = labTier;
+                            if (vm.IsCpuClockCapped) anyRdCpuCap = true;
+                            if (vm.IsGpuClockCapped) anyRdGpuCap = true;
+                            float reqGhz = (vm.IsGpuClockCapped && !vm.IsCpuClockCapped)
+                                ? MsrComputePhysics.GetRefGpuClockGhz(labTier)
+                                : MsrComputePhysics.GetRefCpuClockGhz(labTier);
+                            if (reqGhz > maxTargetGhz) maxTargetGhz = reqGhz;
+                        }
+                    }
+                    continue;
+                }
 
                 _vmIdToContract.TryGetValue(vm.VmId, out MsrActiveContract hCon);
                 MsrWorkloadArchetype arch = hCon != null ? hCon.Archetype : MsrWorkloadArchetype.InteractiveBurst;
@@ -813,6 +843,63 @@ namespace ModularServerRack.UI
                             critCap = true;
                     }
                 }
+            }
+
+            bool isLabHostOnly = rdVmCountOnHost > 0 && rdVmCountOnHost == hs.HostedVms.Count;
+            if (isLabHostOnly)
+            {
+                if (hDelay >= 15f || worstRdDelay >= 15f)
+                {
+                    float dShow = Math.Max(hDelay, worstRdDelay);
+                    bool crit = dShow >= 30f;
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = crit ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                        Category = MsrBottleneckCategory.NoisyNeighborDelay,
+                        SortScore = 38f + dShow,
+                        SiteNetworkId = siteId,
+                        BadgeText = "LAB DELAY",
+                        BadgeColor = crit ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                        TargetLabel = unitTarget,
+                        Diagnosis = $"R&D Lab host ready queue at {dShow:F0} ms ({hs.AllocVcpu}v on {unit.Specs.CpuCores}pCPU) — slows RP/s & threatens >=75% Clean Certification; scale out Lab Compute.",
+                        LocateRackRefId = rack.ReferenceId,
+                        LocateUnitRefId = unit.ReferenceId,
+                        LocateLabel = locLabel,
+                        JumpKind = MsrBottleneckJumpKind.FilterHostVms,
+                        JumpRackRefId = rack.ReferenceId,
+                        JumpUnitRefId = unit.ReferenceId,
+                        JumpGroupName = unit.GroupName ?? string.Empty,
+                        JumpVmFilter = MsrVmTriageFilter.HighDelay,
+                        PrimaryActionLabel = "Filter VMs"
+                    });
+                }
+
+                if (cappedCount > 0)
+                {
+                    bool labCapIsGpuOnly = anyRdGpuCap && !anyRdCpuCap;
+                    float hostGhz = labCapIsGpuOnly ? unit.Specs.AvgGpuClockGhz : unit.Specs.AvgCpuClockGhz;
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = MsrBottleneckSeverity.Warning,
+                        Category = MsrBottleneckCategory.SiliconClockCap,
+                        SortScore = 34f + cappedCount * 3f,
+                        SiteNetworkId = siteId,
+                        BadgeText = "LAB CLOCK CAP",
+                        BadgeColor = MsrImGuiStyle.StatusWarn,
+                        TargetLabel = unitTarget,
+                        Diagnosis = $"{cappedCount} R&D Lab VM(s) below T{maxTargetTier} ref ({hostGhz:F2} GHz < {maxTargetGhz:F2} GHz) — slows RP/s; upgrade Lab silicon to T{maxTargetTier}+.",
+                        LocateRackRefId = rack.ReferenceId,
+                        LocateUnitRefId = unit.ReferenceId,
+                        LocateLabel = locLabel,
+                        JumpKind = MsrBottleneckJumpKind.FilterHostVms,
+                        JumpRackRefId = rack.ReferenceId,
+                        JumpUnitRefId = unit.ReferenceId,
+                        JumpGroupName = unit.GroupName ?? string.Empty,
+                        JumpVmFilter = MsrVmTriageFilter.ClockCapped,
+                        PrimaryActionLabel = "Filter VMs"
+                    });
+                }
+                return;
             }
 
             if (hasBatchOrHot && worstVictim != null)

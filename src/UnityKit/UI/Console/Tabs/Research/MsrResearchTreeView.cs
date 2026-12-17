@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using ImGuiNET;
 using ModularServerRack.Simulation;
@@ -6,551 +7,1274 @@ using UnityEngine;
 namespace ModularServerRack.UI
 {
     /// <summary>
-    /// Research Sub-Tab 1: Responsive Master–Detail Tech Tree
-    /// (Left: 3-Branch selectable node cards with live progress micro-bars;
-    ///  Right: Project Blueprint Deal Sheet, 4-Phase Pipeline Stepper, live progress &amp; SAN bars,
-    ///  Stage Readiness checklist, and Active Orbital Lab Verifications).
+    /// Sub-tab 1 of RESEARCH: Left (~62%) scrollable horizontal ImDrawList 4-Track/17-Node Tech Tree
+    /// with orthogonal/stepped prerequisite pipes + Right (~38%) Lab Inspector Drawer with Seed Grant
+    /// Funding Tiers, Clean Certification gauge, Live Lab Fleet + Queued VM diagnostics, and Scale-Out Advisor.
     /// </summary>
     internal sealed class MsrResearchTreeView
     {
-        private static readonly MsrResearchNodeId[] ComputeNodes =
+        private readonly struct GraphPlacement
         {
-            MsrResearchNodeId.AutoDrs, MsrResearchNodeId.ComputeT2, MsrResearchNodeId.ComputeT3, MsrResearchNodeId.ComputeT4
+            public readonly MsrResearchNodeId Id;
+            public readonly int Row; // 0=Silicon, 1=Chassis, 2=SAN, 3=Fabric, 4=Firmware
+            public readonly int Col; // 0=T2 Base, 1=T2 Spec, 2=T3 Heavy, 3=T4 Flagship
+
+            public GraphPlacement(MsrResearchNodeId id, int row, int col)
+            {
+                Id = id;
+                Row = row;
+                Col = col;
+            }
+        }
+
+        private static readonly GraphPlacement[] GraphNodes =
+        {
+            // Row 0: Track 1 - Silicon (CPU / GPU / T3 / T4)
+            new GraphPlacement(MsrResearchNodeId.SiliconCpuT2,  0, 0),
+            new GraphPlacement(MsrResearchNodeId.SiliconGpuT2,  0, 1),
+            new GraphPlacement(MsrResearchNodeId.SiliconT3,     0, 2),
+            new GraphPlacement(MsrResearchNodeId.SiliconT4,     0, 3),
+
+            // Row 1: Track 2 - Chassis & Blades (+ dashed T4+ Reserved slot at Row 1, Col 3)
+            new GraphPlacement(MsrResearchNodeId.BladesT2,      1, 0),
+            new GraphPlacement(MsrResearchNodeId.BladeGpuT2,    1, 1),
+            new GraphPlacement(MsrResearchNodeId.BladeHeavyT3,  1, 2),
+
+            // Row 2: Track 3A - Enterprise SAN Storage
+            new GraphPlacement(MsrResearchNodeId.StorageT2,     2, 0),
+            new GraphPlacement(MsrResearchNodeId.StorageT3,     2, 2),
+            new GraphPlacement(MsrResearchNodeId.StorageT4,     2, 3),
+
+            // Row 3: Track 3B - LAN & WAN Carrier Fabric
+            new GraphPlacement(MsrResearchNodeId.NetworkT2,     3, 0),
+            new GraphPlacement(MsrResearchNodeId.NetworkT3,     3, 2),
+            new GraphPlacement(MsrResearchNodeId.NetworkT4,     3, 3),
+
+            // Row 4: Track 4 - MSR-VE Hypervisor Firmware
+            new GraphPlacement(MsrResearchNodeId.AutoDrs,       4, 0),
+            new GraphPlacement(MsrResearchNodeId.SanDedupT2,    4, 1),
+            new GraphPlacement(MsrResearchNodeId.SchedTuningT3, 4, 2),
+            new GraphPlacement(MsrResearchNodeId.TunnelCompT4,  4, 3),
         };
-        private static readonly MsrResearchNodeId[] StorageNodes =
+
+        private static readonly string[] RowTitles =
         {
-            MsrResearchNodeId.StorageT2, MsrResearchNodeId.StorageT3, MsrResearchNodeId.StorageT4
+            "1. SILICON",
+            "2. CHASSIS",
+            "3A. SAN",
+            "3B. FABRIC",
+            "4. FIRMWARE"
         };
-        private static readonly MsrResearchNodeId[] NetworkNodes =
+
+        private static readonly string[] RowSubtitles =
         {
-            MsrResearchNodeId.NetworkT2, MsrResearchNodeId.NetworkT3, MsrResearchNodeId.NetworkT4
+            "CPU / GPU / RAM",
+            "Blades & 4U",
+            "Enterprise SSD",
+            "LAN & WAN",
+            "Permanent ROI"
+        };
+
+        private static readonly string[] ColHeaders =
+        {
+            "T2 · ENTRY",
+            "T2 · SPECIALIZED",
+            "T3 · ENTERPRISE",
+            "T4 · FLAGSHIP"
         };
 
         private MsrResearchNodeId _selectedNodeId = MsrResearchNodeId.None;
+        private MsrResearchFundingTier _pendingFundingTier = MsrResearchFundingTier.Standard;
+        private bool _expandSweepVms;
         private MsrInlineConfirmState _confirmCancel;
-        private readonly List<MsrChecklistRow> _readinessRows = new List<MsrChecklistRow>(6);
+        private readonly List<MsrHypervisorEngine.MsrRdVmEntry> _nodeVmsBuf = new List<MsrHypervisorEngine.MsrRdVmEntry>(16);
+        private readonly List<MsrHypervisorEngine.MsrRdVmEntry> _sweepVmsBuf = new List<MsrHypervisorEngine.MsrRdVmEntry>(32);
+        private readonly HashSet<long> _sweepHostsBuf = new HashSet<long>();
+        private readonly List<MsrChecklistRow> _readinessRows = new List<MsrChecklistRow>(8);
+        private readonly List<MsrResearchNode> _activeBuf = new List<MsrResearchNode>(2);
 
         public void Reset()
         {
             _selectedNodeId = MsrResearchNodeId.None;
+            _pendingFundingTier = MsrResearchFundingTier.Standard;
+            _expandSweepVms = false;
             _confirmCancel.Clear();
         }
 
-        public void ClearConfirmations()
-        {
-            _confirmCancel.Clear();
-        }
-
-        public bool TryHandleEscape()
-        {
-            if (!_confirmCancel.IsActive) return false;
-            _confirmCancel.Clear();
-            return true;
-        }
-
-        public void Draw(
-            MsrConsoleContext ctx,
-            MsrResearchNode active,
-            float speedMult,
-            float worldRpPerSec,
-            int verifyingCount,
-            float totalRdPoolTb,
-            ref MsrTimedBanner feedback)
+        public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback)
         {
             _confirmCancel.TickExpiry();
-            EnsureValidSelection(active);
+            EnsureValidSelection();
 
-            MsrResearchNode selected = MsrResearchEngine.GetNode(_selectedNodeId) ?? MsrResearchEngine.GetNode(MsrResearchNodeId.ComputeT2);
+            MsrResearchNode selected = MsrResearchEngine.GetNode(_selectedNodeId) ?? MsrResearchEngine.GetNode(MsrResearchNodeId.SiliconCpuT2);
+            if (selected != null && selected.Phase != MsrResearchPhase.Idle)
+                _pendingFundingTier = selected.FundingTier;
 
             float availW = ImGui.GetContentRegionAvail().x;
-            float gap = ImGui.GetStyle().ItemSpacing.x;
-            float leftW = Mathf.Clamp(Mathf.Floor((availW - gap) * 0.42f), 290f, 470f);
+            float availH = ImGui.GetContentRegionAvail().y;
 
-            // --- LEFT PANE: 3-BRANCH TECH TREE ---
-            if (ImGui.BeginChild("##RdTreeLeftPane", new Vector2(leftW, 0f), true))
+            if (availW >= 900f)
             {
-                DrawBranchSection(MsrResearchBranch.Compute, "T1: CPU / RAM / GPU", ComputeNodes);
-                ImGui.Spacing();
-                DrawBranchSection(MsrResearchBranch.Storage, "T1: Enterprise SSD", StorageNodes);
-                ImGui.Spacing();
-                DrawBranchSection(MsrResearchBranch.Networking, "T1: LAN & WAN", NetworkNodes);
-            }
-            ImGui.EndChild();
+                float leftW = Mathf.Floor(availW * 0.63f);
 
-            ImGui.SameLine();
-
-            // --- RIGHT PANE: PROJECT INSPECTOR & PIPELINE ---
-            if (ImGui.BeginChild("##RdInspectorRightPane", new Vector2(0f, 0f), true))
-            {
-                DrawActiveJumpStripIfDifferent(active, selected, worldRpPerSec, speedMult);
-                DrawNodeInspector(ctx, selected, speedMult, worldRpPerSec, totalRdPoolTb, ref feedback);
-
-                if (verifyingCount > 0)
+                if (ImGui.BeginChild("##RdTreeGraphPane", new Vector2(leftW, 0f), true, ImGuiWindowFlags.HorizontalScrollbar))
                 {
-                    ImGui.Spacing();
-                    DrawLabVerificationsSection(selected, speedMult);
+                    try
+                    {
+                        DrawHorizontalTechTreeCanvas(ctx, selected);
+                    }
+                    finally
+                    {
+                        ImGui.EndChild();
+                    }
+                }
+                else
+                {
+                    ImGui.EndChild();
+                }
+
+                ImGui.SameLine();
+
+                if (ImGui.BeginChild("##RdTreeInspectorPane", Vector2.zero, true))
+                {
+                    try
+                    {
+                        DrawLabInspectorDrawer(ctx, selected, ref feedback);
+                    }
+                    finally
+                    {
+                        ImGui.EndChild();
+                    }
+                }
+                else
+                {
+                    ImGui.EndChild();
                 }
             }
-            ImGui.EndChild();
+            else
+            {
+                // Narrow screen fallback: stacked graph above + inspector below
+                float graphH = Mathf.Max(340f, Mathf.Floor(availH * 0.48f));
+                if (ImGui.BeginChild("##RdTreeGraphPane", new Vector2(0f, graphH), true, ImGuiWindowFlags.HorizontalScrollbar))
+                {
+                    try
+                    {
+                        DrawHorizontalTechTreeCanvas(ctx, selected);
+                    }
+                    finally
+                    {
+                        ImGui.EndChild();
+                    }
+                }
+                else
+                {
+                    ImGui.EndChild();
+                }
+
+                ImGui.Spacing();
+
+                if (ImGui.BeginChild("##RdTreeInspectorPane", Vector2.zero, true))
+                {
+                    try
+                    {
+                        DrawLabInspectorDrawer(ctx, selected, ref feedback);
+                    }
+                    finally
+                    {
+                        ImGui.EndChild();
+                    }
+                }
+                else
+                {
+                    ImGui.EndChild();
+                }
+            }
         }
 
-        private void EnsureValidSelection(MsrResearchNode active)
+        private void EnsureValidSelection()
         {
             if (_selectedNodeId != MsrResearchNodeId.None && MsrResearchEngine.GetNode(_selectedNodeId) != null)
                 return;
 
+            MsrResearchNode active = MsrResearchEngine.GetActiveNode();
             if (active != null)
             {
                 _selectedNodeId = active.Id;
                 return;
             }
 
-            // Prefer first verifying node
             for (int i = 0; i < MsrResearchEngine.Nodes.Length; i++)
             {
-                MsrResearchNode n = MsrResearchEngine.Nodes[i];
-                if (!n.Unlocked && n.Phase == MsrResearchPhase.Verifying)
+                if (!MsrResearchEngine.Nodes[i].Unlocked && MsrResearchEngine.Nodes[i].Phase != MsrResearchPhase.Idle)
                 {
-                    _selectedNodeId = n.Id;
+                    _selectedNodeId = MsrResearchEngine.Nodes[i].Id;
                     return;
                 }
             }
 
-            // Else first paused or startable node
             for (int i = 0; i < MsrResearchEngine.Nodes.Length; i++)
             {
-                MsrResearchNode n = MsrResearchEngine.Nodes[i];
-                if (!n.Unlocked && MsrResearchEngine.CanStartNode(n.Id, out _))
+                if (!MsrResearchEngine.Nodes[i].Unlocked && MsrResearchEngine.CanStartNode(MsrResearchEngine.Nodes[i].Id, out _))
                 {
-                    _selectedNodeId = n.Id;
+                    _selectedNodeId = MsrResearchEngine.Nodes[i].Id;
                     return;
                 }
             }
 
-            _selectedNodeId = MsrResearchNodeId.ComputeT2;
+            _selectedNodeId = MsrResearchNodeId.SiliconCpuT2;
         }
 
-        private void DrawBranchSection(MsrResearchBranch branch, string t1Summary, MsrResearchNodeId[] nodeIds)
+        private void DrawHorizontalTechTreeCanvas(MsrConsoleContext ctx, MsrResearchNode selected)
         {
-            Vector4 branchCol = MsrResearchProgressView.GetBranchAccent(branch);
-            int highestTier = MsrResearchEngine.GetHighestUnlockedTier(branch);
+            MsrImGuiWidgets.SectionHeader(
+                "4-TRACK HARDWARE & FIRMWARE TECH TREE",
+                MsrResearchEngine.HasParallelLabSlot ? "2 Concurrent Labs Unlocked (HW + SW)" : "1 Active Lab Slot · Low-Jitter Kernel unlocks 2nd",
+                MsrImGuiStyle.AccentOrange);
+            ImGui.Spacing();
 
+            Vector2 origin = ImGui.GetCursorScreenPos();
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            const float headerH = 28f;
+            const float railGap = 18f;
+            const float colGap = 28f;
+            const float rowGap = 26f;
+            const float padRight = 16f;
+            const float padBottom = 18f;
+
+            float lineH = MsrImGuiWidgets.LineHeight;
+            float maxRailW = 0f;
+            for (int r = 0; r < RowTitles.Length; r++)
+            {
+                maxRailW = Mathf.Max(maxRailW, ImGui.CalcTextSize(RowTitles[r]).x);
+                maxRailW = Mathf.Max(maxRailW, ImGui.CalcTextSize(RowSubtitles[r]).x);
+            }
+            float railBoxW = Mathf.Max(132f, Mathf.Ceil(maxRailW + 24f));
+            float gridStartX = origin.x + railBoxW + railGap;
+
+            float measuredMinW = ImGui.CalcTextSize("800M · 55,000 Cr").x + 26f;
+            for (int c = 0; c < ColHeaders.Length; c++)
+                measuredMinW = Mathf.Max(measuredMinW, ImGui.CalcTextSize(ColHeaders[c]).x + 20f);
+            float minCardW = Mathf.Max(184f, Mathf.Ceil(measuredMinW));
+
+            float availW = ImGui.GetContentRegionAvail().x;
+            float fitCardW = Mathf.Floor((availW - railBoxW - railGap - 3 * colGap - padRight) / 4f);
+            float cardW = Mathf.Max(minCardW, Mathf.Min(232f, fitCardW));
+            float cardH = Mathf.Max(90f, Mathf.Ceil(8f + (lineH + 6f) + 6f + lineH + 8f + 6f + 7f + lineH + 8f));
+
+            float canvasW = railBoxW + railGap + 4 * cardW + 3 * colGap + padRight;
+            float canvasH = headerH + 5 * cardH + 4 * rowGap + padBottom;
+
+            // Column header cap bars & subtle vertical tier lanes
+            for (int c = 0; c < 4; c++)
+            {
+                float cx = gridStartX + c * (cardW + colGap);
+                Vector4 tCol = MsrImGuiStyle.GetTierVec(c <= 1 ? 2 : (c == 2 ? 3 : 4));
+                dl.AddRectFilled(
+                    new Vector2(cx - 6f, origin.y),
+                    new Vector2(cx + cardW + 6f, origin.y + headerH - 4f),
+                    MsrImGuiStyle.WithAlpha(tCol, 0.11f), 5f);
+                dl.AddRectFilled(
+                    new Vector2(cx - 6f, origin.y + headerH - 4f),
+                    new Vector2(cx + cardW + 6f, origin.y + canvasH - 4f),
+                    MsrImGuiStyle.WithAlpha(tCol, 0.035f), 5f);
+                float capTextY = origin.y + Mathf.Max(2f, (headerH - 4f - lineH) * 0.5f);
+                dl.AddText(
+                    new Vector2(cx + 4f, capTextY),
+                    MsrImGuiStyle.ToU32(tCol),
+                    MsrImGuiWidgets.TruncateToWidth(ColHeaders[c], cardW - 4f));
+            }
+
+            // Row track rail labels & subtle row dividers
+            float railTextW = railBoxW - 18f;
+            float railTextBlockH = lineH * 2f + 5f;
+            for (int r = 0; r < 5; r++)
+            {
+                float ry = origin.y + headerH + r * (cardH + rowGap);
+                Vector4 laneCol = GetRowAccent(r);
+                Vector2 railMin = new Vector2(origin.x, ry + 2f);
+                Vector2 railMax = new Vector2(origin.x + railBoxW, ry + cardH - 2f);
+                dl.AddRectFilled(railMin, railMax, MsrImGuiStyle.WithAlpha(laneCol, 0.09f), 5f);
+                dl.AddRect(railMin, railMax, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.BorderSubtle, 0.65f), 5f, 1f);
+                dl.AddRectFilled(
+                    new Vector2(origin.x + 1f, ry + 7f),
+                    new Vector2(origin.x + 5f, ry + cardH - 7f),
+                    MsrImGuiStyle.ToU32(laneCol), 2f);
+
+                float ty = ry + Mathf.Max(8f, (cardH - railTextBlockH) * 0.5f);
+                dl.AddText(
+                    new Vector2(origin.x + 12f, ty),
+                    MsrImGuiStyle.ToU32(laneCol),
+                    MsrImGuiWidgets.TruncateToWidth(RowTitles[r], railTextW));
+                dl.AddText(
+                    new Vector2(origin.x + 12f, ty + lineH + 5f),
+                    MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                    MsrImGuiWidgets.TruncateToWidth(RowSubtitles[r], railTextW));
+
+                if (r > 0)
+                {
+                    float sepY = ry - rowGap * 0.5f;
+                    dl.AddLine(
+                        new Vector2(origin.x, sepY),
+                        new Vector2(origin.x + canvasW - 6f, sepY),
+                        MsrImGuiStyle.WithAlpha(MsrImGuiStyle.BorderSubtle, 0.35f), 1f);
+                }
+            }
+
+            // Pass 1: Draw Prerequisite Connector Pipes UNDER node cards
+            for (int i = 0; i < GraphNodes.Length; i++)
+            {
+                GraphPlacement dst = GraphNodes[i];
+                MsrResearchNode dstNode = MsrResearchEngine.GetNode(dst.Id);
+                if (dstNode == null) continue;
+
+                DrawPrereqPipe(dl, gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, dstNode.Prerequisite, dst, isSecondary: false);
+                if (dstNode.Prerequisite2 != MsrResearchNodeId.None)
+                    DrawPrereqPipe(dl, gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, dstNode.Prerequisite2, dst, isSecondary: true);
+            }
+
+            // Pass 2: Draw Interactive Node Cards
+            for (int i = 0; i < GraphNodes.Length; i++)
+            {
+                GraphPlacement pl = GraphNodes[i];
+                MsrResearchNode node = MsrResearchEngine.GetNode(pl.Id);
+                if (node == null) continue;
+
+                Vector2 cardPos = GetCardPos(gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, pl.Row, pl.Col);
+                DrawNodeCard(dl, node, cardPos, new Vector2(cardW, cardH), selected != null && selected.Id == node.Id);
+            }
+
+            // Dashed Ghost Box for T4+ Chassis Reserved (Row 1, Col 3)
+            Vector2 ghostPos = GetCardPos(gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, 1, 3);
+            DrawReservedGhostCard(dl, ghostPos, new Vector2(cardW, cardH));
+
+            // Reserve full scrolling canvas bounds for Dear ImGui cleanly
+            ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + canvasH));
+            ImGui.Dummy(new Vector2(canvasW, 2f));
+        }
+
+        private static Vector2 GetCardPos(
+            float gridStartX, float originY, float headerH, float cardW, float cardH, float colGap, float rowGap, int row, int col)
+        {
+            return new Vector2(
+                gridStartX + col * (cardW + colGap),
+                originY + headerH + row * (cardH + rowGap));
+        }
+
+        private static bool TryFindGraphPlacement(MsrResearchNodeId id, out GraphPlacement found)
+        {
+            for (int i = 0; i < GraphNodes.Length; i++)
+            {
+                if (GraphNodes[i].Id == id)
+                {
+                    found = GraphNodes[i];
+                    return true;
+                }
+            }
+            found = default;
+            return false;
+        }
+
+        private static void DrawPrereqPipe(
+            ImDrawListPtr dl,
+            float gridStartX, float originY, float headerH, float cardW, float cardH, float colGap, float rowGap,
+            MsrResearchNodeId srcId,
+            GraphPlacement dst,
+            bool isSecondary)
+        {
+            if (srcId == MsrResearchNodeId.None || !TryFindGraphPlacement(srcId, out GraphPlacement src))
+                return;
+
+            MsrResearchNode srcNode = MsrResearchEngine.GetNode(srcId);
+            MsrResearchNode dstNode = MsrResearchEngine.GetNode(dst.Id);
+            bool satisfied = srcNode != null && srcNode.Unlocked;
+            bool dstActive = dstNode != null && (MsrResearchEngine.IsNodeActive(dstNode.Id) || dstNode.Unlocked);
+
+            Vector4 pipeVec = satisfied
+                ? (dstActive ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.AccentCyan)
+                : MsrImGuiStyle.Border;
+            float alpha = satisfied ? (dstActive ? 0.92f : 0.78f) : 0.55f;
+            float thickness = satisfied ? 2.4f : 1.6f;
+            uint col = MsrImGuiStyle.WithAlpha(pipeVec, alpha);
+
+            Vector2 sPos = GetCardPos(gridStartX, originY, headerH, cardW, cardH, colGap, rowGap, src.Row, src.Col);
+            Vector2 dPos = GetCardPos(gridStartX, originY, headerH, cardW, cardH, colGap, rowGap, dst.Row, dst.Col);
+
+            // Case A: Straight vertical cross-track pipe in same column (SiliconCpuT2 -> BladesT2, SiliconGpuT2 -> BladeGpuT2, SiliconT3 -> BladeHeavyT3)
+            if (src.Col == dst.Col && src.Row < dst.Row)
+            {
+                Vector2 a = new Vector2(sPos.x + cardW * 0.5f, sPos.y + cardH);
+                Vector2 b = new Vector2(dPos.x + cardW * 0.5f, dPos.y);
+                dl.AddCircleFilled(a, 2.6f, col, 8);
+                dl.AddLine(a, b, col, thickness);
+                DrawArrowHeadDown(dl, b, col);
+                return;
+            }
+
+            // Case B: Horizontal same-row pipe (direct or skipping intermediate empty column)
+            if (src.Row == dst.Row && src.Col < dst.Col)
+            {
+                // BladesT2 -> BladeHeavyT3 crosses behind BladeGpuT2 unless routed cleanly along lower card gutter!
+                if (src.Row == 1 && dst.Col - src.Col > 1)
+                {
+                    Vector2 p0 = new Vector2(sPos.x + cardW * 0.72f, sPos.y + cardH);
+                    float gutterY = sPos.y + cardH + rowGap * 0.48f;
+                    Vector2 p1 = new Vector2(p0.x, gutterY);
+                    Vector2 p2 = new Vector2(dPos.x + cardW * 0.25f, gutterY);
+                    Vector2 p3 = new Vector2(p2.x, dPos.y + cardH);
+                    dl.AddCircleFilled(p0, 2.6f, col, 8);
+                    dl.AddLine(p0, p1, col, thickness);
+                    dl.AddLine(p1, p2, col, thickness);
+                    dl.AddLine(p2, p3, col, thickness);
+                    DrawArrowHeadUp(dl, p3, col);
+                    return;
+                }
+
+                float yOffset = isSecondary ? cardH * 0.62f : cardH * 0.50f;
+                Vector2 start = new Vector2(sPos.x + cardW, sPos.y + yOffset);
+                Vector2 end = new Vector2(dPos.x, dPos.y + yOffset);
+                dl.AddCircleFilled(start, 2.6f, col, 8);
+                dl.AddLine(start, end, col, thickness);
+                DrawArrowHeadRight(dl, end, col);
+                return;
+            }
+
+            // General stepped orthogonal pipe
+            float midX = (sPos.x + cardW + dPos.x) * 0.5f;
+            Vector2 q0 = new Vector2(sPos.x + cardW, sPos.y + cardH * 0.5f);
+            Vector2 q1 = new Vector2(midX, q0.y);
+            Vector2 q2 = new Vector2(midX, dPos.y + cardH * 0.5f);
+            Vector2 q3 = new Vector2(dPos.x, q2.y);
+            dl.AddCircleFilled(q0, 2.6f, col, 8);
+            dl.AddLine(q0, q1, col, thickness);
+            dl.AddLine(q1, q2, col, thickness);
+            dl.AddLine(q2, q3, col, thickness);
+            DrawArrowHeadRight(dl, q3, col);
+        }
+
+        private static void DrawArrowHeadRight(ImDrawListPtr dl, Vector2 tip, uint col)
+        {
+            dl.AddTriangleFilled(
+                tip,
+                new Vector2(tip.x - 6f, tip.y - 3.5f),
+                new Vector2(tip.x - 6f, tip.y + 3.5f),
+                col);
+        }
+
+        private static void DrawArrowHeadDown(ImDrawListPtr dl, Vector2 tip, uint col)
+        {
+            dl.AddTriangleFilled(
+                tip,
+                new Vector2(tip.x - 3.5f, tip.y - 6f),
+                new Vector2(tip.x + 3.5f, tip.y - 6f),
+                col);
+        }
+
+        private static void DrawArrowHeadUp(ImDrawListPtr dl, Vector2 tip, uint col)
+        {
+            dl.AddTriangleFilled(
+                tip,
+                new Vector2(tip.x - 3.5f, tip.y + 6f),
+                new Vector2(tip.x + 3.5f, tip.y + 6f),
+                col);
+        }
+
+        private void DrawNodeCard(ImDrawListPtr dl, MsrResearchNode node, Vector2 pos, Vector2 size, bool isSelected)
+        {
+            ImGui.SetCursorScreenPos(pos);
+            bool clicked = ImGui.InvisibleButton($"##RdGraphCard_{(int)node.Id}", size);
+            bool hovered = ImGui.IsItemHovered();
+
+            if (clicked)
+            {
+                if (_selectedNodeId != node.Id)
+                    _expandSweepVms = false;
+                _selectedNodeId = node.Id;
+                _confirmCancel.Clear();
+                if (node.Phase != MsrResearchPhase.Idle)
+                    _pendingFundingTier = node.FundingTier;
+            }
+
+            MsrResearchProgressView.GetNodeStatus(
+                node, out _, out _, out Vector4 stAccent, out bool isActive, out bool isVerifying,
+                out bool isPaused, out bool canStart, out string lockReason);
+
+            bool isDimmedLocked = !canStart && !isActive && !isPaused && !isVerifying && !node.Unlocked;
+            Vector4 bg = isSelected ? MsrImGuiStyle.CardSelectedBg
+                       : hovered ? MsrImGuiStyle.CardHoverBg
+                       : isDimmedLocked ? new Vector4(MsrImGuiStyle.ChildBg.x, MsrImGuiStyle.ChildBg.y, MsrImGuiStyle.ChildBg.z, 0.92f)
+                       : MsrImGuiStyle.CardBg;
+            Vector4 brd = isSelected ? MsrImGuiStyle.AccentOrange
+                        : isActive ? stAccent
+                        : node.Unlocked ? MsrImGuiStyle.StatusOk
+                        : hovered ? MsrImGuiStyle.AccentCyan
+                        : MsrImGuiStyle.BorderSubtle;
+
+            Vector2 max = pos + size;
+            if (isSelected)
+            {
+                dl.AddRect(
+                    pos - new Vector2(2f, 2f),
+                    max + new Vector2(2f, 2f),
+                    MsrImGuiStyle.WithAlpha(MsrImGuiStyle.AccentOrange, 0.35f), 7f, 1.5f);
+            }
+            dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(bg), 6f);
+            dl.AddRect(pos, max, MsrImGuiStyle.ToU32(brd), 6f, isSelected || isActive ? 2.0f : 1.0f);
+
+            // Left stripe (accent by state)
+            dl.AddRectFilled(
+                new Vector2(pos.x + 1f, pos.y + 6f),
+                new Vector2(pos.x + 5f, max.y - 6f),
+                MsrImGuiStyle.ToU32(stAccent), 2f);
+
+            float x = pos.x + 11f;
+            float y = pos.y + 8f;
+            float innerW = size.x - 19f;
+            float lineH = MsrImGuiWidgets.LineHeight;
+
+            // Top Row: Tier / Type badge + mini-pill State tag
+            string tierTxt = node.IsSoftwareNode ? $"FW T{node.TargetTier}" : $"T{node.TargetTier}";
+            Vector4 tierCol = node.IsSoftwareNode ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.GetTierVec(node.TargetTier);
+            dl.AddText(new Vector2(x, y + 1f), MsrImGuiStyle.ToU32(tierCol), tierTxt);
+
+            string tagTxt = node.Unlocked ? "CERTIFIED"
+                          : isVerifying ? $"LAB {node.VerifyFraction * 100f:F0}%"
+                          : isActive ? (node.IsStorageStalled ? "SAN FULL" : $"{node.OverallFraction * 100f:F0}%")
+                          : isPaused ? $"PAUSED {node.OverallFraction * 100f:F0}%"
+                          : canStart ? "READY"
+                          : "LOCKED";
+            Vector2 tagSize = ImGui.CalcTextSize(tagTxt);
+            const float pillPadX = 6f;
+            float pillW = tagSize.x + pillPadX * 2f;
+            float pillH = lineH + 4f;
+            Vector2 pillMin = new Vector2(pos.x + size.x - pillW - 8f, y - 1f);
+            Vector2 pillMax = pillMin + new Vector2(pillW, pillH);
+            dl.AddRectFilled(pillMin, pillMax, MsrImGuiStyle.WithAlpha(stAccent, 0.16f), 3f);
+            dl.AddRect(pillMin, pillMax, MsrImGuiStyle.WithAlpha(stAccent, 0.50f), 3f, 1f);
+            dl.AddText(new Vector2(pillMin.x + pillPadX, pillMin.y + 2f), MsrImGuiStyle.ToU32(stAccent), tagTxt);
+            y += lineH + 10f;
+
+            // Short title (clipped cleanly to card width)
+            string label = MsrImGuiWidgets.TruncateToWidth(node.ShortLabel, innerW);
+            Vector4 titleCol = (canStart || isActive || isPaused || isVerifying || node.Unlocked)
+                ? MsrImGuiStyle.TextPrimary
+                : MsrImGuiStyle.TextMuted;
+            dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(titleCol), label);
+            y += lineH + 7f;
+
+            // Progress Bar inside Card
+            const float barH = 6f;
+            float frac = node.Unlocked ? 1f : node.OverallFraction;
+            dl.AddRectFilled(
+                new Vector2(x, y),
+                new Vector2(x + innerW, y + barH),
+                MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 3f);
+            if (frac > 0.005f)
+            {
+                dl.AddRectFilled(
+                    new Vector2(x, y),
+                    new Vector2(x + innerW * Mathf.Clamp01(frac), y + barH),
+                    MsrImGuiStyle.ToU32(stAccent), 3f);
+            }
+            y += barH + 7f;
+
+            // Footer: Live Fleet / RP or compact RP + Seed Grant (never truncated mid-number)
+            int grantCr = node.PaidGrantCredits > 0
+                ? node.PaidGrantCredits
+                : MsrResearchEngine.ComputeGrantCost(node, _pendingFundingTier);
+            string footTxt;
+            Vector4 footCol;
+            if (isActive && node.Phase == MsrResearchPhase.Computing && node.LiveRpPerSec > 0.01f)
+            {
+                footTxt = $"{node.CoreFleetRunning + node.SweepWorkerCount} VM · {node.LiveRpPerSec * MsrConfig.ResearchSpeedMultiplier:F0} RP/s";
+                footCol = MsrImGuiStyle.AccentCyan;
+            }
+            else if (node.Unlocked)
+            {
+                footTxt = node.IsSoftwareNode ? "Firmware Active" : "Blueprints Live";
+                footCol = MsrImGuiStyle.StatusOk;
+            }
+            else
+            {
+                string rpShort = FormatCompactRp(node.RequiredRp);
+                footTxt = $"{rpShort} · {grantCr:N0} Cr";
+                if (ImGui.CalcTextSize(footTxt).x > innerW)
+                    footTxt = $"{rpShort} · {FormatCompactGrant(grantCr)}";
+                footCol = canStart || isPaused ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted;
+            }
+            dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(footCol), MsrImGuiWidgets.TruncateToWidth(footTxt, innerW));
+
+            if (hovered)
+            {
+                string grantInfo = node.Unlocked ? "Certified" : $"Seed Grant ({MsrResearchEngine.GetFundingTierShort(_pendingFundingTier)}): {grantCr:N0} Cr";
+                string preLine = BuildPrereqSummary(node);
+                string tip = $"{node.Title}\n{node.UnlocksSummary}\n{preLine} · {grantInfo} · Peak SAN {MsrHardwareSpecs.FormatStorageTb(node.EffectiveStorageTb)}";
+                if (!canStart && !isActive && !isVerifying && !node.Unlocked && !string.IsNullOrEmpty(lockReason))
+                    tip += $"\nLocked: {lockReason}";
+                MsrImGuiWidgets.ShowTooltip(tip);
+            }
+        }
+
+        private static string FormatCompactRp(double rp)
+        {
+            if (rp >= 1_000_000_000.0)
+                return $"{rp / 1_000_000_000.0:0.##}B";
+            if (rp >= 1_000_000.0)
+                return $"{rp / 1_000_000.0:0.#}M";
+            if (rp >= 1_000.0)
+                return $"{rp / 1_000.0:0.#}k";
+            return $"{rp:0}";
+        }
+
+        private static string FormatCompactGrant(int cr)
+        {
+            if (cr >= 10_000)
+                return $"{cr / 1000f:0.#}k Cr";
+            return $"{cr:N0} Cr";
+        }
+
+        private static void DrawReservedGhostCard(ImDrawListPtr dl, Vector2 pos, Vector2 size)
+        {
+            ImGui.SetCursorScreenPos(pos);
+            ImGui.InvisibleButton("##RdT4ChassisGhost", size);
+            bool hovered = ImGui.IsItemHovered();
+
+            Vector2 max = pos + size;
+            dl.AddRectFilled(pos, max, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.ChildBg, 0.35f), 6f);
+            DrawDashedRect(dl, pos, max, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.TextMuted, 0.45f), 7f, 5f, 1.2f);
+
+            float lineH = MsrImGuiWidgets.LineHeight;
+            float maxTextW = size.x - 20f;
+            float blockH = lineH * 3f + 12f;
+            float y = pos.y + Mathf.Max(10f, (size.y - blockH) * 0.5f);
+
+            string l1 = MsrImGuiWidgets.TruncateToWidth("T4+ CHASSIS", maxTextW);
+            string l2 = MsrImGuiWidgets.TruncateToWidth("Future Enclosures", maxTextW);
+            string l3 = MsrImGuiWidgets.TruncateToWidth("(Reserved Slot)", maxTextW);
+
+            dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l1).x) * 0.5f, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), l1);
+            dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l2).x) * 0.5f, y + lineH + 5f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), l2);
+            dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l3).x) * 0.5f, y + lineH * 2f + 11f), MsrImGuiStyle.WithAlpha(MsrImGuiStyle.TextMuted, 0.72f), l3);
+
+            if (hovered)
+                MsrImGuiWidgets.ShowTooltip("Future Tier 4+ Chassis & High-Density Enclosure expansion slot.");
+        }
+
+        private static void DrawDashedRect(ImDrawListPtr dl, Vector2 min, Vector2 max, uint col, float dashLen, float gapLen, float thickness)
+        {
+            DrawDashedSegment(dl, new Vector2(min.x + 4f, min.y), new Vector2(max.x - 4f, min.y), col, dashLen, gapLen, thickness);
+            DrawDashedSegment(dl, new Vector2(min.x + 4f, max.y), new Vector2(max.x - 4f, max.y), col, dashLen, gapLen, thickness);
+            DrawDashedSegment(dl, new Vector2(min.x, min.y + 4f), new Vector2(min.x, max.y - 4f), col, dashLen, gapLen, thickness);
+            DrawDashedSegment(dl, new Vector2(max.x, min.y + 4f), new Vector2(max.x, max.y - 4f), col, dashLen, gapLen, thickness);
+        }
+
+        private static void DrawDashedSegment(ImDrawListPtr dl, Vector2 a, Vector2 b, uint col, float dashLen, float gapLen, float thickness)
+        {
+            Vector2 delta = b - a;
+            float len = delta.magnitude;
+            if (len < 1f) return;
+            Vector2 dir = delta / len;
+            float pos = 0f;
+            while (pos < len)
+            {
+                float end = Mathf.Min(len, pos + dashLen);
+                dl.AddLine(a + dir * pos, a + dir * end, col, thickness);
+                pos += dashLen + gapLen;
+            }
+        }
+
+        private void DrawLabInspectorDrawer(MsrConsoleContext ctx, MsrResearchNode node, ref MsrTimedBanner feedback)
+        {
+            if (node == null) return;
+
+            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float nodeRpPerSec = (node.LiveRpPerSec > 0.001f ? node.LiveRpPerSec : MsrResearchEngine.TotalWorldRpPerSec) * speedMult;
+            float totalRdPoolTb = MsrResearchEngine.TotalWorldRdFreeStorageTb;
+            Vector4 branchCol = MsrResearchProgressView.GetBranchAccent(node.Branch);
+
+            MsrResearchProgressView.GetNodeStatus(
+                node,
+                out string stBadge,
+                out _,
+                out Vector4 stCol,
+                out bool isActive,
+                out bool isVerifying,
+                out bool isPaused,
+                out bool canStart,
+                out string lockReason);
+
+            // 1. Header Card
             MsrImGuiWidgets.BadgedSectionHeader(
-                MsrResearchProgressView.GetBranchTitle(branch),
-                t1Summary,
-                $"T{highestTier} UNLOCKED",
-                highestTier >= 4 ? MsrImGuiStyle.StatusOk : branchCol,
+                MsrResearchProgressView.GetBranchTitle(node.Branch),
+                $"Tier {node.TargetTier} {(node.IsSoftwareNode ? "Firmware" : "Hardware")}",
+                stBadge,
+                stCol,
                 null,
                 branchCol);
             ImGui.Spacing();
 
-            for (int i = 0; i < nodeIds.Length; i++)
-            {
-                MsrResearchNode node = MsrResearchEngine.GetNode(nodeIds[i]);
-                if (node == null) continue;
-
-                MsrResearchProgressView.GetNodeStatus(
-                    node,
-                    out _, out string compactTag, out Vector4 accent,
-                    out bool isActive, out bool isVerifying, out bool isPaused, out bool canStart, out string lockReason);
-
-                bool isSel = _selectedNodeId == node.Id;
-                float? barFrac = null;
-                Vector4 barCol = accent;
-                if (node.Unlocked)
-                {
-                    barFrac = 1f;
-                    barCol = MsrImGuiStyle.StatusOk;
-                }
-                else if (isVerifying)
-                {
-                    barFrac = node.VerifyFraction;
-                    barCol = MsrImGuiStyle.StatusOk;
-                }
-                else if (isActive || isPaused)
-                {
-                    barFrac = node.OverallFraction;
-                    barCol = node.IsStorageStalled ? MsrImGuiStyle.StatusErr
-                           : isActive ? MsrImGuiStyle.AccentOrange
-                           : MsrImGuiStyle.StatusWarn;
-                }
-
-                Vector4? borderTint = null;
-                if (!isSel)
-                {
-                    if (isActive && node.IsStorageStalled)
-                        borderTint = MsrImGuiStyle.StatusErr;
-                    else if (isActive)
-                        borderTint = MsrImGuiStyle.AccentOrange;
-                    else if (isVerifying)
-                        borderTint = new Vector4(MsrImGuiStyle.StatusOk.x, MsrImGuiStyle.StatusOk.y, MsrImGuiStyle.StatusOk.z, 0.50f);
-                }
-
-                bool clicked = MsrImGuiWidgets.SelectableCard(
-                    $"rdnode_{(int)node.Id}",
-                    node.Title,
-                    node.UnlocksSummary,
-                    accent,
-                    selected: isSel,
-                    rightTag: compactTag,
-                    rightTagColor: canStart || isActive || isVerifying || node.Unlocked || isPaused ? accent : MsrImGuiStyle.TextMuted,
-                    borderColor: borderTint,
-                    progressFrac: barFrac,
-                    progressColor: barCol);
-
-                if (clicked)
-                {
-                    _selectedNodeId = node.Id;
-                    _confirmCancel.Clear();
-                }
-            }
-        }
-
-        private void DrawActiveJumpStripIfDifferent(
-            MsrResearchNode active,
-            MsrResearchNode selected,
-            float worldRpPerSec,
-            float speedMult)
-        {
-            if (active == null || selected == null || active.Id == selected.Id) return;
-
-            Vector4 stripeCol = active.IsStorageStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange;
-            MsrImGuiWidgets.FramedCard(
-                "RdActiveNoticeCard",
-                MsrImGuiStyle.ChildBg,
-                MsrImGuiStyle.BorderSubtle,
-                stripeCol,
-                3.5f,
-                padR =>
-                {
-                    const string btnLbl = "Focus Active ->##RdFocusAct";
-                    float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
-                    string tag = active.IsStorageStalled ? "SAN FULL" : MsrResearchEngine.GetPhaseLabel(active.Phase);
-                    MsrImGuiWidgets.Badge(tag, stripeCol);
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.TextEllipsis(
-                        MsrImGuiStyle.TextPrimary,
-                        $"Active Project: {active.Title}",
-                        Mathf.Max(90f, ImGui.GetContentRegionAvail().x - btnW - padR - 12f));
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 6f);
-                    if (MsrImGuiWidgets.Button(btnLbl, MsrImGuiStyle.ToneOrange))
-                    {
-                        _selectedNodeId = active.Id;
-                        _confirmCancel.Clear();
-                    }
-
-                    ImGui.Spacing();
-                    MsrResearchProgressView.DrawNodePhaseBar(active, worldRpPerSec, speedMult, compact: true);
-                });
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, node.Title);
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, $"Effect: {node.UnlocksSummary}");
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"Fleet Profile: {node.LabProfileSummary}");
+            if (!node.IsSoftwareNode)
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"Alloys: {node.AlloyHint}");
             ImGui.Spacing();
-        }
 
-        private void DrawNodeInspector(
-            MsrConsoleContext ctx,
-            MsrResearchNode node,
-            float speedMult,
-            float worldRpPerSec,
-            float totalRdPoolTb,
-            ref MsrTimedBanner feedback)
-        {
-            if (node == null) return;
+            // Prerequisite quick status pills
+            DrawPrereqPills(node);
+            ImGui.Spacing();
 
-            MsrResearchProgressView.GetNodeStatus(
-                node,
-                out string statusBadge, out _, out Vector4 accent,
-                out bool isActive, out bool isVerifying, out bool isPaused, out bool canStart, out string lockReason);
-
-            bool isCancelable = MsrResearchEngine.CanCancelNode(node.Id);
-            Vector4 branchCol = MsrResearchProgressView.GetBranchAccent(node.Branch);
+            // 2. Seed Grant Funding Tier & Action Controls Card
             MsrTimedBanner localFeedback = feedback;
+            bool minLabOk = MsrResearchEngine.CheckHasMinimalLabOnline(out string minLabReason);
 
-            // 1. Framed Project Header & Controls Card
             MsrImGuiWidgets.FramedCard(
-                $"RdInspHdr_{(int)node.Id}",
+                $"RdActionCard_{(int)node.Id}",
                 MsrImGuiStyle.CardBg,
                 MsrImGuiStyle.Border,
-                accent,
+                stCol,
                 4f,
                 padR =>
                 {
-                    float availW = Mathf.Max(140f, ImGui.GetContentRegionAvail().x - padR);
-                    string tierTag = node.IsSoftwareNode ? $"T{node.TargetTier} SOFTWARE" : $"TIER {node.TargetTier}";
-                    float tierW = MsrImGuiWidgets.MeasureBadgeWidth(tierTag);
-                    float stW = MsrImGuiWidgets.MeasureBadgeWidth(statusBadge);
-
-                    MsrImGuiWidgets.Badge(tierTag, node.IsSoftwareNode ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.GetTierVec(node.TargetTier));
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.TextEllipsis(
-                        MsrImGuiStyle.TextPrimary,
-                        node.Title,
-                        Mathf.Max(90f, availW - tierW - stW - 24f));
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.AlignRight(stW + padR, minGap: 6f);
-                    MsrImGuiWidgets.Badge(statusBadge, accent);
-
-                    ImGui.Spacing();
-                    ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + availW);
-                    MsrImGuiWidgets.TextColored(branchCol, node.UnlocksSummary);
-                    ImGui.PopTextWrapPos();
-
-                    if (node.IsSoftwareNode)
-                    {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                            "Software Upgrade — Unlocks Auto-DRS (15s scheduler) & latency-aware offer placement across all MSR-VE Consoles");
-                    }
-                    else
-                    {
-                        string printerTxt = node.TargetTier >= 3 ? "Electronics Printer Tier Two Mod" : "Standard Electronics Printer";
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"Crafting Alloys: {node.AlloyHint}  ·  Printer: {printerTxt}");
-                    }
-
-                    if (!string.IsNullOrEmpty(node.PhaseStatusNote) && (isActive || isPaused || isVerifying))
-                    {
-                        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + availW);
-                        MsrImGuiWidgets.TextColored(node.IsStorageStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentCyan, node.PhaseStatusNote);
-                        ImGui.PopTextWrapPos();
-                    }
-
-                    ImGui.Spacing();
-
-                    // Action Buttons Row
                     if (node.Unlocked)
                     {
-                        MsrImGuiWidgets.Badge("CERTIFIED", MsrImGuiStyle.StatusOk);
+                        MsrImGuiWidgets.Badge("CERTIFIED & ACTIVE", MsrImGuiStyle.StatusOk);
                         ImGui.SameLine();
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusOk,
                             node.IsSoftwareNode
-                                ? "Software upgrade active immediately across all MSR-VE Consoles."
-                                : "Blueprints unlocked and live in every Electronics Printer.");
-                    }
-                    else if (isVerifying)
-                    {
-                        MsrImGuiWidgets.Badge("INDEPENDENT LAB STAGE", MsrImGuiStyle.StatusOk);
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "SAN purged — your R&D racks are free to start another branch now.");
-                    }
-                    else if (isCancelable && _confirmCancel.IsPending((int)node.Id))
-                    {
-                        if (ctx.ControlButton($"Confirm Wipe & Free SAN##rdcw_{(int)node.Id}", MsrImGuiStyle.ToneDanger))
+                                ? "Permanent Firmware ROI active across all clusters."
+                                : "Blueprints unlocked in all Electronics Printers.");
+                        if (node.PaidGrantCredits > 0)
                         {
-                            float freed = node.AccumulatedStorageTb;
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted,
+                                $"Certified on {MsrResearchEngine.GetFundingTierShort(node.FundingTier)} Grant · Clean Score {node.CleanScaleScore * 100f:F0}%");
+                        }
+                        return;
+                    }
+
+                    if (isVerifying)
+                    {
+                        MsrImGuiWidgets.Badge("4. ORBITAL VERIFICATION", MsrImGuiStyle.StatusOk);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "R&D Lab racks freed! Clean Certification finalizing.");
+                        DrawCleanCertGauge(node);
+                        return;
+                    }
+
+                    // Minimal Lab Gate Check
+                    if (!minLabOk)
+                    {
+                        MsrImGuiWidgets.Badge("NO MINIMAL LAB", MsrImGuiStyle.StatusWarn);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, minLabReason);
+                        if (MsrImGuiWidgets.Button("Configure R&D Lab Clusters ->##RdInspFixLab", MsrImGuiStyle.TonePrimary))
+                            ctx.ResearchSubTab = MsrResearchSubTab.Clusters;
+                        ImGui.Spacing();
+                    }
+
+                    // Funding Tier Picker (Idle selection OR Mid-project Upgrade)
+                    DrawFundingTierControls(ctx, node, ref localFeedback);
+                    ImGui.Spacing();
+
+                    // Start / Pause / Cancel Confirm Buttons
+                    bool isCancelable = MsrResearchEngine.CanCancelNode(node.Id);
+                    if (isCancelable && _confirmCancel.IsPending((int)node.Id))
+                    {
+                        int refundCr = (node.Phase < MsrResearchPhase.Uploading && node.PaidGrantCredits > 0) ? node.PaidGrantCredits / 2 : 0;
+                        if (ctx.ControlButton($"Confirm Wipe & Cancel##rdcw_{(int)node.Id}", MsrImGuiStyle.ToneDanger))
+                        {
                             string title = node.Title;
                             _confirmCancel.Clear();
                             ctx.Motherboard.SendCancelResearch(node.Id);
-                            localFeedback.Show(freed > 0.05f
-                                ? $"Cancelled '{title}' — all progress wiped and {MsrHardwareSpecs.FormatStorageTb(freed)} SAN freed."
-                                : $"Cancelled '{title}' — all progress wiped.", 6f, MsrImGuiStyle.StatusWarn);
+                            localFeedback.Show(
+                                refundCr > 0 ? $"Cancelled '{title}' (+{refundCr:N0} Cr 50% Grant refund)." : $"Cancelled '{title}'.",
+                                5.5f, MsrImGuiStyle.StatusWarn);
                         }
                         ImGui.SameLine();
                         if (ctx.ControlButton($"Keep##rdk_{(int)node.Id}", MsrImGuiStyle.ToneDark))
                             _confirmCancel.Clear();
                         ImGui.SameLine();
-                        MsrImGuiWidgets.TextEllipsis(
-                            MsrImGuiStyle.StatusErr,
-                            $"Loses all progress & frees {MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)} SAN!",
-                            Mathf.Max(100f, ImGui.GetContentRegionAvail().x - padR));
+                        MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.StatusErr,
+                            refundCr > 0 ? $"Wipes progress & refunds +{refundCr:N0} Cr (50%)" : "Wipes progress & frees SAN",
+                            Mathf.Max(90f, ImGui.GetContentRegionAvail().x - padR));
                     }
                     else if (isActive)
                     {
-                        if (ctx.ControlButton($"Pause Research##rdp_{(int)node.Id}", MsrImGuiStyle.ToneDark))
+                        if (ctx.ControlButton($"Pause Project##rdp_{(int)node.Id}", MsrImGuiStyle.ToneDark))
                         {
                             _confirmCancel.Clear();
-                            ctx.Motherboard.SendSelectResearch(MsrResearchNodeId.None);
+                            ctx.Motherboard.SendSelectResearch(node.Id, pauseOnly: true);
+                            localFeedback.Show($"Paused '{node.Title}' — Grant & SAN dataset preserved.", 4f, MsrImGuiStyle.StatusWarn);
                         }
                         if (isCancelable)
                         {
                             ImGui.SameLine();
-                            if (ctx.ControlButton($"Cancel Research##rdc_{(int)node.Id}", MsrImGuiStyle.ToneDanger))
+                            if (ctx.ControlButton($"Cancel##rdc_{(int)node.Id}", MsrImGuiStyle.ToneDanger))
                                 _confirmCancel.Arm((int)node.Id, 6f);
                         }
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.TextEllipsis(
-                            MsrImGuiStyle.TextMuted,
-                            node.AccumulatedStorageTb > 0.05f
-                                ? $"Pause preserves SAN; Cancel wipes progress & frees {MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)}"
-                                : "Pause preserves progress; Cancel resets project",
-                            Mathf.Max(90f, ImGui.GetContentRegionAvail().x - padR));
                     }
                     else if (canStart)
                     {
-                        string startLbl = node.Phase != MsrResearchPhase.Idle
-                            ? $"Resume Research##rds_{(int)node.Id}"
-                            : $"Start Research##rds_{(int)node.Id}";
-                        if (ctx.ControlButton(startLbl, MsrImGuiStyle.ToneOrange))
+                        MsrResearchFundingTier sendTier = node.Phase == MsrResearchPhase.Idle ? _pendingFundingTier : node.FundingTier;
+                        int grantCost = (node.Phase == MsrResearchPhase.Idle && !WorldManager.IsCreative())
+                            ? MsrResearchEngine.ComputeGrantCost(node, sendTier)
+                            : 0;
+                        bool canAfford = grantCost <= 0 || MsrHypervisorContext.AccountCredits >= grantCost;
+
+                        string btnLbl = node.Phase != MsrResearchPhase.Idle
+                            ? $"Resume Project##rds_{(int)node.Id}"
+                            : (grantCost > 0 ? $"Start Research (-{grantCost:N0} Cr)##rds_{(int)node.Id}" : $"Start Research##rds_{(int)node.Id}");
+
+                        bool blockedStart = !minLabOk || !canAfford;
+                        if (MsrImGuiWidgets.ControlButton(btnLbl, MsrImGuiStyle.ToneOrange, ctx.ViewOnly || blockedStart) && !blockedStart)
                         {
                             _confirmCancel.Clear();
-                            ctx.Motherboard.SendSelectResearch(node.Id);
+                            ctx.Motherboard.SendSelectResearch(node.Id, sendTier);
+                            localFeedback.Show($"Started '{node.Title}' ({MsrResearchEngine.GetFundingTierShort(sendTier)}).", 4f, MsrImGuiStyle.StatusOk);
                         }
+
+                        if (!canAfford)
+                        {
+                            ImGui.SameLine();
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, $"Need {grantCost:N0} Cr");
+                        }
+
                         if (isCancelable)
                         {
                             ImGui.SameLine();
-                            if (ctx.ControlButton($"Cancel & Free SAN##rdc_{(int)node.Id}", MsrImGuiStyle.ToneDanger))
+                            if (ctx.ControlButton($"Cancel##rdc_{(int)node.Id}", MsrImGuiStyle.ToneDanger))
                                 _confirmCancel.Arm((int)node.Id, 6f);
+                        }
+
+                        // Slot replacement / concurrency hint
+                        _activeBuf.Clear();
+                        MsrResearchEngine.FillActiveNodes(_activeBuf);
+                        if (_activeBuf.Count > 0 && minLabOk)
+                        {
+                            bool sameSlotActive = node.IsSoftwareNode
+                                ? (MsrResearchEngine.ActiveSwNodeId != MsrResearchNodeId.None && MsrResearchEngine.ActiveSwNodeId != node.Id)
+                                : (MsrResearchEngine.ActiveHwNodeId != MsrResearchNodeId.None && MsrResearchEngine.ActiveHwNodeId != node.Id);
+                            string slotHint = MsrResearchEngine.HasParallelLabSlot
+                                ? (sameSlotActive ? "Dual Lab Slot: replaces same-track active project (progress kept)." : "Dual Lab Slot: runs CONCURRENTLY with active slot!")
+                                : "Starting pauses current active project (progress & Grant kept).";
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, slotHint);
                         }
                     }
                     else
                     {
-                        MsrImGuiWidgets.Badge("LOCKED", MsrImGuiStyle.StatusOff);
+                        MsrImGuiWidgets.Badge("PREREQUISITE LOCKED", MsrImGuiStyle.StatusOff);
                         ImGui.SameLine();
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, lockReason);
                     }
                 });
             feedback = localFeedback;
-
             ImGui.Spacing();
 
-            // 2. 4-Phase Pipeline Stepper
+            // 3. 4-Phase Pipeline Stepper + Live Phase/SAN Bars + Clean Cert Gauge
             MsrImGuiWidgets.SectionHeader("4-PHASE R&D PIPELINE",
-                "Download -> Compute + Accumulating SAN -> Lab Upload -> Orbital Lab Verify", MsrImGuiStyle.AccentOrange);
+                "Download -> Live Lab Fleet -> Upload -> Orbital Lab", MsrImGuiStyle.AccentOrange);
             ImGui.Spacing();
             MsrResearchProgressView.DrawFourPhaseStepper($"rdstep_{(int)node.Id}", node, speedMult);
 
-            // 3. Live Phase & SAN Bars (when started / active / verifying)
             if (isActive || isPaused || isVerifying)
             {
                 ImGui.Spacing();
-                MsrResearchProgressView.DrawNodePhaseBar(node, worldRpPerSec, speedMult, compact: false);
+                MsrResearchProgressView.DrawNodePhaseBar(node, nodeRpPerSec, speedMult, compact: false);
                 if (!isVerifying && (node.HoldsSanData || isActive))
                     MsrResearchProgressView.DrawSanAccumulationBar(node, totalRdPoolTb);
+                if (!node.Unlocked && node.Phase >= MsrResearchPhase.Computing)
+                    DrawCleanCertGauge(node);
             }
 
             ImGui.Spacing();
 
-            // 4. Live Stage Readiness & Requirements Checklist
-            DrawReadinessChecklist(ctx, node, speedMult, worldRpPerSec, totalRdPoolTb);
+            // 4. Live Lab Fleet & Scale-Out Advisor
+            DrawLiveLabFleetAndAdvisor(ctx, node, isActive);
+
+            ImGui.Spacing();
+
+            // 5. Compact Requirements Table
+            DrawRequirementsSummary(node, speedMult, nodeRpPerSec, totalRdPoolTb);
+
+            // 6. Active Orbital Lab Verifications
+            DrawLabVerificationsSection(node, speedMult);
         }
 
-        private void DrawReadinessChecklist(
-            MsrConsoleContext ctx,
-            MsrResearchNode node,
-            float speedMult,
-            float worldRpPerSec,
-            float totalRdPoolTb)
+        private static void DrawPrereqPills(MsrResearchNode node)
         {
-            MsrImGuiWidgets.SectionHeader("PROJECT REQUIREMENTS & LIVE READINESS",
-                "Compared against your current World R&D Compute, SAN Pool & WAN", MsrImGuiStyle.AccentCyan);
+            if (node.Prerequisite == MsrResearchNodeId.None)
+            {
+                MsrImGuiWidgets.Badge("ROOT TIER 2", MsrImGuiStyle.StatusOk);
+                ImGui.SameLine();
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No prerequisite research needed.");
+                return;
+            }
+
+            DrawSinglePrereqPill("Prereq:", node.Prerequisite);
+            if (node.Prerequisite2 != MsrResearchNodeId.None)
+            {
+                ImGui.SameLine();
+                DrawSinglePrereqPill("+", node.Prerequisite2);
+            }
+        }
+
+        private static void DrawSinglePrereqPill(string prefix, MsrResearchNodeId pid)
+        {
+            MsrResearchNode p = MsrResearchEngine.GetNode(pid);
+            bool ok = p != null && p.Unlocked;
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, prefix);
+            ImGui.SameLine();
+            MsrImGuiWidgets.Badge(p != null ? p.ShortLabel : pid.ToString(), ok ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn);
+        }
+
+        private void DrawFundingTierControls(MsrConsoleContext ctx, MsrResearchNode node, ref MsrTimedBanner feedback)
+        {
+            bool isIdle = node.Phase == MsrResearchPhase.Idle;
+            MsrResearchFundingTier curTier = isIdle ? _pendingFundingTier : node.FundingTier;
+
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
+                isIdle
+                    ? "Seed Grant Funding Tier (paid on Start):"
+                    : $"Grant Funding: {MsrResearchEngine.GetFundingTierShort(node.FundingTier)} ({node.PaidGrantCredits:N0} Cr paid)");
+
+            for (int t = 0; t <= 2; t++)
+            {
+                var tier = (MsrResearchFundingTier)t;
+                if (t > 0) ImGui.SameLine();
+
+                int tierCost = MsrResearchEngine.ComputeGrantCost(node, tier);
+                bool selectedTier = curTier == tier;
+                string lbl = t == 0 ? $"Standard ({tierCost:N0} Cr)##RdFund0"
+                           : t == 1 ? $"Funded ({tierCost:N0} Cr)##RdFund1"
+                           : $"Accel ({tierCost:N0} Cr)##RdFund2";
+
+                if (isIdle)
+                {
+                    if (MsrImGuiWidgets.Button(lbl, selectedTier ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                        _pendingFundingTier = tier;
+                }
+                else if (tier > node.FundingTier)
+                {
+                    int delta = Math.Max(0, tierCost - node.PaidGrantCredits);
+                    bool canAfford = WorldManager.IsCreative() || MsrHypervisorContext.AccountCredits >= delta;
+                    string upLbl = $"Upgrade {MsrResearchEngine.GetFundingTierShort(tier)} (+{delta:N0} Cr)##RdUp_{t}";
+                    if (MsrImGuiWidgets.ControlButton(upLbl, MsrImGuiStyle.TonePrimary, ctx.ViewOnly || !canAfford) && canAfford)
+                    {
+                        ctx.Motherboard.SendUpgradeResearchFunding(node.Id, tier);
+                        feedback.Show($"Upgraded '{node.Title}' to {MsrResearchEngine.GetFundingTierShort(tier)} (-{delta:N0} Cr).", 4f, MsrImGuiStyle.AccentCyan);
+                    }
+                }
+                else
+                {
+                    MsrImGuiWidgets.Badge(selectedTier ? $"{MsrResearchEngine.GetFundingTierShort(tier)} ACTIVE" : MsrResearchEngine.GetFundingTierShort(tier),
+                        selectedTier ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted);
+                }
+
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.ShowTooltip($"{MsrResearchEngine.GetFundingTierLabel(tier)}\nGrant Cost: {tierCost:N0} Cr · SAN {MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb * MsrResearchEngine.GetSanMultiplier(tier))} · Verify {MsrConsoleFormatters.FormatTimeShort(node.VerificationSeconds * MsrResearchEngine.GetVerifyTimeMultiplier(tier))}");
+            }
+
+            if (isIdle)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
+                    $"Tier Effect: {MsrResearchEngine.GetFundingTierLabel(curTier)} · SAN {MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb * MsrResearchEngine.GetSanMultiplier(curTier))}");
+            }
+        }
+
+        private static void DrawCleanCertGauge(MsrResearchNode node)
+        {
+            float score = node.CleanScaleScore;
+            int rebate = Mathf.RoundToInt(node.PaidGrantCredits * 0.20f);
+            bool cleanPass = score >= 0.75f;
+            Vector4 col = cleanPass ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn;
+            string overlay = cleanPass
+                ? $"Clean Certification: {score * 100f:F0}% (PASS >= 75%) · Bonus +{rebate:N0} Cr & Standing XP"
+                : $"Clean Certification: {score * 100f:F0}% (Need >= 75% low-delay compute for +20% Grant Rebate)";
+            MsrImGuiWidgets.UsageBar(score, overlay, col);
+        }
+
+        private void DrawLiveLabFleetAndAdvisor(MsrConsoleContext ctx, MsrResearchNode node, bool isActive)
+        {
+            _nodeVmsBuf.Clear();
+            _sweepVmsBuf.Clear();
+            _sweepHostsBuf.Clear();
+            for (int i = 0; i < MsrHypervisorContext.ActiveRdVms.Count; i++)
+            {
+                var e = MsrHypervisorContext.ActiveRdVms[i];
+                if (e?.Vm == null || e.NodeId != node.Id) continue;
+                if (e.IsSweepWorker)
+                {
+                    _sweepVmsBuf.Add(e);
+                    if (e.Vm.HostComputeRefId != 0L)
+                        _sweepHostsBuf.Add(e.Vm.HostComputeRefId);
+                }
+                else
+                {
+                    _nodeVmsBuf.Add(e);
+                }
+            }
+
+            int coreCount = _nodeVmsBuf.Count;
+            int sweepCount = _sweepVmsBuf.Count;
+            int runCount = coreCount + sweepCount;
+            int qCount = node.QueuedVms.Count;
+
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "LIVE R&D LAB FLEET",
+                node.Phase == MsrResearchPhase.Computing
+                    ? $"Stage {(node.ComputeStageIndex == 0 ? "A Model" : node.ComputeStageIndex == 1 ? "B Sweep" : "C Validate")} · Core {node.CoreFleetRunning}/{node.CoreFleetTotal} · Sweep +{node.SweepWorkerCount}"
+                    : "VMs spawn when project runs Computing / Transfer",
+                runCount > 0 ? $"{runCount} RUNNING" : (qCount > 0 ? $"{qCount} QUEUED" : "STANDBY"),
+                runCount > 0 ? (qCount > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute) : (qCount > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextMuted),
+                null,
+                MsrImGuiStyle.UnitCompute);
+            ImGui.Spacing();
+
+            // Advisor Note
+            if (!string.IsNullOrEmpty(node.ScaleOutAdvice))
+            {
+                bool hasIssue = node.QueuedVms.Count > 0 || node.ContendedVmCount > 0 ||
+                                node.AvgLabHostDelayMs >= 18f || node.ClockCappedVmCount > 0;
+                Vector4 advCol = hasIssue ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk;
+                MsrImGuiWidgets.InfoBox(
+                    $"RdScaleAdv_{(int)node.Id}",
+                    hasIssue ? "Bottleneck Detected" : "Lab Fleet Healthy",
+                    node.ScaleOutAdvice,
+                    advCol,
+                    "SCALE-OUT ADVISOR");
+                ImGui.Spacing();
+            }
+
+            if (runCount > 0)
+            {
+                for (int i = 0; i < coreCount; i++)
+                {
+                    DrawSingleLabVmRow(_nodeVmsBuf[i]);
+                }
+
+                if (sweepCount > 0)
+                {
+                    int totalVcpu = 0;
+                    int totalRam = 0;
+                    int totalGpu = 0;
+                    float delaySum = 0f;
+                    float totalRp = 0f;
+                    int swCtrls = 0;
+                    int swDbs = 0;
+                    int swWorkers = 0;
+                    bool anySwContended = false;
+                    bool anySwCapped = false;
+                    bool allSwDraining = true;
+                    float spdMult = MsrConfig.ResearchSpeedMultiplier;
+
+                    for (int i = 0; i < sweepCount; i++)
+                    {
+                        var e = _sweepVmsBuf[i];
+                        MsrVmInstance svm = e.Vm;
+                        totalVcpu += svm.CpuCores;
+                        totalRam += svm.RamGb;
+                        totalGpu += svm.GpuCores;
+                        delaySum += svm.EffectiveDelayMs;
+                        totalRp += e.HostRpPerSec * spdMult;
+                        if (e.SlotKey != null && e.SlotKey.StartsWith("extc", StringComparison.OrdinalIgnoreCase)) swCtrls++;
+                        else if (e.SlotKey != null && e.SlotKey.StartsWith("extd", StringComparison.OrdinalIgnoreCase)) swDbs++;
+                        else swWorkers++;
+                        if (svm.Status != MsrVmStatus.ShuttingDown) allSwDraining = false;
+                        if (svm.Status != MsrVmStatus.ShuttingDown && (svm.ContentionPct >= 15f || svm.EffectiveDelayMs > 20f)) anySwContended = true;
+                        if (svm.IsCpuClockCapped || svm.IsGpuClockCapped) anySwCapped = true;
+                    }
+
+                    float avgDelay = delaySum / sweepCount;
+                    Vector4 swBadgeCol = (anySwCapped || anySwContended) ? MsrImGuiStyle.StatusWarn
+                                       : allSwDraining ? MsrImGuiStyle.TextMuted
+                                       : MsrImGuiStyle.UnitCompute;
+                    string gpuSummary = totalGpu > 0 ? $" · {totalGpu} GPU" : string.Empty;
+                    bool hasCoupledTiers = swCtrls > 0 || swDbs > 0;
+                    string podBadge = hasCoupledTiers ? "PODS" : "SWEEP";
+                    string podCounts = hasCoupledTiers
+                        ? $"+{swCtrls} Ctrl · +{swDbs} DB · +{swWorkers} Sweep"
+                        : $"{swWorkers}x Sweep";
+                    string swSummary = $"{podCounts} ({_sweepHostsBuf.Count} host(s) · {totalVcpu}c · {MsrHardwareSpecs.FormatCapacityGb(totalRam)}{gpuSummary} · {avgDelay:F0}ms avg · +{totalRp:F1} RP/s)";
+                    string togLbl = _expandSweepVms
+                        ? $"Hide##RdSwpTog_{(int)node.Id}"
+                        : $"Show {sweepCount}##RdSwpTog_{(int)node.Id}";
+                    float togW = MsrImGuiWidgets.MeasureButtonWidth(togLbl) + 4f;
+
+                    MsrImGuiWidgets.Badge(podBadge, swBadgeCol);
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.TextEllipsis(
+                        swBadgeCol == MsrImGuiStyle.StatusWarn ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextPrimary,
+                        swSummary,
+                        Mathf.Max(80f, ImGui.GetContentRegionAvail().x - togW - 10f));
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.AlignRight(togW, minGap: 6f);
+                    if (MsrImGuiWidgets.Button(togLbl, MsrImGuiStyle.ToneDark))
+                        _expandSweepVms = !_expandSweepVms;
+
+                    if (_expandSweepVms)
+                    {
+                        for (int i = 0; i < sweepCount; i++)
+                            DrawSingleLabVmRow(_sweepVmsBuf[i], indentPx: 14f);
+                    }
+                }
+            }
+            else if (isActive && qCount == 0)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Phase transfer active (WAN <-> SAN) or waiting for next compute tick.");
+            }
+
+            if (qCount > 0)
+            {
+                ImGui.Spacing();
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"Queued Fleet VMs ({qCount} awaiting host capacity):");
+                for (int q = 0; q < qCount; q++)
+                {
+                    MsrResearchQueuedVm qv = node.QueuedVms[q];
+                    MsrImGuiWidgets.Badge("QUEUED", MsrImGuiStyle.StatusErr);
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, qv.Name);
+                    ImGui.SameLine();
+                    string gpu = qv.GpuCores > 0 ? $"/{qv.GpuCores}g" : string.Empty;
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.StatusWarn, $"{qv.CpuCores}c/{qv.RamGb}G{gpu} — {qv.MissingReason}");
+                }
+            }
+
+            // Quick cross-tab navigation into Lab Cluster (MSR-VE) or Lab VMs (Monitoring)
+            string firstLabGroup = FindAnyLabGroupName(out long labScopeId);
+            if (!string.IsNullOrEmpty(firstLabGroup) || runCount > 0)
+            {
+                ImGui.Spacing();
+                if (!string.IsNullOrEmpty(firstLabGroup))
+                {
+                    if (MsrImGuiWidgets.Button($"Open Lab Cluster '{firstLabGroup}' in MSR-VE ->##RdJumpVe", MsrImGuiStyle.ToneDark))
+                        ctx.OpenCluster(firstLabGroup, MsrVeNodeKind.ClusterRoot, labScopeId);
+                    ImGui.SameLine();
+                }
+                if (MsrImGuiWidgets.Button("Inspect in Monitoring ->##RdJumpMon", MsrImGuiStyle.ToneDark))
+                    ctx.OpenMonitoringVms(MsrVmTriageFilter.All, firstLabGroup);
+            }
+        }
+
+        private static void DrawSingleLabVmRow(MsrHypervisorEngine.MsrRdVmEntry e, float indentPx = 0f)
+        {
+            if (e?.Vm == null) return;
+            MsrVmInstance vm = e.Vm;
+            bool isDraining = vm.Status == MsrVmStatus.ShuttingDown;
+            bool isContended = !isDraining && (vm.ContentionPct >= 15f || vm.EffectiveDelayMs > 20f);
+            Vector4 vCol = isDraining ? MsrImGuiStyle.TextMuted
+                         : (e.IsClockBottlenecked || isContended) ? MsrImGuiStyle.StatusWarn
+                         : MsrImGuiStyle.UnitCompute;
+            string roleTag = isDraining ? "DRAIN"
+                           : e.IsTransferWorker ? "XFER"
+                           : !e.IsSweepWorker ? "CORE"
+                           : (e.SlotKey != null && e.SlotKey.StartsWith("extc", StringComparison.OrdinalIgnoreCase)) ? "POD-CTL"
+                           : (e.SlotKey != null && e.SlotKey.StartsWith("extd", StringComparison.OrdinalIgnoreCase)) ? "POD-DB"
+                           : "SWEEP";
+            string contStr = isContended && vm.ContentionPct >= 15f ? " [CONTENDED]" : string.Empty;
+            string capStr = vm.IsCpuClockCapped || vm.IsGpuClockCapped ? " [CLOCK CAP]" : string.Empty;
+            string specStr = vm.GpuCores > 0
+                ? $"{vm.CpuCores}c · {vm.RamGb}G · {vm.GpuCores} GPU · {vm.HostComputeName} ({vm.EffectiveDelayMs:F0}ms){contStr}{capStr}"
+                : $"{vm.CpuCores}c · {vm.RamGb}G · {vm.HostComputeName} ({vm.EffectiveDelayMs:F0}ms){contStr}{capStr}";
+
+            if (indentPx > 0f)
+            {
+                ImGui.Dummy(new Vector2(indentPx, 0f));
+                ImGui.SameLine(0f, 0f);
+            }
+            MsrImGuiWidgets.Badge(roleTag, vCol);
+            ImGui.SameLine();
+            MsrImGuiWidgets.TextColored(isDraining ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.TextPrimary, vm.Name);
+            ImGui.SameLine();
+            MsrImGuiWidgets.TextEllipsis(isDraining ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.TextSecondary, specStr);
+        }
+
+        private static string FindAnyLabGroupName(out long scopeId)
+        {
+            foreach (var kv in MsrResearchEngine.GroupTelemetry)
+            {
+                if (kv.Value.RdEnabled && !string.IsNullOrEmpty(kv.Value.GroupName))
+                {
+                    scopeId = kv.Value.ScopeId;
+                    return kv.Value.GroupName;
+                }
+            }
+            foreach (var kv in MsrHypervisorContext.ClusterConfigs)
+            {
+                if (kv.Value != null && kv.Value.Role == MsrClusterRole.ResearchLab &&
+                    MsrHypervisorContext.TryParseScopedGroupKey(kv.Key, out long ks, out string gn))
+                {
+                    scopeId = ks;
+                    return gn;
+                }
+            }
+            scopeId = 0L;
+            return string.Empty;
+        }
+
+        private void DrawRequirementsSummary(MsrResearchNode node, float speedMult, float nodeRpPerSec, float totalRdPoolTb)
+        {
+            MsrImGuiWidgets.SectionHeader("SPECIFICATIONS & LIVE WORLD LAB CAPACITY", null, MsrImGuiStyle.AccentCyan);
             ImGui.Spacing();
 
             _readinessRows.Clear();
 
-            // 1. Prerequisite
-            bool prereqOk = node.Prerequisite == MsrResearchNodeId.None;
-            string prereqNeeded = "None (Starter Tier 2)";
-            string prereqActual = "Ready to research";
-            if (!prereqOk)
-            {
-                MsrResearchNode pre = MsrResearchEngine.GetNode(node.Prerequisite);
-                prereqOk = pre != null && pre.Unlocked;
-                prereqNeeded = pre != null ? pre.Title : node.Prerequisite.ToString();
-                prereqActual = prereqOk ? "Unlocked & Certified" : "Complete prerequisite first";
-            }
-            _readinessRows.Add(MsrChecklistRow.Create(prereqOk, prereqOk ? "OK" : "LOCKED", "Prerequisite", prereqNeeded, prereqActual));
-
-            // 2. Phase 1 WAN Download
             float rdWanGBps = MsrResearchEngine.TotalWorldRdWanGBps * speedMult;
             float rdIoGBps = MsrResearchEngine.TotalWorldRdStorageIoGBps;
             float effXfer = Mathf.Min(rdWanGBps, rdIoGBps);
-            bool wanOk = node.Unlocked || node.Phase > MsrResearchPhase.Downloading || effXfer > 0.001f;
-            string dlActual = node.Unlocked || node.Phase > MsrResearchPhase.Downloading
-                ? "Completed"
-                : effXfer > 0.001f
-                    ? $"WAN {rdWanGBps:F2} GB/s · Est. {MsrConsoleFormatters.FormatEta(node.DownloadDatasetGb - node.DownloadDoneGb, effXfer)}"
-                    : "Need R&D Group with WAN + Storage";
-            _readinessRows.Add(MsrChecklistRow.Create(
-                wanOk,
-                node.Unlocked || node.Phase > MsrResearchPhase.Downloading ? "DONE" : (wanOk ? "OK" : "NO WAN"),
-                "1. WAN Dataset Ingest",
-                $"{node.DownloadDatasetGb:F0} GB",
-                dlActual));
 
-            // 3. Phase 2 Compute RP
-            bool rpOk = node.Unlocked || node.Phase > MsrResearchPhase.Computing || worldRpPerSec > 0.01f;
-            string rpActual = node.Unlocked || node.Phase > MsrResearchPhase.Computing
-                ? "Completed"
-                : worldRpPerSec > 0.01f
-                    ? $"{worldRpPerSec:F1} RP/s ({MsrResearchEngine.ContributingGroupCount} cluster) · ETA {MsrConsoleFormatters.FormatResearchEta(node.RemainingRp, worldRpPerSec)}"
-                    : "0 RP/s — Enable R&D on an MSR-VE Cluster";
+            bool wanDone = node.Unlocked || node.Phase > MsrResearchPhase.Downloading;
+            bool wanOk = wanDone || effXfer > 0.001f;
             _readinessRows.Add(MsrChecklistRow.Create(
-                rpOk,
-                node.Unlocked || node.Phase > MsrResearchPhase.Computing ? "DONE" : (rpOk ? "OK" : "0 RP/s"),
-                "2. R&D Compute Work",
-                MsrResearchEngine.FormatRp(node.RequiredRp),
-                rpActual));
+                wanOk, wanDone ? "DONE" : (wanOk ? "OK" : "NO WAN"),
+                "1. WAN Ingest", $"{node.DownloadDatasetGb:F0} GB",
+                wanDone ? "Completed" : (effXfer > 0.001f ? $"Lab WAN {rdWanGBps:F2} GB/s ({MsrResearchEngine.LabWanCapPct}% cap)" : "Waiting for excess Lab WAN + SAN")));
 
-            // 4. Phase 2 SAN Scratch Space
-            float remainingSanNeeded = Mathf.Max(0f, node.RequiredStorageTb - node.AccumulatedStorageTb);
-            bool sanOk = node.Unlocked || node.Phase >= MsrResearchPhase.Uploading || totalRdPoolTb >= remainingSanNeeded - 0.01f;
-            string sanActual = node.Unlocked || node.Phase >= MsrResearchPhase.Uploading
-                ? "Purged / Completed"
-                : sanOk
-                    ? $"{MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)} free R&D SAN pool"
-                    : $"SHORT by {MsrHardwareSpecs.FormatStorageTb(remainingSanNeeded - totalRdPoolTb)} (Pool: {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)})";
+            bool rpDone = node.Unlocked || node.Phase > MsrResearchPhase.Computing;
+            bool rpOk = rpDone || nodeRpPerSec > 0.01f;
             _readinessRows.Add(MsrChecklistRow.Create(
-                sanOk,
-                node.Unlocked || node.Phase >= MsrResearchPhase.Uploading ? "DONE" : (sanOk ? "OK" : "SHORT"),
-                "2. R&D SAN Scratch",
-                MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb),
-                sanActual,
+                rpOk, rpDone ? "DONE" : (rpOk ? "OK" : "0 RP/s"),
+                "2. Lab Compute", MsrResearchEngine.FormatRp(node.RequiredRp),
+                rpDone ? "Completed" : (nodeRpPerSec > 0.01f ? $"{nodeRpPerSec:F1} RP/s · ETA {MsrConsoleFormatters.FormatResearchEta(node.RemainingRp, nodeRpPerSec)}" : "Start project in an R&D Lab cluster")));
+
+            float remSan = Mathf.Max(0f, node.EffectiveStorageTb - node.AccumulatedStorageTb);
+            bool sanDone = node.Unlocked || node.Phase >= MsrResearchPhase.Uploading;
+            bool sanOk = sanDone || totalRdPoolTb >= remSan - 0.01f;
+            _readinessRows.Add(MsrChecklistRow.Create(
+                sanOk, sanDone ? "DONE" : (sanOk ? "OK" : "SHORT"),
+                "2. Peak SAN", MsrHardwareSpecs.FormatStorageTb(node.EffectiveStorageTb),
+                sanDone ? "Purged" : (sanOk ? $"{MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)} free in Lab SAN" : $"Short {MsrHardwareSpecs.FormatStorageTb(remSan - totalRdPoolTb)}"),
                 failActualColor: MsrImGuiStyle.StatusErr));
 
-            // 5. Phase 3 Upload & Phase 4 Lab Verify
-            float verifyScaled = speedMult > 0.01f ? node.VerificationSeconds / speedMult : node.VerificationSeconds;
-            string ulVerActual = node.Unlocked
-                ? (node.IsSoftwareNode ? "Active across all MSR-VE Consoles" : "Certified in Electronics Printers")
-                : effXfer > 0.001f
-                    ? $"Upload ~{MsrConsoleFormatters.FormatEta(node.UploadTelemetryGb - node.UploadDoneGb, effXfer)} · Lab {MsrConsoleFormatters.FormatTimeShort(verifyScaled)}"
-                    : $"Needs WAN/SAN for Upload · Lab {MsrConsoleFormatters.FormatTimeShort(verifyScaled)}";
+            float verifyScaled = speedMult > 0.01f ? node.EffectiveVerifySeconds / speedMult : node.EffectiveVerifySeconds;
             _readinessRows.Add(MsrChecklistRow.Create(
-                node.Unlocked || wanOk,
-                node.Unlocked ? "DONE" : (wanOk ? "OK" : "NO WAN"),
-                "3–4. Upload & Lab Verify",
-                $"{node.UploadTelemetryGb:F0} GB · {MsrConsoleFormatters.FormatTimeShort(verifyScaled)}",
-                ulVerActual));
-
-            // 6. Crafting Alloys & Printer Tier (or Software Deployment)
-            if (node.IsSoftwareNode)
-            {
-                _readinessRows.Add(new MsrChecklistRow(
-                    "SOFTWARE",
-                    MsrImGuiStyle.AccentCyan,
-                    "Deployment",
-                    "Hypervisor Firmware",
-                    "No hardware crafting — applies immediately on certification",
-                    MsrImGuiStyle.TextSecondary));
-            }
-            else
-            {
-                string prnBadge = node.TargetTier >= 3 ? "T2 MOD" : "T1 PRN";
-                _readinessRows.Add(new MsrChecklistRow(
-                    prnBadge,
-                    MsrImGuiStyle.GetTierVec(node.TargetTier),
-                    "Printer & Alloys",
-                    node.AlloyHint,
-                    node.TargetTier >= 3 ? "Requires Electronics Printer Tier Two Mod" : "Prints in base Electronics Printer",
-                    MsrImGuiStyle.TextSecondary));
-            }
+                node.Unlocked || wanOk, node.Unlocked ? "DONE" : "READY",
+                "3–4. Upload & Verify", $"{node.UploadTelemetryGb:F0} GB · {MsrConsoleFormatters.FormatTimeShort(verifyScaled)}",
+                node.Unlocked ? "Certified" : $"Lab Telemetry Upload + Orbital Cert"));
 
             MsrImGuiWidgets.StatusChecklistTable(
-                "##RdReadinessTbl",
+                "##RdSpecTbl",
                 _readinessRows,
-                requirementHeader: "Stage / Requirement",
-                neededHeader: "Needed",
-                actualHeader: "Current World R&D Capacity",
-                widestBadgeHint: "LOCKED");
-
-            if (!node.Unlocked && (MsrResearchEngine.ContributingGroupCount == 0 || !sanOk))
-            {
-                ImGui.Spacing();
-                if (MsrImGuiWidgets.Button("Configure R&D Clusters ->##RdJumpClus", MsrImGuiStyle.TonePrimary))
-                    ctx.ResearchSubTab = MsrResearchSubTab.Clusters;
-            }
+                requirementHeader: "Phase",
+                neededHeader: "Target",
+                actualHeader: "World Lab Status",
+                widestBadgeHint: "SHORT");
         }
 
         private void DrawLabVerificationsSection(MsrResearchNode selected, float speedMult)
         {
-            MsrImGuiWidgets.SectionHeader("ORBITAL LAB VERIFICATION QUEUE",
-                "Independent off-world certification — runs in parallel with active research", MsrImGuiStyle.StatusOk);
+            bool any = false;
+            for (int i = 0; i < MsrResearchEngine.Nodes.Length; i++)
+            {
+                if (!MsrResearchEngine.Nodes[i].Unlocked && MsrResearchEngine.Nodes[i].Phase == MsrResearchPhase.Verifying)
+                {
+                    any = true;
+                    break;
+                }
+            }
+            if (!any) return;
+
+            ImGui.Spacing();
+            MsrImGuiWidgets.SectionHeader("ACTIVE ORBITAL VERIFICATIONS", null, MsrImGuiStyle.StatusOk);
             ImGui.Spacing();
 
             for (int i = 0; i < MsrResearchEngine.Nodes.Length; i++)
@@ -559,7 +1283,7 @@ namespace ModularServerRack.UI
                 if (vn.Unlocked || vn.Phase != MsrResearchPhase.Verifying) continue;
 
                 MsrImGuiWidgets.FramedCard(
-                    $"LabVerifyCard_{(int)vn.Id}",
+                    $"LabVer_{(int)vn.Id}",
                     MsrImGuiStyle.CardBg,
                     MsrImGuiStyle.Border,
                     MsrImGuiStyle.StatusOk,
@@ -567,28 +1291,47 @@ namespace ModularServerRack.UI
                     padR =>
                     {
                         bool isSel = selected != null && selected.Id == vn.Id;
-                        const string btnLbl = "Inspect##LabInsp";
-                        float btnW = !isSel ? (MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f) : 0f;
-
-                        MsrImGuiWidgets.Badge("4. LAB VERIFYING", MsrImGuiStyle.StatusOk);
+                        MsrImGuiWidgets.Badge("4. VERIFYING", MsrImGuiStyle.StatusOk);
                         ImGui.SameLine();
-                        MsrImGuiWidgets.TextEllipsis(
-                            MsrImGuiStyle.TextPrimary,
-                            vn.Title,
-                            Mathf.Max(90f, ImGui.GetContentRegionAvail().x - btnW - padR - 12f));
-
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, vn.Title);
                         if (!isSel)
                         {
+                            const string btnLbl = "Inspect##RdVerInsp";
+                            float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl);
                             ImGui.SameLine();
                             MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 6f);
                             if (MsrImGuiWidgets.Button($"{btnLbl}_{(int)vn.Id}", MsrImGuiStyle.ToneDark))
                                 _selectedNodeId = vn.Id;
                         }
-
                         ImGui.Spacing();
-                        MsrResearchProgressView.DrawNodePhaseBar(vn, 0f, speedMult, compact: false);
+                        MsrResearchProgressView.DrawNodePhaseBar(vn, 0f, speedMult, compact: true);
                     });
                 ImGui.Spacing();
+            }
+        }
+
+        private static string BuildPrereqSummary(MsrResearchNode node)
+        {
+            if (node.Prerequisite == MsrResearchNodeId.None) return "Root Tier 2";
+            MsrResearchNode p1 = MsrResearchEngine.GetNode(node.Prerequisite);
+            string s = p1 != null ? $"Prereq: {p1.ShortLabel}" : $"Prereq: {node.Prerequisite}";
+            if (node.Prerequisite2 != MsrResearchNodeId.None)
+            {
+                MsrResearchNode p2 = MsrResearchEngine.GetNode(node.Prerequisite2);
+                s += p2 != null ? $" + {p2.ShortLabel}" : $" + {node.Prerequisite2}";
+            }
+            return s;
+        }
+
+        private static Vector4 GetRowAccent(int row)
+        {
+            switch (row)
+            {
+                case 0:  return MsrImGuiStyle.UnitCompute;
+                case 1:  return MsrImGuiStyle.AccentOrange;
+                case 2:  return MsrImGuiStyle.UnitStorage;
+                case 3:  return MsrImGuiStyle.UnitNetwork;
+                default: return MsrImGuiStyle.AccentCyan;
             }
         }
     }

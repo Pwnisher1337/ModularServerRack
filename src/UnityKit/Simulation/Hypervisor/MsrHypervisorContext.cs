@@ -36,6 +36,7 @@ namespace ModularServerRack.Simulation
 
         // Graceful Host Maintenance state keyed by compute host ReferenceId
         public static readonly Dictionary<long, MsrHostMaintenanceRecord> MaintenanceHosts = new Dictionary<long, MsrHostMaintenanceRecord>();
+        public static readonly Dictionary<long, MsrHostAffinityRole> HostAffinityByRefId = new Dictionary<long, MsrHostAffinityRole>();
 
         // Live hosted customer (non-R&D) VM counts per compute host ReferenceId (populated every SimStep, zero alloc)
         public static readonly Dictionary<long, int> HostedLiveCustVmsByRefId = new Dictionary<long, int>();
@@ -64,8 +65,8 @@ namespace ModularServerRack.Simulation
         private static readonly Stack<List<MsrVmInstance>> _vmHostListPool = new Stack<List<MsrVmInstance>>(64);
         private static readonly Stack<List<MsrHypervisorEngine.MsrRdVmEntry>> _rdGroupListPool = new Stack<List<MsrHypervisorEngine.MsrRdVmEntry>>(16);
 
-        // Live ephemeral R&D Worker VMs spawned across participating Compute Servers during active Research
-        public static readonly Dictionary<long, MsrHypervisorEngine.MsrRdVmEntry> RdWorkerByHostRefId = new Dictionary<long, MsrHypervisorEngine.MsrRdVmEntry>();
+        // Live ephemeral R&D Worker VMs spawned across R&D Lab Cluster Compute Servers
+        public static readonly List<MsrHypervisorEngine.MsrRdVmEntry> RdActiveWorkers = new List<MsrHypervisorEngine.MsrRdVmEntry>(64);
         public static readonly List<MsrHypervisorEngine.MsrRdVmEntry> RdDrainingEntries = new List<MsrHypervisorEngine.MsrRdVmEntry>();
         public static readonly List<MsrHypervisorEngine.MsrRdVmEntry> ActiveRdVms = new List<MsrHypervisorEngine.MsrRdVmEntry>();
         public static readonly Dictionary<string, List<MsrHypervisorEngine.MsrRdVmEntry>> RdVmsByGroup = new Dictionary<string, List<MsrHypervisorEngine.MsrRdVmEntry>>(StringComparer.OrdinalIgnoreCase);
@@ -89,6 +90,7 @@ namespace ModularServerRack.Simulation
         public static int StateRevision;
         public static bool HasImportedWorldSimThisLoad;
         public static bool OnboardingDismissed;
+        public static string LegacyRdMigrationNotice = string.Empty;
 
         // Armed when loading a V1/V2 world save so pre-existing rack-mounted groups without an explicit GOVC line keep 4:1
         public static bool PendingLegacyV2GroupOvercommitMigration;
@@ -172,8 +174,8 @@ namespace ModularServerRack.Simulation
             RackWorstSlaByRefId.Clear();
             RackHasSlaIssueByRefId.Clear();
             ActiveRdVms.Clear();
-            foreach (var kv in RdWorkerByHostRefId)
-                kv.Value.DesiredThisTick = false;
+            for (int i = 0; i < RdActiveWorkers.Count; i++)
+                RdActiveWorkers[i].DesiredThisTick = false;
             MsrResearchEngine.BeginTickTelemetry();
         }
 
@@ -242,6 +244,7 @@ namespace ModularServerRack.Simulation
             SiteTunnels.Clear();
             NextTunnelCreatedOrder = 1;
             MaintenanceHosts.Clear();
+            HostAffinityByRefId.Clear();
             HostedLiveCustVmsByRefId.Clear();
             HaDebounceByVmId.Clear();
             GroupSanFullActive.Clear();
@@ -265,7 +268,7 @@ namespace ModularServerRack.Simulation
             ReturnPooledTickLists();
             RackWorstSlaByRefId.Clear();
             RackHasSlaIssueByRefId.Clear();
-            RdWorkerByHostRefId.Clear();
+            RdActiveWorkers.Clear();
             RdDrainingEntries.Clear();
             ActiveRdVms.Clear();
             SimClockSeconds = 0.0;
@@ -282,6 +285,7 @@ namespace ModularServerRack.Simulation
             WorldLoadGraceRemainingSec = 0f;
             NetworkSyncImmediateRequested = false;
             OnboardingDismissed = false;
+            LegacyRdMigrationNotice = string.Empty;
             _lastObservedOrbitalTod = -1f;
             _orbitalTodStallSeconds = 0f;
         }
@@ -669,23 +673,6 @@ namespace ModularServerRack.Simulation
                 changed = true;
             }
 
-            var rdToMove = new List<(string oldKey, string newKey)>();
-            foreach (string raw in MsrResearchEngine.RdEnabledGroups)
-            {
-                if (TryParseScopedGroupKey(raw, out long ks, out string grp) &&
-                    ks > 0L && ks != resolvedScopeId && memberRackIds.Contains(ks))
-                {
-                    string newKey = MakeScopedGroupKey(resolvedScopeId, grp);
-                    if (!string.IsNullOrEmpty(newKey) && !string.Equals(raw, newKey, StringComparison.OrdinalIgnoreCase))
-                        rdToMove.Add((raw, newKey));
-                }
-            }
-            for (int i = 0; i < rdToMove.Count; i++)
-            {
-                MsrResearchEngine.RdEnabledGroups.Remove(rdToMove[i].oldKey);
-                MsrResearchEngine.RdEnabledGroups.Add(rdToMove[i].newKey);
-            }
-
             if (changed) StateRevision++;
         }
 
@@ -694,6 +681,8 @@ namespace ModularServerRack.Simulation
             if (dst == null || src == null) return;
             dst.OvercommitRatio = Math.Min(NormalizeOvercommitRatio(dst.OvercommitRatio), NormalizeOvercommitRatio(src.OvercommitRatio));
             dst.SanThinRatio = Math.Min(NormalizeSanThinRatio(dst.SanThinRatio), NormalizeSanThinRatio(src.SanThinRatio));
+            if (dst.Role == MsrClusterRole.Production || src.Role == MsrClusterRole.Production)
+                dst.Role = MsrClusterRole.Production;
             for (int i = 0; i < src.Vlans.Count; i++)
             {
                 MsrVlanConfig sv = src.Vlans[i];
@@ -712,6 +701,7 @@ namespace ModularServerRack.Simulation
                 SanThinRatio = NormalizeSanThinRatio(src.SanThinRatio),
                 HaPolicy = src.HaPolicy,
                 DrsMode = src.DrsMode,
+                Role = src.Role,
                 DrsCooldownRemainingSec = src.DrsCooldownRemainingSec
             };
             copy.Vlans.Clear();
@@ -772,23 +762,6 @@ namespace ModularServerRack.Simulation
                 ClusterConfigs.Remove(cfgToMove[i].oldKey);
                 if (!ClusterConfigs.ContainsKey(cfgToMove[i].newKey))
                     ClusterConfigs[cfgToMove[i].newKey] = cfgToMove[i].cfg;
-                changed = true;
-            }
-
-            var rdToMove = new List<(string oldKey, string newKey)>();
-            foreach (string raw in MsrResearchEngine.RdEnabledGroups)
-            {
-                if (TryParseScopedGroupKey(raw, out long ks, out string grp) && ks == dyingRack.ReferenceId)
-                {
-                    string newKey = MakeScopedGroupKey(nextScopeId, grp);
-                    if (!string.IsNullOrEmpty(newKey) && !string.Equals(raw, newKey, StringComparison.OrdinalIgnoreCase))
-                        rdToMove.Add((raw, newKey));
-                }
-            }
-            for (int i = 0; i < rdToMove.Count; i++)
-            {
-                MsrResearchEngine.RdEnabledGroups.Remove(rdToMove[i].oldKey);
-                MsrResearchEngine.RdEnabledGroups.Add(rdToMove[i].newKey);
                 changed = true;
             }
 
@@ -1026,6 +999,85 @@ namespace ModularServerRack.Simulation
             StateRevision++;
         }
 
+        public static MsrClusterRole GetClusterRole(long scopeId, string clusterName)
+        {
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, clusterName);
+            return cfg != null ? cfg.Role : MsrClusterRole.Production;
+        }
+
+        public static int CountContractsBlockingResearchRole(long scopeId, string clusterName)
+        {
+            string clean = MsrServerGroups.SanitizeGroupName(clusterName);
+            if (string.IsNullOrEmpty(clean)) return 0;
+
+            HashSet<long> netRackIds = null;
+            if (scopeId > 0L)
+            {
+                foreach (MsrRack12U r in MsrRack12U.ActiveRacks)
+                {
+                    if (r == null || r.IsBeingDestroyed || r.IsCursor) continue;
+                    if (GetNetworkScopeId(r.DataCableNetwork, r) == scopeId)
+                    {
+                        if (netRackIds == null) netRackIds = new HashSet<long>();
+                        netRackIds.Add(r.ReferenceId);
+                    }
+                }
+            }
+
+            int count = 0;
+            for (int i = 0; i < ActiveContracts.Count; i++)
+            {
+                MsrActiveContract c = ActiveContracts[i];
+                bool hostedMatch = string.Equals(c.GroupName, clean, StringComparison.OrdinalIgnoreCase) &&
+                                   (scopeId <= 0L || c.AnchorRackRefId == 0L || c.AnchorRackRefId == scopeId ||
+                                    (netRackIds != null && netRackIds.Contains(c.AnchorRackRefId)));
+                bool migratingInMatch = c.Phase == MsrContractPhase.Migrating &&
+                                        string.Equals(c.MigratingToGroup, clean, StringComparison.OrdinalIgnoreCase) &&
+                                        (scopeId <= 0L ||
+                                         (c.MigratingToScopeId > 0L
+                                             ? c.MigratingToScopeId == scopeId
+                                             : (c.AnchorRackRefId == 0L || c.AnchorRackRefId == scopeId ||
+                                                (netRackIds != null && netRackIds.Contains(c.AnchorRackRefId)))));
+                if (hostedMatch || migratingInMatch)
+                    count++;
+            }
+            return count;
+        }
+
+        public static bool SetClusterRole(long scopeId, string clusterName, MsrClusterRole role, out string feedback)
+        {
+            string clean = MsrServerGroups.SanitizeGroupName(clusterName);
+            if (string.IsNullOrEmpty(clean))
+            {
+                feedback = "Invalid cluster name.";
+                return false;
+            }
+
+            if (role == MsrClusterRole.ResearchLab)
+            {
+                int blocking = CountContractsBlockingResearchRole(scopeId, clean);
+                if (blocking > 0)
+                {
+                    feedback = $"Cannot convert '{clean}' to R&D Lab — {blocking} active or incoming contract(s) must finish or evacuate first.";
+                    return false;
+                }
+            }
+
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, clean);
+            if (cfg == null)
+            {
+                feedback = $"Cluster '{clean}' not found.";
+                return false;
+            }
+
+            cfg.Role = role;
+            StateRevision++;
+            feedback = role == MsrClusterRole.ResearchLab
+                ? $"Cluster '{clean}' dedicated to R&D Lab workloads (Contracts locked out)."
+                : $"Cluster '{clean}' set to Production (Client Contracts allowed).";
+            return true;
+        }
+
         public static MsrHostMaintenanceRecord GetHostMaintenanceRecord(long hostRefId)
         {
             return hostRefId != 0L && MaintenanceHosts.TryGetValue(hostRefId, out MsrHostMaintenanceRecord rec)
@@ -1037,6 +1089,23 @@ namespace ModularServerRack.Simulation
         {
             MsrHostMaintenanceRecord rec = GetHostMaintenanceRecord(hostRefId);
             return rec != null ? rec.State : MsrHostMaintenanceState.Active;
+        }
+
+        public static MsrHostAffinityRole GetHostAffinityRole(long hostRefId)
+        {
+            return hostRefId != 0L && HostAffinityByRefId.TryGetValue(hostRefId, out MsrHostAffinityRole role)
+                ? role
+                : MsrHostAffinityRole.Any;
+        }
+
+        public static void SetHostAffinityRole(long hostRefId, MsrHostAffinityRole role)
+        {
+            if (hostRefId == 0L) return;
+            if (role == MsrHostAffinityRole.Any)
+                HostAffinityByRefId.Remove(hostRefId);
+            else
+                HostAffinityByRefId[hostRefId] = role;
+            StateRevision++;
         }
     }
 

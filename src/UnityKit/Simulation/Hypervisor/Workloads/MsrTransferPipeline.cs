@@ -444,8 +444,9 @@ namespace ModularServerRack.Simulation
                 float dstWanCeilingGBps = Math.Max(0f, (dstBucket.TotalWanBandwidthGbps * dstQosFrac) / 8f - dstBucket.ActiveWanTrafficGBps);
                 float srcFreeWan = Math.Max(srcBucket.TotalWanBandwidthGbps * srcQosFrac * 0.25f / 8f, srcWanCeilingGBps) / migCount;
                 float dstFreeWan = Math.Max(dstBucket.TotalWanBandwidthGbps * dstQosFrac * 0.25f / 8f, dstWanCeilingGBps) / migCount;
+                float tunnelCompMult = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.TunnelCompT4) ? 1.50f : 1.0f;
 
-                float rateGBps = Math.Min(Math.Min(srcFreeWan, dstFreeWan), Math.Min(srcSanGBps, dstSanGBps));
+                float rateGBps = Math.Min(Math.Min(srcFreeWan, dstFreeWan) * tunnelCompMult, Math.Min(srcSanGBps, dstSanGBps));
                 if (rateGBps <= 0.001f)
                 {
                     c.LastMigrationRateGBps = 0f;

@@ -30,7 +30,7 @@ namespace ModularServerRack.Simulation
         public const byte LedFlagWarn = 2;
         public const byte LedFlagMaint = 4;
 
-        // Live ephemeral R&D Worker VMs spawned across participating Compute Servers during active Research
+        // Live ephemeral R&D Worker VMs spawned across R&D Lab Cluster Compute Servers during active Research
         internal sealed class MsrRdVmEntry
         {
             public MsrVmInstance Vm;
@@ -38,10 +38,16 @@ namespace ModularServerRack.Simulation
             public string GroupName;
             public string ProjectTitle;
             public MsrResearchNodeId NodeId;
+            public string SlotKey;
+            public MsrResearchRoleKind RoleKind;
             public bool IsTransferWorker;
+            public bool IsCoreFleet;
+            public bool IsSweepWorker;
             public long HostRackRefId;
             public float EffectiveLoad;
             public float HostRpPerSec;
+            public float EffectiveDelayMs;
+            public bool IsClockBottlenecked;
             public bool DesiredThisTick;
         }
 
@@ -208,7 +214,7 @@ namespace ModularServerRack.Simulation
             MsrTransferPipeline.TickCrossSiteLiveMigrations(buckets, _contractsByBucket, _contractListPool, dt);
             if (profOn) xferTicks += Stopwatch.GetTimestamp() - tCross;
 
-            // Pass B: Placement, Auto-DRS, SLA / Batch evaluation, and R&D Workers per bucket
+            // Pass B: Placement, Auto-DRS & SLA / Batch evaluation per Production bucket
             for (int b = 0; b < buckets.Count; b++)
             {
                 MsrNetworkBucket net = buckets[b];
@@ -220,17 +226,13 @@ namespace ModularServerRack.Simulation
                     MsrWorkloadSlaEvaluator.TickNetworkVmPlacementAndSla(net, netContracts, dt, _toRemoveContracts);
                     if (profOn) vmSlaTicks += Stopwatch.GetTimestamp() - tVm;
                 }
-
-                // Server R&D clones & runs workers across remaining uncommitted Compute/GPU/SAN headroom
-                long tRd = profOn ? Stopwatch.GetTimestamp() : 0L;
-                MsrResearchWorkerScheduler.TickNetworkResearchContribution(net, dt);
-                if (profOn) rdTicks += Stopwatch.GetTimestamp() - tRd;
             }
 
-            // Smoothly drain & shut down any undesired / preempted R&D workers and rebuild sorted VM indices
-            long tRdFin = profOn ? Stopwatch.GetTimestamp() : 0L;
+            // Pass C: Living R&D Lab VM fleets across dedicated R&D Lab clusters (zero-rob strictly AFTER Production contracts!)
+            long tRd = profOn ? Stopwatch.GetTimestamp() : 0L;
+            MsrResearchWorkerScheduler.TickAllResearchLabs(buckets, dt);
             MsrResearchWorkerScheduler.FinalizeRdWorkerShutdownsAndIndices(buckets, dt);
-            if (profOn) rdTicks += Stopwatch.GetTimestamp() - tRdFin;
+            if (profOn) rdTicks += Stopwatch.GetTimestamp() - tRd;
 
             // Push live lifecycle-scaled Compute, Storage, and Network loads to every Rack (real Watts & heat!)
             long pwrT0 = profOn ? MsrPerfProfiler.Begin() : 0L;
@@ -397,6 +399,18 @@ namespace ModularServerRack.Simulation
         public static void SetClusterDrsMode(long scopeId, string clusterName, MsrClusterDrsMode mode) =>
             MsrHypervisorContext.SetClusterDrsMode(scopeId, clusterName, mode);
 
+        public static MsrClusterRole GetClusterRole(long scopeId, string clusterName) =>
+            MsrHypervisorContext.GetClusterRole(scopeId, clusterName);
+
+        public static bool IsClusterResearchLab(long scopeId, string clusterName) =>
+            MsrHypervisorContext.GetClusterRole(scopeId, clusterName) == MsrClusterRole.ResearchLab;
+
+        public static int CountContractsBlockingResearchRole(long scopeId, string clusterName) =>
+            MsrHypervisorContext.CountContractsBlockingResearchRole(scopeId, clusterName);
+
+        public static bool SetClusterRole(long scopeId, string clusterName, MsrClusterRole role, out string feedback) =>
+            MsrHypervisorContext.SetClusterRole(scopeId, clusterName, role, out feedback);
+
         internal static MsrVeClusterConfig FindClusterConfig(long scopeId, string clusterName) =>
             MsrHypervisorContext.FindClusterConfig(scopeId, clusterName);
 
@@ -411,6 +425,12 @@ namespace ModularServerRack.Simulation
 
         public static int GetHostedLiveCustVms(long computeUnitRefId) =>
             MsrHypervisorContext.GetHostedLiveCustVms(computeUnitRefId);
+
+        public static MsrHostAffinityRole GetHostAffinityRole(long hostRefId) =>
+            MsrHypervisorContext.GetHostAffinityRole(hostRefId);
+
+        public static void SetHostAffinityRole(long hostRefId, MsrHostAffinityRole role) =>
+            MsrHypervisorContext.SetHostAffinityRole(hostRefId, role);
 
         public static int RebalanceGroup(long scopeId, HashSet<long> networkRackIds, string groupName) =>
             MsrVmPlacementScheduler.RebalanceGroup(scopeId, networkRackIds, groupName);

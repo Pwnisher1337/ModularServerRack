@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Living R&D Labs, Dedicated Cluster Roles & 4-Track/17-Node Tech Tree (`MsrResearchEngine`, `MsrResearchLabFleet`, `MsrResearchWorkerScheduler`, `Tabs/Research/`):**
+  - **Cluster Role Isolation (`MsrClusterRole.Production` vs. `ResearchLab`):** Replaced the old cluster R&D toggle with dedicated Cluster Roles enforced across offer eligibility, migrations, `MSR-VE`, and Contracts, with 1-click federated multi-site switching, active-contract lock guards, and seamless `V6 -> V7` save migration.
+  - **4-Track, 17-Node Tech Tree & Permanent Firmware ROI:** Split progression into **Silicon** (`CPU T2`, `GPU T2`, `T3`, `T4`), **Chassis** (`4U Enclosures + Blades S1/G1`, `Heavy Blade H2` with dual cross-track prerequisites, plus a reserved `T4+ Chassis` slot), **SAN & Carrier Fabric** (`Storage T2–T4`, `Network T2–T4`), and **MSR-VE Firmware** (`Auto-DRS`, `SAN Deduplication` `-12%` vDisk growth / `+25%` compaction, `Low-Jitter Kernel` `-20%` Host CPU/GPU Delay + 2nd concurrent HW/SW Lab slot, and `Optical Tunnel Compression` `+50%` WAN migration speed + `+5%` Standing Yield).
+  - **Seed Grants, Clean Certification & Strict Zero-Rob WAN:** Added upfront Credit Grant Funding Tiers (`Standard 1.0x`, `Funded 1.6x`, `Accelerated 2.4x` with `50%` early-cancel refunds and mid-project upgrades), a `>= 75%` low-delay Clean Certification gauge awarding `+20%` Seed Grant Credit rebates and Standing XP, and a configurable `Lab WAN Cap` (`10%–75%`, default `25%`) that strictly consumes leftover WAN after Contracts and WAN migrations.
+  - **Living Core + Coupled Pod Scale-Out Lab Fleets (`<= 96` VMs/Project):** Each project runs realistic multi-stage fleets (`rd-ctrl`, `rd-db`, `rd-sim`, `rd-gpu`, `rd-bench`, `rd-meta`, `rd-pkt`, `rd-lat`, `rd-therm`, `rd-mem`) and scales out round-robin across R&D Lab hosts in coupled pods (`+1` Coordinator every `6` extra workers & `+1` DB/Metadata shard every `8` extra workers, filling each host up to strict `1:1` physical headroom with no per-host worker cap, up to `96` VMs/project). `ThroughputBatch` Lab workers scale `RP/s` directly with installed host CPU/GPU GHz (`EvaluateBatchVmRunnable`), while silicon clock-cap baselines align to `ExpectedLabSiliconTier` (`T1` for `T2` research, `T2` for `T3`, `T3` for `T4`) across Simulation, Scale-Out Advisor, Monitoring Triage, All-VMs Explorer, and the Diagnostic Tablet.
+  - **Horizontal Node-Graph Tech Tree & Lab Inspector Drawer (`MsrResearchTreeView`, `MsrResearchClustersView`):** Added a scrollable 4-track visual Tech Tree canvas with orthogonal/stepped prerequisite pipes paired with a detailed Inspector Drawer featuring Grant controls, collapsible `SWEEP`/`PODS` fleet summaries, Scale-Out diagnostics, and cross-tab Lab navigation.
+- **Per-Host Role Affinity & Contract Coupled Pod Scaling (`MsrHostAffinityRole`, `MsrVeNodesView`, `MsrVmPlacementScheduler`, `MsrContractGenerator`):**
+  - Added per-host Role Affinity tags (`Any`, `Control & Latency`, `Data & DB`, `Compute & Batch`) in `MSR-VE -> Compute Nodes` (persisted in `HAFF` save/sync records and honored by Contract initial placement, Deployment Matrix Auto-Fill, Auto-DRS, and R&D Lab placement).
+  - Updated Contract topology slot resolution (`MsrContractGenerator`) so large Contract offers and scale-up Change Orders automatically couple additional Control/Edge coordinators every `6` workers and DB/Data shards every `8` workers alongside scale workers.
+
+---
+
 ## [0.5.0] — 2026-12-16
 
 ### Added

@@ -336,10 +336,13 @@ namespace ModularServerRack.Simulation
                     : 1.0f;
                 float effectiveWaveMult = diurnalMult * calWaveMult;
                 bool groupSanFull = net.SanFullGroups.Contains(c.GroupName);
+                bool sanDedupUnlocked = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.SanDedupT2);
                 MsrLivingVmSim.StepContractAndVmStorage(
                     c, dt, MsrHypervisorContext.SimClockSeconds,
                     diurnalMult: effectiveWaveMult, blockDiskGrowth: groupSanFull, emergencyCompaction: groupSanFull,
-                    out float extraCompactionIo);
+                    out float extraCompactionIo,
+                    diskGrowthMult: sanDedupUnlocked ? 0.88f : 1.0f,
+                    compactionSpeedMult: sanDedupUnlocked ? 1.25f : 1.0f);
 
                 if (c.BatchCheckpointBurstRemainingSec > 0f)
                     c.BatchCheckpointBurstRemainingSec = Math.Max(0f, c.BatchCheckpointBurstRemainingSec - dt);
@@ -1005,6 +1008,7 @@ namespace ModularServerRack.Simulation
             }
 
             // Pass 1D: Closed-Form O(H) Host Scheduling Delay & O(G) Group SAN I/O Wait
+            float schedDelayMult = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.SchedTuningT3) ? 0.80f : 1.0f;
             foreach (var kv in net.ComputeByGroup)
             {
                 List<MsrComputeHostSlot> hlist = kv.Value;
@@ -1014,7 +1018,7 @@ namespace ModularServerRack.Simulation
                     float perf = Mathf.Clamp01(h.PerformanceScale);
                     float effCpuCap = h.TotalCpuMhz * perf;
                     h.HostCpuDelayMs = MsrComputePhysics.EvaluateHostSchedulingDelayMs(
-                        h.AllocatedCustomerVcpu, h.Cap.CpuCores, h.UsedCpuMhz, effCpuCap);
+                        h.AllocatedCustomerVcpu, h.Cap.CpuCores, h.UsedCpuMhz, effCpuCap) * schedDelayMult;
                     h.CpuFairShare = (h.UsedCpuMhz > effCpuCap && h.UsedCpuMhz > 1f)
                         ? Mathf.Clamp01(effCpuCap / h.UsedCpuMhz)
                         : 1.0f;
@@ -1022,7 +1026,7 @@ namespace ModularServerRack.Simulation
                     float effGpuCap = h.TotalGpuMhz * perf;
                     h.HostGpuDelayMs = h.Cap.GpuCores > 0
                         ? MsrComputePhysics.EvaluateHostSchedulingDelayMs(
-                            h.AllocatedCustomerVgpu, h.Cap.GpuCores, h.UsedGpuMhz, effGpuCap)
+                            h.AllocatedCustomerVgpu, h.Cap.GpuCores, h.UsedGpuMhz, effGpuCap) * schedDelayMult
                         : 0f;
                     h.GpuFairShare = (h.UsedGpuMhz > effGpuCap && h.UsedGpuMhz > 1f)
                         ? Mathf.Clamp01(effGpuCap / h.UsedGpuMhz)

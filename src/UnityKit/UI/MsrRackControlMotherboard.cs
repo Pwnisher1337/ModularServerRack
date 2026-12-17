@@ -84,6 +84,9 @@ namespace ModularServerRack.UI
         private const int CmdCancelContractMigration = 1036;
         private const int CmdForceRecoverSplitQuorum = 1037;
         private const int CmdResolveContractRenewal  = 1038;
+        private const int CmdUpgradeResearchFunding  = 1039;
+        private const int CmdSetLabWanCap            = 1040;
+        private const int CmdSetHostAffinity         = 1041;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -622,6 +625,14 @@ namespace ModularServerRack.UI
                 text: hostUnitRefId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
+        internal void SendSetHostAffinity(MsrRack12U anchorRack, long hostUnitRefId, MsrHostAffinityRole role)
+        {
+            if (!CanControl(out _) || hostUnitRefId == 0L) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            UseComputer(CmdSetHostAffinity, ReferenceId, anchorId, (int)role, sendToAll: true,
+                text: hostUnitRefId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         internal void SendSetClusterHaAndDrs(
             MsrRack12U anchorRack, string clusterName, MsrClusterHaPolicy haPolicy, MsrClusterDrsMode drsMode)
         {
@@ -706,10 +717,29 @@ namespace ModularServerRack.UI
             UseComputer(CmdPayDebtFromCards, ReferenceId, 0L, txId, sendToAll: true, text: sb.ToString());
         }
 
-        internal void SendSelectResearch(MsrResearchNodeId nodeId)
+        internal void SendSelectResearch(
+            MsrResearchNodeId nodeId,
+            MsrResearchFundingTier fundingTier = MsrResearchFundingTier.Standard,
+            bool pauseOnly = false)
         {
             if (!CanControl(out _)) return;
-            UseComputer(CmdSelectResearch, ReferenceId, 0L, (int)nodeId, sendToAll: true, text: string.Empty);
+            string payload = pauseOnly
+                ? "pause"
+                : ((int)fundingTier).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            UseComputer(CmdSelectResearch, ReferenceId, 0L, (int)nodeId, sendToAll: true, text: payload);
+        }
+
+        internal void SendUpgradeResearchFunding(MsrResearchNodeId nodeId, MsrResearchFundingTier newTier)
+        {
+            if (!CanControl(out _)) return;
+            UseComputer(CmdUpgradeResearchFunding, ReferenceId, 0L, (int)nodeId, sendToAll: true,
+                text: ((int)newTier).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        internal void SendSetLabWanCap(int pct)
+        {
+            if (!CanControl(out _)) return;
+            UseComputer(CmdSetLabWanCap, ReferenceId, 0L, pct, sendToAll: true, text: string.Empty);
         }
 
         internal void SendCancelResearch(MsrResearchNodeId nodeId)
@@ -1159,7 +1189,47 @@ namespace ModularServerRack.UI
                     if (GameManager.RunSimulation)
                     {
                         var nodeId = (MsrResearchNodeId)referenceInt;
-                        MsrResearchEngine.SelectActiveNode(nodeId, out _);
+                        if (string.Equals(text, "pause", StringComparison.OrdinalIgnoreCase))
+                        {
+                            MsrResearchEngine.PauseActiveNode(nodeId, out _);
+                        }
+                        else
+                        {
+                            int tInt = int.TryParse(text, System.Globalization.NumberStyles.Integer,
+                                System.Globalization.CultureInfo.InvariantCulture, out int parsedTier)
+                                ? parsedTier
+                                : (int)MsrResearchFundingTier.Standard;
+                            var tier = (MsrResearchFundingTier)Mathf.Clamp(tInt, 0, 2);
+                            MsrResearchEngine.SelectActiveNode(nodeId, tier, out _);
+                        }
+                        MsrHypervisorEngine.RequestImmediateNetworkSync();
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdUpgradeResearchFunding:
+                {
+                    if (GameManager.RunSimulation)
+                    {
+                        var nodeId = (MsrResearchNodeId)referenceInt;
+                        int tInt = int.TryParse(text, System.Globalization.NumberStyles.Integer,
+                            System.Globalization.CultureInfo.InvariantCulture, out int parsedTier)
+                            ? parsedTier
+                            : (int)MsrResearchFundingTier.Funded;
+                        var newTier = (MsrResearchFundingTier)Mathf.Clamp(tInt, 0, 2);
+                        MsrResearchEngine.UpgradeNodeFunding(nodeId, newTier, out _);
+                        MsrHypervisorEngine.RequestImmediateNetworkSync();
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdSetLabWanCap:
+                {
+                    if (GameManager.RunSimulation)
+                    {
+                        MsrResearchEngine.SetLabWanCapPercent(referenceInt);
                         MsrHypervisorEngine.RequestImmediateNetworkSync();
                     }
                     RefreshMonitorNow(force: true);
@@ -1184,7 +1254,8 @@ namespace ModularServerRack.UI
                     {
                         if (reference is MsrRack12U anchor && !IsAuthorizedTargetRack(anchor)) return;
                         ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
-                        MsrResearchEngine.SetGroupRdEnabled(scopeId, text, referenceInt != 0);
+                        MsrClusterRole role = referenceInt != 0 ? MsrClusterRole.ResearchLab : MsrClusterRole.Production;
+                        MsrHypervisorEngine.SetClusterRole(scopeId, text, role, out _);
                         MsrHypervisorEngine.RequestImmediateNetworkSync();
                     }
                     RefreshMonitorNow(force: true);
@@ -1444,6 +1515,21 @@ namespace ModularServerRack.UI
                             ? ga.HostGroupName
                             : (unitOrBlade is MsrComputeBladeItem b ? b.GroupName : string.Empty);
                         MsrHypervisorEngine.SetHostMaintenance(hostRefId, referenceInt != 0, clusterHint, out _);
+                        MsrHypervisorEngine.RequestImmediateNetworkSync();
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdSetHostAffinity:
+                {
+                    if (GameManager.RunSimulation && !string.IsNullOrEmpty(text) &&
+                        long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long affHostRefId))
+                    {
+                        FindUnitOrBladeRackByRefId(affHostRefId, out _, out MsrRack12U ownerRack);
+                        if (ownerRack == null || !IsAuthorizedTargetRack(ownerRack)) return;
+                        var affRole = (MsrHostAffinityRole)Mathf.Clamp(referenceInt, 0, 3);
+                        MsrHypervisorEngine.SetHostAffinityRole(affHostRefId, affRole);
                         MsrHypervisorEngine.RequestImmediateNetworkSync();
                     }
                     RefreshMonitorNow(force: true);

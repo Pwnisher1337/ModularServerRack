@@ -311,17 +311,21 @@ namespace ModularServerRack.UI
                 }
             }
 
-            // 6. R&D SAN Storage Stall
-            MsrResearchNode activeRd = MsrResearchEngine.GetActiveNode();
-            if (activeRd != null && activeRd.IsStorageStalled)
+            // 6. R&D SAN Storage Stall (check all active Lab slots)
+            var activeRds = MsrResearchEngine.FillActiveNodes();
+            for (int ri = 0; ri < activeRds.Count; ri++)
             {
-                Add(new NocIncident(
-                    IncidentSeverity.Warning,
-                    "SAN FULL (R&D)",
-                    MsrImGuiStyle.StatusWarn,
-                    $"Active R&D project '{activeRd.Title}' stalled — unreserved / 85% physical R&D SAN cap reached.",
-                    "Research",
-                    c => c.OpenResearch()));
+                MsrResearchNode activeRd = activeRds[ri];
+                if (activeRd != null && activeRd.IsStorageStalled)
+                {
+                    Add(new NocIncident(
+                        IncidentSeverity.Warning,
+                        "SAN FULL (R&D)",
+                        MsrImGuiStyle.StatusWarn,
+                        $"Active R&D project '{activeRd.Title}' stalled — free R&D SAN capacity reached.",
+                        "Research",
+                        c => c.OpenResearch()));
+                }
             }
 
             _incidents.Sort((a, b) => a.Severity.CompareTo(b.Severity));

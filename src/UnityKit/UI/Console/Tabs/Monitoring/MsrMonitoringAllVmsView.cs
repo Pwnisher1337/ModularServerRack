@@ -351,7 +351,33 @@ namespace ModularServerRack.UI
         {
             if (isRdWorker || con == null)
             {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Preemptible");
+                if (vm == null)
+                {
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "R&D Lab");
+                    return;
+                }
+                string rdDelayStr = vm.EffectiveDelayMs < 10f ? $"{vm.EffectiveDelayMs:F1} ms" : $"{vm.EffectiveDelayMs:F0} ms";
+                Vector4 rdDelayCol = vm.EffectiveDelayMs > 28f ? MsrImGuiStyle.StatusErr
+                                   : vm.EffectiveDelayMs >= 15f ? MsrImGuiStyle.StatusWarn
+                                   : MsrImGuiStyle.AccentCyan;
+                MsrImGuiWidgets.TextColored(rdDelayCol, rdDelayStr);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.ShowTooltip($"{vm.Name} (R&D Lab VM)\nEffective Delay: {vm.EffectiveDelayMs:F1} ms\n{(string.IsNullOrEmpty(vm.StatusNote) ? "Contributed to Lab Research speed & Clean Certification score." : vm.StatusNote)}");
+
+                if (vm.IsCpuClockCapped || vm.IsGpuClockCapped)
+                {
+                    ImGui.SameLine(0f, 5f);
+                    MsrImGuiWidgets.Badge("CAP", MsrImGuiStyle.StatusWarn);
+                    if (ImGui.IsItemHovered())
+                    {
+                        int labTier = MsrResearchWorkerScheduler.ResolveExpectedLabSiliconTierForRdVm(vm.VmId);
+                        float refGhz = (vm.IsGpuClockCapped && !vm.IsCpuClockCapped)
+                            ? MsrComputePhysics.GetRefGpuClockGhz(labTier)
+                            : MsrComputePhysics.GetRefCpuClockGhz(labTier);
+                        MsrImGuiWidgets.ShowTooltip(
+                            $"Host silicon is below this Lab project's baseline T{labTier} reference clock ({refGhz:F2} GHz) — slows RP/s; upgrade Lab CPUs/GPUs to T{labTier}+.");
+                    }
+                }
                 return;
             }
 
@@ -454,8 +480,11 @@ namespace ModularServerRack.UI
                 for (int ri = 0; ri < rdVms.Count; ri++)
                 {
                     MsrHypervisorEngine.MsrRdVmEntry entry = rdVms[ri];
-                    _allRows.Add(new MsrFlatVmRow(entry.Vm, null, entry.GroupName, entry.ProjectTitle, isRdWorker: true));
+                    var rdRow = new MsrFlatVmRow(entry.Vm, null, entry.GroupName, entry.ProjectTitle, isRdWorker: true);
+                    _allRows.Add(rdRow);
                     _countAll++;
+                    if (IsRowHighDelay(rdRow)) _countHighDelay++;
+                    if (rdRow.IsCpuClockCapped || rdRow.IsGpuClockCapped) _countClockCap++;
                 }
             }
         }
@@ -558,7 +587,8 @@ namespace ModularServerRack.UI
 
         private static bool IsRowHighDelay(in MsrFlatVmRow r)
         {
-            if (r.IsRdWorker || r.OwnerContract == null) return false;
+            if (r.IsRdWorker) return r.EffectiveDelayMs >= 15f;
+            if (r.OwnerContract == null) return false;
             return r.EffectiveDelayMs >= 12f || MsrBottleneckCollector.IsVmDelayBreaching(r.OwnerContract.Archetype, r.EffectiveDelayMs);
         }
 

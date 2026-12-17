@@ -86,6 +86,7 @@ namespace ModularServerRack.Simulation
         public float CpuFairShare = 1f;
         public float GpuFairShare = 1f;
         public bool IsDraining;
+        public MsrHostAffinityRole AffinityRole;
 
         public float FreeCpuMhz => Math.Max(0f, TotalCpuMhz - UsedCpuMhz);
         public float FreeGpuMhz => Math.Max(0f, TotalGpuMhz - UsedGpuMhz);
@@ -117,6 +118,7 @@ namespace ModularServerRack.Simulation
             CpuFairShare = 1f;
             GpuFairShare = 1f;
             IsDraining = false;
+            AffinityRole = MsrHostAffinityRole.Any;
         }
     }
 
@@ -611,6 +613,7 @@ namespace ModularServerRack.Simulation
             slot.CpuFairShare = 1f;
             slot.GpuFairShare = 1f;
             slot.IsDraining = (maintState == MsrHostMaintenanceState.Draining);
+            slot.AffinityRole = MsrHypervisorContext.GetHostAffinityRole(compHost.HostRefId);
             list.Add(slot);
         }
 

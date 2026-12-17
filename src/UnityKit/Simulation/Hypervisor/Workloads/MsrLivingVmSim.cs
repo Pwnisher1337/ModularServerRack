@@ -325,7 +325,9 @@ namespace ModularServerRack.Simulation
             float diurnalMult,
             bool blockDiskGrowth,
             bool emergencyCompaction,
-            out float extraCompactionIoGBps)
+            out float extraCompactionIoGBps,
+            float diskGrowthMult = 1.0f,
+            float compactionSpeedMult = 1.0f)
         {
             extraCompactionIoGBps = 0f;
             if (c == null) return;
@@ -361,12 +363,13 @@ namespace ModularServerRack.Simulation
                         ref c.ExtraCompactionBurstRemainingSec,
                         ref c.ExtraCompactionDrainTbPerSec,
                         ref c.ExtraCompactionCycleCount,
-                        growthRatePerMin: 0.0036f,
+                        growthRatePerMin: 0.0036f * diskGrowthMult,
                         dt,
                         c.ContractId,
                         salt: 0,
                         blockDiskGrowth,
-                        emergencyCompaction);
+                        emergencyCompaction,
+                        compactionSpeedMult);
                 }
 
                 if (c.ExtraCompactionBurstRemainingSec > 0f)
@@ -403,7 +406,7 @@ namespace ModularServerRack.Simulation
                     if (vm.Status == MsrVmStatus.Running || vm.Status == MsrVmStatus.Degraded || vm.Status == MsrVmStatus.Migrating)
                     {
                         MsrVmClass vmClass = MsrContractGenerator.GetEffectiveVmClass(vm);
-                        float growthRate = GetDiskGrowthRatePerMin(vmClass);
+                        float growthRate = GetDiskGrowthRatePerMin(vmClass) * diskGrowthMult;
                         StepVolumeGrowthAndCompaction(
                             vm.StorageTb,
                             ref vm.LiveStorageTb,
@@ -416,7 +419,8 @@ namespace ModularServerRack.Simulation
                             c.ContractId,
                             vm.VmId,
                             blockDiskGrowth,
-                            emergencyCompaction);
+                            emergencyCompaction,
+                            compactionSpeedMult);
                     }
                 }
 
@@ -453,17 +457,19 @@ namespace ModularServerRack.Simulation
             int contractId,
             int salt,
             bool blockDiskGrowth,
-            bool emergencyCompaction)
+            bool emergencyCompaction,
+            float compactionSpeedMult = 1.0f)
         {
             float softCapTb = quotaTb * 0.95f;
             float minFloorTb = quotaTb * 0.30f;
+            float safeCompSpeed = compactionSpeedMult > 0.1f ? compactionSpeedMult : 1.0f;
 
             if (!blockDiskGrowth && liveTb < softCapTb)
                 liveTb = Math.Min(softCapTb, liveTb + quotaTb * growthRatePerMin * (dt / 60f));
 
             if (burstRemainingSec > 0f)
             {
-                float stepDt = Math.Min(dt, burstRemainingSec);
+                float stepDt = Math.Min(dt * safeCompSpeed, burstRemainingSec);
                 burstRemainingSec -= stepDt;
                 liveTb = Math.Max(minFloorTb, liveTb - drainTbPerSec * stepDt);
                 return;
@@ -474,7 +480,7 @@ namespace ModularServerRack.Simulation
                 if (compactionTimerSec <= 0f)
                     compactionTimerSec = NextCompactionIntervalSec(emergencyCompaction, contractId, salt, cycleCount);
 
-                compactionTimerSec -= dt;
+                compactionTimerSec -= dt * safeCompSpeed;
                 if (compactionTimerSec <= 0f)
                 {
                     cycleCount++;

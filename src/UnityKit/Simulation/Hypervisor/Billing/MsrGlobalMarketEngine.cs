@@ -276,8 +276,12 @@ namespace ModularServerRack.Simulation
         public static float GetLiveReputationYieldMultiplier(MsrHostingPathKind path)
         {
             int idx = (int)path;
-            if (idx < 0 || idx >= MsrHypervisorContext.Reputations.Length) return 1.0f;
-            return MsrCalendarAndMarketMath.EvaluateReputationYieldMultiplier(MsrHypervisorContext.Reputations[idx].Xp);
+            float baseMult = (idx >= 0 && idx < MsrHypervisorContext.Reputations.Length)
+                ? MsrCalendarAndMarketMath.EvaluateReputationYieldMultiplier(MsrHypervisorContext.Reputations[idx].Xp)
+                : 1.0f;
+            if (MsrResearchEngine.IsUnlocked(MsrResearchNodeId.TunnelCompT4))
+                baseMult += 0.05f;
+            return baseMult;
         }
 
         public static float GetContractEffectiveRateMultiplier(MsrActiveContract c)

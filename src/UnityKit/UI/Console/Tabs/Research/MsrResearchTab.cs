@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using ImGuiNET;
 using ModularServerRack.Simulation;
 using UnityEngine;
@@ -5,13 +7,15 @@ using UnityEngine;
 namespace ModularServerRack.UI
 {
     /// <summary>
-    /// Tab 7: Modular 4-Phase Server R&amp;D Tech Tree &amp; Cluster Allocation Console
-    /// (5-card KPI Strip + Tech Tree Master-Detail view + R&amp;D Clusters sub-tab).
+    /// Tab 6 (RESEARCH &amp; LIVING R&amp;D LAB): Top NOC telemetry header + Lab WAN Cap selector,
+    /// legacy migration notice / Lab Certified banners, and sub-tabs for the horizontal node-graph
+    /// Tech Tree and federated R&amp;D Lab Clusters.
     /// </summary>
     internal sealed class MsrResearchTab : IMsrConsoleTab
     {
         private readonly MsrResearchTreeView _treeView = new MsrResearchTreeView();
         private readonly MsrResearchClustersView _clustersView = new MsrResearchClustersView();
+        private readonly List<MsrResearchNode> _activeNodesBuf = new List<MsrResearchNode>(2);
         private MsrTimedBanner _feedback;
 
         public MsrConsoleTabId Id => MsrConsoleTabId.Research;
@@ -20,196 +24,265 @@ namespace ModularServerRack.UI
 
         public string GetTabLabel(MsrConsoleContext ctx)
         {
-            MsrResearchNode actRes = MsrResearchEngine.GetActiveNode();
             int unlockedCnt = MsrResearchEngine.CountUnlockedNodes();
+            int totalNodes = MsrResearchEngine.Nodes.Length;
             int verifyingCnt = MsrResearchEngine.CountVerifyingNodes();
+            _activeNodesBuf.Clear();
+            MsrResearchEngine.FillActiveNodes(_activeNodesBuf);
 
-            if (actRes != null)
-                return actRes.IsStorageStalled ? "Research (SAN!)" : $"Research ({actRes.OverallFraction * 100f:F0}%)";
+            if (_activeNodesBuf.Count > 0)
+            {
+                MsrResearchNode primary = _activeNodesBuf[0];
+                string tag = MsrResearchEngine.AnyActiveStorageStalled()
+                    ? "SAN FULL"
+                    : (_activeNodesBuf.Count > 1
+                        ? "2 ACTIVE"
+                        : $"{primary.OverallFraction * 100f:F0}%");
+                return $"Research ({tag} · {unlockedCnt}/{totalNodes})";
+            }
             if (verifyingCnt > 0)
-                return $"Research (Lab {verifyingCnt})";
-            if (unlockedCnt > 0)
-                return $"Research ({unlockedCnt}/{MsrResearchEngine.Nodes.Length})";
-            return "Research";
+                return $"Research (LAB {verifyingCnt} · {unlockedCnt}/{totalNodes})";
+            return $"Research ({unlockedCnt}/{totalNodes})";
         }
 
         public void OnComputerChanged(MsrConsoleContext ctx)
         {
-            _treeView.Reset();
             _feedback.Clear();
+            _treeView.Reset();
+            _clustersView.Reset();
         }
 
         public void OnSnapshotRefreshed(MsrConsoleContext ctx) { }
 
-        public void OnViewOnlyEnforced(MsrConsoleContext ctx)
-        {
-            _treeView.ClearConfirmations();
-        }
+        public void OnViewOnlyEnforced(MsrConsoleContext ctx) => _feedback.Clear();
 
-        public bool TryHandleEscape(MsrConsoleContext ctx)
-        {
-            return _treeView.TryHandleEscape();
-        }
+        public bool TryHandleEscape(MsrConsoleContext ctx) => false;
 
-        public void OnClose(MsrConsoleContext ctx)
-        {
-            _treeView.ClearConfirmations();
-        }
+        public void OnClose(MsrConsoleContext ctx) => _feedback.Clear();
 
         public void Draw(MsrConsoleContext ctx)
         {
-            MsrNetworkSnapshot snap = ctx.Snapshot;
+            MsrNetworkSnapshot snap = ctx?.Snapshot;
             if (snap == null) return;
 
-            MsrResearchNode active = MsrResearchEngine.GetActiveNode();
-            float speedMult = MsrConfig.ResearchSpeedMultiplier;
-            float worldRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * speedMult;
-            int unlockedCount = MsrResearchEngine.CountUnlockedNodes();
-            int verifyingCount = MsrResearchEngine.CountVerifyingNodes();
-            float totalRdStoredTb = MsrResearchEngine.GetTotalAccumulatedRdStorageTb();
-            float totalRdPoolTb = MsrResearchEngine.TotalWorldRdFreeStorageTb;
+            // Legacy V6 -> V7 R&D Cluster migration notice (dismissible)
+            if (!string.IsNullOrEmpty(MsrHypervisorContext.LegacyRdMigrationNotice))
+            {
+                MsrImGuiWidgets.FramedCard(
+                    "RdMigrationBanner",
+                    MsrImGuiStyle.CardBg,
+                    MsrImGuiStyle.StatusWarn,
+                    MsrImGuiStyle.StatusWarn,
+                    4f,
+                    padR =>
+                    {
+                        const string disLbl = "Dismiss##RdMigDismiss";
+                        float btnW = MsrImGuiWidgets.MeasureButtonWidth(disLbl) + 4f;
+                        MsrImGuiWidgets.Badge("V7 LAB MIGRATION", MsrImGuiStyle.StatusWarn);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.TextPrimary,
+                            MsrHypervisorContext.LegacyRdMigrationNotice,
+                            Mathf.Max(140f, ImGui.GetContentRegionAvail().x - btnW - padR - 14f));
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 6f);
+                        if (MsrImGuiWidgets.Button(disLbl, MsrImGuiStyle.ToneDark))
+                            MsrHypervisorContext.LegacyRdMigrationNotice = string.Empty;
+                    });
+                ImGui.Spacing();
+            }
 
-            // 1. Orbital Lab Certified Banner + Timed Action Feedback
+            // Recent Certification / Clean Rebate banner
             if (!string.IsNullOrEmpty(MsrResearchEngine.LastUnlockBanner) &&
                 Time.unscaledTime < MsrResearchEngine.LastUnlockBannerExpireTime)
             {
-                MsrImGuiWidgets.InfoBox(
+                MsrImGuiWidgets.FramedCard(
                     "RdUnlockBanner",
-                    MsrResearchEngine.LastUnlockBanner,
-                    "New blueprints are immediately available in all Electronics Printers!",
+                    MsrImGuiStyle.CardBg,
                     MsrImGuiStyle.StatusOk,
-                    badgeText: "LAB CERTIFIED");
+                    MsrImGuiStyle.StatusOk,
+                    4f,
+                    padR =>
+                    {
+                        MsrImGuiWidgets.Badge("LAB CERTIFIED", MsrImGuiStyle.StatusOk);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusOk, MsrResearchEngine.LastUnlockBanner);
+                    });
                 ImGui.Spacing();
             }
 
-            _feedback.Draw(spacingAfter: true);
+            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float worldRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * speedMult;
+            int unlockedCount = MsrResearchEngine.CountUnlockedNodes();
+            int totalNodes = MsrResearchEngine.Nodes.Length;
+            int verifyingCount = MsrResearchEngine.CountVerifyingNodes();
+            float totalRdStoredTb = MsrResearchEngine.GetTotalAccumulatedRdStorageTb();
+            float totalRdPoolTb = MsrResearchEngine.TotalWorldRdFreeStorageTb;
+            float totalRdWanGBps = MsrResearchEngine.TotalWorldRdWanGBps * speedMult;
 
-            // 2. Top 5-Card Research KPI Strip
-            DrawKpiStrip(active, speedMult, worldRpPerSec, unlockedCount, verifyingCount, totalRdStoredTb, totalRdPoolTb);
-            ImGui.Spacing();
+            _activeNodesBuf.Clear();
+            MsrResearchEngine.FillActiveNodes(_activeNodesBuf);
 
-            // 3. Compact Sub-Tab Bar + Right-Aligned Pacing Badge & Creative Controls
-            DrawSubTabAndToolbar(ctx, snap, unlockedCount, speedMult);
-            ImGui.Spacing();
+            // Federated R&D Lab vs Total Cluster counters
+            int labClusters = 0;
+            int totalClusters = 0;
+            CountFederatedClusters(ctx, ref labClusters, ref totalClusters);
 
-            // 4. Sub-Tab Content
-            if (ctx.ResearchSubTab == MsrResearchSubTab.Clusters)
+            string activeVal;
+            string activeSub;
+            Vector4 activeAccent;
+            if (_activeNodesBuf.Count == 1)
             {
-                _clustersView.Draw(ctx, speedMult, worldRpPerSec, totalRdStoredTb, totalRdPoolTb, ref _feedback);
+                MsrResearchNode a = _activeNodesBuf[0];
+                activeVal = a.IsStorageStalled ? "SAN FULL!" : MsrResearchEngine.GetPhaseLabel(a.Phase);
+                activeSub = $"{a.ShortLabel} · {a.PhaseStatusNote}";
+                activeAccent = a.IsStorageStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange;
+            }
+            else if (_activeNodesBuf.Count > 1)
+            {
+                bool stalled = MsrResearchEngine.AnyActiveStorageStalled();
+                activeVal = stalled ? "2 LABS (SAN!)" : "2 PARALLEL LABS";
+                activeSub = $"{_activeNodesBuf[0].ShortLabel} ({_activeNodesBuf[0].OverallFraction * 100f:F0}%) + {_activeNodesBuf[1].ShortLabel} ({_activeNodesBuf[1].OverallFraction * 100f:F0}%)";
+                activeAccent = stalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentCyan;
+            }
+            else if (verifyingCount > 0)
+            {
+                activeVal = $"VERIFYING ({verifyingCount})";
+                activeSub = "Orbital Lab open — start a project!";
+                activeAccent = MsrImGuiStyle.StatusOk;
             }
             else
             {
-                _treeView.Draw(ctx, active, speedMult, worldRpPerSec, verifyingCount, totalRdPoolTb, ref _feedback);
+                activeVal = "IDLE";
+                activeSub = labClusters > 0
+                    ? "Select a project below to begin"
+                    : "Dedicate an R&D Lab cluster first";
+                activeAccent = labClusters > 0 ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.StatusWarn;
             }
-        }
 
-        private static void DrawKpiStrip(
-            MsrResearchNode active,
-            float speedMult,
-            float worldRpPerSec,
-            int unlockedCount,
-            int verifyingCount,
-            float totalRdStoredTb,
-            float totalRdPoolTb)
-        {
-            string phaseVal = active != null
-                ? (active.IsStorageStalled ? "SAN FULL!" : MsrResearchEngine.GetPhaseLabel(active.Phase))
-                : (verifyingCount > 0 ? $"{verifyingCount} Verifying" : "Idle");
-            string phaseSub = active != null ? active.Title : "Select a Tier 2–4 project below";
-            Vector4 phaseAccent = (active != null && active.IsStorageStalled) ? MsrImGuiStyle.StatusErr
-                                : active != null ? MsrImGuiStyle.AccentOrange
-                                : verifyingCount > 0 ? MsrImGuiStyle.StatusOk
-                                : MsrImGuiStyle.TextMuted;
+            int runVms = MsrResearchEngine.TotalLabRunningVms;
+            int qVms = MsrResearchEngine.TotalLabQueuedVms;
+            int totVms = runVms + qVms;
+            string vmSub = totVms > 0
+                ? $"{runVms}/{totVms} VMs running · {MsrResearchEngine.ContributingGroupCount} Lab"
+                : $"{MsrResearchEngine.ContributingGroupCount} active Lab(s) · {labClusters}/{totalClusters} designated";
 
-            string techSub = $"Compute T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Compute)} · SAN T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Storage)} · Net T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Networking)}";
-            string computeSub = Mathf.Abs(speedMult - 1.0f) > 0.005f
-                ? $"Speed {speedMult:0.##}x · {MsrResearchEngine.ContributingGroupCount} R&D cluster(s)"
-                : $"{MsrResearchEngine.ContributingGroupCount} R&D cluster(s) across all rooms";
+            string sanWanVal = $"{MsrHardwareSpecs.FormatStorageTb(totalRdStoredTb)} / {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)} · {totalRdWanGBps:F1} GB/s";
+            string sanWanSub = totalRdPoolTb > 0.01f
+                ? $"SAN I/O {MsrResearchEngine.TotalWorldRdStorageIoGBps:F1} GB/s · WAN Cap {MsrResearchEngine.LabWanCapPct}% free"
+                : $"No free SAN in Lab · WAN Cap {MsrResearchEngine.LabWanCapPct}% free";
+
+            string techSub = $"Sil T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Silicon)} · Chs T{MsrResearchEngine.GetHighestUnlockedTier(MsrResearchBranch.Chassis)} · SAN T{MsrResearchEngine.GetHighestUnlockedStorageTier()} · Net T{MsrResearchEngine.GetHighestUnlockedNetworkTier()}";
 
             MsrImGuiWidgets.KpiStrip(
-                new MsrKpiItem("ACTIVE PIPELINE", phaseVal, phaseSub, phaseAccent),
-                new MsrKpiItem("WORLD R&D COMPUTE", $"{worldRpPerSec:F1} RP/s",
-                    computeSub, MsrImGuiStyle.UnitCompute),
-                new MsrKpiItem("R&D SAN DATASET", $"{MsrHardwareSpecs.FormatStorageTb(totalRdStoredTb)} / {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)}",
-                    (active != null && active.IsStorageStalled) ? "SAN FULL — Add Storage Servers!" : "Accumulates during Compute; purged on Upload",
-                    (active != null && active.IsStorageStalled) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitStorage),
-                new MsrKpiItem("R&D WAN & SAN I/O", $"WAN {MsrResearchEngine.TotalWorldRdWanGBps * speedMult:F2} GB/s",
-                    $"SAN I/O {MsrResearchEngine.TotalWorldRdStorageIoGBps:F1} GB/s (DL & Lab Upload)", MsrImGuiStyle.AccentCyan),
-                new MsrKpiItem("TECH UNLOCKED", $"{unlockedCount} / {MsrResearchEngine.Nodes.Length}", techSub, MsrImGuiStyle.StatusOk));
-        }
+                new MsrKpiItem("ACTIVE R&D LAB", activeVal, activeSub, activeAccent),
+                new MsrKpiItem("LAB OUTPUT", $"{worldRpPerSec:F1} RP/s", vmSub,
+                    worldRpPerSec > 0.01f ? MsrImGuiStyle.UnitCompute : (qVms > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextMuted)),
+                new MsrKpiItem("R&D SAN & WAN", sanWanVal, sanWanSub,
+                    MsrResearchEngine.AnyActiveStorageStalled() ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitStorage),
+                new MsrKpiItem("TECH UNLOCKED", $"{unlockedCount} / {totalNodes}", techSub, MsrImGuiStyle.StatusOk));
 
-        private void DrawSubTabAndToolbar(MsrConsoleContext ctx, MsrNetworkSnapshot snap, int unlockedCount, float speedMult)
-        {
-            int enabledOnNet = 0;
-            long scopeId = MsrHypervisorEngine.GetNetworkScopeId(snap);
-            for (int i = 0; i < snap.Groups.Count; i++)
-            {
-                string gn = snap.Groups[i].GroupName;
-                if (MsrResearchEngine.IsGroupRdEnabled(scopeId, gn) &&
-                    !MsrHypervisorEngine.IsGroupBlackBoxDedicatedLocked(snap, gn))
-                {
-                    enabledOnNet++;
-                }
-            }
+            ImGui.Spacing();
 
-            string treeLbl = $"Tech Tree ({unlockedCount}/{MsrResearchEngine.Nodes.Length})##RdSubTree";
-            string clusLbl = snap.Groups.Count > 0
-                ? $"R&D Clusters ({enabledOnNet}/{snap.Groups.Count} ON)##RdSubClus"
-                : "R&D Clusters (0)##RdSubClus";
-
+            // Sub-Tab Switcher + Account Credits + Lab WAN Cap inline control + Creative Actions
+            string treeLbl = $"Tech Tree ({unlockedCount}/{totalNodes})##RdSubTree";
             if (MsrImGuiWidgets.Button(treeLbl, ctx.ResearchSubTab == MsrResearchSubTab.TechTree ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
                 ctx.ResearchSubTab = MsrResearchSubTab.TechTree;
-            ImGui.SameLine();
 
+            ImGui.SameLine();
+            string clusLbl = $"R&D Lab Clusters ({labClusters}/{totalClusters})##RdSubClusters";
             MsrButtonTone clusTone = ctx.ResearchSubTab == MsrResearchSubTab.Clusters
                 ? MsrImGuiStyle.ToneOrange
-                : (MsrResearchEngine.ContributingGroupCount == 0 && snap.Groups.Count > 0 ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark);
+                : (labClusters == 0 && totalClusters > 0 ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark);
             if (MsrImGuiWidgets.Button(clusLbl, clusTone))
                 ctx.ResearchSubTab = MsrResearchSubTab.Clusters;
 
-            // Right side: Pacing badge (with config instructions tooltip) + Creative Mode buttons
-            bool showCreative = WorldManager.IsCreative() && !ctx.ViewOnly;
-            bool customSpeed = Mathf.Abs(speedMult - 1.0f) > 0.005f;
-            string paceBadge = $"PACING {speedMult:0.##}x";
-            float sp = ImGui.GetStyle().ItemSpacing.x;
-            float rightW = MsrImGuiWidgets.MeasureBadgeWidth(paceBadge);
-            if (showCreative)
-            {
-                rightW += sp + MsrImGuiWidgets.MeasureButtonWidth("Unlock All T2–T4##CrUnlAll")
-                        + sp + MsrImGuiWidgets.MeasureButtonWidth("Reset T1##CrResAll");
-            }
+            // Inline Lab WAN Cap control & Credits display
+            ImGui.SameLine();
+            ImGui.Dummy(new Vector2(8f, 0f));
+            ImGui.SameLine();
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Credits:");
+            ImGui.SameLine();
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusOk, $"{MsrHypervisorContext.AccountCredits:N0} Cr");
 
-            if (ImGui.GetContentRegionAvail().x >= rightW + 16f)
+            ImGui.SameLine();
+            ImGui.Dummy(new Vector2(8f, 0f));
+            ImGui.SameLine();
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Lab WAN Cap:");
+            ImGui.SameLine();
+            bool canDecWan = MsrResearchEngine.LabWanCapPct > MsrResearchEngine.MinLabWanCapPct;
+            if (MsrImGuiWidgets.ControlButton("-##RdWanDec", MsrImGuiStyle.ToneDark, ctx.ViewOnly || !canDecWan) && canDecWan)
             {
-                ImGui.SameLine();
-                MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
+                int next = Math.Max(MsrResearchEngine.MinLabWanCapPct, MsrResearchEngine.LabWanCapPct - 5);
+                ctx.Motherboard.SendSetLabWanCap(next);
+                _feedback.Show($"R&D Lab WAN cap set to {next}% of truly free WAN.", 3.5f, MsrImGuiStyle.AccentCyan);
             }
-            else
-            {
-                ImGui.Spacing();
-            }
-
-            MsrImGuiWidgets.Badge(paceBadge, customSpeed ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextSecondary);
+            ImGui.SameLine();
+            MsrImGuiWidgets.Badge($"{MsrResearchEngine.LabWanCapPct}%", MsrImGuiStyle.AccentCyan);
             if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.ShowTooltip($"Strict Zero-Rob WAN: Labs use at most {MsrResearchEngine.LabWanCapPct}% of remaining excess WAN after all Contracts & Cross-Site Migrations (range 10%–75%).");
+            ImGui.SameLine();
+            bool canIncWan = MsrResearchEngine.LabWanCapPct < MsrResearchEngine.MaxLabWanCapPct;
+            if (MsrImGuiWidgets.ControlButton("+##RdWanInc", MsrImGuiStyle.ToneDark, ctx.ViewOnly || !canIncWan) && canIncWan)
             {
-                MsrImGuiWidgets.ShowTooltip(
-                    "Default 1.0x R&D is calibrated for late-game multi-rack datacenters (~2+ Storage Racks of SAN + multi-rack Compute).\n" +
-                    "Solo or casual players can adjust ResearchSpeedMultiplier (0.1x–100x) anytime in StationeersLaunchPad Mod Config or BepInEx/config/com.modularserverrack.cfg.");
+                int next = Math.Min(MsrResearchEngine.MaxLabWanCapPct, MsrResearchEngine.LabWanCapPct + 5);
+                ctx.Motherboard.SendSetLabWanCap(next);
+                _feedback.Show($"R&D Lab WAN cap set to {next}% of truly free WAN.", 3.5f, MsrImGuiStyle.AccentCyan);
             }
 
-            if (showCreative)
+            if (Math.Abs(speedMult - 1.0f) > 0.01f)
             {
                 ImGui.SameLine();
-                if (ctx.ControlButton("Unlock All T2–T4##CrUnlAll", MsrImGuiStyle.ToneOk))
-                {
-                    ctx.Motherboard.SendCreativeSetResearch(unlockAll: true);
-                    _feedback.Show("Creative Mode: Unlocked all T2–T4 blueprints in all Electronics Printers.", 4.5f, MsrImGuiStyle.StatusOk);
-                }
+                MsrImGuiWidgets.Badge($"PACING {speedMult:0.##}x", MsrImGuiStyle.AccentOrange);
+            }
+
+            if (WorldManager.IsCreative())
+            {
+                bool allDone = unlockedCount >= totalNodes;
+                string crLbl = allDone ? "Creative: Reset to T1##RdCrReset" : "Creative: Unlock All Tech##RdCrUnlock";
+                float crW = MsrImGuiWidgets.MeasureButtonWidth(crLbl);
                 ImGui.SameLine();
-                if (ctx.ControlButton("Reset T1##CrResAll", MsrImGuiStyle.ToneDanger))
+                MsrImGuiWidgets.AlignRight(crW, minGap: 10f);
+                if (ctx.ControlButton(crLbl, allDone ? MsrImGuiStyle.ToneDanger : MsrImGuiStyle.ToneOk))
                 {
-                    ctx.Motherboard.SendCreativeSetResearch(unlockAll: false);
-                    _feedback.Show("Creative Mode: Reset R&D Tech Tree back to Tier 1 only.", 4.5f, MsrImGuiStyle.StatusWarn);
+                    ctx.Motherboard.SendCreativeSetResearch(!allDone);
+                    _feedback.Show(!allDone ? "Creative: Unlocked all Tech!" : "Creative: Reset Research to Tier 1.", 4f, MsrImGuiStyle.StatusOk);
+                }
+            }
+
+            _feedback.Draw(spacingBefore: true, ellipsis: true);
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            if (ctx.ResearchSubTab == MsrResearchSubTab.Clusters)
+                _clustersView.Draw(ctx, ref _feedback);
+            else
+                _treeView.Draw(ctx, ref _feedback);
+        }
+
+        private static void CountFederatedClusters(MsrConsoleContext ctx, ref int labCount, ref int totalCount)
+        {
+            if (ctx?.Snapshot != null)
+            {
+                for (int i = 0; i < ctx.Snapshot.Groups.Count; i++)
+                {
+                    totalCount++;
+                    if (ctx.Snapshot.Groups[i].Role == MsrClusterRole.ResearchLab)
+                        labCount++;
+                }
+            }
+            if (ctx != null)
+            {
+                for (int s = 0; s < ctx.LinkedSites.Count; s++)
+                {
+                    MsrLinkedSiteSnapshot ls = ctx.LinkedSites[s];
+                    if (ls == null || !ls.IsUp || ls.Snapshot == null) continue;
+                    for (int i = 0; i < ls.Snapshot.Groups.Count; i++)
+                    {
+                        totalCount++;
+                        if (ls.Snapshot.Groups[i].Role == MsrClusterRole.ResearchLab)
+                            labCount++;
+                    }
                 }
             }
         }

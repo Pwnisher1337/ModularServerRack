@@ -66,8 +66,7 @@ namespace ModularServerRack.Simulation
             }
 
             // 2. 2U Storage Servers: driven purely by live SAN I/O (static TB never heats idle SSDs)
-            MsrResearchNode activeRdNode = MsrResearchEngine.GetActiveNode();
-            bool rdSanStalled = activeRdNode != null && activeRdNode.IsStorageStalled;
+            bool rdSanStalled = MsrResearchEngine.AnyActiveStorageStalled();
 
             foreach (var kv in net.StorageByGroup)
             {

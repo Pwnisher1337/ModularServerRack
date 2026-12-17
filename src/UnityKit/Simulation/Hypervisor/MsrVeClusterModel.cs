@@ -15,6 +15,12 @@ namespace ModularServerRack.Simulation
         AutoLatencyAware = 1
     }
 
+    public enum MsrClusterRole : byte
+    {
+        Production = 0,
+        ResearchLab = 1
+    }
+
     public enum MsrVlanRoutingMode : byte
     {
         PublicWan = 0,
@@ -34,6 +40,75 @@ namespace ModularServerRack.Simulation
         Active = 0,
         Draining = 1,
         InMaintenance = 2
+    }
+
+    public enum MsrHostAffinityRole : byte
+    {
+        Any = 0,
+        ControlAndLatency = 1,
+        DataAndDb = 2,
+        ComputeAndBatch = 3
+    }
+
+    internal static class MsrHostAffinityHelper
+    {
+        public static MsrHostAffinityRole ClassifyVmAffinity(MsrVmClass vmClass, MsrWorkloadArchetype arch)
+        {
+            if (vmClass == MsrVmClass.Control || vmClass == MsrVmClass.EdgeNet || arch == MsrWorkloadArchetype.LatencyCritical)
+                return MsrHostAffinityRole.ControlAndLatency;
+            if (vmClass == MsrVmClass.Memory || vmClass == MsrVmClass.Storage || arch == MsrWorkloadArchetype.StorageArchival)
+                return MsrHostAffinityRole.DataAndDb;
+            if (vmClass == MsrVmClass.Compute || vmClass == MsrVmClass.Accelerator || arch == MsrWorkloadArchetype.ThroughputBatch)
+                return MsrHostAffinityRole.ComputeAndBatch;
+            return MsrHostAffinityRole.Any;
+        }
+
+        public static MsrHostAffinityRole ClassifyLabRoleAffinity(MsrResearchRoleKind role)
+        {
+            switch (role)
+            {
+                case MsrResearchRoleKind.Control:
+                case MsrResearchRoleKind.LatencyProbe:
+                case MsrResearchRoleKind.NetPacket:
+                    return MsrHostAffinityRole.ControlAndLatency;
+                case MsrResearchRoleKind.Database:
+                case MsrResearchRoleKind.SanBench:
+                case MsrResearchRoleKind.SanMeta:
+                case MsrResearchRoleKind.HeavyMem:
+                    return MsrHostAffinityRole.DataAndDb;
+                default:
+                    return MsrHostAffinityRole.ComputeAndBatch;
+            }
+        }
+
+        public static float ComputeAffinityScoreDelta(MsrHostAffinityRole hostRole, MsrHostAffinityRole vmRole)
+        {
+            if (hostRole == MsrHostAffinityRole.Any || vmRole == MsrHostAffinityRole.Any)
+                return 0f;
+            return hostRole == vmRole ? 140f : -120f;
+        }
+
+        public static string FormatShort(MsrHostAffinityRole role)
+        {
+            switch (role)
+            {
+                case MsrHostAffinityRole.ControlAndLatency: return "Ctrl/LAT";
+                case MsrHostAffinityRole.DataAndDb:         return "Data/DB";
+                case MsrHostAffinityRole.ComputeAndBatch:   return "Compute";
+                default:                                    return "Any";
+            }
+        }
+
+        public static string FormatLabel(MsrHostAffinityRole role)
+        {
+            switch (role)
+            {
+                case MsrHostAffinityRole.ControlAndLatency: return "Control & Latency";
+                case MsrHostAffinityRole.DataAndDb:         return "Data & DB";
+                case MsrHostAffinityRole.ComputeAndBatch:   return "Compute & Batch";
+                default:                                    return "Any (General)";
+            }
+        }
     }
 
     public enum MsrTunnelStatus : byte
@@ -102,6 +177,7 @@ namespace ModularServerRack.Simulation
         public float SanThinRatio = 1.0f;
         public MsrClusterHaPolicy HaPolicy = MsrClusterHaPolicy.AutoQuorum;
         public MsrClusterDrsMode DrsMode = MsrClusterDrsMode.Manual;
+        public MsrClusterRole Role = MsrClusterRole.Production;
         public float DrsCooldownRemainingSec;
         public readonly List<MsrVlanConfig> Vlans = new List<MsrVlanConfig>(MaxVlansPerCluster)
         {

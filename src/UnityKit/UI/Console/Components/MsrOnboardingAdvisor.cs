@@ -128,7 +128,7 @@ namespace ModularServerRack.UI
                 string gName = snap.Groups[i].GroupName;
                 if (MsrResearchEngine.TryGetGroupTelemetry(scopeId, gName, out MsrGroupRdTelemetry tel) && tel.RpPerSec > 0.01f)
                     return true;
-                if (hasActiveNode && MsrResearchEngine.IsGroupRdEnabled(scopeId, gName))
+                if (hasActiveNode && MsrHypervisorEngine.IsClusterResearchLab(scopeId, gName))
                     return true;
             }
             return false;
