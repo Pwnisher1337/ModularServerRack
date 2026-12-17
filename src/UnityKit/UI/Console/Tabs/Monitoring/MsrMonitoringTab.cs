@@ -172,7 +172,7 @@ namespace ModularServerRack.UI
                     }
                 }
                 if (ImGui.IsItemHovered() && !canAll)
-                    MsrImGuiWidgets.ShowTooltip("All paired site tunnels are currently DOWN/BLOCKED — only Local Site metrics are live.");
+                    MsrImGuiWidgets.SetHoverHint("All paired site tunnels are currently DOWN/BLOCKED — only Local Site metrics are live.", MsrHintTone.Warn, "TUNNELS");
             }
 
             string popLbl = ctx.TelemetryPopup.IsOpen ? "Close Telemetry Popup##MonPopOut" : "Pop Out Telemetry##MonPopOut";

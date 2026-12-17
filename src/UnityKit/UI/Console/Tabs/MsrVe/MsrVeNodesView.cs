@@ -41,21 +41,19 @@ namespace ModularServerRack.UI
                 MsrImGuiStyle.UnitCompute);
             ImGui.Spacing();
 
-            // Assign unassigned compute / blade picker
-            if (!ctx.ViewOnly)
-            {
-                DrawAssignComputeBar(ctx, snap, grp, ref feedback);
-                ImGui.Spacing();
-            }
-
             if (_computeMembers.Count == 0)
             {
                 MsrImGuiWidgets.InfoBox(
                     "VeNoComputeNodesBox",
                     $"No Compute Servers assigned to '{grp.GroupName}'",
-                    "Use the picker above to add unassigned 1U/2U Compute Servers or seated 4U Compute Blades.",
+                    "Click '+ Assign Hardware' to add unassigned 1U/2U Compute Servers or seated 4U Compute Blades.",
                     MsrImGuiStyle.TextSecondary,
-                    badgeText: "EMPTY");
+                    badgeText: "EMPTY",
+                    drawFooter: !ctx.ViewOnly ? (Action)(() =>
+                    {
+                        if (MsrImGuiWidgets.Button("+ Assign Compute / Blades...##VeEmptyAddComp", MsrImGuiStyle.ToneOk))
+                            ctx.HardwareAssignPopup.OpenForCluster(snap, grp.GroupName, MsrAssignTypeFilter.Compute);
+                    }) : null);
                 return;
             }
 
@@ -113,8 +111,6 @@ namespace ModularServerRack.UI
                     ImGui.TableSetColumnIndex(1);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.UnitCompute,
                         $"{u.DisplayName} ({m.Rack.DisplayName} {MsrConsoleFormatters.FormatUnitURange(u, "-")} · {m.Rack.ChassisTempC:F0}°C)");
-                    if (ImGui.IsItemHovered() && MsrUiRuntime.CursorVisible)
-                        MsrConsoleFormatters.DrawUnitHoverTooltip(u);
 
                     MsrRack12U hostAnchor = m.Rack?.RackRef ?? anchorRack;
 
@@ -154,7 +150,7 @@ namespace ModularServerRack.UI
                         }
                     }
                     if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.ShowTooltip("Host Role Affinity: guides Manual, Auto-DRS, and R&D Lab placement without locking capacity.\n- Any (General): hosts any VM role\n- Control & Latency: attracts [CTL], [NET], [LAT], and Lab Coordinators\n- Data & DB: attracts [MEM], [STO], and Lab DB/Meta Shards\n- Compute & Batch: attracts [CMP], [GPU], Batch, and Lab Sweep Workers");
+                        MsrImGuiWidgets.SetHoverHint("Guides VM & Lab placement without locking capacity: Control=[CTL/NET/LAT] · Data=[MEM/STO] · Compute=[CMP/GPU/Batch]", MsrHintTone.Info, "AFFINITY");
 
                     ImGui.TableSetColumnIndex(3);
                     MsrImGuiWidgets.TextColored(hs.AnyDegradedVm ? MsrImGuiStyle.StatusWarn : hs.VmCount > 0 ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextMuted,
@@ -207,131 +203,24 @@ namespace ModularServerRack.UI
                     ImGui.SameLine();
                     MsrLocateButton.DrawUnitButton("NLoc", m.Rack, u, minWidth: locW, compactStopLabel: true);
                     ImGui.SameLine();
-                    if (ctx.ControlButton("X##nrem", MsrImGuiStyle.ToneDanger, minWidth: remW))
+                    int custVms = Math.Max(u.HostedLiveCustVms, MsrHypervisorEngine.GetHostedLiveCustVms(u.ReferenceId));
+                    bool remLocked = custVms > 0;
+                    if (ctx.ControlButton("X##nrem", MsrImGuiStyle.ToneDanger, disabled: remLocked, minWidth: remW))
                     {
                         ctx.Motherboard.SendSetUnitGroup(u.TargetThing, string.Empty);
                         ctx.RequestRefresh();
                     }
+                    if (remLocked && ImGui.IsItemHovered())
+                    {
+                        MsrImGuiWidgets.SetHoverHint(
+                            $"Locked: hosting {custVms} live Customer VM(s) — click 'Drain' first before removing from cluster.",
+                            MsrHintTone.Warn,
+                            "LOCK");
+                    }
 
                     ImGui.PopID();
                 }
 
-                ImGui.EndTable();
-            }
-        }
-
-        private static void DrawAssignComputeBar(
-            MsrConsoleContext ctx,
-            MsrNetworkSnapshot snap,
-            MsrGroupSnapshot grp,
-            ref MsrTimedBanner feedback)
-        {
-            int unCompCount = 0;
-            for (int m = 0; m < snap.UnassignedGroup.Members.Count; m++)
-                if (snap.UnassignedGroup.Members[m].Unit.IsCompute) unCompCount++;
-
-            string lbl = unCompCount > 0
-                ? $"+ Assign Unassigned Compute / Blade ({unCompCount})..."
-                : "No Unassigned Compute Hosts";
-            if (MsrImGuiWidgets.BeginAutoCombo("##VeAddCompCombo", lbl, minWidth: 260f))
-            {
-                if (unCompCount == 0)
-                {
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "All Compute hosts & blades on this site are assigned.");
-                }
-                else
-                {
-                    for (int m = 0; m < snap.UnassignedGroup.Members.Count; m++)
-                    {
-                        MsrGroupMemberSnapshot mem = snap.UnassignedGroup.Members[m];
-                        if (!mem.Unit.IsCompute) continue;
-                        string pos = MsrConsoleFormatters.FormatUnitURange(mem.Unit, "-");
-                        if (ImGui.Selectable($"{mem.Unit.DisplayName} ({mem.Rack.DisplayName} {pos}) · {MsrConsoleFormatters.FormatMemberCompactSpecs(mem.Unit)}##veac_{mem.Unit.ReferenceId}", false) &&
-                            !ctx.GuardPreviewMutation($"Assign {mem.Unit.DisplayName} -> {grp.GroupName}"))
-                        {
-                            ctx.Motherboard.SendSetUnitGroup(mem.Unit.TargetThing, grp.GroupName);
-                            feedback.Show($"Added '{mem.Unit.DisplayName}' to '{grp.GroupName}'.", 4.0f, MsrImGuiStyle.StatusOk);
-                            ctx.RequestRefresh();
-                        }
-                    }
-                }
-                ImGui.EndCombo();
-            }
-        }
-
-        public static void DrawSiteUnassignedPool(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrGroupSnapshot un)
-        {
-            if (snap == null || un == null) return;
-            ImGuiStylePtr st = ImGui.GetStyle();
-            MsrImGuiWidgets.SectionHeader($"UNASSIGNED HARDWARE — {snap.NetworkName} ({un.MemberCount})", "Not in any Cluster", MsrImGuiStyle.StatusWarn);
-            ImGui.Spacing();
-
-            MsrImGuiWidgets.InfoBox(
-                "VeUnassignedInfo",
-                "Pooled MSR-VE Clusters & N+1 Failover",
-                "Assign Compute Servers, 4U Compute Blades, and 2U Storage Servers into named MSR-VE clusters (e.g. 'msr-01'). 1U Modular Network Chassis remain shared across the site automatically.",
-                MsrImGuiStyle.AccentCyan,
-                badgeText: "UNASSIGNED POOL");
-            ImGui.Spacing();
-
-            if (un.Members.Count == 0)
-            {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusOk, "All Compute and Storage servers on this site are assigned to an MSR-VE cluster.");
-                return;
-            }
-
-            float colStatusW = Mathf.Max(104f, MsrImGuiWidgets.MeasureBadgeWidth("OVERHEAT") + st.CellPadding.x * 2f);
-            float locateW = MsrImGuiWidgets.MeasureButtonWidth("Locate");
-            float inspectW = MsrImGuiWidgets.MeasureButtonWidth("Inspect");
-            float assignW = (!ctx.ViewOnly && snap.Groups.Count > 0)
-                ? MsrImGuiWidgets.MeasureComboWidth("Assign Cluster...", minWidth: 165f)
-                : 0f;
-            float colActW = (assignW > 0f ? assignW + st.ItemSpacing.x : 0f) + locateW + st.ItemSpacing.x + inspectW + st.CellPadding.x * 2f + 10f;
-
-            ImGuiTableFlags tblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
-                                       ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable("##VeUnassignedTbl", 5, tblFlags))
-            {
-                ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, colStatusW);
-                ImGui.TableSetupColumn("Server", ImGuiTableColumnFlags.WidthStretch, 1.25f);
-                ImGui.TableSetupColumn("Rack & Slot", ImGuiTableColumnFlags.WidthStretch, 1.05f);
-                ImGui.TableSetupColumn("Specs", ImGuiTableColumnFlags.WidthStretch, 1.35f);
-                ImGui.TableSetupColumn("Assign / Inspect", ImGuiTableColumnFlags.WidthFixed, colActW);
-                ImGui.TableHeadersRow();
-
-                float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 10f);
-                for (int i = 0; i < un.Members.Count; i++)
-                {
-                    MsrGroupMemberSnapshot m = un.Members[i];
-                    ImGui.PushID((int)(m.Unit.ReferenceId & 0x7FFFFFFF));
-                    ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
-
-                    ImGui.TableSetColumnIndex(0);
-                    (string mst, Vector4 mcol) = MsrConsoleFormatters.GetRackStatus(m.Rack);
-                    MsrImGuiWidgets.Badge(mst, mcol);
-
-                    ImGui.TableSetColumnIndex(1);
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.GetUnitVec(m.Unit.Kind), m.Unit.DisplayName);
-
-                    ImGui.TableSetColumnIndex(2);
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, $"{m.Rack.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(m.Unit, "-")})");
-
-                    ImGui.TableSetColumnIndex(3);
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, MsrConsoleFormatters.FormatMemberCompactSpecs(m.Unit));
-
-                    ImGui.TableSetColumnIndex(4);
-                    if (assignW > 0f)
-                    {
-                        MsrGroupPicker.DrawQuickAssignUnitCombo(ctx, "##VeUnAssignCombo", m.Unit, assignW, "Assign Cluster...", snap);
-                        ImGui.SameLine();
-                    }
-                    MsrLocateButton.DrawUnitButton("VeUnLoc", m.Rack, m.Unit, minWidth: locateW, compactStopLabel: true);
-                    ImGui.SameLine();
-                    if (MsrImGuiWidgets.Button("Inspect", MsrImGuiStyle.TonePrimary, minWidth: inspectW))
-                        ctx.InspectRack(m.Rack.ReferenceId, m.Unit.ReferenceId);
-
-                    ImGui.PopID();
-                }
                 ImGui.EndTable();
             }
         }

@@ -555,7 +555,7 @@ namespace ModularServerRack.UI
                         localFeedback.Show($"Dedicated '{grp.GroupName}' as an R&D Lab cluster.", 4.0f, MsrImGuiStyle.AccentCyan);
                     }
                     if (!canToLab && !rdOn && ImGui.IsItemHovered())
-                        MsrImGuiWidgets.ShowTooltip($"Locked in Production while {blockingContracts} active or migrating contract(s) exist on this cluster.");
+                        MsrImGuiWidgets.SetHoverHint($"Locked in Production while {blockingContracts} active or migrating contract(s) exist on this cluster.", MsrHintTone.Warn, "LOCK");
 
                     ImGui.SameLine();
                     if (MsrImGuiWidgets.Button("Open Research Tab##VeToRes", MsrImGuiStyle.ToneDark))

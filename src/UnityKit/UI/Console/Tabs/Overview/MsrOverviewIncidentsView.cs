@@ -46,7 +46,7 @@ namespace ModularServerRack.UI
             }
         }
 
-        private const int DefaultVisibleRows = 4;
+        private const int DefaultVisibleRows = 3;
         private bool _showAll;
         private readonly List<NocIncident> _incidents = new List<NocIncident>();
 
@@ -340,49 +340,45 @@ namespace ModularServerRack.UI
 
         public void Draw(
             MsrConsoleContext ctx,
-            MsrTelemetryPopupWindow telemetryPopup,
             bool showGuideButton = false,
             bool guideActive = false,
             Action onToggleGuide = null)
         {
             float sp = ImGui.GetStyle().ItemSpacing.x;
             string guideLbl = guideActive ? "Hide Guide##OvGuideToggle" : "? Guide##OvGuideToggle";
-            float guideW = showGuideButton ? MsrImGuiWidgets.MeasureButtonWidth(guideLbl) + sp : 0f;
-            string popLbl = telemetryPopup != null && telemetryPopup.IsOpen
-                ? "Close Telemetry Popup##OvTelPop"
-                : "Pop Out Telemetry##OvTelPop";
-            float popW = MsrImGuiWidgets.MeasureButtonWidth(popLbl);
+            float guideW = showGuideButton ? MsrImGuiWidgets.MeasureButtonWidth(guideLbl) : 0f;
 
             if (_incidents.Count == 0)
             {
-                float rightNomW = guideW + popW;
                 MsrImGuiWidgets.FramedCard(
                     "OvNominalStrip",
                     MsrImGuiStyle.CardBg,
                     MsrImGuiStyle.BorderSubtle,
                     MsrImGuiStyle.StatusOk,
-                    4f,
+                    3f,
                     padR =>
                     {
-                        MsrImGuiWidgets.Badge("ALL SYSTEMS NOMINAL", MsrImGuiStyle.StatusOk);
-                        ImGui.SameLine();
+                        Vector2 dotPos = ImGui.GetCursorScreenPos();
+                        ImGui.GetWindowDrawList().AddCircleFilled(
+                            new Vector2(dotPos.x + 4f, dotPos.y + MsrImGuiWidgets.LineHeight * 0.5f),
+                            3.5f,
+                            MsrImGuiStyle.ToU32(MsrImGuiStyle.StatusOk));
+                        ImGui.Dummy(new Vector2(10f, MsrImGuiWidgets.LineHeight));
+                        ImGui.SameLine(0f, 4f);
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusOk, "Nominal");
+                        ImGui.SameLine(0f, 8f);
                         MsrImGuiWidgets.TextEllipsis(
-                            MsrImGuiStyle.TextSecondary,
+                            MsrImGuiStyle.TextMuted,
                             "No thermal, power, SLA, LAN, or scaling alerts on this datacenter network.",
-                            Mathf.Max(120f, ImGui.GetContentRegionAvail().x - rightNomW - padR - 14f));
+                            Mathf.Max(120f, ImGui.GetContentRegionAvail().x - guideW - padR - 14f));
 
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.AlignRight(rightNomW + padR, minGap: 8f);
                         if (showGuideButton)
                         {
+                            ImGui.SameLine();
+                            MsrImGuiWidgets.AlignRight(guideW + padR, minGap: 8f);
                             if (MsrImGuiWidgets.Button(guideLbl, guideActive ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
                                 onToggleGuide?.Invoke();
-                            if (ImGui.IsItemHovered())
-                                MsrImGuiWidgets.ShowTooltip("Show or hide the 5-step Datacenter Commissioning Guide.");
-                            ImGui.SameLine();
                         }
-                        if (MsrImGuiWidgets.Button(popLbl, telemetryPopup != null && telemetryPopup.IsOpen ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
-                            telemetryPopup?.Toggle();
                     });
                 return;
             }
@@ -392,8 +388,8 @@ namespace ModularServerRack.UI
             string moreLbl = _showAll
                 ? "Collapse##OvIncMore"
                 : $"Show All ({_incidents.Count})##OvIncMore";
-            float moreW = hasOverflow ? MsrImGuiWidgets.MeasureButtonWidth(moreLbl) + sp : 0f;
-            float rightW = guideW + moreW + popW + 4f;
+            float moreW = hasOverflow ? MsrImGuiWidgets.MeasureButtonWidth(moreLbl) + (showGuideButton ? sp : 0f) : 0f;
+            float rightW = guideW + moreW + 4f;
 
             MsrImGuiWidgets.FramedCard(
                 "OvIncidentHdrStrip",
@@ -415,24 +411,22 @@ namespace ModularServerRack.UI
                         summary,
                         Mathf.Max(120f, ImGui.GetContentRegionAvail().x - rightW - padR - 14f));
 
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.AlignRight(rightW + padR, minGap: 8f);
-                    if (showGuideButton)
+                    if (showGuideButton || hasOverflow)
                     {
-                        if (MsrImGuiWidgets.Button(guideLbl, guideActive ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
-                            onToggleGuide?.Invoke();
-                        if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip("Show or hide the 5-step Datacenter Commissioning Guide.");
                         ImGui.SameLine();
+                        MsrImGuiWidgets.AlignRight(rightW + padR, minGap: 8f);
+                        if (hasOverflow)
+                        {
+                            if (MsrImGuiWidgets.Button(moreLbl, MsrImGuiStyle.ToneDark))
+                                _showAll = !_showAll;
+                            if (showGuideButton) ImGui.SameLine();
+                        }
+                        if (showGuideButton)
+                        {
+                            if (MsrImGuiWidgets.Button(guideLbl, guideActive ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                                onToggleGuide?.Invoke();
+                        }
                     }
-                    if (hasOverflow)
-                    {
-                        if (MsrImGuiWidgets.Button(moreLbl, MsrImGuiStyle.ToneDark))
-                            _showAll = !_showAll;
-                        ImGui.SameLine();
-                    }
-                    if (MsrImGuiWidgets.Button(popLbl, telemetryPopup != null && telemetryPopup.IsOpen ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
-                        telemetryPopup?.Toggle();
                 });
 
             ImGui.Spacing();

@@ -277,14 +277,12 @@ namespace ModularServerRack.UI
                         ctx.Motherboard.SendSetGroupRd(row.AnchorRack, grp.GroupName, false);
                         feedback.Show($"Switched '{grp.GroupName}' ({row.SiteLabel}) to Production Role.", 4f, MsrImGuiStyle.TextSecondary);
                     }
-                    if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.ShowTooltip("Retire active Lab VMs on this cluster and restore it for Production Contracts.");
                 }
                 else if (blockingContracts > 0)
                 {
                     MsrImGuiWidgets.ControlButton($"Locked ({blockingContracts})##RdLock_{snap.ScopeId}_{index}", MsrImGuiStyle.ToneDark, disabled: true);
                     if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.ShowTooltip($"Cannot become R&D Lab while {blockingContracts} Production Contract(s) are assigned or migrating here.");
+                        MsrImGuiWidgets.SetHoverHint($"Cannot become R&D Lab while {blockingContracts} Production Contract(s) are assigned or migrating here.", MsrHintTone.Warn, "LOCK");
                 }
                 else
                 {
@@ -293,8 +291,6 @@ namespace ModularServerRack.UI
                         ctx.Motherboard.SendSetGroupRd(row.AnchorRack, grp.GroupName, true);
                         feedback.Show($"Dedicated '{grp.GroupName}' ({row.SiteLabel}) as an R&D Lab cluster.", 4f, MsrImGuiStyle.AccentCyan);
                     }
-                    if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.ShowTooltip("Dedicate this cluster 100% to Research. Contracts will not be scheduled here.");
                 }
             }
             finally

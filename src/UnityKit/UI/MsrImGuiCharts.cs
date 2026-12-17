@@ -198,22 +198,11 @@ namespace ModularServerRack.UI
             float w = Mathf.Max(140f, ImGui.GetContentRegionAvail().x);
             float h = Mathf.Max(80f, height);
 
-            if (!string.IsNullOrEmpty(title))
-            {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, title);
-                if (series != null && series.Length > 0)
-                {
-                    for (int s = 0; s < series.Length; s++)
-                    {
-                        if (series[s].Data == null) continue;
-                        ImGui.SameLine(0f, 12f);
-                        string valTxt = series[s].Data.Count > 0
-                            ? $"{series[s].Label}: {series[s].Data.Latest.ToString(fmt)}{unitSuffix}"
-                            : $"{series[s].Label}: —";
-                        MsrImGuiWidgets.TextColored(series[s].Color, valTxt);
-                    }
-                }
-            }
+            bool hasTitle = !string.IsNullOrEmpty(title);
+            float headerH = hasTitle ? (lineH + 4f) : 0f;
+            Vector2 outerPos = ImGui.GetCursorScreenPos();
+            if (hasTitle)
+                ImGui.Dummy(new Vector2(w, headerH));
 
             Vector2 pos = ImGui.GetCursorScreenPos();
             Vector2 max = pos + new Vector2(w, h);
@@ -304,23 +293,76 @@ namespace ModularServerRack.UI
                 }
             }
 
-            // Mouse-X scrub crosshair & crash-safe tooltip
-            if (hovered && MsrUiRuntime.CursorVisible && series != null && maxSamples >= 2)
+            // Mouse-X scrub crosshair + pinned sample dots (values render cleanly in the fixed chart header)
+            bool scrubActive = hovered && MsrUiRuntime.CursorVisible && series != null && maxSamples >= 2;
+            float scrubT = 1f;
+            if (scrubActive)
             {
                 float mx = Mathf.Clamp(ImGui.GetIO().MousePos.x, pos.x + padL, pos.x + padL + plotW);
-                float t = (mx - (pos.x + padL)) / plotW;
+                scrubT = (mx - (pos.x + padL)) / plotW;
                 dl.AddLine(new Vector2(mx, pos.y + padTop), new Vector2(mx, pos.y + padTop + plotH),
-                    MsrImGuiStyle.WithAlpha(MsrImGuiStyle.TextMuted, 0.65f), 1f);
+                    MsrImGuiStyle.WithAlpha(MsrImGuiStyle.AccentCyan, 0.65f), 1f);
 
-                ImGui.BeginTooltip();
                 for (int s = 0; s < series.Length; s++)
                 {
                     MsrRingSeries data = series[s].Data;
-                    if (data == null || data.Count == 0) continue;
-                    int idx = Mathf.Clamp(Mathf.RoundToInt(t * (data.Count - 1)), 0, data.Count - 1);
-                    MsrImGuiWidgets.TextColored(series[s].Color, $"{series[s].Label}: {data[idx].ToString(tipFmt)}{unitSuffix}");
+                    if (data == null || data.Count < 2) continue;
+                    int idx = Mathf.Clamp(Mathf.RoundToInt(scrubT * (data.Count - 1)), 0, data.Count - 1);
+                    Vector2 pt = PointForSample(pos, padL, padTop, plotW, plotH, idx, data.Count, data[idx], lo, span);
+                    dl.AddCircleFilled(pt, 3.6f, MsrImGuiStyle.ToU32(series[s].Color), 10);
+                    dl.AddCircle(pt, 5.2f, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.TextPrimary, 0.8f), 10, 1.2f);
                 }
-                ImGui.EndTooltip();
+            }
+
+            // Render fixed header strip above plot: swaps live latest values -> scrubbed values without any floating popup
+            if (hasTitle)
+            {
+                float hx = outerPos.x;
+                float hy = outerPos.y;
+                float hMaxX = outerPos.x + w;
+                dl.AddText(new Vector2(hx, hy), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), title);
+                hx += ImGui.CalcTextSize(title).x + 12f;
+
+                if (scrubActive && hx + 54f < hMaxX)
+                {
+                    const string scrubTag = "SCRUB";
+                    float tagW = ImGui.CalcTextSize(scrubTag).x + 10f;
+                    dl.AddRectFilled(
+                        new Vector2(hx, hy - 1f),
+                        new Vector2(hx + tagW, hy + lineH + 1f),
+                        MsrImGuiStyle.WithAlpha(MsrImGuiStyle.AccentCyan, 0.22f), 3f);
+                    dl.AddText(new Vector2(hx + 5f, hy), MsrImGuiStyle.ToU32(MsrImGuiStyle.AccentCyan), scrubTag);
+                    hx += tagW + 8f;
+                }
+
+                if (series != null && series.Length > 0)
+                {
+                    for (int s = 0; s < series.Length; s++)
+                    {
+                        MsrRingSeries data = series[s].Data;
+                        if (data == null) continue;
+                        string valTxt;
+                        if (data.Count == 0)
+                        {
+                            valTxt = $"{series[s].Label}: —";
+                        }
+                        else if (scrubActive)
+                        {
+                            int idx = Mathf.Clamp(Mathf.RoundToInt(scrubT * (data.Count - 1)), 0, data.Count - 1);
+                            valTxt = $"{series[s].Label}: {data[idx].ToString(tipFmt)}{unitSuffix}";
+                        }
+                        else
+                        {
+                            valTxt = $"{series[s].Label}: {data.Latest.ToString(fmt)}{unitSuffix}";
+                        }
+
+                        float rem = hMaxX - hx;
+                        if (rem < 36f) break;
+                        string fit = MsrImGuiWidgets.TruncateToWidth(valTxt, rem);
+                        dl.AddText(new Vector2(hx, hy), MsrImGuiStyle.ToU32(series[s].Color), fit);
+                        hx += ImGui.CalcTextSize(fit).x + 12f;
+                    }
+                }
             }
 
             ImGui.PopID();

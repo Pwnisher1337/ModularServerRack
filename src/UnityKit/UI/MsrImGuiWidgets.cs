@@ -5,6 +5,13 @@ using UnityEngine;
 
 namespace ModularServerRack.UI
 {
+    internal enum MsrHintTone
+    {
+        Info = 0,
+        Metric = 1,
+        Warn = 2
+    }
+
     internal readonly struct MsrKpiItem
     {
         public readonly string Title;
@@ -94,15 +101,82 @@ namespace ModularServerRack.UI
             ImGui.PopStyleColor();
         }
 
+        // =====================================================================
+        // 0b. PREDICTABLY LOCATED HOVER HINT BAR CHANNEL (ZERO FLOATING POPUPS)
+        // =====================================================================
+        private static string _hoverHintTag;
+        private static string _hoverHintText;
+        private static MsrHintTone _hoverHintTone;
+
+        public static void BeginConsoleFrameHints()
+        {
+            _hoverHintTag = null;
+            _hoverHintText = null;
+            _hoverHintTone = MsrHintTone.Info;
+        }
+
         /// <summary>
-        /// Crash-safe replacement for ImGui.SetTooltip (uses TextUnformatted so '%' never triggers C vsprintf).
+        /// Routes contextual hover information to the fixed Console Bottom Hint Bar (or modal footer)
+        /// instead of spawning a floating cursor-following tooltip.
         /// </summary>
-        public static void ShowTooltip(string text)
+        public static void SetHoverHint(string text, MsrHintTone tone = MsrHintTone.Info, string tag = null)
         {
             if (string.IsNullOrEmpty(text) || !MsrUiRuntime.CursorVisible) return;
-            ImGui.BeginTooltip();
-            ImGui.TextUnformatted(text);
-            ImGui.EndTooltip();
+            _hoverHintText = text.IndexOf('\n') >= 0
+                ? text.Replace("\r\n", " · ").Replace("\n", " · ")
+                : text;
+            _hoverHintTone = tone;
+            _hoverHintTag = tag;
+        }
+
+        public static bool TryGetHoverHint(out string tag, out string text, out MsrHintTone tone)
+        {
+            tag = _hoverHintTag;
+            text = _hoverHintText;
+            tone = _hoverHintTone;
+            return !string.IsNullOrEmpty(_hoverHintText);
+        }
+
+        /// <summary>
+        /// Draws the active hover hint as a crisp single-line pill + text with zero vertical jitter.
+        /// Returns true if a hint was rendered.
+        /// </summary>
+        public static bool DrawHoverHintLine(float maxWidthPx)
+        {
+            if (!TryGetHoverHint(out string tag, out string text, out MsrHintTone tone))
+                return false;
+
+            Vector4 accent = tone == MsrHintTone.Warn ? MsrImGuiStyle.StatusWarn
+                           : tone == MsrHintTone.Metric ? MsrImGuiStyle.UnitCompute
+                           : MsrImGuiStyle.AccentCyan;
+            string pillText = !string.IsNullOrEmpty(tag)
+                ? tag
+                : (tone == MsrHintTone.Warn ? "WARN" : tone == MsrHintTone.Metric ? "SPEC" : "INFO");
+
+            float lineH = LineHeight;
+            Vector2 p = ImGui.GetCursorScreenPos();
+            float pillTextW = ImGui.CalcTextSize(pillText).x;
+            float pillW = Mathf.Ceil(pillTextW + 12f);
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            dl.AddRectFilled(
+                new Vector2(p.x, p.y - 1f),
+                new Vector2(p.x + pillW, p.y + lineH + 1f),
+                MsrImGuiStyle.WithAlpha(accent, 0.22f), 3f);
+            dl.AddRect(
+                new Vector2(p.x, p.y - 1f),
+                new Vector2(p.x + pillW, p.y + lineH + 1f),
+                MsrImGuiStyle.WithAlpha(accent, 0.72f), 3f, 1f);
+            dl.AddText(new Vector2(p.x + 6f, p.y), MsrImGuiStyle.ToU32(accent), pillText);
+
+            float textX = p.x + pillW + 8f;
+            float budget = Mathf.Max(80f, maxWidthPx - pillW - 10f);
+            string fitted = TruncateToWidth(text, budget);
+            Vector4 msgCol = tone == MsrHintTone.Warn ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextPrimary;
+            dl.AddText(new Vector2(textX, p.y), MsrImGuiStyle.ToU32(msgCol), fitted);
+
+            ImGui.Dummy(new Vector2(Mathf.Min(maxWidthPx, pillW + 8f + ImGui.CalcTextSize(fitted).x), lineH));
+            return true;
         }
 
         // =====================================================================
@@ -485,7 +559,6 @@ namespace ModularServerRack.UI
             bool selected,
             string rightTag = null,
             Vector4? rightTagColor = null,
-            Action drawHoverTooltip = null,
             Vector4? borderColor = null,
             float? progressFrac = null,
             Vector4? progressColor = null)
@@ -550,9 +623,6 @@ namespace ModularServerRack.UI
                 }
             }
 
-            if (hovered && drawHoverTooltip != null && MsrUiRuntime.CursorVisible)
-                drawHoverTooltip();
-
             ImGui.PopID();
             return clicked;
         }
@@ -597,6 +667,49 @@ namespace ModularServerRack.UI
             }
 
             ImGui.Dummy(new Vector2(w + 4f, h + 4f));
+        }
+
+        /// <summary>
+        /// Compact 2-tier custom-drawn resource micro-bar (muted label + right-aligned percentage
+        /// over a sleek 5 px colored track) for dense cluster and host overview cards.
+        /// </summary>
+        public static void DrawMiniPoolBar(
+            ImDrawListPtr dl,
+            float x,
+            float y,
+            float width,
+            string label,
+            float fraction,
+            string valueText,
+            Vector4 fillColor)
+        {
+            float lh = LineHeight;
+            dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), label ?? string.Empty);
+            string val = valueText ?? string.Empty;
+            float valW = ImGui.CalcTextSize(val).x;
+            dl.AddText(
+                new Vector2(x + width - valW, y),
+                MsrImGuiStyle.ToU32(fraction > 0.005f ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextMuted),
+                val);
+
+            float trackY = y + lh + 2f;
+            const float trackH = 5f;
+            dl.AddRectFilled(
+                new Vector2(x, trackY),
+                new Vector2(x + width, trackY + trackH),
+                MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg),
+                2.5f);
+
+            float clamped = Mathf.Clamp01(fraction);
+            if (clamped > 0.005f)
+            {
+                float fillW = Mathf.Max(4f, width * clamped);
+                dl.AddRectFilled(
+                    new Vector2(x, trackY),
+                    new Vector2(x + fillW, trackY + trackH),
+                    MsrImGuiStyle.ToU32(fillColor),
+                    2.5f);
+            }
         }
 
         /// <summary>
@@ -664,7 +777,7 @@ namespace ModularServerRack.UI
 
             ImGui.Dummy(new Vector2(w + 4f, h + 4f));
             if (!string.IsNullOrEmpty(tooltip) && ImGui.IsItemHovered())
-                ShowTooltip(tooltip);
+                SetHoverHint(tooltip, MsrHintTone.Metric, "POOL");
         }
 
         // =====================================================================
@@ -831,7 +944,7 @@ namespace ModularServerRack.UI
 
         /// <summary>
         /// Truncates <paramref name="text"/> to fit <paramref name="maxWidthPx"/> (or remaining region width)
-        /// and shows a hover tooltip containing the full text only when truncated.
+        /// and routes the full text to the bottom hint bar only when truncated.
         /// </summary>
         public static string TextEllipsis(Vector4 color, string text, float maxWidthPx = 0f, string tooltipWhenTruncated = null)
         {
@@ -840,7 +953,7 @@ namespace ModularServerRack.UI
             string fitted = TruncateToWidth(raw, budget);
             TextColored(color, fitted);
             if (fitted != raw && ImGui.IsItemHovered())
-                ShowTooltip(tooltipWhenTruncated ?? raw);
+                SetHoverHint(tooltipWhenTruncated ?? raw, MsrHintTone.Info, "TEXT");
             return fitted;
         }
 
@@ -969,7 +1082,7 @@ namespace ModularServerRack.UI
             AlignRight(rightW, minGap: 8f);
             Badge(rightBadge, rightBadgeCol);
             if (ImGui.IsItemHovered() && MsrUiRuntime.CursorVisible && !string.IsNullOrEmpty(badgeTooltip))
-                ShowTooltip(badgeTooltip);
+                SetHoverHint(badgeTooltip, MsrHintTone.Info, rightBadge);
 
             ImGui.Separator();
         }
@@ -1075,7 +1188,7 @@ namespace ModularServerRack.UI
                 ImGui.SetCursorScreenPos(p0);
                 ImGui.InvisibleButton($"##step_{i}", new Vector2(stepW, stepH));
                 if (!string.IsNullOrEmpty(s.Tooltip) && ImGui.IsItemHovered())
-                    ShowTooltip(s.Tooltip);
+                    SetHoverHint(s.Tooltip, MsrHintTone.Info, s.Label);
             }
 
             ImGui.SetCursorScreenPos(new Vector2(rowOrigin.x, rowOrigin.y + stepH));

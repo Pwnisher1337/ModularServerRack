@@ -207,7 +207,7 @@ namespace ModularServerRack.UI
                     if (cards.Count > 1)
                     {
                         string comboPrev = MsrCreditCardPayout.FormatCardOption(selected);
-                        float comboW = Mathf.Clamp(MsrImGuiWidgets.MeasureComboWidth(comboPrev, 220f, 360f), 140f, leftAvail);
+                        float comboW = Mathf.Clamp(MsrImGuiWidgets.MeasureComboWidth(comboPrev, 220f, 640f), 140f, leftAvail);
                         ImGui.SetNextItemWidth(comboW);
                         if (ImGui.BeginCombo("##CreditCardPicker", comboPrev))
                         {
@@ -241,8 +241,6 @@ namespace ModularServerRack.UI
                             localFeedback.Show($"Paid out 1,000 Cr -> {selected.LocationLabel} ({selected.CardLabel}).", 5.0f, MsrImGuiStyle.StatusOk);
                             ctx.RequestRefresh();
                         }
-                        if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip("Withdraw 1,000 Cr to selected Credit Card.");
                         ImGui.SameLine();
                     }
 
@@ -254,8 +252,6 @@ namespace ModularServerRack.UI
                             localFeedback.Show($"Paid out 10,000 Cr -> {selected.LocationLabel} ({selected.CardLabel}).", 5.0f, MsrImGuiStyle.StatusOk);
                             ctx.RequestRefresh();
                         }
-                        if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip("Withdraw 10,000 Cr to selected Credit Card.");
                         ImGui.SameLine();
                     }
 
@@ -289,8 +285,6 @@ namespace ModularServerRack.UI
                                 ctx.RequestRefresh();
                             }
                         }
-                        if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip($"Spill up to {maxToAll:N0} Cr across all {cards.Count} carried Credit Cards (Hands -> Uniform -> Suit -> Belt -> Backpack).");
                     }
 
                     if (emptyActionMsg != null)

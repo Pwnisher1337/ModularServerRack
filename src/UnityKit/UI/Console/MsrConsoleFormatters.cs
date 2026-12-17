@@ -384,7 +384,7 @@ namespace ModularServerRack.UI
             (string txt, Vector4 col, string tip) = GetDiurnalBadge(profile);
             MsrImGuiWidgets.Badge(txt, col);
             if (ImGui.IsItemHovered())
-                MsrImGuiWidgets.ShowTooltip(tip);
+                MsrImGuiWidgets.SetHoverHint(tip, MsrHintTone.Info, txt);
         }
 
         public static (string text, Vector4 color) GetVmStatusBadge(MsrVmStatus st)
@@ -513,53 +513,27 @@ namespace ModularServerRack.UI
             return $"{disk} · {nic}";
         }
 
-        public static void DrawVmDevicesTooltip(MsrVmInstance vm)
+        /// <summary>
+        /// Compact single-line summary of all 5 virtual devices for the Console Bottom Hint Bar.
+        /// </summary>
+        public static string FormatVmDevicesSingleLine(MsrVmInstance vm)
         {
-            if (vm == null || !MsrUiRuntime.CursorVisible) return;
-            ImGui.BeginTooltip();
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, $"{vm.Name} — Virtual Hardware Telemetry");
-            ImGui.Separator();
-
-            string cpuTxt = $"vCPU: {vm.CpuCores} cores · Live {MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)} ({vm.LiveCpuDuty * 100f:F0}% busy"
-                + (vm.ContentionPct > 0.5f ? $", {vm.ContentionPct:F0}% contended" : string.Empty) + ")";
-            MsrImGuiWidgets.TextColored(vm.ContentionPct > 8f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute, cpuTxt);
-
-            float minOs = MsrLivingVmSim.ComputeMinGuestOsRamGb(vm.RamGb);
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
-                $"vRAM: {vm.LiveRamGb:F1} / {MsrHardwareSpecs.FormatCapacityGb(vm.RamGb)} (Min Guest OS {minOs:F1} GB)");
-
-            if (vm.GpuCores > 0)
-            {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange,
-                    $"vGPU: {vm.GpuCores} cores · Live {MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveGpuMhz)} ({vm.LiveGpuDuty * 100f:F0}% {vm.GpuLoadProfile}) · {vm.GpuVramGb} GB VRAM");
-            }
-            if (vm.EffectiveDelayMs > 0.1f || vm.IsCpuClockCapped || vm.IsGpuClockCapped)
-            {
-                string pinStr = vm.IsHostPinned ? " [PINNED]" : string.Empty;
-                string capStr = (vm.IsCpuClockCapped || vm.IsGpuClockCapped) ? " · CLOCK CAP" : string.Empty;
-                MsrImGuiWidgets.TextColored(
-                    vm.EffectiveDelayMs > 22f || !string.IsNullOrEmpty(capStr) ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextSecondary,
-                    $"Sched/SAN Delay: {vm.EffectiveDelayMs:F1} ms{capStr}{pinStr}");
-            }
-
-            if (vm.VmId < 0)
-            {
-                string rdIo = vm.LiveStorageIoGbps > 0.005f ? $" · Live I/O {vm.LiveStorageIoGbps:F2} GB/s" : string.Empty;
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitStorage, $"vDisk: Ephemeral R&D Workspace (Shared Group SAN){rdIo}");
-                string rdNic = vm.LiveWanGbps > 0.005f
-                    ? $"vNIC: WAN {vm.LiveWanGbps:F2} Gbps · East-West LAN {vm.LiveLanGbps:F2} Gbps"
-                    : $"vNIC: East-West LAN {vm.LiveLanGbps:F2} Gbps";
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitNetwork, rdNic);
-            }
-            else
-            {
-                string compStr = vm.CompactionBurstRemainingSec > 0f ? " · COMPACTING" : string.Empty;
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitStorage,
-                    $"vDisk: {vm.LiveStorageTb:F2} / {MsrHardwareSpecs.FormatStorageTb(vm.StorageTb)} · I/O {vm.LiveStorageIoGbps:F2} / {vm.StorageIoGbps:F1} GB/s{compStr}");
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitNetwork,
-                    $"vNIC: WAN {vm.LiveWanGbps:F2} / {vm.WanGbps:F2} Gbps · LAN {vm.LiveLanGbps:F2} Gbps");
-            }
-            ImGui.EndTooltip();
+            if (vm == null) return string.Empty;
+            string cpu = $"vCPU {vm.CpuCores}c {MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveCpuMhz)} ({vm.LiveCpuDuty * 100f:F0}%{(vm.ContentionPct > 0.5f ? $", {vm.ContentionPct:F0}% cont" : "")})";
+            string ram = $"vRAM {vm.LiveRamGb:F1}/{MsrHardwareSpecs.FormatCapacityGb(vm.RamGb)}";
+            string gpu = vm.GpuCores > 0
+                ? $" · vGPU {vm.GpuCores}c {MsrHardwareSpecs.FormatCpuFreqMhz(vm.LiveGpuMhz)} ({vm.LiveGpuDuty * 100f:F0}%, {vm.GpuVramGb}G)"
+                : string.Empty;
+            string disk = vm.VmId < 0
+                ? (vm.LiveStorageIoGbps > 0.005f ? $"vDisk R&D SAN ({vm.LiveStorageIoGbps:F2} GB/s)" : "vDisk R&D SAN")
+                : $"vDisk {vm.LiveStorageTb:F2}/{MsrHardwareSpecs.FormatStorageTb(vm.StorageTb)} ({vm.LiveStorageIoGbps:F2}/{vm.StorageIoGbps:F1} GB/s)";
+            string nic = vm.VmId < 0
+                ? (vm.LiveWanGbps > 0.005f ? $"vNIC {vm.LiveWanGbps:F2}G WAN / {vm.LiveLanGbps:F2}G LAN" : $"vNIC {vm.LiveLanGbps:F2}G LAN")
+                : $"vNIC {vm.LiveWanGbps:F2}/{vm.WanGbps:F2}G WAN / {vm.LiveLanGbps:F2}G LAN";
+            string delay = vm.EffectiveDelayMs > 0.1f
+                ? $" · Delay {vm.EffectiveDelayMs:F1}ms{((vm.IsCpuClockCapped || vm.IsGpuClockCapped) ? " [CAP]" : "")}"
+                : string.Empty;
+            return $"{vm.Name}: {cpu} · {ram}{gpu} · {disk} · {nic}{delay}";
         }
 
         public static string FormatTimeShort(float seconds)
@@ -600,117 +574,6 @@ namespace ModularServerRack.UI
             }
             double hrs = sec / 3600.0;
             return $"{hrs:F0}h (~{days:F0} days)";
-        }
-
-        public static void DrawRackHoverTooltip(MsrRackSnapshot rack)
-        {
-            if (rack == null || !MsrUiRuntime.CursorVisible) return;
-            ImGui.BeginTooltip();
-            (string stTxt, Vector4 stCol) = GetRackStatus(rack);
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, rack.DisplayName);
-            ImGui.SameLine();
-            MsrImGuiWidgets.TextColored(stCol, $"[{stTxt}]");
-            ImGui.Separator();
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                $"Slots: {rack.UsedU}/12 U   ·   Temp: {rack.ChassisTempC:F1}°C   ·   Power: {MsrHardwareSpecs.FormatPower(rack.Watts)} (Peak {MsrHardwareSpecs.FormatPower(rack.PeakWatts)})");
-            if (rack.Units.Count == 0)
-            {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No units mounted.");
-            }
-            else
-            {
-                for (int i = 0; i < rack.Units.Count; i++)
-                {
-                    MsrUnitSnapshot u = rack.Units[i];
-                    string uPos = u.SpanU >= 2 ? FormatUnitURange(u, "-") : $"{FormatUNum(u.BottomU)}   ";
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.GetUnitVec(u.Kind), $"{uPos}  {u.DisplayName}");
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"({FormatUnitShortSummary(u)})");
-                    if (!string.IsNullOrEmpty(u.GroupName))
-                    {
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"[{u.GroupName}]");
-                    }
-                }
-            }
-            ImGui.EndTooltip();
-        }
-
-        public static void DrawUnitHoverTooltip(MsrUnitSnapshot unit, int highlightSlotIdx = -1)
-        {
-            if (unit == null || !MsrUiRuntime.CursorVisible) return;
-            ImGui.BeginTooltip();
-            Vector4 accent = unit.Kind == MsrUnitKind.BladeCompute
-                ? MsrImGuiStyle.GetBladeKindVec(unit.BladeKind)
-                : MsrImGuiStyle.GetUnitVec(unit.Kind);
-            string posStr = FormatUnitURange(unit);
-            string header = unit.Kind == MsrUnitKind.BladeCompute
-                ? $"{unit.DisplayName}  [{FormatBladeTypeCode(unit.BladeKind)} @ {posStr}]"
-                : $"{unit.DisplayName}  ({unit.SpanU}U @ {posStr})";
-            MsrImGuiWidgets.TextColored(accent, header);
-            if (!string.IsNullOrEmpty(unit.GroupName))
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"Server Group: {unit.GroupName}");
-            if (unit.IsCompute)
-            {
-                MsrHostVmStats hs = GetHostVmStats(unit.ReferenceId);
-                string vmInfo = hs.VmCount > 0
-                    ? $"Hosted VMs: {hs.VmCount} VM(s) · Load {hs.UnitLoad * 100f:F0}%"
-                    : "Hosted VMs: 0 (Idle)";
-                Vector4 vmCol = hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr
-                              : hs.VmCount > 0 ? MsrImGuiStyle.StatusOk
-                              : MsrImGuiStyle.TextMuted;
-                MsrImGuiWidgets.TextColored(vmCol, vmInfo);
-            }
-            ImGui.Separator();
-
-            if (unit.Kind == MsrUnitKind.BladeChassis4U)
-            {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                    $"{unit.SeatedBladeCount}/8 Blades Seated · {unit.LanPortDemand} LAN Port(s) · {unit.Specs.CpuCores} pCPU · {MsrHardwareSpecs.FormatCapacityGb(unit.Specs.RamGb)}");
-            }
-            else if (unit.TotalSlots == 0)
-            {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Passive airflow blanking plate.");
-            }
-            else
-            {
-                int shown = 0;
-                for (int i = 0; i < unit.Slots.Count; i++)
-                {
-                    MsrSlotSnapshot ss = unit.Slots[i];
-                    bool isHighlighted = i == highlightSlotIdx;
-                    if (!ss.IsOccupied && !isHighlighted) continue;
-                    shown++;
-
-                    if (highlightSlotIdx >= 0)
-                    {
-                        string lbl = isHighlighted ? $"> {ss.SlotLabel}" : $"  {ss.SlotLabel}";
-                        MsrImGuiWidgets.TextColored(isHighlighted ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted, $"{lbl,-11}");
-                    }
-                    else
-                    {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"{ss.SlotLabel,-9}");
-                    }
-                    ImGui.SameLine();
-
-                    if (!ss.IsOccupied)
-                    {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "— Empty —");
-                    }
-                    else if (ss.InstalledKind == MsrComponentKind.FirewallModule)
-                    {
-                        string fwId = ss.FirewallRef != null ? ss.FirewallRef.MgmtNetworkId : "Firewall";
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, $"[FW] Firewall & Mgmt ({fwId})");
-                    }
-                    else
-                    {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.GetTierVec(ss.InstalledTier), $"[T{ss.InstalledTier}] {FormatPartWithSpecs(ss)}");
-                    }
-                }
-                if (shown == 0)
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"All {unit.TotalSlots} slot(s) currently empty.");
-            }
-            ImGui.EndTooltip();
         }
     }
 }

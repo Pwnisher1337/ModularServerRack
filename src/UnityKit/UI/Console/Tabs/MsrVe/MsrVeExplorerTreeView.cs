@@ -97,8 +97,6 @@ namespace ModularServerRack.UI
                 ImGui.SameLine();
                 if (MsrImGuiWidgets.Button("Issues##VeIssOnly", _issuesOnly ? MsrImGuiStyle.ToneDanger : MsrImGuiStyle.ToneDark, minWidth: issW))
                     _issuesOnly = !_issuesOnly;
-                if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip("Show only sites and clusters with active faults or warnings.");
             }
 
             ImGui.Spacing();
@@ -248,12 +246,6 @@ namespace ModularServerRack.UI
                 }
             }
 
-            if (ImGui.IsItemHovered())
-            {
-                string role = isLocalSite ? "Local Control Plane" : "Encrypted WAN Tunnel";
-                MsrImGuiWidgets.ShowTooltip($"{baseSiteName} ({role})\n{siteSnap.OnlineRacks}/{siteSnap.TotalRacks} Racks · {siteSnap.Groups.Count} Clusters · {siteSnap.TotalCpuCores} pCPU");
-            }
-
             if (!siteExpanded) return;
 
             // Site infrastructure rows (clean muted metadata, no loud pill clutter)
@@ -305,8 +297,8 @@ namespace ModularServerRack.UI
                         isExpanded: false,
                         selected: unSel,
                         dotColor: unCol,
-                        label: "Unassigned Hardware",
-                        rightText: hasUnassigned ? $"{un.MemberCount} Unassigned" : "None",
+                        label: "Hardware & Pools",
+                        rightText: hasUnassigned ? $"{un.MemberCount} Unassigned" : "All Assigned",
                         rightColor: hasUnassigned ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextMuted,
                         useBorderedPill: hasUnassigned,
                         out _))
@@ -385,13 +377,6 @@ namespace ModularServerRack.UI
                     {
                         ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterRoot, siteSnap.ScopeId);
                     }
-                }
-
-                if (ImGui.IsItemHovered())
-                {
-                    string roleNote = isLab ? "Dedicated R&D Lab Cluster" : "Production Cluster";
-                    MsrImGuiWidgets.ShowTooltip(
-                        $"{grp.GroupName} ({roleNote}) · {clstTag}\n{grp.OnlineCpuCores} pCPU · {MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb)} RAM · {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} SAN · {(isLab ? $"{alloc.RdVmCount} Lab VM(s)" : $"{alloc.ActiveContractCount} Contract(s)")}");
                 }
 
                 if (!clstExpanded) continue;

@@ -38,6 +38,8 @@ namespace ModularServerRack.UI
 
         public MsrTelemetrySampler Telemetry { get; } = new MsrTelemetrySampler();
         public MsrTelemetryPopupWindow TelemetryPopup { get; }
+        public MsrHardwareAssignPopup HardwareAssignPopup { get; } = new MsrHardwareAssignPopup();
+        public MsrContractDeployPopup ContractDeployPopup { get; } = new MsrContractDeployPopup();
 
         public MsrRackControlMotherboard Motherboard { get; internal set; }
         public MsrNetworkSnapshot Snapshot { get; internal set; }
@@ -586,6 +588,8 @@ namespace ModularServerRack.UI
             MonitoringVmFilter = MsrVmTriageFilter.All;
             Telemetry.Clear();
             TelemetryPopup?.Close();
+            HardwareAssignPopup?.Close();
+            ContractDeployPopup?.Reset();
             _pendingGroupName = null;
             _pendingGroupFallbackOldName = null;
             _pendingGroupExpireTime = 0f;

@@ -58,12 +58,6 @@ namespace ModularServerRack.UI
 
             ImGui.Spacing();
 
-            if (!ctx.ViewOnly)
-            {
-                DrawAssignStorageBar(ctx, snap, grp, ref feedback);
-                ImGui.Spacing();
-            }
-
             if (_storageMembers.Count == 0)
             {
                 MsrImGuiWidgets.InfoBox(
@@ -71,7 +65,12 @@ namespace ModularServerRack.UI
                     $"No 2U Storage Servers assigned to '{grp.GroupName}'",
                     "Assign at least one 2U Storage Server with populated SSDs to back VM disk templates and SAN volumes.",
                     MsrImGuiStyle.TextSecondary,
-                    badgeText: "EMPTY SAN");
+                    badgeText: "EMPTY SAN",
+                    drawFooter: !ctx.ViewOnly ? (Action)(() =>
+                    {
+                        if (MsrImGuiWidgets.Button("+ Assign 2U Storage...##VeEmptyAddStor", MsrImGuiStyle.ToneOk))
+                            ctx.HardwareAssignPopup.OpenForCluster(snap, grp.GroupName, MsrAssignTypeFilter.Storage);
+                    }) : null);
                 return;
             }
 
@@ -135,45 +134,6 @@ namespace ModularServerRack.UI
                     ImGui.PopID();
                 }
                 ImGui.EndTable();
-            }
-        }
-
-        private static void DrawAssignStorageBar(
-            MsrConsoleContext ctx,
-            MsrNetworkSnapshot snap,
-            MsrGroupSnapshot grp,
-            ref MsrTimedBanner feedback)
-        {
-            int unStorCount = 0;
-            for (int m = 0; m < snap.UnassignedGroup.Members.Count; m++)
-                if (snap.UnassignedGroup.Members[m].Unit.Kind == MsrUnitKind.Storage2U) unStorCount++;
-
-            string lbl = unStorCount > 0
-                ? $"+ Assign Unassigned 2U Storage ({unStorCount})..."
-                : "No Unassigned Storage Servers";
-            if (MsrImGuiWidgets.BeginAutoCombo("##VeAddStorCombo", lbl, minWidth: 260f))
-            {
-                if (unStorCount == 0)
-                {
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "All 2U Storage servers on this site are assigned.");
-                }
-                else
-                {
-                    for (int m = 0; m < snap.UnassignedGroup.Members.Count; m++)
-                    {
-                        MsrGroupMemberSnapshot mem = snap.UnassignedGroup.Members[m];
-                        if (mem.Unit.Kind != MsrUnitKind.Storage2U) continue;
-                        string pos = MsrConsoleFormatters.FormatUnitURange(mem.Unit, "-");
-                        if (ImGui.Selectable($"{mem.Unit.DisplayName} ({mem.Rack.DisplayName} {pos}) · {MsrHardwareSpecs.FormatStorageTb(mem.Unit.Specs.StorageTb)}##veas_{mem.Unit.ReferenceId}", false) &&
-                            !ctx.GuardPreviewMutation($"Assign {mem.Unit.DisplayName} -> {grp.GroupName}"))
-                        {
-                            ctx.Motherboard.SendSetUnitGroup(mem.Unit.TargetThing, grp.GroupName);
-                            feedback.Show($"Added '{mem.Unit.DisplayName}' to '{grp.GroupName}'.", 4.0f, MsrImGuiStyle.StatusOk);
-                            ctx.RequestRefresh();
-                        }
-                    }
-                }
-                ImGui.EndCombo();
             }
         }
     }

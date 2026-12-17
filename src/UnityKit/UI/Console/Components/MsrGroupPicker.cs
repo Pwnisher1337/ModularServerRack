@@ -1,58 +1,82 @@
 using System;
 using ImGuiNET;
+using ModularServerRack.Simulation;
 using UnityEngine;
 
 namespace ModularServerRack.UI
 {
     /// <summary>
-    /// Reusable Server Group assignment dropdowns, rack cluster selectors, and group filters.
+    /// Reusable Server Group assignment controls, safe rack-level assignment launcher, and group filters.
     /// </summary>
     internal static class MsrGroupPicker
     {
+        public static float MeasureRackAssignControlsWidth(
+            MsrRackSnapshot rack,
+            string rackGrpState,
+            bool canAssign,
+            out string badgeText,
+            out string buttonLabel,
+            out int unassignedInRack)
+        {
+            unassignedInRack = CountUnassignedInRack(rack);
+            badgeText = rackGrpState == "UNASSIGNED" ? "UNASSIGNED"
+                      : rackGrpState == "MIXED GROUPS" ? "MIXED POOLS"
+                      : rackGrpState;
+            buttonLabel = unassignedInRack > 0
+                ? $"Assign ({unassignedInRack})...##RkAssBtn"
+                : "Assign...##RkAssBtn";
+
+            float w = MsrImGuiWidgets.MeasureBadgeWidth(badgeText);
+            if (canAssign)
+                w += ImGui.GetStyle().ItemSpacing.x + MsrImGuiWidgets.MeasureButtonWidth(buttonLabel);
+            return w;
+        }
+
         public static void DrawRackClusterSelector(
             MsrConsoleContext ctx,
             MsrRackSnapshot rack,
             string rackGrpState,
-            string clusterPreview,
-            string clusterBadgeTxt,
-            bool canPickCluster,
-            float width,
+            string badgeText,
+            string buttonLabel,
+            int unassignedInRack,
+            bool canAssign,
             MsrNetworkSnapshot targetSnap = null)
         {
             MsrNetworkSnapshot snap = targetSnap ?? ctx?.Snapshot;
             if (ctx == null || snap == null || rack == null) return;
 
-            if (canPickCluster)
+            Vector4 col = rackGrpState == "UNASSIGNED" ? MsrImGuiStyle.StatusWarn
+                        : rackGrpState == "MIXED GROUPS" ? MsrImGuiStyle.AccentCyan
+                        : MsrImGuiStyle.AccentOrange;
+            MsrImGuiWidgets.Badge(badgeText, col);
+
+            if (canAssign)
             {
-                ImGui.SetNextItemWidth(width);
-                if (ImGui.BeginCombo("##RackBulkGroupCombo", clusterPreview))
+                ImGui.SameLine();
+                if (MsrImGuiWidgets.Button(buttonLabel, unassignedInRack > 0 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark))
+                    ctx.HardwareAssignPopup.OpenForRack(snap, rack);
+            }
+        }
+
+        private static int CountUnassignedInRack(MsrRackSnapshot rack)
+        {
+            if (rack == null) return 0;
+            int count = 0;
+            for (int u = 0; u < rack.Units.Count; u++)
+            {
+                MsrUnitSnapshot unit = rack.Units[u];
+                if (unit.Kind == MsrUnitKind.BladeChassis4U && unit.Blades != null)
                 {
-                    for (int g = 0; g < snap.Groups.Count; g++)
-                    {
-                        string gName = snap.Groups[g].GroupName;
-                        bool isAll = string.Equals(rackGrpState, gName, StringComparison.OrdinalIgnoreCase);
-                        if (ImGui.Selectable($"{gName}##rgrp_{g}", isAll) && !ctx.GuardPreviewMutation($"Assign Rack -> {gName}"))
-                        {
-                            ctx.Motherboard.SendSetRackGroup(rack.RackRef, gName);
-                            ctx.RequestRefresh();
-                        }
-                    }
-                    ImGui.Separator();
-                    if (ImGui.Selectable("(Unassign All in Rack)##rgrp_clear", rackGrpState == "UNASSIGNED") && !ctx.GuardPreviewMutation("Unassign Rack"))
-                    {
-                        ctx.Motherboard.SendSetRackGroup(rack.RackRef, string.Empty);
-                        ctx.RequestRefresh();
-                    }
-                    ImGui.EndCombo();
+                    for (int b = 0; b < unit.Blades.Length; b++)
+                        if (unit.Blades[b] != null && string.IsNullOrEmpty(unit.Blades[b].GroupName))
+                            count++;
+                }
+                else if ((unit.IsCompute || unit.Kind == MsrUnitKind.Storage2U) && string.IsNullOrEmpty(unit.GroupName))
+                {
+                    count++;
                 }
             }
-            else
-            {
-                Vector4 col = rackGrpState == "UNASSIGNED" ? MsrImGuiStyle.StatusOff
-                            : rackGrpState == "MIXED GROUPS" ? MsrImGuiStyle.StatusWarn
-                            : MsrImGuiStyle.AccentOrange;
-                MsrImGuiWidgets.Badge(clusterBadgeTxt, col);
-            }
+            return count;
         }
 
         public static void DrawUnitGroupControls(
@@ -69,7 +93,11 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Cluster:");
             ImGui.SameLine();
 
-            if (!ctx.ViewOnly)
+            int liveCustVms = unit.IsCompute
+                ? Math.Max(unit.HostedLiveCustVms, MsrHypervisorEngine.GetHostedLiveCustVms(unit.ReferenceId))
+                : 0;
+
+            if (!ctx.ViewOnly && liveCustVms == 0)
             {
                 ImGui.SetNextItemWidth(comboOrBadgeW);
                 if (ImGui.BeginCombo("##UnitGroupCombo", comboPreview))
@@ -104,6 +132,13 @@ namespace ModularServerRack.UI
             {
                 MsrImGuiWidgets.Badge(hasGroup ? unit.GroupName : "UNASSIGNED",
                     hasGroup ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.StatusOff);
+                if (liveCustVms > 0)
+                {
+                    ImGui.SameLine(0f, 4f);
+                    MsrImGuiWidgets.Badge($"{liveCustVms} VM LOCK", MsrImGuiStyle.StatusWarn);
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint($"Hosting {liveCustVms} live Customer VM(s) — enter Maintenance Mode (Drain) below before reassigning.", MsrHintTone.Warn, "LOCK");
+                }
             }
 
             if (hasGroup)

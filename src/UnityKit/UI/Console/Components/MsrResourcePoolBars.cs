@@ -236,12 +236,12 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.UsageBar(lanFrac, lanTxt,
                     (zeroLanFault || snapshot.LanCapacityShortfall) ? MsrImGuiStyle.StatusErr : (lanFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitNetwork));
                 if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip(lanPortTip);
+                    MsrImGuiWidgets.SetHoverHint(lanPortTip, MsrHintTone.Metric, "LAN");
                 ImGui.TableSetColumnIndex(1);
                 MsrImGuiWidgets.UsageBar(lanBwFrac, lanBwTxt,
                     zeroLanFault ? MsrImGuiStyle.StatusErr : (lanBwFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitNetwork));
                 if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip(lanBwTip);
+                    MsrImGuiWidgets.SetHoverHint(lanBwTip, MsrHintTone.Metric, "LAN");
                 ImGui.TableSetColumnIndex(2);
                 MsrImGuiWidgets.DualUsageBar(wanLiveFrac, wanResFrac, wanTxt,
                     wanLiveFrac > 0.90f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan, tooltip: wanTip);

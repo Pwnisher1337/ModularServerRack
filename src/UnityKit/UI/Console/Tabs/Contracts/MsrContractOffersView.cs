@@ -98,7 +98,6 @@ namespace ModularServerRack.UI
         private OfferSortMode _sortMode = OfferSortMode.ReadyFirst;
         private int _selectedOfferId;
 
-        private readonly MsrDeploymentMatrixView _deployMatrix = new MsrDeploymentMatrixView();
         private readonly Dictionary<OfferFitKey, CachedOfferFit> _offerFitCache = new Dictionary<OfferFitKey, CachedOfferFit>();
         private readonly List<OfferListRow> _filteredRows = new List<OfferListRow>();
         private readonly List<MsrChecklistRow> _compatChecklistRows = new List<MsrChecklistRow>();
@@ -110,7 +109,6 @@ namespace ModularServerRack.UI
         public void Reset()
         {
             _offerFitCache.Clear();
-            _deployMatrix.Reset();
             _cachedFitPrimarySnap = null;
             _cachedFitStateRev = -1;
             _cachedFitUnlockedCnt = -1;
@@ -128,7 +126,7 @@ namespace ModularServerRack.UI
             _showAdvancedFiltersLocal = true;
         }
 
-        public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback, Action onOfferAccepted)
+        public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback, Action<string> onOfferAccepted)
         {
             MsrNetworkSnapshot snap = ctx.Snapshot;
             if (snap == null) return;
@@ -392,16 +390,12 @@ namespace ModularServerRack.UI
             // Ready Only Checkbox
             ImGui.SameLine();
             ImGui.Checkbox($"Ready ({readyCount})##OfferReadyOnly", ref _readyOnlyFilter);
-            if (ImGui.IsItemHovered())
-                MsrImGuiWidgets.ShowTooltip("Show only offers that currently fit on at least one of your MSR-VE Clusters.");
 
             if (compactStage1)
             {
                 ImGui.SameLine();
                 if (MsrImGuiWidgets.Button("Filters...##OfferShowAdvFlt", MsrImGuiStyle.ToneDark))
                     _showAdvancedFiltersLocal = true;
-                if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip("Show Hosting Path, Tier, and Scale filter dropdowns.");
             }
 
             // Reset link if any filter is active
@@ -452,10 +446,8 @@ namespace ModularServerRack.UI
             string termPart = o.Mode == MsrWorkloadMode.SlaContinuous
                 ? $"{o.TermDays}d @{pathMkt:F2}x"
                 : $"Batch @{pathMkt:F2}x";
-            (string diurTxt, _, _) = MsrConsoleFormatters.GetDiurnalBadge(o.DiurnalProfile);
             string pathShort = MsrContractGenerator.GetPathShortName(o.Path);
             string vmPart = o.MaxVms > o.MinVms ? $"{o.StartVms}–{o.MaxVms} VM" : $"{o.StartVms} VM";
-            string archShort = MsrComputePhysics.GetArchetypeShortTag(o.Archetype);
             string sub = $"T{o.Tier} {sizeShort} · {termPart} · {pathShort} · {payPart} · {vmPart}";
 
             Vector4? readyBorder = row.FitsAnyGroup
@@ -470,8 +462,6 @@ namespace ModularServerRack.UI
                 selected,
                 rightTag: rightTag,
                 rightTagColor: rightCol,
-                drawHoverTooltip: () => MsrImGuiWidgets.ShowTooltip(
-                    $"{o.Title} — {o.ClientName}\n{archShort} · {diurTxt} · Spot Market {pathMkt:F2}x · Eff {effMult:F2}x\n{(row.FitsAnyGroup ? $"Ready on Cluster: {(string.IsNullOrEmpty(row.BestSiteName) ? row.BestGroupName : $"{row.BestSiteName} · {row.BestGroupName}")}" : "Click to view compatibility checklist")}"),
                 borderColor: readyBorder);
         }
 
@@ -479,14 +469,29 @@ namespace ModularServerRack.UI
             MsrConsoleContext ctx,
             OfferListRow row,
             ref MsrTimedBanner feedback,
-            Action onOfferAccepted)
+            Action<string> onOfferAccepted)
         {
             MsrContractOffer o = row.Offer;
 
-            _deployMatrix.ResolveSelection(
-                ctx, o, row.BestScopeId, row.BestGroupName, row.BestVlanId, row.BestAutoIso,
-                out MsrNetworkSnapshot targetSnap, out string selGrp, out int selVlanId, out bool autoIsoVlan);
-            if (targetSnap == null) targetSnap = ctx.Snapshot;
+            MsrNetworkSnapshot targetSnap = (row.BestScopeId != 0L ? ctx.GetSiteSnapshot(row.BestScopeId) : null) ?? ctx.Snapshot;
+            string selGrp = row.BestGroupName ?? string.Empty;
+            int selVlanId = row.BestVlanId <= 1 ? 1 : row.BestVlanId;
+            bool autoIsoVlan = row.BestAutoIso;
+
+            if (string.IsNullOrEmpty(selGrp) && targetSnap != null && targetSnap.Groups.Count > 0)
+            {
+                for (int g = 0; g < targetSnap.Groups.Count; g++)
+                {
+                    if (targetSnap.Groups[g].Role != MsrClusterRole.ResearchLab)
+                    {
+                        selGrp = targetSnap.Groups[g].GroupName;
+                        break;
+                    }
+                }
+                if (string.IsNullOrEmpty(selGrp))
+                    selGrp = targetSnap.Groups[0].GroupName;
+                MsrDeploymentMatrixView.FindBestVlanForCluster(targetSnap, o, selGrp, out selVlanId, out autoIsoVlan);
+            }
 
             string rejectReason = string.Empty;
             bool canAccept = !string.IsNullOrEmpty(selGrp) && CheckOfferFitCached(targetSnap, o, selGrp, selVlanId, autoIsoVlan, out rejectReason);
@@ -529,7 +534,7 @@ namespace ModularServerRack.UI
             (string archTxt, Vector4 archCol, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(o.Archetype);
             MsrImGuiWidgets.Badge(archTxt, archCol);
             if (ImGui.IsItemHovered())
-                MsrImGuiWidgets.ShowTooltip(archTip);
+                MsrImGuiWidgets.SetHoverHint(archTip, MsrHintTone.Info, archTxt);
             ImGui.SameLine();
             MsrConsoleFormatters.DrawDiurnalBadge(o.DiurnalProfile);
             ImGui.SameLine();
@@ -597,6 +602,66 @@ namespace ModularServerRack.UI
 
             ImGui.Spacing();
 
+            // =================================================================
+            // 3. SLIM ONBOARDING LAUNCH BAR (OPENS CENTERED DEPLOY POPUP)
+            // =================================================================
+            Vector4 fitAccent = canAccept ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn;
+            MsrImGuiWidgets.FramedCard(
+                $"OfferOnboardBar_{o.OfferId}",
+                MsrImGuiStyle.CardBg,
+                fitAccent,
+                fitAccent,
+                4f,
+                padR =>
+                {
+                    if (string.IsNullOrEmpty(selGrp))
+                    {
+                        const string mkClusLbl = "Create Cluster in MSR-VE ->##DealMkClus";
+                        float mkW = MsrImGuiWidgets.MeasureButtonWidth(mkClusLbl) + 4f;
+                        MsrImGuiWidgets.Badge("NO CLUSTERS", MsrImGuiStyle.StatusWarn);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary,
+                            "Create an MSR-VE Cluster with Compute & SAN Storage before onboarding contracts.",
+                            Mathf.Max(120f, ImGui.GetContentRegionAvail().x - mkW - padR - 14f));
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.AlignRight(mkW + padR, minGap: 8f);
+                        if (MsrImGuiWidgets.Button(mkClusLbl, MsrImGuiStyle.ToneOrange))
+                            ctx.SwitchTab(MsrConsoleTabId.MsrVe);
+                        return;
+                    }
+
+                    string openBtnLbl = canAccept
+                        ? $"Configure & Deploy ({o.InitialDownloadGb:F1} GB) ->##DealLaunch_{o.OfferId}"
+                        : $"Compare Clusters & Configure ->##DealLaunch_{o.OfferId}";
+                    float openW = MsrImGuiWidgets.MeasureButtonWidth(openBtnLbl) + 4f;
+
+                    string siteTag = ctx.HasUpLinkedSites ? $"{targetSnap.NetworkName} · " : string.Empty;
+                    string vlanTag = autoIsoVlan ? "Auto-Isolated VLAN" : $"VLAN {selVlanId}";
+                    bool autoDrs = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.AutoDrs);
+                    string placeMode = o.IsDedicatedGroup ? "Autonomous Lease"
+                                     : autoDrs ? "Auto-DRS Ready"
+                                     : "Manual Host Placement";
+
+                    MsrImGuiWidgets.Badge(canAccept ? "BEST FIT" : "NEEDS CAPACITY", fitAccent);
+                    ImGui.SameLine();
+                    string line = canAccept
+                        ? $"{siteTag}{selGrp} ({vlanTag})  ·  {placeMode}  ·  {o.StartVms} VM(s) ready to configure"
+                        : $"{siteTag}{selGrp}: {rejectReason}";
+                    MsrImGuiWidgets.TextEllipsis(
+                        canAccept ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.StatusWarn,
+                        line,
+                        Mathf.Max(120f, ImGui.GetContentRegionAvail().x - openW - padR - 14f));
+
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.AlignRight(openW + padR, minGap: 8f);
+                    if (MsrImGuiWidgets.Button(openBtnLbl, canAccept ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark))
+                    {
+                        ctx.ContractDeployPopup.Open(o, targetSnap.ScopeId, selGrp, selVlanId, autoIsoVlan, onOfferAccepted);
+                    }
+                });
+
+            ImGui.Spacing();
+
             // Market Boom / Slump advisory callout
             if (spotMkt >= 1.15f || spotMkt <= 0.88f)
             {
@@ -629,31 +694,6 @@ namespace ModularServerRack.UI
             }
 
             // =================================================================
-            // 3. MSR-VE DEPLOYMENT MATRIX (SITE / CLUSTER / VLAN / VM PLACEMENT)
-            // =================================================================
-            _deployMatrix.Draw(
-                ctx, o, targetSnap, selGrp, selVlanId, autoIsoVlan,
-                canAccept, rejectReason,
-                evalClusterFitLabel: (evSnap, evOffer, evGrp, evVlan, evAutoIso) =>
-                {
-                    MsrGroupSnapshot evGs = MsrConsoleContext.FindGroup(evSnap, evGrp);
-                    if (evGs != null && evGs.Role == MsrClusterRole.ResearchLab)
-                        return "  [R&D LAB]";
-                    bool f = CheckOfferFitCached(evSnap, evOffer, evGrp, evVlan, evAutoIso, out string r);
-                    return f ? "  (READY)" : $"  [{r}]";
-                },
-                ref feedback,
-                out bool acceptedNow);
-
-            if (acceptedNow)
-            {
-                onOfferAccepted?.Invoke();
-                return;
-            }
-
-            ImGui.Spacing();
-
-            // =================================================================
             // 3B. BATCH CAMPAIGN & DEADLINE BREAKDOWN (BATCH OFFERS ONLY)
             // =================================================================
             if (o.Mode == MsrWorkloadMode.BatchJob)
@@ -684,18 +724,18 @@ namespace ModularServerRack.UI
                         {
                             MsrImGuiWidgets.Badge("STRICT NO-INTERRUPT", MsrImGuiStyle.StatusErr);
                             if (ImGui.IsItemHovered())
-                                MsrImGuiWidgets.ShowTooltip("Continuous soak campaign: any sustained fault (>2.0s after 3.0s grace) corrupts the run!");
+                                MsrImGuiWidgets.SetHoverHint("Continuous soak campaign: any sustained fault (>2.0s after 3.0s grace) corrupts the run!", MsrHintTone.Warn, "SOAK");
                         }
                         else
                         {
                             MsrImGuiWidgets.Badge("20% SAN CHECKPOINTS", MsrImGuiStyle.AccentCyan);
                             if (ImGui.IsItemHovered())
-                                MsrImGuiWidgets.ShowTooltip("Saves 20% checkpoints to Group SAN (6s I/O burst); faults roll back to last saved checkpoint.");
+                                MsrImGuiWidgets.SetHoverHint("Saves 20% checkpoints to Group SAN (6s I/O burst); faults roll back to last saved checkpoint.", MsrHintTone.Info, "CKPT");
                         }
                         ImGui.SameLine();
                         MsrImGuiWidgets.Badge("EXPRESS +20%", MsrImGuiStyle.StatusOk);
                         if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip("Finish with >= 20% of deadline remaining for +20% Cr and +25% Reputation!");
+                            MsrImGuiWidgets.SetHoverHint("Finish with >= 20% of deadline remaining for +20% Cr and +25% Reputation!", MsrHintTone.Info, "BONUS");
 
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.TextPrimary,
@@ -722,7 +762,8 @@ namespace ModularServerRack.UI
             // =================================================================
             // 4. LIVE COMPATIBILITY CHECKLIST (MIRRORS CanGroupFit 1:1)
             // =================================================================
-            DrawCompatibilityChecklist(ctx, targetSnap, o, selGrp, selVlanId, autoIsoVlan, startAgg, canAccept, rejectReason);
+            MsrContractCompatChecklist.DrawFullTable(
+                ctx, targetSnap, o, selGrp, selVlanId, autoIsoVlan, startAgg, canAccept, rejectReason, _compatChecklistRows);
 
             ImGui.Spacing();
 
@@ -730,255 +771,6 @@ namespace ModularServerRack.UI
             // 5. STARTING VM FLEET BLUEPRINT & CONTRACT TERMS
             // =================================================================
             DrawVmBlueprintAndTerms(o, oFine, oRepLoss);
-        }
-
-        private void DrawCompatibilityChecklist(
-            MsrConsoleContext ctx,
-            MsrNetworkSnapshot snap,
-            MsrContractOffer o,
-            string targetGroupName,
-            int targetVlanId,
-            bool autoCreateIsoVlan,
-            MsrVmAggregateSpec startAgg,
-            bool overallCanAccept,
-            string overallRejectReason)
-        {
-            if (snap == null) snap = ctx.Snapshot;
-            MsrGroupSnapshot grp = MsrConsoleContext.FindGroup(snap, targetGroupName);
-            long scopeId = MsrHypervisorEngine.GetNetworkScopeId(snap);
-            int ovcCap = grp != null ? MsrHypervisorEngine.GetGroupOvercommitRatio(scopeId, grp.GroupName) : MsrHypervisorEngine.DefaultOvercommitRatio;
-            MsrGroupAllocation used = grp != null ? MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName) : default;
-            float netWanUsed = MsrHypervisorEngine.ComputeNetworkCommittedWanGbps(snap);
-
-            string hdrRight = grp != null ? $"vs Cluster '{grp.GroupName}' ({ovcCap}:1)" : "Network Checks Only";
-            MsrImGuiWidgets.BadgedSectionHeader(
-                "LIVE COMPATIBILITY CHECKLIST",
-                hdrRight,
-                overallCanAccept ? "ALL PASS" : "BLOCKED",
-                overallCanAccept ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn,
-                "Live hardware, VLAN, security, exclusivity, and per-host placement checks against the selected Target Cluster.",
-                MsrImGuiStyle.TextPrimary);
-            ImGui.Spacing();
-
-            _compatChecklistRows.Clear();
-            bool anyIndividualFail = false;
-
-            void AddCheck(bool ok, string badge, string req, string need, string avail)
-            {
-                if (!ok) anyIndividualFail = true;
-                _compatChecklistRows.Add(MsrChecklistRow.Create(ok, badge, req, need, avail));
-            }
-
-            if (grp != null)
-            {
-                // 0. Cluster Role check (Production vs R&D Lab)
-                if (grp.Role == MsrClusterRole.ResearchLab)
-                {
-                    AddCheck(false, "R&D LAB", "Cluster Role", "Production Cluster",
-                        $"Cluster '{grp.GroupName}' is dedicated to R&D Lab — switch role in Research or pick a Production cluster.");
-                }
-
-                // 1. Cluster Exclusivity check
-                MsrActiveContract existingDed = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, grp.GroupName);
-                int activeInGroup = CountActiveContractsInGroup(snap, grp.GroupName);
-                if (existingDed != null)
-                {
-                    AddCheck(false, "BLOCKED", "Cluster Access", "Available Cluster", $"Locked by '{existingDed.Title}'");
-                }
-                else if (o.IsDedicatedGroup)
-                {
-                    bool exclusiveOk = activeInGroup == 0;
-                    AddCheck(exclusiveOk, exclusiveOk ? "OK" : "BUSY", "Exclusive Lease", "Empty Cluster (0 active)",
-                        exclusiveOk ? "Empty & ready for exclusive lease" : $"{activeInGroup} active contract(s) in cluster");
-                }
-
-                // 1B. VLAN Tenancy & Routing Check
-                bool usesWan = o.StartWanGbps > 0.01f || o.InitialDownloadGb > 0.01f || o.UploadResultGb > 0.01f;
-                bool vlanOk = MsrGroupAdmissionService.CanContractUseVlan(
-                    snap, grp.GroupName, targetVlanId, autoCreateIsoVlan,
-                    o.RequiresPinFirewall, o.RequiresBlackBoxL2, o.IsDedicatedGroup,
-                    usesWan, 0, out string vlanReason);
-                string vlanNeed = (o.IsDedicatedGroup || o.RequiresBlackBoxL2) ? "Single-Client Isolated VLAN" : "Compatible VLAN";
-                string vlanHave = autoCreateIsoVlan
-                    ? "+ Auto-Create Isolated VLAN"
-                    : (vlanOk ? $"VLAN {targetVlanId} OK" : vlanReason);
-                AddCheck(vlanOk, vlanOk ? "OK" : "VLAN", "VLAN Segment", vlanNeed, vlanHave);
-
-                // 2. Dedicated Floor Specs vs Shared Offer Headroom Checks
-                if (o.IsDedicatedGroup)
-                {
-                    if (o.MinGroupComputeHosts > 0)
-                    {
-                        bool ok = grp.OnlineComputeCount >= o.MinGroupComputeHosts;
-                        AddCheck(ok, ok ? "OK" : "SHORT", "Floor: Compute Hosts", $"{o.MinGroupComputeHosts} online", $"{grp.OnlineComputeCount} online");
-                    }
-                    if (o.MinGroupCpuCores > 0)
-                    {
-                        bool ok = grp.OnlineCpuCores >= o.MinGroupCpuCores;
-                        AddCheck(ok, ok ? "OK" : "SHORT", "Floor: Physical CPU", $"{o.MinGroupCpuCores} pCPU", $"{grp.OnlineCpuCores} pCPU online");
-                    }
-                    if (o.MinGroupRamGb > 0)
-                    {
-                        bool ok = grp.OnlineRamGb >= o.MinGroupRamGb;
-                        AddCheck(ok, ok ? "OK" : "SHORT", "Floor: ECC RAM", MsrHardwareSpecs.FormatCapacityGb(o.MinGroupRamGb), MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb) + " online");
-                    }
-                    if (o.MinGroupGpuCores > 0 || o.MinGroupGpuVramGb > 0)
-                    {
-                        bool ok = grp.OnlineGpuCores >= o.MinGroupGpuCores && grp.OnlineGpuVramGb >= o.MinGroupGpuVramGb;
-                        AddCheck(ok, ok ? "OK" : "SHORT", "Floor: GPU / VRAM",
-                            $"{o.MinGroupGpuCores} pGPU · {o.MinGroupGpuVramGb} GB",
-                            $"{grp.OnlineGpuCores} pGPU · {grp.OnlineGpuVramGb} GB online");
-                    }
-                    if (o.MinGroupStorageTb > 0.01f || o.MinGroupStorageIoGbps > 0.01f || o.StartTotalStorageTb > 0.01f)
-                    {
-                        float sanThin = MsrHypervisorEngine.GetGroupSanThinRatio(scopeId, grp.GroupName);
-                        float virtualSanCapTb = grp.OnlineStorageTb * sanThin;
-                        bool floorTbOk = grp.OnlineStorageTb >= o.MinGroupStorageTb - 0.05f;
-                        bool floorIoOk = grp.OnlineStorageThroughputGbps >= o.MinGroupStorageIoGbps - 0.05f;
-                        bool quotaOk = used.CommittedStorageTb + o.StartTotalStorageTb <= virtualSanCapTb + 0.05f &&
-                                       used.CommittedStorageIoGbps + startAgg.StorageIoGbps <= grp.OnlineStorageThroughputGbps + 0.05f;
-                        bool ok = grp.OnlineStorageCount > 0 && !used.IsSanFull && floorTbOk && floorIoOk && quotaOk;
-                        string badge = ok ? "OK" : (used.IsSanFull ? "FULL" : "SHORT");
-                        string actualTxt = grp.OnlineStorageCount <= 0
-                            ? "No online Storage Server"
-                            : used.IsSanFull
-                                ? "100% SAN FULL — add SSDs or free space"
-                                : (!quotaOk && used.RdStorageTb > 0.01f)
-                                    ? $"{MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} ({MsrHardwareSpecs.FormatStorageTb(used.RdStorageTb)} R&D held)"
-                                    : $"{MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} · {grp.OnlineStorageThroughputGbps:F1} GB/s";
-                        AddCheck(ok, badge, "Floor: SAN & I/O",
-                            $"{MsrHardwareSpecs.FormatStorageTb(Math.Max(o.MinGroupStorageTb, o.StartTotalStorageTb))} · {Math.Max(o.MinGroupStorageIoGbps, startAgg.StorageIoGbps):F1} GB/s",
-                            actualTxt);
-                    }
-                    if (o.MaxGroupOvercommitRatio > 0)
-                    {
-                        bool ok = ovcCap <= o.MaxGroupOvercommitRatio;
-                        AddCheck(ok, ok ? "OK" : "CAP", "Floor: Max vCPU Cap", $"<= {o.MaxGroupOvercommitRatio}:1", $"Group set to {ovcCap}:1");
-                    }
-                }
-                else
-                {
-                    int maxVcpu = grp.OnlineCpuCores * ovcCap;
-                    int freeVcpu = Math.Max(0, maxVcpu - used.CommittedCpuCores);
-                    bool cpuOk = grp.OnlineComputeCount > 0 && (used.CommittedCpuCores + startAgg.CpuCores <= maxVcpu);
-                    AddCheck(cpuOk, cpuOk ? "OK" : "SHORT", "vCPU Headroom",
-                        $"{startAgg.CpuCores} vCPU",
-                        grp.OnlineComputeCount > 0 ? $"{freeVcpu} free / {maxVcpu} vCPU ({ovcCap}:1)" : "No online Compute Server");
-
-                    int freeRam = Math.Max(0, grp.OnlineRamGb - used.CommittedRamGb);
-                    bool ramOk = used.CommittedRamGb + startAgg.RamGb <= grp.OnlineRamGb;
-                    AddCheck(ramOk, ramOk ? "OK" : "SHORT", "ECC Memory (1:1)",
-                        MsrHardwareSpecs.FormatCapacityGb(startAgg.RamGb),
-                        $"{MsrHardwareSpecs.FormatCapacityGb(freeRam)} free / {MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb)}");
-
-                    if (startAgg.GpuCores > 0 || startAgg.GpuVramGb > 0)
-                    {
-                        int maxVgpu = grp.OnlineGpuCores * ovcCap;
-                        int freeVgpu = Math.Max(0, maxVgpu - used.CommittedGpuCores);
-                        int freeVram = Math.Max(0, grp.OnlineGpuVramGb - used.CommittedGpuVramGb);
-                        bool gpuOk = grp.OnlineComputeCount > 0 &&
-                                     used.CommittedGpuCores + startAgg.GpuCores <= maxVgpu &&
-                                     used.CommittedGpuVramGb + startAgg.GpuVramGb <= grp.OnlineGpuVramGb;
-                        AddCheck(gpuOk, gpuOk ? "OK" : "SHORT", "vGPU & VRAM",
-                            $"{startAgg.GpuCores} vGPU · {startAgg.GpuVramGb} GB",
-                            $"{freeVgpu}/{maxVgpu} vGPU ({ovcCap}:1) · {freeVram} GB free");
-                    }
-
-                    float sanThin = MsrHypervisorEngine.GetGroupSanThinRatio(scopeId, grp.GroupName);
-                    float virtualSanCapTb = grp.OnlineStorageTb * sanThin;
-                    float freeTb = Math.Max(0f, virtualSanCapTb - used.CommittedStorageTb);
-                    float freeIo = Math.Max(0f, grp.OnlineStorageThroughputGbps - used.CommittedStorageIoGbps);
-                    bool sanOk = grp.OnlineStorageCount > 0 &&
-                                 !used.IsSanFull &&
-                                 used.CommittedStorageTb + o.StartTotalStorageTb <= virtualSanCapTb + 0.05f &&
-                                 used.CommittedStorageIoGbps + startAgg.StorageIoGbps <= grp.OnlineStorageThroughputGbps + 0.05f;
-                    string thinTag = sanThin > 1.01f ? $" ({MsrHypervisorEngine.FormatSanThinRatioShort(sanThin)})" : string.Empty;
-                    string sanAvailTxt = grp.OnlineStorageCount <= 0
-                        ? "No online Storage Server"
-                        : used.IsSanFull
-                            ? "100% SAN FULL — add SSDs or free space"
-                            : $"{MsrHardwareSpecs.FormatStorageTb(freeTb)} · {freeIo:F1} GB/s free{thinTag}";
-                    AddCheck(sanOk, sanOk ? "OK" : (used.IsSanFull ? "FULL" : "SHORT"), "SAN Capacity & I/O",
-                        $"{MsrHardwareSpecs.FormatStorageTb(o.StartTotalStorageTb)} · {startAgg.StorageIoGbps:F1} GB/s",
-                        sanAvailTxt);
-                }
-            }
-
-            // 3. Shared Network Fabric Checks
-            bool lanOk = snap.TotalLanMaxServers > 0 && !snap.LanCapacityShortfall;
-            AddCheck(lanOk, lanOk ? "OK" : "SHORT", "LAN Switch Fabric",
-                "Non-oversubscribed LAN",
-                snap.TotalLanMaxServers > 0
-                    ? $"{snap.ManagedServers} / {snap.TotalLanMaxServers} servers ({MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalLanFabricGbps)})"
-                    : "Install a LAN Switch Module");
-
-            float freeWan = Math.Max(0f, snap.TotalWanBandwidthGbps - netWanUsed);
-            bool wanTierOk = o.MinWanTier <= 1 || snap.BestWanTier >= o.MinWanTier;
-            bool wanBwOk = snap.TotalWanBandwidthGbps > 0.01f && (netWanUsed + startAgg.WanGbps <= snap.TotalWanBandwidthGbps + 0.05f);
-            bool wanOk = wanTierOk && wanBwOk;
-            string wanNeedStr = o.MinWanTier >= 2
-                ? $"{startAgg.WanGbps:F1} Gbps · T{o.MinWanTier}+ (<={MsrHardwareSpecs.GetWan(o.MinWanTier).LatencyMs}ms)"
-                : $"{startAgg.WanGbps:F1} Gbps WAN";
-            string wanHaveStr = snap.TotalWanBandwidthGbps > 0.01f
-                ? $"{freeWan:F1} / {snap.TotalWanBandwidthGbps:F1} Gbps free (T{snap.BestWanTier} · {snap.BestWanLatencyMs}ms)"
-                : "No WAN Uplink installed";
-            AddCheck(wanOk, wanOk ? "OK" : "SHORT", "WAN Uplink & Latency", wanNeedStr, wanHaveStr);
-
-            // 4. Firewall Security Gate (when required)
-            if (o.RequiresBlackBoxL2 || o.RequiresPinFirewall)
-            {
-                bool secOk = o.RequiresBlackBoxL2
-                    ? snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox
-                    : (snap.HasFirewall && snap.HasPin && snap.PrimaryFirewallRackOnline);
-                string secNeed = o.RequiresBlackBoxL2 ? "PIN ON + Wireless OFF" : "Firewall PIN ON";
-                string secBadge = secOk ? "OK" : "POLICY";
-                string secHave;
-                if (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
-                {
-                    secHave = "No powered Firewall Module";
-                }
-                else if (o.RequiresBlackBoxL2 && snap.IsBridgedAirGapBroken)
-                {
-                    secBadge = "BRIDGED";
-                    secHave = "Air-gap broken (bridged wireless/unsecured firewall)";
-                }
-                else
-                {
-                    secHave = $"PIN {(snap.HasPin ? "ON" : "OFF")} · Wireless {(snap.WirelessEnabled ? "ON" : "OFF")}";
-                }
-                AddCheck(secOk, secBadge, "Firewall Security", secNeed, secHave);
-            }
-
-            // 5. Final Strict Per-Host Bin-Packing Verification (100% parity with CanAcceptOffer)
-            if (grp != null && !overallCanAccept && !anyIndividualFail && !string.IsNullOrEmpty(overallRejectReason))
-                AddCheck(false, "PACKING", "Single-Host Fit", "Each VM fits 1 server", overallRejectReason);
-
-            MsrImGuiWidgets.StatusChecklistTable(
-                $"##OfferCompatTbl_{o.OfferId}",
-                _compatChecklistRows,
-                requirementHeader: "Requirement",
-                neededHeader: "Needed",
-                actualHeader: "Target Cluster / Network",
-                widestBadgeHint: "BLOCKED");
-
-            // Helpful contextual shortcut when Security policy or Cluster config is the blocker
-            if (!overallCanAccept && grp != null)
-            {
-                bool secIssue = (o.RequiresBlackBoxL2 && snap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox) ||
-                                (o.RequiresPinFirewall && !(snap.HasFirewall && snap.HasPin && snap.PrimaryFirewallRackOnline));
-                if (secIssue)
-                {
-                    ImGui.Spacing();
-                    if (MsrImGuiWidgets.Button("Open Site Security in MSR-VE##DealJumpSec", MsrImGuiStyle.TonePrimary))
-                        ctx.OpenSiteSecurity(snap.ScopeId);
-                }
-                else
-                {
-                    ImGui.Spacing();
-                    if (MsrImGuiWidgets.Button($"Inspect Cluster '{grp.GroupName}'##DealJumpGrp", MsrImGuiStyle.ToneDark))
-                        ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterRoot, snap.ScopeId);
-                }
-            }
         }
 
         private static void DrawVmBlueprintAndTerms(MsrContractOffer o, int breachFine, int breachRep)
@@ -1022,21 +814,6 @@ namespace ModularServerRack.UI
             }
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted,
                 $"Breach / Miss Penalty: -{breachFine:N0} Cr fine & -{breachRep} Sector Rep · Initial 20s free cancel grace window.");
-        }
-
-        private static int CountActiveContractsInGroup(MsrNetworkSnapshot snap, string groupName)
-        {
-            List<MsrActiveContract> list = MsrHypervisorEngine.GetContractsForSnapshot(snap);
-            int count = 0;
-            for (int i = 0; i < list.Count; i++)
-            {
-                MsrActiveContract c = list[i];
-                if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice) continue;
-                bool inGrp = string.Equals(c.GroupName, groupName, StringComparison.OrdinalIgnoreCase);
-                bool migIn = c.Phase == MsrContractPhase.Migrating && string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase);
-                if (inGrp || migIn) count++;
-            }
-            return count;
         }
 
         private bool FindBestFittingGroup(

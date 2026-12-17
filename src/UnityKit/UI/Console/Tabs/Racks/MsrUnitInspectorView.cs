@@ -146,14 +146,13 @@ namespace ModularServerRack.UI
                 int groupableCount = MsrConsoleFormatters.CountGroupableServers(rack);
                 bool hasGroupable = groupableCount > 0;
                 string rackGrpState = hasGroupable ? MsrConsoleFormatters.DescribeRackGroupState(rack) : string.Empty;
-                bool canPickCluster = hasGroupable && !ctx.ViewOnly && snap.Groups.Count > 0;
-                string clusterPreview = rackGrpState == "UNASSIGNED" ? "Cluster: Unassigned"
-                                      : rackGrpState == "MIXED GROUPS" ? "Cluster: Mixed"
-                                      : $"Cluster: {rackGrpState}";
-                string clusterBadgeTxt = $"CLUSTER: {rackGrpState}";
-                float clusterCtrlW = !hasGroupable ? 0f
-                                   : canPickCluster ? MsrImGuiWidgets.MeasureComboWidth(clusterPreview, minWidth: 165f, maxWidth: 340f)
-                                   : MsrImGuiWidgets.MeasureBadgeWidth(clusterBadgeTxt);
+                bool canAssign = hasGroupable && !ctx.ViewOnly && snap.Groups.Count > 0;
+                string rackPoolBadge = string.Empty;
+                string rackAssBtnLbl = string.Empty;
+                int rackUnassCount = 0;
+                float clusterCtrlW = hasGroupable
+                    ? MsrGroupPicker.MeasureRackAssignControlsWidth(rack, rackGrpState, canAssign, out rackPoolBadge, out rackAssBtnLbl, out rackUnassCount)
+                    : 0f;
 
                 float badgeW = MsrImGuiWidgets.MeasureBadgeWidth(stTxt);
                 bool clusterInline = hasGroupable && (140f + badgeW + clusterCtrlW + rightBtnsW + 32f <= availW);
@@ -169,7 +168,7 @@ namespace ModularServerRack.UI
 
                 if (clusterInline)
                 {
-                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, clusterPreview, clusterBadgeTxt, canPickCluster, clusterCtrlW, snap);
+                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, rackPoolBadge, rackAssBtnLbl, rackUnassCount, canAssign, snap);
                     ImGui.SameLine();
                 }
 
@@ -209,9 +208,9 @@ namespace ModularServerRack.UI
                     if (!confirmingOff && requiresOffConfirm && ImGui.IsItemHovered())
                     {
                         string warnTip = rackHostedVms > 0
-                            ? $"This rack currently hosts {rackHostedVms} active VM(s). Turning power OFF requires 2-step confirmation."
-                            : "This rack contributes to an active Dedicated Group Hardware Floor. Turning power OFF requires 2-step confirmation.";
-                        MsrImGuiWidgets.ShowTooltip(warnTip);
+                            ? $"Rack hosts {rackHostedVms} active VM(s) — turning power OFF requires 2-step confirmation."
+                            : "Rack contributes to an active Dedicated Group Hardware Floor — turning power OFF requires 2-step confirmation.";
+                        MsrImGuiWidgets.SetHoverHint(warnTip, MsrHintTone.Warn, "POWER");
                     }
                 }
 
@@ -280,7 +279,7 @@ namespace ModularServerRack.UI
                 }
 
                 if (hasGroupable && !clusterInline)
-                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, clusterPreview, clusterBadgeTxt, canPickCluster, clusterCtrlW, snap);
+                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, rackPoolBadge, rackAssBtnLbl, rackUnassCount, canAssign, snap);
             });
         }
 
@@ -463,33 +462,36 @@ namespace ModularServerRack.UI
                     encLoad > 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk));
             ImGui.Spacing();
 
-            // Bulk-assign all seated blades in this 4U Enclosure to a single Cluster
-            if (enclosure.SeatedBladeCount > 0 && !ctx.ViewOnly && snap.Groups.Count > 0)
+            // Safe per-blade VE pool assignment launcher (never blindly overwrites a mixed enclosure)
+            if (enclosure.SeatedBladeCount > 0)
             {
-                string preview = encGrpState == "UNASSIGNED" ? "Assign All Blades to Cluster..."
-                               : encGrpState == "MIXED GROUPS" ? "Blades: Mixed (Assign All...)"
-                               : $"All Blades: {encGrpState}";
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Bulk Cluster Assign:");
-                ImGui.SameLine();
-                if (MsrImGuiWidgets.BeginAutoCombo("##EncBulkGrpCombo", preview, minWidth: 215f, maxWidth: 360f))
+                int unBlades = 0;
+                if (enclosure.Blades != null)
                 {
-                    for (int g = 0; g < snap.Groups.Count; g++)
-                    {
-                        string gName = snap.Groups[g].GroupName;
-                        bool isAll = string.Equals(encGrpState, gName, StringComparison.OrdinalIgnoreCase);
-                        if (ImGui.Selectable($"{gName}##ebg_{g}", isAll) && !ctx.GuardPreviewMutation($"Assign All Blades -> {gName}"))
-                        {
-                            ctx.Motherboard.SendSetUnitGroup(enclosure.TargetThing, gName);
-                            ctx.RequestRefresh();
-                        }
-                    }
-                    ImGui.Separator();
-                    if (ImGui.Selectable("(Unassign All Blades)##ebg_clear", encGrpState == "UNASSIGNED") && !ctx.GuardPreviewMutation("Unassign All Blades"))
-                    {
-                        ctx.Motherboard.SendSetUnitGroup(enclosure.TargetThing, string.Empty);
-                        ctx.RequestRefresh();
-                    }
-                    ImGui.EndCombo();
+                    for (int b = 0; b < enclosure.Blades.Length; b++)
+                        if (enclosure.Blades[b] != null && string.IsNullOrEmpty(enclosure.Blades[b].GroupName))
+                            unBlades++;
+                }
+
+                string encBadge = encGrpState == "UNASSIGNED" ? "ALL UNASSIGNED"
+                                : encGrpState == "MIXED GROUPS" ? "MIXED POOLS"
+                                : encGrpState;
+                Vector4 encBadgeCol = encGrpState == "UNASSIGNED" ? MsrImGuiStyle.StatusWarn
+                                    : encGrpState == "MIXED GROUPS" ? MsrImGuiStyle.AccentCyan
+                                    : MsrImGuiStyle.AccentOrange;
+
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Blade Pools:");
+                ImGui.SameLine();
+                MsrImGuiWidgets.Badge(encBadge, encBadgeCol);
+
+                if (!ctx.ViewOnly && snap.Groups.Count > 0)
+                {
+                    ImGui.SameLine();
+                    string assLbl = unBlades > 0
+                        ? $"Assign Blades ({unBlades} Unassigned)...##EncAssBtn"
+                        : "Assign Blades...##EncAssBtn";
+                    if (MsrImGuiWidgets.Button(assLbl, unBlades > 0 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark))
+                        ctx.HardwareAssignPopup.OpenForEnclosure(snap, parentRack, enclosure);
                 }
                 ImGui.Spacing();
             }

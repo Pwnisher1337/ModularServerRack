@@ -1,14 +1,70 @@
+using ImGuiNET;
 using ModularServerRack.Simulation;
 using UnityEngine;
 
 namespace ModularServerRack.UI
 {
     /// <summary>
-    /// Shared Rack list card (mirroring <see cref="MsrGroupSummaryCard"/>) displaying rack status dot,
-    /// thermal/fault tag, U-slot fill, live power, Dedicated Lease border tint, and bottom power/fault micro-bar.
+    /// Shared Rack list card and compact fault-first Rack Health pill displaying rack status dot,
+    /// thermal/fault tag, U-slot fill, live power, Dedicated Lease border tint, and power micro-bar.
     /// </summary>
     internal static class MsrRackSummaryCard
     {
+        public static float MeasureCompactPillHeight() => Mathf.Ceil(MsrImGuiWidgets.LineHeight * 2f + 13f);
+
+        /// <summary>
+        /// Compact 2-line clickable Rack Health pill used in Executive Overview and multi-rack grids.
+        /// Quiet neutral chrome when online/nominal; vivid amber/red accent stripe when faulted.
+        /// </summary>
+        public static bool DrawCompactPill(ImDrawListPtr dl, MsrRackSnapshot rack, int idx, float width, float height)
+        {
+            if (rack == null) return false;
+
+            bool faulted = MsrConsoleFormatters.IsRackFaulted(rack);
+            (string stTxt, Vector4 stCol) = MsrConsoleFormatters.GetRackStatus(rack);
+            Vector4 accent = faulted ? stCol : (rack.IsOnline ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusOff);
+
+            Vector2 pMin = ImGui.GetCursorScreenPos();
+            Vector2 pMax = new Vector2(pMin.x + width, pMin.y + height);
+            bool clicked = ImGui.InvisibleButton($"##MsrRkPill_{idx}_{rack.ReferenceId}", new Vector2(width, height));
+            bool hovered = ImGui.IsItemHovered();
+
+            Vector4 bg = hovered ? MsrImGuiStyle.CardHoverBg
+                       : faulted ? new Vector4(stCol.x * 0.16f + 0.06f, stCol.y * 0.16f + 0.06f, stCol.z * 0.16f + 0.07f, 1f)
+                       : MsrImGuiStyle.CardBg;
+            Vector4 border = hovered ? accent : (faulted ? stCol : MsrImGuiStyle.BorderSubtle);
+
+            dl.AddRectFilled(pMin, pMax, MsrImGuiStyle.ToU32(bg), 4f);
+            if (faulted)
+                dl.AddRectFilled(pMin, new Vector2(pMin.x + 3f, pMax.y), MsrImGuiStyle.ToU32(stCol), 4f);
+            dl.AddRect(pMin, pMax, MsrImGuiStyle.ToU32(border), 4f, ImDrawFlags.None, 1f);
+
+            float lh = MsrImGuiWidgets.LineHeight;
+            float y1 = pMin.y + 5f;
+            float y2 = y1 + lh + 2f;
+
+            float xL = pMin.x + 10f;
+            dl.AddCircleFilled(new Vector2(xL + 2f, y1 + lh * 0.5f), 3.2f, MsrImGuiStyle.ToU32(accent));
+
+            string rightTop = faulted ? stTxt : $"{rack.ChassisTempC:F0}°C";
+            Vector4 rightTopCol = faulted ? stCol : MsrConsoleFormatters.GetThermalColor(rack.ThermalStatus);
+            float rtW = ImGui.CalcTextSize(rightTop).x;
+            float nameBudget = Mathf.Max(42f, width - 22f - rtW - 8f);
+            dl.AddText(new Vector2(xL + 9f, y1), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                MsrImGuiWidgets.TruncateToWidth(rack.DisplayName, nameBudget));
+            dl.AddText(new Vector2(pMax.x - 8f - rtW, y1), MsrImGuiStyle.ToU32(rightTopCol), rightTop);
+
+            string sub = faulted && rack.IsLowPressureShutdown
+                ? $"{rack.AmbientPressureKpa:F0} kPa · Halted"
+                : faulted && rack.ThermalStatus == MsrThermalStatus.Throttling
+                    ? $"{rack.ChassisTempC:F1}°C · {rack.PerformanceScale * 100f:F0}% clk"
+                    : $"{rack.UsedU}/12U · {MsrHardwareSpecs.FormatPower(rack.Watts)}";
+            dl.AddText(new Vector2(xL + 9f, y2), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                MsrImGuiWidgets.TruncateToWidth(sub, width - 22f));
+
+            return clicked;
+        }
+
         public static bool Draw(
             MsrNetworkSnapshot snap,
             MsrRackSnapshot rack,
@@ -76,7 +132,6 @@ namespace ModularServerRack.UI
                 selected: selected,
                 rightTag: rightTag,
                 rightTagColor: faulted ? MsrImGuiStyle.StatusErr : MsrConsoleFormatters.GetThermalColor(rack.ThermalStatus),
-                drawHoverTooltip: () => MsrConsoleFormatters.DrawRackHoverTooltip(rack),
                 borderColor: borderTint,
                 progressFrac: rack.IsOnline || faulted ? (float?)barFrac : null,
                 progressColor: barCol);

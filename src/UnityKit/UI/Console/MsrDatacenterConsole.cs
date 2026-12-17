@@ -42,6 +42,7 @@ namespace ModularServerRack.UI
             inst._ctx.SelectedGroupName = string.Empty;
             inst._ctx.HasExplicitGroupSelection = false;
             inst._ctx.MsrVeSelection = default;
+            inst._ctx.HardwareAssignPopup.Close();
             for (int i = 0; i < inst._tabs.Length; i++)
                 inst._tabs[i].OnComputerChanged(inst._ctx);
         }
@@ -104,6 +105,7 @@ namespace ModularServerRack.UI
                 {
                     if (expanded)
                     {
+                        MsrImGuiWidgets.BeginConsoleFrameHints();
                         inst.DrawTopToolbar(isLaptop: false, showTabs: true);
                         ImGui.Separator();
 
@@ -196,6 +198,8 @@ namespace ModularServerRack.UI
 
             _popupWindows.Add(_perfPopup);
             _popupWindows.Add(_ctx.TelemetryPopup);
+            _popupWindows.Add(_ctx.HardwareAssignPopup);
+            _popupWindows.Add(_ctx.ContractDeployPopup);
         }
 
         public static void Open(MsrRackControlMotherboard motherboard)
@@ -213,6 +217,10 @@ namespace ModularServerRack.UI
         public static void Close()
         {
             if (!Instance._isOpen) return;
+            if (Instance._ctx.ContractDeployPopup.TryHandleEscape())
+                return;
+            if (Instance._ctx.HardwareAssignPopup.TryHandleEscape())
+                return;
             IMsrConsoleTab activeTab = Instance.GetActiveTab();
             if (activeTab != null && activeTab.TryHandleEscape(Instance._ctx))
                 return;
@@ -311,6 +319,8 @@ namespace ModularServerRack.UI
             _activeMotherboard = null;
             _ctx.Motherboard = null;
             _ctx.TelemetryPopup?.Close();
+            _ctx.HardwareAssignPopup?.Close();
+            _ctx.ContractDeployPopup?.Close();
 
             for (int i = 0; i < _tabs.Length; i++)
                 _tabs[i].OnClose(_ctx);
@@ -461,6 +471,7 @@ namespace ModularServerRack.UI
 
                         if (expanded)
                         {
+                            MsrImGuiWidgets.BeginConsoleFrameHints();
                             DrawTopToolbar(isLaptop, showTabs: !laptopUnlinked && !laptopOutOfRange && !requiresPinAuth);
 
                             if (_isOpen)
@@ -587,8 +598,6 @@ namespace ModularServerRack.UI
             {
                 if (MsrImGuiWidgets.Button("Perf##ToolbarPerfBtn", _perfPopup.IsOpen ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
                     _perfPopup.Toggle();
-                if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip("Open floating Performance Diagnostics window (live ms/tick, charts & GC allocations).");
                 ImGui.SameLine();
             }
 
@@ -611,24 +620,18 @@ namespace ModularServerRack.UI
                     _isFullscreen = true;
                 }
             }
-            if (ImGui.IsItemHovered())
-            {
-                MsrImGuiWidgets.ShowTooltip(_isFullscreen
-                    ? "Restore previous movable & resizable console window."
-                    : "Expand console to fill the viewport with 6% padding on all sides.");
-            }
 
             ImGui.SameLine();
             if (MsrImGuiWidgets.Button(resumeLabel, _isResumed ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
                 SetResumedMode(!_isResumed);
             if (ImGui.IsItemHovered())
             {
-                ImGui.BeginTooltip();
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, _isResumed ? "Return Cursor Focus" : "Walk Around (Live Pinned Window)");
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, _isResumed
-                    ? "Re-lock input to this console for typing & clicking."
-                    : "Release mouse & movement while keeping this window live on screen.\nHold ALT anytime to click window controls again.");
-                ImGui.EndTooltip();
+                MsrImGuiWidgets.SetHoverHint(
+                    _isResumed
+                        ? "Return cursor focus to this console for typing & clicking."
+                        : "Walk around with this window pinned live — hold ALT anytime to click controls again.",
+                    MsrHintTone.Info,
+                    "PIN");
             }
 
             ImGui.SameLine();
@@ -638,6 +641,11 @@ namespace ModularServerRack.UI
 
         private void DrawBottomStatusBar(bool isLaptop, bool locked, bool unlinked, bool outOfRange)
         {
+            const float resizeGripClearance = 24f;
+            float fullAvailW = Mathf.Max(140f, ImGui.GetContentRegionAvail().x - resizeGripClearance);
+            if (MsrImGuiWidgets.DrawHoverHintLine(fullAvailW))
+                return;
+
             MsrNetworkSnapshot snap = _ctx.Snapshot;
             if (locked)
             {
@@ -665,7 +673,6 @@ namespace ModularServerRack.UI
                 tierTotalW += ImGui.CalcTextSize(tierStrs[t]).x;
                 if (t > 0) tierTotalW += gap;
             }
-            const float resizeGripClearance = 24f;
             float rightBlockW = tierTotalW + resizeGripClearance;
 
             string secTag = snap.HasFirewall

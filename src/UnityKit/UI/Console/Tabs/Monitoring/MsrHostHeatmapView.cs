@@ -129,37 +129,49 @@ namespace ModularServerRack.UI
             int cols = Mathf.Clamp(Mathf.FloorToInt((availW + GapX) / (MinTileW + GapX)), 2, 8);
             int rowCount = (_filteredIndices.Count + cols - 1) / cols;
 
-            ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(GapX * 0.5f, GapY * 0.5f));
-            bool tblOpen = ImGui.BeginTable("##HostHeatmapGrid", cols, ImGuiTableFlags.SizingStretchSame);
-            ImGui.PopStyleVar();
+            float inspectorH = Mathf.Ceil(MsrImGuiWidgets.LineHeight * 2f + 20f);
+            float scrollH = Mathf.Max(110f, ImGui.GetContentRegionAvail().y - inspectorH - 6f);
+            int hoveredTileIdx = -1;
 
-            if (tblOpen)
+            if (ImGui.BeginChild("##HostHeatmapGridScroll", new Vector2(0f, scrollH), false))
             {
-                using (var clipper = MsrListClipper.Begin(rowCount, TileH + GapY))
+                ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(GapX * 0.5f, GapY * 0.5f));
+                bool tblOpen = ImGui.BeginTable("##HostHeatmapGrid", cols, ImGuiTableFlags.SizingStretchSame);
+                ImGui.PopStyleVar();
+
+                if (tblOpen)
                 {
-                    while (clipper.Step())
+                    using (var clipper = MsrListClipper.Begin(rowCount, TileH + GapY))
                     {
-                        for (int r = clipper.DisplayStart; r < clipper.DisplayEnd; r++)
+                        while (clipper.Step())
                         {
-                            ImGui.TableNextRow(ImGuiTableRowFlags.None, TileH + GapY);
-                            int baseIdx = r * cols;
-                            for (int c = 0; c < cols; c++)
+                            for (int r = clipper.DisplayStart; r < clipper.DisplayEnd; r++)
                             {
-                                ImGui.TableSetColumnIndex(c);
-                                int fi = baseIdx + c;
-                                if (fi < _filteredIndices.Count)
+                                ImGui.TableNextRow(ImGuiTableRowFlags.None, TileH + GapY);
+                                int baseIdx = r * cols;
+                                for (int c = 0; c < cols; c++)
                                 {
-                                    int tileIdx = _filteredIndices[fi];
-                                    DrawTile(ctx, _allTiles[tileIdx], tileIdx);
+                                    ImGui.TableSetColumnIndex(c);
+                                    int fi = baseIdx + c;
+                                    if (fi < _filteredIndices.Count)
+                                    {
+                                        int tileIdx = _filteredIndices[fi];
+                                        if (DrawTile(ctx, _allTiles[tileIdx], tileIdx))
+                                            hoveredTileIdx = tileIdx;
+                                    }
                                 }
                             }
                         }
                     }
+                    ImGui.EndTable();
                 }
-                ImGui.EndTable();
-            }
 
-            DrawContextPopup(ctx);
+                DrawContextPopup(ctx);
+            }
+            ImGui.EndChild();
+
+            ImGui.Spacing();
+            DrawFixedInspectorStrip(hoveredTileIdx, inspectorH);
         }
 
         private void DrawToolbar()
@@ -229,7 +241,7 @@ namespace ModularServerRack.UI
             }
         }
 
-        private void DrawTile(MsrConsoleContext ctx, in MsrHostHeatmapTile tile, int tileIdx)
+        private bool DrawTile(MsrConsoleContext ctx, in MsrHostHeatmapTile tile, int tileIdx)
         {
             float w = Mathf.Max(80f, ImGui.GetContentRegionAvail().x);
             Vector2 pos = ImGui.GetCursorScreenPos();
@@ -285,9 +297,6 @@ namespace ModularServerRack.UI
                 MsrImGuiStyle.ToU32(tile.OverallSeverity >= 3 ? heatCol : MsrImGuiStyle.TextSecondary),
                 MsrImGuiWidgets.TruncateToWidth(tile.MetricsLine, w - 16f));
 
-            if (hovered && MsrUiRuntime.CursorVisible)
-                DrawTileTooltip(tile);
-
             if (clicked)
             {
                 if (ImGui.GetIO().KeyShift)
@@ -306,70 +315,81 @@ namespace ModularServerRack.UI
                 _contextMenuUnitRefId = tile.UnitRefId;
                 ImGui.OpenPopup("##HeatmapTileMenu");
             }
+
+            return hovered && MsrUiRuntime.CursorVisible;
         }
 
-        private void DrawTileTooltip(in MsrHostHeatmapTile tile)
+        private void DrawFixedInspectorStrip(int hoveredTileIdx, float stripH)
         {
+            float w = Mathf.Max(220f, ImGui.GetContentRegionAvail().x);
+            Vector2 pos = ImGui.GetCursorScreenPos();
+            Vector2 max = pos + new Vector2(w, stripH);
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+            float lineH = MsrImGuiWidgets.LineHeight;
+
+            if (hoveredTileIdx < 0 || hoveredTileIdx >= _allTiles.Count)
+            {
+                dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 5f);
+                dl.AddRect(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), 5f, 1f);
+                dl.AddRectFilled(pos + new Vector2(1f, 5f), pos + new Vector2(4f, stripH - 5f), MsrImGuiStyle.ToU32(MsrImGuiStyle.Border), 2f);
+                dl.AddText(pos + new Vector2(12f, 7f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary),
+                    MsrImGuiWidgets.TruncateToWidth("HOST INSPECTOR  —  Hover any host tile above to inspect silicon, delay, temperature & running VMs", w - 24f));
+                dl.AddText(pos + new Vector2(12f, 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                    MsrImGuiWidgets.TruncateToWidth("Left-click: Open in Hardware  ·  Shift+Click: 3D Locate Beacon  ·  Right-click: Triage & Maintenance Menu", w - 24f));
+                ImGui.Dummy(new Vector2(w, stripH));
+                return;
+            }
+
+            MsrHostHeatmapTile tile = _allTiles[hoveredTileIdx];
             MsrUnitSnapshot u = tile.Unit;
             MsrRackSnapshot rk = tile.Rack;
-            if (u == null || rk == null) return;
+            if (u == null || rk == null)
+            {
+                ImGui.Dummy(new Vector2(w, stripH));
+                return;
+            }
 
-            ImGui.BeginTooltip();
+            Vector4 heatCol = EvaluateTileHeatColor(tile);
+            dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.CardBg), 5f);
+            dl.AddRect(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.Border), 5f, 1f);
+            dl.AddRectFilled(pos + new Vector2(1f, 5f), pos + new Vector2(4.5f, stripH - 5f), MsrImGuiStyle.ToU32(heatCol), 2f);
+
             string sitePrefix = !string.IsNullOrEmpty(tile.SiteNetworkId) ? $"{tile.SiteNetworkId} · " : string.Empty;
-            MsrImGuiWidgets.TextColored(EvaluateTileHeatColor(tile), $"{u.DisplayName}  ({MsrConsoleFormatters.FormatUnitURange(u)} · {sitePrefix}{rk.DisplayName})");
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                $"Cluster: {(string.IsNullOrEmpty(u.GroupName) ? "Unassigned" : u.GroupName)} · Temp: {tile.RackTempC:F1}°C · Scale: {rk.PerformanceScale * 100f:F0}%");
+            string grpName = string.IsNullOrEmpty(u.GroupName) ? "Unassigned" : u.GroupName;
+            string maintTxt = u.IsDraining
+                ? $"  ·  DRAINING {u.MaintenanceDrainProgress01 * 100f:F0}%"
+                : (u.IsInMaintenance ? "  ·  MAINTENANCE" : string.Empty);
 
-            if (u.IsDraining)
-            {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
-                    $"Maintenance: DRAINING ({u.MaintenanceDrainProgress01 * 100f:F0}%) — migrating VMs before safe pull");
-            }
-            else if (u.IsInMaintenance)
-            {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn,
-                    "Maintenance: IN MAINTENANCE — Safe for Wrench/Screwdriver hardware service");
-            }
+            string line1 = $"{u.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(u)} · {sitePrefix}{rk.DisplayName})   ·   Cluster: {grpName}   ·   {tile.RackTempC:F1}°C · Scale {rk.PerformanceScale * 100f:F0}%{maintTxt}";
 
+            string line2;
             if (u.IsCompute)
             {
-                string gpuLine = u.Specs.GpuCores > 0
-                    ? $" · {u.Specs.GpuCores} pGPU ({u.Specs.AvgGpuClockGhz:F2} GHz, {u.Specs.GpuVramGb}G VRAM)"
+                string gpuPart = u.Specs.GpuCores > 0
+                    ? $" · {u.Specs.GpuCores} pGPU {u.Specs.AvgGpuClockGhz:F2}GHz ({u.Specs.GpuVramGb}G)"
                     : string.Empty;
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary,
-                    $"Silicon: {u.Specs.CpuCores} pCPU ({u.Specs.AvgCpuClockGhz:F2} GHz) · {MsrHardwareSpecs.FormatCapacityGb(u.Specs.RamGb)} RAM{gpuLine}");
-                MsrImGuiWidgets.TextColored(tile.MaxDelayMs > 20f ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextSecondary,
-                    $"Queue Delay: CPU {u.HostCpuDelayMs:F0} ms · GPU {u.HostGpuDelayMs:F0} ms · Pinned: {tile.PinnedVmCount} · Clock-Cap: {tile.ClockCappedVmCount}");
-
+                string queuePart = $"Delay CPU {u.HostCpuDelayMs:F0}ms / GPU {u.HostGpuDelayMs:F0}ms · Pin {tile.PinnedVmCount} · Cap {tile.ClockCappedVmCount}";
                 MsrHostVmStats hs = MsrConsoleFormatters.GetHostVmStats(u.ReferenceId);
+                string vmList = "0 VMs (Idle)";
                 if (hs.HostedVms != null && hs.HostedVms.Count > 0)
                 {
-                    ImGui.Separator();
-                    int limit = Math.Min(5, hs.HostedVms.Count);
-                    for (int i = 0; i < limit; i++)
-                    {
-                        MsrVmInstance vm = hs.HostedVms[i];
-                        string archTag = vm.VmId < 0
-                            ? "R&D"
-                            : (_vmToContract.TryGetValue(vm.VmId, out MsrActiveContract hc)
-                                ? MsrComputePhysics.GetArchetypeShortTag(hc.Archetype)
-                                : "VM");
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                            $"  [{archTag}] {vm.Name} · {vm.EffectiveDelayMs:F0} ms{(vm.IsHostPinned ? " [PIN]" : "")}");
-                    }
-                    if (hs.HostedVms.Count > 5)
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"  ... +{hs.HostedVms.Count - 5} more VM(s)");
+                    int showN = Math.Min(3, hs.HostedVms.Count);
+                    var names = new string[showN];
+                    for (int i = 0; i < showN; i++)
+                        names[i] = $"{hs.HostedVms[i].Name} ({hs.HostedVms[i].EffectiveDelayMs:F0}ms)";
+                    string more = hs.HostedVms.Count > showN ? $" +{hs.HostedVms.Count - showN}" : string.Empty;
+                    vmList = $"{hs.HostedVms.Count} VMs: {string.Join(", ", names)}{more}";
                 }
+                line2 = $"{u.Specs.CpuCores} pCPU {u.Specs.AvgCpuClockGhz:F2}GHz · {MsrHardwareSpecs.FormatCapacityGb(u.Specs.RamGb)}{gpuPart}   |   {queuePart}   |   {vmList}";
             }
             else
             {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary,
-                    $"SAN: {MsrHardwareSpecs.FormatStorageTb(u.Specs.StorageTb)} · {u.Specs.StorageThroughputGbps:F1} GB/s ({u.SsdCount}/8 SSDs)");
+                line2 = $"SAN Storage: {MsrHardwareSpecs.FormatStorageTb(u.Specs.StorageTb)} · {u.Specs.StorageThroughputGbps:F1} GB/s ({u.SsdCount}/8 SSDs)";
             }
 
-            ImGui.Separator();
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Left-click: Inspect  ·  Shift+Click: 3D Locate  ·  Right-click: Triage Menu");
-            ImGui.EndTooltip();
+            dl.AddText(pos + new Vector2(12f, 7f), MsrImGuiStyle.ToU32(heatCol), MsrImGuiWidgets.TruncateToWidth(line1, w - 24f));
+            dl.AddText(pos + new Vector2(12f, 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), MsrImGuiWidgets.TruncateToWidth(line2, w - 24f));
+            ImGui.Dummy(new Vector2(w, stripH));
         }
 
         private void DrawContextPopup(MsrConsoleContext ctx)

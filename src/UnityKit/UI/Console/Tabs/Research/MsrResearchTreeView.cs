@@ -603,16 +603,6 @@ namespace ModularServerRack.UI
                 footCol = canStart || isPaused ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted;
             }
             dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(footCol), MsrImGuiWidgets.TruncateToWidth(footTxt, innerW));
-
-            if (hovered)
-            {
-                string grantInfo = node.Unlocked ? "Certified" : $"Seed Grant ({MsrResearchEngine.GetFundingTierShort(_pendingFundingTier)}): {grantCr:N0} Cr";
-                string preLine = BuildPrereqSummary(node);
-                string tip = $"{node.Title}\n{node.UnlocksSummary}\n{preLine} · {grantInfo} · Peak SAN {MsrHardwareSpecs.FormatStorageTb(node.EffectiveStorageTb)}";
-                if (!canStart && !isActive && !isVerifying && !node.Unlocked && !string.IsNullOrEmpty(lockReason))
-                    tip += $"\nLocked: {lockReason}";
-                MsrImGuiWidgets.ShowTooltip(tip);
-            }
         }
 
         private static string FormatCompactRp(double rp)
@@ -637,7 +627,6 @@ namespace ModularServerRack.UI
         {
             ImGui.SetCursorScreenPos(pos);
             ImGui.InvisibleButton("##RdT4ChassisGhost", size);
-            bool hovered = ImGui.IsItemHovered();
 
             Vector2 max = pos + size;
             dl.AddRectFilled(pos, max, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.ChildBg, 0.35f), 6f);
@@ -655,9 +644,6 @@ namespace ModularServerRack.UI
             dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l1).x) * 0.5f, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), l1);
             dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l2).x) * 0.5f, y + lineH + 5f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), l2);
             dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l3).x) * 0.5f, y + lineH * 2f + 11f), MsrImGuiStyle.WithAlpha(MsrImGuiStyle.TextMuted, 0.72f), l3);
-
-            if (hovered)
-                MsrImGuiWidgets.ShowTooltip("Future Tier 4+ Chassis & High-Density Enclosure expansion slot.");
         }
 
         private static void DrawDashedRect(ImDrawListPtr dl, Vector2 min, Vector2 max, uint col, float dashLen, float gapLen, float thickness)
@@ -971,7 +957,7 @@ namespace ModularServerRack.UI
                 }
 
                 if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip($"{MsrResearchEngine.GetFundingTierLabel(tier)}\nGrant Cost: {tierCost:N0} Cr · SAN {MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb * MsrResearchEngine.GetSanMultiplier(tier))} · Verify {MsrConsoleFormatters.FormatTimeShort(node.VerificationSeconds * MsrResearchEngine.GetVerifyTimeMultiplier(tier))}");
+                    MsrImGuiWidgets.SetHoverHint($"{MsrResearchEngine.GetFundingTierLabel(tier)} · Grant {tierCost:N0} Cr · SAN {MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb * MsrResearchEngine.GetSanMultiplier(tier))} · Verify {MsrConsoleFormatters.FormatTimeShort(node.VerificationSeconds * MsrResearchEngine.GetVerifyTimeMultiplier(tier))}", MsrHintTone.Metric, "GRANT");
             }
 
             if (isIdle)

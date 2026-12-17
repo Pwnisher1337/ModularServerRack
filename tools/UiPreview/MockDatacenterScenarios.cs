@@ -405,7 +405,7 @@ namespace ModularServerRack.UiPreview
             silT3.LiveRpPerSec = 3120f;
             silT3.CoreFleetTotal = 6;
             silT3.CoreFleetRunning = 6;
-            silT3.SweepWorkerCount = 2;
+            silT3.SweepWorkerCount = 1;
             silT3.AvgLabHostDelayMs = 3.4f;
             silT3.CtrlDbAvgDelayMs = 1.9f;
             silT3.ClockCappedVmCount = 0;

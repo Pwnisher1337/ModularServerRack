@@ -140,9 +140,6 @@ namespace ModularServerRack.UI
             string summary = MsrConsoleFormatters.FormatUnitShortSummary(unit);
 
             Vector2 mousePos = ImGui.GetIO().MousePos;
-            bool hasPreviewRect = false;
-            Vector2 previewMin = Vector2.zero;
-            Vector2 previewMax = Vector2.zero;
             int hoveredPreviewSlotIdx = -1;
 
             if (is2U)
@@ -254,10 +251,6 @@ namespace ModularServerRack.UI
                             px += gpuW + (g < 3 ? pipGap : 0f);
                         }
 
-                        hasPreviewRect = true;
-                        previewMin = new Vector2(textLeft, pipY);
-                        previewMax = new Vector2(px, pipY + pipH);
-
                         float midRightBudget = textRightEdge - (px + 8f);
                         if (midRightBudget >= 36f)
                         {
@@ -300,10 +293,6 @@ namespace ModularServerRack.UI
                             }
                             px += bayW + (b < MsrStorageServer.DriveBayCount - 1 ? bayGap : 0f);
                         }
-
-                        hasPreviewRect = true;
-                        previewMin = new Vector2(textLeft, bayY);
-                        previewMax = new Vector2(px, bayY + bayH);
 
                         float storMidBudget = textRightEdge - (px + 8f);
                         if (storMidBudget >= 36f)
@@ -415,7 +404,6 @@ namespace ModularServerRack.UI
                     dl.AddText(new Vector2(textLeft, y2), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), r2Fit);
 
                     float sumW = ImGui.CalcTextSize(r2Fit).x;
-                    bool drewMiniDrivePips = false;
                     if (unit.Kind == MsrUnitKind.Storage2U)
                     {
                         float spareW = r2LeftBudget - sumW - 10f;
@@ -437,18 +425,7 @@ namespace ModularServerRack.UI
                                 }
                                 mPx += 6f;
                             }
-                            hasPreviewRect = true;
-                            previewMin = new Vector2(mStart, mPy);
-                            previewMax = new Vector2(mPx - 2f, mPy + 8f);
-                            drewMiniDrivePips = true;
                         }
-                    }
-
-                    if (!drewMiniDrivePips && unit.TotalSlots > 0)
-                    {
-                        hasPreviewRect = true;
-                        previewMin = new Vector2(textLeft, y2);
-                        previewMax = new Vector2(textLeft + Mathf.Max(24f, sumW), y2 + lineH);
                     }
 
                     dl.AddText(new Vector2(textRightEdge - r2RightW, y2), MsrImGuiStyle.ToU32(r2RightCol), r2RightFit);
@@ -523,10 +500,6 @@ namespace ModularServerRack.UI
                         px += 7f;
                     }
 
-                    hasPreviewRect = true;
-                    previewMin = new Vector2(textLeft, pipY);
-                    previewMax = new Vector2(px - 2f, pipY + pipH);
-
                     string r2Right = unit.IsDraining ? $"DRAIN {unit.MaintenanceDrainProgress01 * 100f:F0}%"
                                    : unit.IsInMaintenance ? "MAINT"
                                    : rackOnline
@@ -597,9 +570,6 @@ namespace ModularServerRack.UI
                             }
                             px += 7f;
                         }
-                        hasPreviewRect = true;
-                        previewMin = new Vector2(pipsRightX - miniBlockW, py);
-                        previewMax = new Vector2(pipsRightX, py + 10f);
                     }
                     else
                     {
@@ -661,10 +631,6 @@ namespace ModularServerRack.UI
                             dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 2.5f, 1f);
                         }
                     }
-
-                    hasPreviewRect = true;
-                    previewMin = new Vector2(textLeft, pillTop);
-                    previewMax = new Vector2(textLeft + 4f * pillW + 3f * pillGap, pillTop + pillH);
                 }
                 else
                 {
@@ -697,9 +663,6 @@ namespace ModularServerRack.UI
                             }
                             px += miniPillW + miniGap;
                         }
-                        hasPreviewRect = true;
-                        previewMin = new Vector2(pillsStartX, py);
-                        previewMax = new Vector2(pillsRightX, py + miniPillH);
                     }
                     else
                     {
@@ -721,10 +684,8 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.TruncateToWidth(unit.DisplayName, titleBudget));
             }
 
-            bool previewHovered = hovered && MsrUiRuntime.CursorVisible && hasPreviewRect &&
-                                  (hoveredPreviewSlotIdx >= 0 || MsrHardwareVisuals.IsMouseInRect(mousePos, previewMin, previewMax, 3f, 3f));
-            if (previewHovered)
-                MsrConsoleFormatters.DrawUnitHoverTooltip(unit, hoveredPreviewSlotIdx);
+            if (hoveredPreviewSlotIdx >= 0 && hoveredPreviewSlotIdx < unit.Slots.Count)
+                MsrHardwareVisuals.SetHardwareSlotHint(unit.Slots[hoveredPreviewSlotIdx], unit.Kind);
 
             ImGui.PopID();
             return clicked;
@@ -857,8 +818,6 @@ namespace ModularServerRack.UI
                         ctx.SelectedUnitId = blade.ReferenceId;
                         selUnit = blade;
                     }
-                    if (tHovered && MsrUiRuntime.CursorVisible)
-                        MsrConsoleFormatters.DrawUnitHoverTooltip(blade);
 
                     bool bSel = selUnit != null && selUnit.ReferenceId == blade.ReferenceId;
                     bool bLoc = MsrLocateBeacon.IsTargetUnit(blade.ReferenceId) && MsrLocateBeacon.IsBlinkPhaseOn;

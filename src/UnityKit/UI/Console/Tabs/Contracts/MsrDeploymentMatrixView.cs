@@ -91,6 +91,21 @@ namespace ModularServerRack.UI
         private long _cachedHostScopeId;
         private string _cachedHostCluster = string.Empty;
 
+        private readonly List<MsrChecklistRow> _preflightRows = new List<MsrChecklistRow>(12);
+        private readonly List<MsrChecklistRow> _preflightFails = new List<MsrChecklistRow>(8);
+
+        public void SeedChoice(int offerId, long scopeId, string clusterName, int vlanId, bool autoIso)
+        {
+            if (offerId <= 0) return;
+            _choices[offerId] = new OfferDeployChoice
+            {
+                ScopeId = scopeId,
+                ClusterName = clusterName ?? string.Empty,
+                VlanId = vlanId <= 1 ? 1 : vlanId,
+                AutoCreateIsoVlan = autoIso
+            };
+        }
+
         public void Reset()
         {
             _choices.Clear();
@@ -277,35 +292,46 @@ namespace ModularServerRack.UI
             autoCreateIsoVlan = ch.AutoCreateIsoVlan;
         }
 
-        public void Draw(
+        /// <summary>
+        /// Renders the full 3-step Contract Onboarding &amp; Provisioning Workbench inside <see cref="MsrContractDeployPopup"/>.
+        /// Returns true if the modal should close (either deployed, cancelled, or navigated away to fix a blocker).
+        /// </summary>
+        public bool DrawOnboardingWorkbench(
             MsrConsoleContext ctx,
             MsrContractOffer o,
-            MsrNetworkSnapshot targetSnap,
-            string targetCluster,
-            int targetVlanId,
-            bool autoCreateIsoVlan,
-            bool canAccept,
-            string rejectReason,
-            Func<MsrNetworkSnapshot, MsrContractOffer, string, int, bool, string> evalClusterFitLabel,
+            long fallbackScopeId,
+            string fallbackCluster,
+            int fallbackVlanId,
+            bool fallbackAutoIso,
             ref MsrTimedBanner feedback,
-            out bool acceptedNow)
+            out bool deployedNow)
         {
-            acceptedNow = false;
-            if (ctx == null || o == null || targetSnap == null) return;
+            deployedNow = false;
+            if (ctx == null || ctx.Snapshot == null || o == null) return false;
+
+            ResolveSelection(
+                ctx, o, fallbackScopeId, fallbackCluster, fallbackVlanId, fallbackAutoIso,
+                out MsrNetworkSnapshot targetSnap, out string targetCluster, out int targetVlanId, out bool autoCreateIsoVlan);
+            if (targetSnap == null) targetSnap = ctx.Snapshot;
 
             CollectSiteClusterOptions(ctx);
             MsrGroupSnapshot targetGrp = MsrConsoleContext.FindGroup(targetSnap, targetCluster);
+            MsrVmAggregateSpec startAgg = MsrContractGenerator.ComputeOfferAggregate(o, o.StartVms);
+
+            string rejectReason = string.Empty;
+            bool canAccept = !string.IsNullOrEmpty(targetCluster) &&
+                             MsrHypervisorEngine.CanAcceptOffer(targetSnap, o, targetCluster, targetVlanId, autoCreateIsoVlan, out rejectReason);
+            if (string.IsNullOrEmpty(targetCluster))
+                rejectReason = "Create an MSR-VE Cluster first";
+
             BuildOfferSpecsAndRoles(o);
             EnsureHostCacheAndAutoFill(ctx, o, targetSnap, targetGrp);
 
-            // Precompute manual / auto-fill placement completeness & capacity warnings
             int assignedSlots = 0;
             bool hasCapacityOverflow = false;
             bool autoDrsUnlocked = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.AutoDrs);
             if (!o.IsDedicatedGroup && _eligibleHosts.Count >= 1)
-            {
                 RecomputePendingHostUsage(out assignedSlots, out hasCapacityOverflow);
-            }
 
             bool needsManualPlacement = !o.IsDedicatedGroup && _eligibleHosts.Count >= 2 && !autoDrsUnlocked;
             bool allSlotsAssigned = assignedSlots >= _specBuf.Count;
@@ -316,86 +342,105 @@ namespace ModularServerRack.UI
             string deployBlocker = !canAccept
                 ? rejectReason
                 : hasCapacityOverflow
-                    ? "Resolve red host capacity overflow in the Placement Matrix below"
+                    ? "Resolve red host capacity overflow in Step 2 below"
                     : (needsManualPlacement && !allSlotsAssigned)
-                        ? $"Assign all {_specBuf.Count} VM slots ({assignedSlots}/{_specBuf.Count} assigned) in the Matrix below"
+                        ? $"Assign all {_specBuf.Count} VM slots ({assignedSlots}/{_specBuf.Count} assigned) in Step 2 below"
                         : string.Empty;
 
-            // =================================================================
-            // ROW 1: DEPLOYMENT MATRIX HEADER BAR (FRAMED CARD)
-            // =================================================================
-            Vector4 deployAccent = canDeployNow ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn;
+            bool shouldClose = false;
             MsrTimedBanner localFeedback = feedback;
-            bool localAccepted = false;
+            bool localDeployed = false;
+
+            // =================================================================
+            // 0. TOP CONTRACT SUMMARY STRIP
+            // =================================================================
+            DrawContractSummaryStrip(o, targetSnap, startAgg, canDeployNow, needsManualPlacement, assignedSlots);
+            ImGui.Spacing();
+
+            // =================================================================
+            // 1. STEP 1 — TARGET SITE, CLUSTER, VLAN & PRE-FLIGHT CHECKS
+            // =================================================================
+            DrawTargetInfrastructureCard(
+                ctx, o, targetSnap, targetGrp, targetCluster, targetVlanId, autoCreateIsoVlan,
+                startAgg, canAccept, ref shouldClose);
+
+            ImGui.Spacing();
+            MsrContractCompatChecklist.DrawCompactPreflightStrip(
+                ctx, targetSnap, o, targetCluster, targetVlanId, autoCreateIsoVlan,
+                startAgg, canAccept, rejectReason, _preflightRows, _preflightFails,
+                onNavigatedAway: () => shouldClose = true);
+
+            ImGui.Spacing();
+
+            // =================================================================
+            // 2. STEP 2 — SCROLLABLE INITIAL VM HOST PLACEMENT MATRIX
+            // =================================================================
+            float footerReserve = 76f + MsrImGuiWidgets.LineHeight + 16f;
+            float matrixAvailH = Mathf.Max(130f, ImGui.GetContentRegionAvail().y - footerReserve);
+            if (ImGui.BeginChild("##ContractDeployMatrixScroll", new Vector2(0f, matrixAvailH), false))
+            {
+                if (targetGrp != null)
+                {
+                    DrawHostAssignmentMatrix(ctx, o, targetSnap, targetGrp, autoDrsUnlocked, assignedSlots);
+                }
+                else
+                {
+                    MsrImGuiWidgets.InfoBox(
+                        "DeployNoClusterBox",
+                        "No Target MSR-VE Cluster Selected",
+                        "Create an MSR-VE Cluster with online Compute & SAN Storage hardware to configure VM placement.",
+                        MsrImGuiStyle.StatusWarn);
+                }
+            }
+            ImGui.EndChild();
+
+            ImGui.Spacing();
+
+            // =================================================================
+            // 3. STEP 3 — LIVE IMPACT FOOTER & ACCEPT ACTION
+            // =================================================================
+            Vector4 footAccent = canDeployNow ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn;
+            float wanGBps = targetSnap.TotalWanBandwidthGbps / 8f;
+            string etaShort = wanGBps > 0.001f ? MsrConsoleFormatters.FormatEta(o.InitialDownloadGb, wanGBps) : "No WAN";
 
             MsrImGuiWidgets.FramedCard(
-                $"OfferDeployBar_{o.OfferId}",
+                $"DeployFooter_{o.OfferId}",
                 MsrImGuiStyle.CardBg,
-                deployAccent,
-                deployAccent,
-                4.5f,
+                footAccent,
+                footAccent,
+                4f,
                 padR =>
                 {
-                    if (_siteClusters.Count == 0)
+                    float sp = ImGui.GetStyle().ItemSpacing.x;
+                    string cancelLbl = "Cancel##DeployCancelBtn";
+                    string accLbl = $"Accept & Deploy ({o.InitialDownloadGb:F1} GB)##DeployAcc_{o.OfferId}";
+                    float cancelW = MsrImGuiWidgets.MeasureButtonWidth(cancelLbl);
+                    float accW = MsrImGuiWidgets.MeasureButtonWidth(accLbl);
+                    float btnsW = cancelW + sp + accW + 4f;
+                    float leftBudget = Mathf.Max(140f, ImGui.GetContentRegionAvail().x - btnsW - padR - 12f);
+
+                    if (canDeployNow)
                     {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, "No MSR-VE Clusters available on this Site or paired UP Sites.");
-                        ImGui.SameLine();
-                        if (MsrImGuiWidgets.Button("Create Cluster in MSR-VE##DealNoClusBtn", MsrImGuiStyle.ToneOrange))
-                            ctx.SwitchTab(MsrConsoleTabId.MsrVe);
-                        return;
+                        string siteTag = ctx.HasUpLinkedSites ? $"{targetSnap.NetworkName} · " : string.Empty;
+                        string vlanTag = autoCreateIsoVlan ? "Auto-Isolated VLAN" : $"VLAN {targetVlanId}";
+                        string gpuTxt = startAgg.GpuCores > 0 ? $", {startAgg.GpuCores} vGPU" : string.Empty;
+                        string summary = $"Deploy {o.StartVms} VM(s) -> {siteTag}{targetCluster} ({vlanTag})  ·  +{startAgg.CpuCores} vCPU, {MsrHardwareSpecs.FormatCapacityGb(startAgg.RamGb)}{gpuTxt}, {MsrHardwareSpecs.FormatStorageTb(o.StartTotalStorageTb)} SAN  ·  DL ~{etaShort}";
+                        MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, summary, leftBudget);
+                    }
+                    else
+                    {
+                        MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.StatusWarn, $"Blocked: {deployBlocker}", leftBudget);
                     }
 
-                    // 1A. Target Site & Cluster selector
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, ctx.HasUpLinkedSites ? "Site & Cluster:" : "Cluster:");
                     ImGui.SameLine();
+                    MsrImGuiWidgets.AlignRight(btnsW + padR, minGap: 8f);
 
-                    string sitePrefix = ctx.HasUpLinkedSites ? $"{targetSnap.NetworkName} · " : string.Empty;
-                    string clusPrev = string.IsNullOrEmpty(targetCluster) ? "Select Cluster..." : $"{sitePrefix}{targetCluster}";
-                    if (MsrImGuiWidgets.BeginAutoCombo($"##DealClusCombo_{o.OfferId}", clusPrev, minWidth: 175f, maxWidth: 320f))
-                    {
-                        for (int i = 0; i < _siteClusters.Count; i++)
-                        {
-                            SiteClusterOption opt = _siteClusters[i];
-                            bool isSel = opt.Snap.ScopeId == targetSnap.ScopeId &&
-                                         string.Equals(opt.Group.GroupName, targetCluster, StringComparison.OrdinalIgnoreCase);
+                    if (MsrImGuiWidgets.Button(cancelLbl, MsrImGuiStyle.ToneDark))
+                        shouldClose = true;
 
-                            FindBestVlanForCluster(opt.Snap, o, opt.Group.GroupName, out int optVlan, out bool optAutoIso);
-                            string statusTag = evalClusterFitLabel != null
-                                ? evalClusterFitLabel(opt.Snap, o, opt.Group.GroupName, optVlan, optAutoIso)
-                                : string.Empty;
-                            string prefix = ctx.HasUpLinkedSites ? $"[{opt.SiteLabel}] " : string.Empty;
-                            string itemLabel = $"{prefix}{opt.Group.GroupName}{statusTag}##dcl_{i}_{opt.Snap.ScopeId}";
-
-                            if (ImGui.Selectable(itemLabel, isSel))
-                            {
-                                SetOfferTargetCluster(o, opt.Snap.ScopeId, opt.Group.GroupName, optVlan, optAutoIso);
-                            }
-                        }
-                        ImGui.EndCombo();
-                    }
-
-                    // 1B. SAN Pool Readout Badge
-                    if (targetGrp != null)
-                    {
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.Badge(
-                            $"SAN {MsrHardwareSpecs.FormatStorageTb(targetGrp.OnlineStorageTb)} · {targetGrp.OnlineStorageThroughputGbps:F1} GB/s",
-                            targetGrp.OnlineStorageCount > 0 ? MsrImGuiStyle.UnitStorage : MsrImGuiStyle.StatusErr);
-                        if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip($"Cluster SAN Storage Pool on '{targetGrp.GroupName}' ({targetGrp.OnlineStorageCount} online storage host(s)).");
-                    }
-
-                    // 1C. Target VLAN Selector
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "VLAN:");
-                    ImGui.SameLine();
-                    DrawVlanSelectorCombo(o, targetSnap, targetCluster, targetVlanId, autoCreateIsoVlan);
-
-                    // 1D. Accept & Deploy Button or Blocker Status
                     ImGui.SameLine();
                     if (canDeployNow)
                     {
-                        string accLbl = $"Accept & Deploy ({o.InitialDownloadGb:F1} GB)##acc_{o.OfferId}";
                         if (ctx.ControlButton(accLbl, MsrImGuiStyle.ToneOk))
                         {
                             MsrRack12U anchor = ctx.GetAnchorRackForSnapshot(targetSnap);
@@ -406,35 +451,209 @@ namespace ModularServerRack.UI
                             string remoteNote = targetSnap.ScopeId != ctx.Snapshot.ScopeId ? $" on {targetSnap.NetworkName}" : string.Empty;
                             string vlanNote = autoCreateIsoVlan ? " (Auto-Isolated VLAN)" : $" (VLAN {targetVlanId})";
                             localFeedback.Show($"Accepted '{o.Title}' onto '{targetCluster}'{remoteNote}{vlanNote} — downloading!", 5.0f, MsrImGuiStyle.StatusOk);
-                            localAccepted = true;
+                            localDeployed = true;
+                            shouldClose = true;
                             ctx.RequestRefresh();
                         }
                     }
                     else
                     {
-                        MsrImGuiWidgets.ControlButton($"Accept & Deploy ({o.InitialDownloadGb:F1} GB)##accDis_{o.OfferId}", MsrImGuiStyle.ToneDark, disabled: true);
+                        MsrImGuiWidgets.ControlButton(accLbl, MsrImGuiStyle.ToneDark, disabled: true);
                         if (ImGui.IsItemHovered() && !string.IsNullOrEmpty(deployBlocker))
-                            MsrImGuiWidgets.ShowTooltip($"Blocked: {deployBlocker}");
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.TextEllipsis(
-                            MsrImGuiStyle.StatusWarn,
-                            $"Blocked: {deployBlocker}",
-                            Mathf.Max(110f, ImGui.GetContentRegionAvail().x - padR));
+                            MsrImGuiWidgets.SetHoverHint($"Blocked: {deployBlocker}", MsrHintTone.Warn, "BLOCKED");
                     }
                 });
 
-            feedback = localFeedback;
-            acceptedNow = localAccepted;
-            if (acceptedNow) return;
-
-            // =================================================================
-            // ROW 2: INITIAL VM HOST ASSIGNMENT MATRIX (OUTSIDE FRAMED CARD)
-            // =================================================================
-            if (targetGrp != null)
+            // 1-line docked modal hint bar (matches MsrHardwareAssignPopup)
+            ImGui.Spacing();
+            ImGui.Separator();
+            float hintW = Mathf.Max(180f, ImGui.GetContentRegionAvail().x - 24f);
+            if (!MsrImGuiWidgets.DrawHoverHintLine(hintW))
             {
-                ImGui.Spacing();
-                DrawHostAssignmentMatrix(ctx, o, targetSnap, targetGrp, autoDrsUnlocked, assignedSlots);
+                MsrImGuiWidgets.TextEllipsis(
+                    MsrImGuiStyle.TextMuted,
+                    "Step 1: Choose Target Site, Cluster & VLAN  ·  Step 2: Review or customize VM host placement  ·  Step 3: Accept & Deploy",
+                    hintW);
             }
+
+            feedback = localFeedback;
+            deployedNow = localDeployed;
+            return shouldClose;
+        }
+
+        private void DrawContractSummaryStrip(
+            MsrContractOffer o,
+            MsrNetworkSnapshot targetSnap,
+            MsrVmAggregateSpec startAgg,
+            bool canDeployNow,
+            bool needsManualPlacement,
+            int assignedSlots)
+        {
+            float spotMkt = MsrGlobalMarketEngine.GetPathMarketMultiplier(o.Path);
+            float repYield = MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(o.Path);
+            int dispPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrConfig.ContractPayoutMultiplier * spotMkt * repYield));
+            string payTxt = o.Mode == MsrWorkloadMode.SlaContinuous ? $"+{dispPay:N0} Cr/hr" : $"{dispPay:N0} Cr";
+            string termTxt = o.Mode == MsrWorkloadMode.SlaContinuous
+                ? $"{o.TermDays}d {MsrCalendarAndMarketMath.FormatCadenceLabel(o.BillingCadence)}"
+                : $"Batch · {MsrConsoleFormatters.FormatTimeShort(o.BatchDeadlineSeconds)} deadline";
+            float wanGBps = targetSnap != null ? targetSnap.TotalWanBandwidthGbps / 8f : 0f;
+            string etaShort = wanGBps > 0.001f ? MsrConsoleFormatters.FormatEta(o.InitialDownloadGb, wanGBps) : "No WAN";
+
+            string readyBadge = canDeployNow ? "READY TO DEPLOY"
+                              : (needsManualPlacement && assignedSlots < _specBuf.Count) ? $"ASSIGN VMs ({assignedSlots}/{_specBuf.Count})"
+                              : "BLOCKED";
+            Vector4 readyCol = canDeployNow ? MsrImGuiStyle.StatusOk
+                             : (needsManualPlacement && assignedSlots < _specBuf.Count) ? MsrImGuiStyle.StatusWarn
+                             : MsrImGuiStyle.StatusErr;
+
+            MsrImGuiWidgets.FramedCard(
+                $"DeploySummary_{o.OfferId}",
+                MsrImGuiStyle.CardBg,
+                MsrImGuiStyle.Border,
+                o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentOrange,
+                4f,
+                padR =>
+                {
+                    float badgeW = MsrImGuiWidgets.MeasureBadgeWidth(readyBadge) + 4f;
+                    MsrImGuiWidgets.Badge(o.Mode == MsrWorkloadMode.SlaContinuous ? "SLA" : "BATCH",
+                        o.Mode == MsrWorkloadMode.SlaContinuous ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.UnitCompute);
+                    ImGui.SameLine(0f, 5f);
+                    MsrImGuiWidgets.Badge($"T{o.Tier}", MsrImGuiStyle.GetTierVec(o.Tier));
+                    ImGui.SameLine(0f, 5f);
+                    MsrImGuiWidgets.Badge(MsrContractGenerator.GetContractSizeShort(o.Size),
+                        o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentCyan);
+                    ImGui.SameLine(0f, 5f);
+                    (string archTxt, Vector4 archCol, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(o.Archetype);
+                    MsrImGuiWidgets.Badge(archTxt, archCol);
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint(archTip, MsrHintTone.Info, archTxt);
+                    ImGui.SameLine(0f, 5f);
+                    MsrConsoleFormatters.DrawDiurnalBadge(o.DiurnalProfile);
+                    ImGui.SameLine(0f, 8f);
+
+                    float titleBudget = Mathf.Max(120f, ImGui.GetContentRegionAvail().x - badgeW - padR - 12f);
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, $"{o.Title}  —  {o.ClientName}", titleBudget);
+
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.AlignRight(badgeW + padR, minGap: 8f);
+                    MsrImGuiWidgets.Badge(readyBadge, readyCol);
+
+                    string gpuPart = startAgg.GpuCores > 0 ? $" · {startAgg.GpuCores} vGPU ({startAgg.GpuVramGb}G)" : string.Empty;
+                    string vmPart = o.MaxVms > o.MinVms ? $"{o.StartVms} ({o.MinVms}–{o.MaxVms}) VMs" : $"{o.StartVms} VMs";
+                    string line2 = $"{payTxt} ({termTxt} · Spot {spotMkt:F2}x)   ·   {vmPart}: {startAgg.CpuCores} vCPU · {MsrHardwareSpecs.FormatCapacityGb(startAgg.RamGb)}{gpuPart} · {MsrHardwareSpecs.FormatStorageTb(o.StartTotalStorageTb)} SAN ({startAgg.StorageIoGbps:F1} GB/s)   ·   DL {o.InitialDownloadGb:F1} GB (~{etaShort})";
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, line2, Mathf.Max(160f, ImGui.GetContentRegionAvail().x - padR));
+                });
+        }
+
+        private void DrawTargetInfrastructureCard(
+            MsrConsoleContext ctx,
+            MsrContractOffer o,
+            MsrNetworkSnapshot targetSnap,
+            MsrGroupSnapshot targetGrp,
+            string targetCluster,
+            int targetVlanId,
+            bool autoCreateIsoVlan,
+            MsrVmAggregateSpec startAgg,
+            bool canAccept,
+            ref bool shouldClose)
+        {
+            bool localClose = shouldClose;
+            Vector4 cardAccent = canAccept ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusWarn;
+
+            MsrImGuiWidgets.FramedCard(
+                $"DeployTargetStep1_{o.OfferId}",
+                MsrImGuiStyle.CardBg,
+                MsrImGuiStyle.Border,
+                cardAccent,
+                4f,
+                padR =>
+                {
+                    if (_siteClusters.Count == 0)
+                    {
+                        MsrImGuiWidgets.Badge("STEP 1", MsrImGuiStyle.StatusWarn);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, "No MSR-VE Clusters available on this Site or paired UP Sites.");
+                        ImGui.SameLine();
+                        if (MsrImGuiWidgets.Button("Create Cluster in MSR-VE##PopNoClusBtn", MsrImGuiStyle.ToneOrange))
+                        {
+                            localClose = true;
+                            ctx.SwitchTab(MsrConsoleTabId.MsrVe);
+                        }
+                        return;
+                    }
+
+                    MsrImGuiWidgets.Badge("STEP 1 · TARGET", cardAccent);
+                    ImGui.SameLine(0f, 8f);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, ctx.HasUpLinkedSites ? "Site & Cluster:" : "Cluster:");
+                    ImGui.SameLine(0f, 6f);
+
+                    string sitePrefix = ctx.HasUpLinkedSites ? $"{targetSnap.NetworkName} · " : string.Empty;
+                    string clusPrev = string.IsNullOrEmpty(targetCluster) ? "Select Cluster..." : $"{sitePrefix}{targetCluster}";
+                    if (MsrImGuiWidgets.BeginAutoCombo($"##PopClusCombo_{o.OfferId}", clusPrev, minWidth: 185f, maxWidth: 340f))
+                    {
+                        for (int i = 0; i < _siteClusters.Count; i++)
+                        {
+                            SiteClusterOption opt = _siteClusters[i];
+                            bool isSel = opt.Snap.ScopeId == targetSnap.ScopeId &&
+                                         string.Equals(opt.Group.GroupName, targetCluster, StringComparison.OrdinalIgnoreCase);
+
+                            FindBestVlanForCluster(opt.Snap, o, opt.Group.GroupName, out int optVlan, out bool optAutoIso);
+                            string statusTag;
+                            if (opt.Group.Role == MsrClusterRole.ResearchLab)
+                                statusTag = "  [R&D LAB]";
+                            else if (MsrHypervisorEngine.CanAcceptOffer(opt.Snap, o, opt.Group.GroupName, optVlan, optAutoIso, out string reason))
+                                statusTag = "  (READY)";
+                            else
+                                statusTag = $"  [{reason}]";
+
+                            string prefix = ctx.HasUpLinkedSites ? $"[{opt.SiteLabel}] " : string.Empty;
+                            string itemLabel = $"{prefix}{opt.Group.GroupName}{statusTag}##pdcl_{i}_{opt.Snap.ScopeId}";
+                            if (ImGui.Selectable(itemLabel, isSel))
+                                SetOfferTargetCluster(o, opt.Snap.ScopeId, opt.Group.GroupName, optVlan, optAutoIso);
+                        }
+                        ImGui.EndCombo();
+                    }
+
+                    ImGui.SameLine(0f, 10f);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "VLAN:");
+                    ImGui.SameLine(0f, 6f);
+                    DrawVlanSelectorCombo(o, targetSnap, targetCluster, targetVlanId, autoCreateIsoVlan);
+
+                    if (targetGrp != null)
+                    {
+                        ImGui.SameLine(0f, 10f);
+                        MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(targetSnap, targetGrp.GroupName);
+                        int ovc = MsrHypervisorEngine.GetGroupOvercommitRatio(targetSnap.ScopeId, targetGrp.GroupName);
+                        int freeVcpu = Math.Max(0, targetGrp.OnlineCpuCores * ovc - alloc.CommittedCpuCores);
+                        int freeRam = Math.Max(0, targetGrp.OnlineRamGb - alloc.CommittedRamGb);
+                        string poolSummary = $"Free: {freeVcpu}v · {MsrHardwareSpecs.FormatCapacityGb(freeRam)} · SAN {MsrHardwareSpecs.FormatStorageTb(targetGrp.OnlineStorageTb)} ({targetGrp.OnlineStorageThroughputGbps:F0} GB/s)";
+                        MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, poolSummary, Mathf.Max(80f, ImGui.GetContentRegionAvail().x - padR));
+                    }
+
+                    // Live Batch ETA readout right inside Step 1 for Batch offers
+                    if (o.Mode == MsrWorkloadMode.BatchJob && targetGrp != null)
+                    {
+                        MsrBatchDeadlineBreakdown bdb = MsrComputePhysics.ComputeBatchDeadlineBreakdown(
+                            o.Tier, o.MinWanTier, o.InitialDownloadGb, o.BatchComputeWorkUnits,
+                            o.UploadResultGb, startAgg.StorageIoGbps, o.BatchDeadlineMargin);
+                        float estEtaSec = MsrComputePhysics.EstimateBatchEtaOnCluster(
+                            o.Tier, o.InitialDownloadGb, 0f, o.BatchComputeWorkUnits, 0f, o.UploadResultGb, 0f,
+                            MsrContractPhase.Downloading, targetGrp.OnlineCpuCores, targetGrp.OnlineGpuCores,
+                            targetGrp.AvgCpuClockGhz, targetGrp.AvgGpuClockGhz, 0f,
+                            targetSnap.TotalWanBandwidthGbps, targetSnap.TotalLanFabricGbps, targetGrp.OnlineStorageThroughputGbps);
+
+                        bool fitsDeadline = estEtaSec <= o.BatchDeadlineSeconds;
+                        bool fitsExpress = estEtaSec <= o.BatchDeadlineSeconds * 0.80f;
+                        Vector4 etaCol = !fitsDeadline ? MsrImGuiStyle.StatusErr : (fitsExpress ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn);
+                        string verdict = fitsExpress ? "Express +20% achievable"
+                                       : fitsDeadline ? "Fits deadline (tight margin)"
+                                       : "ETA EXCEEDS DEADLINE — pick faster silicon/WAN!";
+                        string batchLine = $"Batch Est. on '{targetGrp.GroupName}': {MsrConsoleFormatters.FormatTimeShort(estEtaSec)} vs {MsrConsoleFormatters.FormatTimeShort(o.BatchDeadlineSeconds)} Deadline ({verdict})  ·  DL {MsrConsoleFormatters.FormatTimeShort(bdb.MinWanIngestSec)} + Compute {MsrConsoleFormatters.FormatTimeShort(bdb.IdealComputeSec)} + Upload {MsrConsoleFormatters.FormatTimeShort(bdb.MinWanUploadSec)}";
+                        MsrImGuiWidgets.TextEllipsis(etaCol, batchLine, Mathf.Max(140f, ImGui.GetContentRegionAvail().x - padR));
+                    }
+                });
+
+            shouldClose = localClose;
         }
 
         private void DrawVlanSelectorCombo(
@@ -539,7 +758,7 @@ namespace ModularServerRack.UI
             string autoLbl = "Re-Auto-Fill (Auto-DRS)##dm_autofill";
             float rightW = MsrImGuiWidgets.MeasureButtonWidth(expandLbl) + (autoDrsUnlocked ? (MsrImGuiWidgets.MeasureButtonWidth(autoLbl) + sp) : 0f);
 
-            string hdrBadge = autoDrsUnlocked ? "AUTO-DRS PRE-FILLED" : $"MANUAL ({assignedSlots}/{_specBuf.Count})";
+            string hdrBadge = autoDrsUnlocked ? "STEP 2 · AUTO-DRS" : $"STEP 2 · MANUAL ({assignedSlots}/{_specBuf.Count})";
             Vector4 hdrBadgeCol = autoDrsUnlocked ? MsrImGuiStyle.AccentCyan
                                 : (assignedSlots >= _specBuf.Count ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn);
 
@@ -548,9 +767,9 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.TextEllipsis(
                 MsrImGuiStyle.TextPrimary,
                 autoDrsUnlocked
-                    ? "INITIAL VM PLACEMENT MATRIX — Latency-aware Auto-DRS active (override or Pin any slot)"
-                    : "INITIAL VM PLACEMENT MATRIX — Assign hosts (or unlock Auto-DRS in Research)",
-                Mathf.Max(140f, ImGui.GetContentRegionAvail().x - rightW - MsrImGuiWidgets.MeasureBadgeWidth(hdrBadge) - 18f));
+                    ? "VM Placement — Auto-DRS pre-filled (override or Pin any slot)"
+                    : "VM Placement — Assign hosts for each role (or unlock Auto-DRS)",
+                Mathf.Max(140f, ImGui.GetContentRegionAvail().x - rightW - 14f));
 
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
@@ -574,10 +793,10 @@ namespace ModularServerRack.UI
 
             if (ImGui.BeginTable($"##OfferDeployMatrix_{o.OfferId}", 5, tblFlags))
             {
-                ImGui.TableSetupColumn(_expandIndividualVms ? "VM Instance" : "Workload Role", ImGuiTableColumnFlags.WidthStretch, 0.85f);
+                ImGui.TableSetupColumn(_expandIndividualVms ? "VM Instance" : "Workload Role", ImGuiTableColumnFlags.WidthStretch, 0.80f);
                 ImGui.TableSetupColumn("Per-Slot Spec", ImGuiTableColumnFlags.WidthFixed, specColW);
-                ImGui.TableSetupColumn("Target Compute Host", ImGuiTableColumnFlags.WidthStretch, 1.35f);
-                ImGui.TableSetupColumn("Placement Physics Check", ImGuiTableColumnFlags.WidthStretch, 1.15f);
+                ImGui.TableSetupColumn("Target Compute Host", ImGuiTableColumnFlags.WidthStretch, 1.25f);
+                ImGui.TableSetupColumn("Placement Physics Check", ImGuiTableColumnFlags.WidthStretch, 1.45f);
                 ImGui.TableSetupColumn("Pin", ImGuiTableColumnFlags.WidthFixed, pinColW);
                 ImGui.TableHeadersRow();
 
@@ -655,8 +874,6 @@ namespace ModularServerRack.UI
             bool pin = _slotPins.TryGetValue(slotIdx, out bool p) && p;
             if (ImGui.Checkbox("##pin", ref pin))
                 _slotPins[slotIdx] = pin;
-            if (ImGui.IsItemHovered())
-                MsrImGuiWidgets.ShowTooltip("Pin this VM to its chosen host after provisioning.");
 
             ImGui.PopID();
         }
@@ -758,8 +975,6 @@ namespace ModularServerRack.UI
                 for (int k = 0; k < row.SlotIndices.Count; k++)
                     _slotPins[row.SlotIndices[k]] = allPinned;
             }
-            if (ImGui.IsItemHovered())
-                MsrImGuiWidgets.ShowTooltip("Pin all VMs of this role to their assigned host(s).");
 
             ImGui.PopID();
         }

@@ -82,7 +82,7 @@ namespace ModularServerRack.UI
                 ImGui.InvisibleButton("##CpuBay", new Vector2(cpuCardW, cpuH));
                 bool cpuHov = ImGui.IsItemHovered();
                 if (cpuHov && MsrUiRuntime.CursorVisible)
-                    MsrHardwareVisuals.DrawHardwareSlotTooltip(cpuSlot, unit.Kind);
+                    MsrHardwareVisuals.SetHardwareSlotHint(cpuSlot, unit.Kind);
                 ImGui.PopID();
 
                 bool cpuOcc = cpuSlot != null && cpuSlot.IsOccupied;
@@ -126,7 +126,7 @@ namespace ModularServerRack.UI
                     ImGui.InvisibleButton("##RamBay", new Vector2(dimmW, dimmH));
                     bool ramHov = ImGui.IsItemHovered();
                     if (ramHov && MsrUiRuntime.CursorVisible)
-                        MsrHardwareVisuals.DrawHardwareSlotTooltip(ramSlot, unit.Kind);
+                        MsrHardwareVisuals.SetHardwareSlotHint(ramSlot, unit.Kind);
                     ImGui.PopID();
 
                     bool ramOcc = ramSlot != null && ramSlot.IsOccupied;
@@ -193,7 +193,7 @@ namespace ModularServerRack.UI
                 ImGui.InvisibleButton("##GpuBay", new Vector2(gpuW, gpuH));
                 bool gpuHov = ImGui.IsItemHovered();
                 if (gpuHov && MsrUiRuntime.CursorVisible)
-                    MsrHardwareVisuals.DrawHardwareSlotTooltip(gpuSlot, unit.Kind);
+                    MsrHardwareVisuals.SetHardwareSlotHint(gpuSlot, unit.Kind);
                 ImGui.PopID();
 
                 bool gpuOcc = gpuSlot != null && gpuSlot.IsOccupied;
@@ -266,7 +266,7 @@ namespace ModularServerRack.UI
                 ImGui.InvisibleButton("##SsdBay", new Vector2(cardW, cardH));
                 bool hovered = ImGui.IsItemHovered();
                 if (hovered && MsrUiRuntime.CursorVisible)
-                    MsrHardwareVisuals.DrawHardwareSlotTooltip(ss, MsrUnitKind.Storage2U);
+                    MsrHardwareVisuals.SetHardwareSlotHint(ss, MsrUnitKind.Storage2U);
                 ImGui.PopID();
 
                 bool occ = ss != null && ss.IsOccupied;
@@ -350,7 +350,7 @@ namespace ModularServerRack.UI
                 bool bayClicked = ImGui.InvisibleButton("##NetBay", new Vector2(cardW, cardH));
                 bool hovered = ImGui.IsItemHovered();
                 if (hovered && MsrUiRuntime.CursorVisible)
-                    MsrHardwareVisuals.DrawHardwareSlotTooltip(ss, MsrUnitKind.Network1U);
+                    MsrHardwareVisuals.SetHardwareSlotHint(ss, MsrUnitKind.Network1U);
                 ImGui.PopID();
 
                 bool occ = ss != null && ss.IsOccupied;
@@ -483,8 +483,6 @@ namespace ModularServerRack.UI
                 {
                     if (clicked)
                         ctx.SelectedUnitId = blade.ReferenceId;
-                    if (hovered && MsrUiRuntime.CursorVisible)
-                        MsrConsoleFormatters.DrawUnitHoverTooltip(blade);
 
                     Vector4 bCol = MsrImGuiStyle.GetBladeKindVec(blade.BladeKind);
                     MsrHostVmStats hs = rackActive ? MsrConsoleFormatters.GetHostVmStats(blade.ReferenceId) : default;

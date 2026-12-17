@@ -359,7 +359,7 @@ namespace ModularServerRack.UI
                             : liveMult <= 0.88f
                                 ? "SLUMP: Prefer Short-Bridge (3-10d) deals and avoid locking low long-term rates."
                                 : "Near neutral market parity (1.00x).";
-                        MsrImGuiWidgets.ShowTooltip($"{MsrContractGenerator.GetPathShortName(rep.Path)} Spot Rate: {liveMult:F2}x (24h change {(dPct >= 0 ? "+" : "")}{dPct}%)\n{advice}");
+                        MsrImGuiWidgets.SetHoverHint($"{MsrContractGenerator.GetPathShortName(rep.Path)} Spot {liveMult:F2}x ({(dPct >= 0 ? "+" : "")}{dPct}% 24h) · {advice}", MsrHintTone.Metric, "MARKET");
                     }
 
                     // Col 2: Calendar Load Wave
@@ -376,7 +376,7 @@ namespace ModularServerRack.UI
                                      : MsrImGuiStyle.TextMuted;
                     MsrImGuiWidgets.TextColored(yieldCol, $"+{yieldPct:F0}% ({repYield:F2}x)");
                     if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.ShowTooltip($"Sector Standing Yield bonus: {repYield:F2}x applied dynamically to all contracts in this path (ranks 1->4 scale 1.00x -> 1.20x at 800 XP).");
+                        MsrImGuiWidgets.SetHoverHint($"Sector Standing Yield bonus: {repYield:F2}x applied dynamically to all contracts in this path (ranks 1->4 scale 1.00x -> 1.20x at 800 XP).", MsrHintTone.Metric, "YIELD");
 
                     // Col 4: Sector Rank
                     ImGui.TableSetColumnIndex(4);

@@ -351,9 +351,29 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
+                    FileName = "02b_Hardware_RackAssignPopup.png",
+                    Configure = (c, s) =>
+                    {
+                        c.SwitchTab(MsrConsoleTabId.Hardware);
+                        if (s.PrimarySnapshot.Racks.Count > 1)
+                        {
+                            MsrRackSnapshot mixedRack = s.PrimarySnapshot.Racks[1]; // RACK-A2 (Mixed: COM-NOGPU + Research-Lab)
+                            c.InspectRack(mixedRack.ReferenceId);
+                            c.HardwareAssignPopup.OpenForRack(s.PrimarySnapshot, mixedRack);
+                        }
+                        else if (s.PrimarySnapshot.Racks.Count > 0)
+                        {
+                            c.InspectRack(s.PrimarySnapshot.Racks[0].ReferenceId);
+                            c.HardwareAssignPopup.OpenForRack(s.PrimarySnapshot, s.PrimarySnapshot.Racks[0]);
+                        }
+                    }
+                },
+                new CaptureShot
+                {
                     FileName = "03_MsrVe_Datacenter.png",
                     Configure = (c, s) =>
                     {
+                        c.HardwareAssignPopup.Close();
                         c.SwitchTab(MsrConsoleTabId.MsrVe);
                         c.MsrVeSelection = new MsrVeTreeSelection
                         {
@@ -373,6 +393,11 @@ namespace ModularServerRack.UiPreview
                         else
                             c.OpenCluster(string.Empty, MsrVeNodeKind.SiteUnassigned, s.PrimarySnapshot.ScopeId);
                     }
+                },
+                new CaptureShot
+                {
+                    FileName = "04b_MsrVe_HardwareAssign.png",
+                    Configure = (c, s) => c.OpenCluster(string.Empty, MsrVeNodeKind.SiteUnassigned, s.PrimarySnapshot.ScopeId)
                 },
                 new CaptureShot
                 {
@@ -406,6 +431,44 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
+                    FileName = "10b_Contracts_DeployPopup.png",
+                    Configure = (c, s) =>
+                    {
+                        c.OpenContracts(MsrContractsSubTab.Offers);
+                        MsrHypervisorEngine.EnsureOffersPopulated();
+                        var offers = MsrHypervisorEngine.AvailableOffers;
+                        if (offers.Count > 0)
+                        {
+                            // Prefer the first offer that fits a cluster if available, otherwise offers[0]
+                            MsrContractOffer pick = offers[0];
+                            string pickCluster = firstCluster;
+                            int pickVlan = 1;
+                            bool pickAutoIso = false;
+                            for (int oi = 0; oi < offers.Count; oi++)
+                            {
+                                MsrContractOffer cand = offers[oi];
+                                if (cand == null) continue;
+                                for (int g = 0; g < s.PrimarySnapshot.Groups.Count; g++)
+                                {
+                                    string gn = s.PrimarySnapshot.Groups[g].GroupName;
+                                    MsrDeploymentMatrixView.FindBestVlanForCluster(s.PrimarySnapshot, cand, gn, out int bv, out bool bIso);
+                                    if (MsrHypervisorEngine.CanAcceptOffer(s.PrimarySnapshot, cand, gn, bv, bIso, out _))
+                                    {
+                                        pick = cand;
+                                        pickCluster = gn;
+                                        pickVlan = bv;
+                                        pickAutoIso = bIso;
+                                        oi = offers.Count;
+                                        break;
+                                    }
+                                }
+                            }
+                            c.ContractDeployPopup.Open(pick, s.PrimarySnapshot.ScopeId, pickCluster, pickVlan, pickAutoIso);
+                        }
+                    }
+                },
+                new CaptureShot
+                {
                     FileName = "11_Contracts_Market.png",
                     Configure = (c, s) => c.OpenContracts(MsrContractsSubTab.Reputation)
                 },
@@ -434,6 +497,8 @@ namespace ModularServerRack.UiPreview
                 if (filterTokens != null && !MatchesFilter(shot.FileName, filterTokens))
                     continue;
 
+                ctx.HardwareAssignPopup.Close();
+                ctx.ContractDeployPopup.Close();
                 shot.Configure(ctx, scenario);
 
                 // Warm up 4 frames so ImGui auto-sized tables, clippers, and child heights settle cleanly

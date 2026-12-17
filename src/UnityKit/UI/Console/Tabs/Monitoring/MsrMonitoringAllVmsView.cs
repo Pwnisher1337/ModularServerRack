@@ -215,8 +215,6 @@ namespace ModularServerRack.UI
                         ctx.MonitoringHostFilterRefId = 0L;
                         changed = true;
                     }
-                    if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.ShowTooltip("Click to clear active Physical Host filter.");
                 }
 
                 string sortLbl = $"Sort: {GetSortModeLabel(_sortMode)}";
@@ -251,37 +249,69 @@ namespace ModularServerRack.UI
                 return;
             }
 
-            ImGuiStylePtr st = ImGui.GetStyle();
-            float stColW = Mathf.Max(110f, MsrImGuiWidgets.MeasureBadgeWidth("DOWNLOADING") + st.CellPadding.x * 2f + 6f);
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
-                                    ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+            float inspectorH = Mathf.Ceil(MsrImGuiWidgets.LineHeight * 2f + 20f);
+            float scrollH = Mathf.Max(120f, ImGui.GetContentRegionAvail().y - inspectorH - 6f);
+            int hoveredRowIdx = -1;
 
-            if (ImGui.BeginTable("##MonAllVmsTbl", 7, flags))
+            if (ImGui.BeginChild("##MonAllVmsScroll", new Vector2(0f, scrollH), false))
             {
-                ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stColW);
-                ImGui.TableSetupColumn("VM & Role", ImGuiTableColumnFlags.WidthStretch, 1.00f);
-                ImGui.TableSetupColumn("Archetype & Workload", ImGuiTableColumnFlags.WidthStretch, 1.35f);
-                ImGui.TableSetupColumn("Physical Host", ImGuiTableColumnFlags.WidthStretch, 1.20f);
-                ImGui.TableSetupColumn("Compute & RAM", ImGuiTableColumnFlags.WidthStretch, 1.20f);
-                ImGui.TableSetupColumn("Delay & Clock", ImGuiTableColumnFlags.WidthStretch, 0.88f);
-                ImGui.TableSetupColumn("Activity / SLA", ImGuiTableColumnFlags.WidthStretch, 0.95f);
-                ImGui.TableHeadersRow();
+                bool mouseInScroll = ImGui.IsWindowHovered(ImGuiHoveredFlags.AllowWhenBlockedByActiveItem) && MsrUiRuntime.CursorVisible;
+                float mouseY = ImGui.GetIO().MousePos.y;
 
-                float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 12f);
-                using (var clipper = MsrListClipper.Begin(_filteredRows.Count, -1f))
+                ImGuiStylePtr st = ImGui.GetStyle();
+                float padY = st.CellPadding.y;
+                float stColW = Mathf.Max(110f, MsrImGuiWidgets.MeasureBadgeWidth("DOWNLOADING") + st.CellPadding.x * 2f + 6f);
+                ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                                        ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+
+                if (ImGui.BeginTable("##MonAllVmsTbl", 7, flags))
                 {
-                    while (clipper.Step())
-                    {
-                        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                            DrawTriageVmRow(ctx, _filteredRows[i], rowH);
-                    }
-                }
+                    ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stColW);
+                    ImGui.TableSetupColumn("VM & Role", ImGuiTableColumnFlags.WidthStretch, 1.00f);
+                    ImGui.TableSetupColumn("Archetype & Workload", ImGuiTableColumnFlags.WidthStretch, 1.35f);
+                    ImGui.TableSetupColumn("Physical Host", ImGuiTableColumnFlags.WidthStretch, 1.20f);
+                    ImGui.TableSetupColumn("Compute & RAM", ImGuiTableColumnFlags.WidthStretch, 1.20f);
+                    ImGui.TableSetupColumn("Delay & Clock", ImGuiTableColumnFlags.WidthStretch, 0.88f);
+                    ImGui.TableSetupColumn("Activity / SLA", ImGuiTableColumnFlags.WidthStretch, 0.95f);
+                    ImGui.TableHeadersRow();
 
-                ImGui.EndTable();
+                    float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 12f);
+                    using (var clipper = MsrListClipper.Begin(_filteredRows.Count, -1f))
+                    {
+                        while (clipper.Step())
+                        {
+                            for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
+                            {
+                                if (DrawTriageVmRow(ctx, _filteredRows[i], rowH, mouseInScroll, mouseY, padY))
+                                    hoveredRowIdx = i;
+                            }
+                        }
+                    }
+
+                    ImGui.EndTable();
+                }
+            }
+            ImGui.EndChild();
+
+            ImGui.Spacing();
+            if (hoveredRowIdx >= 0 && hoveredRowIdx < _filteredRows.Count)
+            {
+                MsrFlatVmRow hr = _filteredRows[hoveredRowIdx];
+                MsrVmTableView.DrawFixedVmInspectorStrip(ctx, hr.Vm, hr.OwnerContract, hr.IsRdWorker, inspectorH);
+            }
+            else
+            {
+                MsrVmTableView.DrawFixedVmInspectorStrip(ctx, null, null, false, inspectorH);
             }
         }
 
-        private static void DrawTriageVmRow(MsrConsoleContext ctx, in MsrFlatVmRow row, float rowH)
+        private static bool DrawTriageVmRow(
+            MsrConsoleContext ctx,
+            in MsrFlatVmRow row,
+            float rowH,
+            bool mouseInScroll,
+            float mouseY,
+            float padY)
         {
             MsrVmInstance vm = row.Vm;
             (string vst, Vector4 vcol) = MsrConsoleFormatters.GetVmStatusBadge(vm.Status);
@@ -290,6 +320,7 @@ namespace ModularServerRack.UI
 
             // Col 0: Status
             ImGui.TableSetColumnIndex(0);
+            float rowTop = ImGui.GetCursorScreenPos().y - padY;
             MsrImGuiWidgets.Badge(vst, vcol);
 
             // Col 1: VM & Role
@@ -314,7 +345,7 @@ namespace ModularServerRack.UI
                 if (ImGui.IsItemHovered())
                 {
                     (_, _, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(row.OwnerContract.Archetype);
-                    MsrImGuiWidgets.ShowTooltip(archTip);
+                    MsrImGuiWidgets.SetHoverHint(archTip, MsrHintTone.Info, archTag);
                 }
                 ImGui.SameLine(0f, 4f);
                 MsrVmTableView.DrawClickableGroupPrefix(ctx, row.GroupName, $"[{row.GroupName}]");
@@ -329,22 +360,20 @@ namespace ModularServerRack.UI
             // Col 4: Compute & RAM
             ImGui.TableSetColumnIndex(4);
             MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, MsrConsoleFormatters.FormatVmFootprint(vm));
-            if (ImGui.IsItemHovered())
-                MsrConsoleFormatters.DrawVmDevicesTooltip(vm);
 
             // Col 5: Delay & Clock
             ImGui.TableSetColumnIndex(5);
-            DrawVmDelayAndClockCell(ctx, vm, row.OwnerContract, row.IsRdWorker);
+            DrawVmDelayAndClockCell(vm, row.OwnerContract, row.IsRdWorker);
 
             // Col 6: Activity / SLA
             ImGui.TableSetColumnIndex(6);
             MsrVmTableView.DrawVmActivityCell(vm, row.OwnerContract, muted: row.IsRdWorker, showDownloadBar: false, includeDelayBadges: false);
 
             ImGui.PopID();
+            return mouseInScroll && mouseY >= rowTop && mouseY < rowTop + rowH;
         }
 
         private static void DrawVmDelayAndClockCell(
-            MsrConsoleContext ctx,
             MsrVmInstance vm,
             MsrActiveContract con,
             bool isRdWorker)
@@ -361,22 +390,11 @@ namespace ModularServerRack.UI
                                    : vm.EffectiveDelayMs >= 15f ? MsrImGuiStyle.StatusWarn
                                    : MsrImGuiStyle.AccentCyan;
                 MsrImGuiWidgets.TextColored(rdDelayCol, rdDelayStr);
-                if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip($"{vm.Name} (R&D Lab VM)\nEffective Delay: {vm.EffectiveDelayMs:F1} ms\n{(string.IsNullOrEmpty(vm.StatusNote) ? "Contributed to Lab Research speed & Clean Certification score." : vm.StatusNote)}");
 
                 if (vm.IsCpuClockCapped || vm.IsGpuClockCapped)
                 {
                     ImGui.SameLine(0f, 5f);
                     MsrImGuiWidgets.Badge("CAP", MsrImGuiStyle.StatusWarn);
-                    if (ImGui.IsItemHovered())
-                    {
-                        int labTier = MsrResearchWorkerScheduler.ResolveExpectedLabSiliconTierForRdVm(vm.VmId);
-                        float refGhz = (vm.IsGpuClockCapped && !vm.IsCpuClockCapped)
-                            ? MsrComputePhysics.GetRefGpuClockGhz(labTier)
-                            : MsrComputePhysics.GetRefCpuClockGhz(labTier);
-                        MsrImGuiWidgets.ShowTooltip(
-                            $"Host silicon is below this Lab project's baseline T{labTier} reference clock ({refGhz:F2} GHz) — slows RP/s; upgrade Lab CPUs/GPUs to T{labTier}+.");
-                    }
                 }
                 return;
             }
@@ -389,67 +407,19 @@ namespace ModularServerRack.UI
                                : con.LiveBatchSpeedRatio < 0.95f ? MsrImGuiStyle.StatusWarn
                                : MsrImGuiStyle.TextPrimary;
                 MsrImGuiWidgets.TextColored(spdCol, $"{con.LiveBatchSpeedRatio:F2}x");
-                if (ImGui.IsItemHovered())
-                    DrawDelayAndClockTooltip(ctx, vm, con);
             }
             else
             {
                 string dStr = vm.EffectiveDelayMs < 10f ? $"{vm.EffectiveDelayMs:F1} ms" : $"{vm.EffectiveDelayMs:F0} ms";
                 Vector4 dCol = MsrConsoleFormatters.GetDelayColor(con.Archetype, vm.EffectiveDelayMs);
                 MsrImGuiWidgets.TextColored(dCol, dStr);
-                if (ImGui.IsItemHovered())
-                    DrawDelayAndClockTooltip(ctx, vm, con);
             }
 
             if (capped)
             {
                 ImGui.SameLine(0f, 5f);
                 MsrImGuiWidgets.Badge("CAP", con.StrictZeroThrottle ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn);
-                if (ImGui.IsItemHovered())
-                    DrawDelayAndClockTooltip(ctx, vm, con);
             }
-        }
-
-        private static void DrawDelayAndClockTooltip(MsrConsoleContext ctx, MsrVmInstance vm, MsrActiveContract con)
-        {
-            if (!MsrUiRuntime.CursorVisible || vm == null || con == null) return;
-            (_, _, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(con.Archetype);
-
-            ImGui.BeginTooltip();
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, $"{vm.Name}  —  Physics & Clock Breakdown");
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, archTip);
-            ImGui.Separator();
-
-            MsrHostVmStats hs = vm.HostComputeRefId != 0L ? MsrConsoleFormatters.GetHostVmStats(vm.HostComputeRefId) : default;
-            float clockStretchMs = vm.CpuClockOverrunMs + vm.GpuClockOverrunMs;
-
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, $"Effective Delay: {vm.EffectiveDelayMs:F1} ms");
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"  Host CPU Ready Queue: {hs.HostCpuDelayMs:F1} ms");
-            if (vm.GpuCores > 0 || hs.HostGpuDelayMs > 0.05f)
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"  Host GPU Ready Queue: {hs.HostGpuDelayMs:F1} ms");
-            MsrImGuiWidgets.TextColored(clockStretchMs > 0.1f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextSecondary,
-                $"  Clock Cycle Stretch Overrun: +{clockStretchMs:F1} ms");
-            MsrImGuiWidgets.TextColored(con.GroupSanIoDelayMs > 10f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextSecondary,
-                $"  Cluster SAN I/O Wait: {con.GroupSanIoDelayMs:F1} ms");
-
-            if (vm.HostComputeRefId != 0L && ctx != null)
-            {
-                MsrRackSnapshot hRack = ctx.FindRackContainingUnit(vm.HostComputeRefId);
-                MsrUnitSnapshot hUnit = MsrConsoleContext.FindUnit(hRack, vm.HostComputeRefId);
-                if (hUnit != null)
-                {
-                    float refCpuGhz = MsrComputePhysics.GetRefCpuClockGhz(con.Tier);
-                    MsrImGuiWidgets.TextColored(vm.IsCpuClockCapped ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextPrimary,
-                        $"Host CPU Clock: {hUnit.Specs.AvgCpuClockGhz:F2} GHz vs T{con.Tier} Ref {refCpuGhz:F2} GHz{(vm.IsCpuClockCapped ? " [CLOCK CAP]" : "")}");
-                    if (vm.GpuCores > 0)
-                    {
-                        float refGpuGhz = MsrComputePhysics.GetRefGpuClockGhz(con.Tier);
-                        MsrImGuiWidgets.TextColored(vm.IsGpuClockCapped ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextPrimary,
-                            $"Host GPU Clock: {hUnit.Specs.AvgGpuClockGhz:F2} GHz vs T{con.Tier} Ref {refGpuGhz:F2} GHz{(vm.IsGpuClockCapped ? " [CLOCK CAP]" : "")}");
-                    }
-                }
-            }
-            ImGui.EndTooltip();
         }
 
         private void RebuildAllRows(List<MsrActiveContract> contracts, List<MsrHypervisorEngine.MsrRdVmEntry> rdVms)

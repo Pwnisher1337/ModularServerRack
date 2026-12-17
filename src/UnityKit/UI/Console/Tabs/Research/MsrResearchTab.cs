@@ -220,7 +220,7 @@ namespace ModularServerRack.UI
             ImGui.SameLine();
             MsrImGuiWidgets.Badge($"{MsrResearchEngine.LabWanCapPct}%", MsrImGuiStyle.AccentCyan);
             if (ImGui.IsItemHovered())
-                MsrImGuiWidgets.ShowTooltip($"Strict Zero-Rob WAN: Labs use at most {MsrResearchEngine.LabWanCapPct}% of remaining excess WAN after all Contracts & Cross-Site Migrations (range 10%–75%).");
+                MsrImGuiWidgets.SetHoverHint($"Strict Zero-Rob WAN: Labs use at most {MsrResearchEngine.LabWanCapPct}% of excess WAN after Contracts & Migrations (10%–75%).", MsrHintTone.Info, "WAN CAP");
             ImGui.SameLine();
             bool canIncWan = MsrResearchEngine.LabWanCapPct < MsrResearchEngine.MaxLabWanCapPct;
             if (ctx.ControlButton("+##RdWanInc", MsrImGuiStyle.ToneDark, !canIncWan) && canIncWan)

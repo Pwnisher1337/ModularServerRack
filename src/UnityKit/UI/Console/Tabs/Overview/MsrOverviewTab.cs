@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using ImGuiNET;
 using ModularServerRack.Simulation;
@@ -7,15 +6,15 @@ using UnityEngine;
 namespace ModularServerRack.UI
 {
     /// <summary>
-    /// Tab 1: Executive Datacenter NOC Dashboard combining live health &amp; revenue KPIs,
-    /// prioritized actionable incidents, live rolling telemetry charts (+ detachable popup monitor),
-    /// Rack Fleet controls, Server Groups at-a-glance, R&amp;D pipeline status, and Security posture.
+    /// Tab 1: Executive Datacenter NOC Dashboard combining clickable health &amp; revenue KPIs,
+    /// prioritized actionable incidents, an MSR-VE Infrastructure &amp; Cluster grid with compact
+    /// Rack Health pills, and a Live Operations Pulse (Telemetry + Contracts + Living R&amp;D).
     /// </summary>
     internal sealed class MsrOverviewTab : IMsrConsoleTab
     {
         private readonly MsrOverviewCommissioningView _commissioningView = new MsrOverviewCommissioningView();
         private readonly MsrOverviewIncidentsView _incidentsView = new MsrOverviewIncidentsView();
-        private readonly MsrOverviewFleetView _fleetView = new MsrOverviewFleetView();
+        private readonly MsrOverviewInfraView _infraView = new MsrOverviewInfraView();
         private readonly MsrOverviewSidebarView _sidebarView = new MsrOverviewSidebarView();
         private bool _forceShowGuideLocal;
 
@@ -29,7 +28,8 @@ namespace ModularServerRack.UI
         {
             _forceShowGuideLocal = false;
             _incidentsView.Reset();
-            _fleetView.Reset();
+            _infraView.Reset();
+            _sidebarView.Reset();
         }
 
         public void OnSnapshotRefreshed(MsrConsoleContext ctx)
@@ -38,17 +38,17 @@ namespace ModularServerRack.UI
 
         public void OnViewOnlyEnforced(MsrConsoleContext ctx)
         {
-            _fleetView.ClearConfirmations();
+            _infraView.ClearConfirmations();
         }
 
         public bool TryHandleEscape(MsrConsoleContext ctx)
         {
-            return _fleetView.TryHandleEscape();
+            return _infraView.TryHandleEscape();
         }
 
         public void OnClose(MsrConsoleContext ctx)
         {
-            _fleetView.ClearConfirmations();
+            _infraView.ClearConfirmations();
         }
 
         public void Draw(MsrConsoleContext ctx)
@@ -65,9 +65,9 @@ namespace ModularServerRack.UI
             _incidentsView.Collect(snap, netContracts);
 
             // =================================================================
-            // 1. EXECUTIVE 5-CARD KPI STRIP
+            // 1. INTERACTIVE EXECUTIVE 5-CARD KPI STRIP
             // =================================================================
-            DrawExecutiveKpiStrip(snap, live);
+            DrawExecutiveKpiStrip(ctx, snap, live);
             ImGui.Spacing();
 
             // =================================================================
@@ -81,36 +81,49 @@ namespace ModularServerRack.UI
             }
 
             // =================================================================
-            // 2. PRIORITIZED INCIDENT FEED / NOMINAL STRIP + TELEMETRY POP-OUT
+            // 2. PRIORITIZED INCIDENT FEED / QUIET NOMINAL STRIP
             // =================================================================
             bool showGuideBtn = !showGuide || _forceShowGuideLocal;
-            _incidentsView.Draw(ctx, ctx.TelemetryPopup, showGuideBtn, _forceShowGuideLocal, () => _forceShowGuideLocal = !_forceShowGuideLocal);
+            _incidentsView.Draw(ctx, showGuideBtn, _forceShowGuideLocal, () => _forceShowGuideLocal = !_forceShowGuideLocal);
             ImGui.Spacing();
 
             // =================================================================
-            // 3. 2-COLUMN NOC BODY (LEFT ~58%: TELEMETRY + RACK FLEET, RIGHT ~42%: CLUSTERS + R&D + POSTURE)
+            // 3. 2-COLUMN NOC BODY (LEFT ~58%: MSR-VE INFRASTRUCTURE & RACKS, RIGHT ~42%: LIVE OPERATIONS PULSE)
             // =================================================================
             float totalAvailW = ImGui.GetContentRegionAvail().x;
-            float leftW = Mathf.Clamp(Mathf.Floor(totalAvailW * 0.58f), 420f, Mathf.Max(420f, totalAvailW - 310f));
+            const float colGap = 10f;
+            float leftW = Mathf.Clamp(Mathf.Floor((totalAvailW - colGap) * 0.58f), 420f, Mathf.Max(420f, totalAvailW - 340f));
 
             if (ImGui.BeginChild("##OverviewLeftCol", new Vector2(leftW, 0f), false))
             {
-                _fleetView.Draw(ctx, ctx.Telemetry);
+                _infraView.Draw(ctx);
             }
             ImGui.EndChild();
 
-            ImGui.SameLine();
+            ImGui.SameLine(0f, colGap);
 
             if (ImGui.BeginChild("##OverviewRightCol", Vector2.zero, true))
             {
-                _sidebarView.Draw(ctx, live);
+                _sidebarView.Draw(ctx, live, netContracts);
             }
             ImGui.EndChild();
         }
 
-        private void DrawExecutiveKpiStrip(MsrNetworkSnapshot snap, MsrNetworkLiveSummary live)
+        private void DrawExecutiveKpiStrip(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrNetworkLiveSummary live)
         {
-            // Card 1: Datacenter Health / Status
+            int upLinked = 0;
+            int totalClusters = snap.Groups.Count;
+            for (int i = 0; i < ctx.LinkedSites.Count; i++)
+            {
+                MsrLinkedSiteSnapshot ls = ctx.LinkedSites[i];
+                if (ls != null && ls.IsUp && ls.Snapshot != null)
+                {
+                    upLinked++;
+                    totalClusters += ls.Snapshot.Groups.Count;
+                }
+            }
+
+            // Card 0: Health & MSR-VE Topology
             string statusVal = _incidentsView.CriticalCount > 0 ? $"{_incidentsView.CriticalCount} CRITICAL"
                              : _incidentsView.TotalCount > 0 ? $"{_incidentsView.TotalCount} ALERT{(_incidentsView.TotalCount == 1 ? "" : "S")}"
                              : snap.TotalRacks == 0 ? "NO RACKS"
@@ -119,9 +132,11 @@ namespace ModularServerRack.UI
                               : _incidentsView.TotalCount > 0 ? MsrImGuiStyle.StatusWarn
                               : snap.TotalRacks == 0 ? MsrImGuiStyle.TextMuted
                               : MsrImGuiStyle.StatusOk;
-            string statusSub = $"{snap.OnlineRacks}/{snap.TotalRacks} Racks online · {snap.UsedU}/{snap.TotalU} U";
+            string statusSub = upLinked > 0
+                ? $"{1 + upLinked} Sites · {totalClusters} Clusters · {snap.OnlineRacks}/{snap.TotalRacks}R"
+                : $"{totalClusters} Cluster{(totalClusters == 1 ? "" : "s")} · {snap.OnlineRacks}/{snap.TotalRacks} Racks";
 
-            // Card 2: Revenue & Credits
+            // Card 1: Revenue & Credits
             long acctCr = MsrHypervisorEngine.AccountCredits;
             string crTitle = acctCr < 0L ? "SLA DEBT" : "REVENUE & CREDITS";
             string crVal = $"{acctCr:N0} Cr";
@@ -130,22 +145,24 @@ namespace ModularServerRack.UI
                 : live.PausedSlaCount > 0
                     ? $"+{live.SlaIncomePerHr:N0} Cr/hr ({live.PausedSlaCount} paused)"
                     : live.ActiveContracts > 0
-                        ? $"+{live.SlaIncomePerHr:N0} Cr/hr · {live.ActiveContracts} active"
-                        : "0 active contracts";
+                        ? $"+{live.SlaIncomePerHr:N0} Cr/hr · Mkt {MsrGlobalMarketEngine.CompositeMarketMultiplier:F2}x"
+                        : $"0 active · Mkt {MsrGlobalMarketEngine.CompositeMarketMultiplier:F2}x";
             Vector4 crAcc = acctCr < 0L ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange;
 
-            // Card 3: Compute & GPU Utilization
+            // Card 2: Compute, GPU & VMs (keep Customer VMs distinct from R&D Lab VMs!)
             string compVal = snap.TotalCpuCores > 0
                 ? $"CPU {live.CpuUtilPct:F0}% · RAM {live.RamUtilPct:F0}%"
                 : "0 Compute";
-            string gpuSub = snap.TotalGpuCores > 0 ? $" · GPU {live.GpuUtilPct:F0}%" : string.Empty;
-            int allVms = live.TotalVms + live.RdVmCount;
-            string compSub = $"{live.RunningVms}/{allVms} VMs{gpuSub} · {snap.TotalCpuCores} pCPU";
+            string vmPart = live.RdVmCount > 0
+                ? $"{live.RunningVms}/{live.TotalVms} Cust · {live.RdVmCount} R&D"
+                : $"{live.RunningVms}/{live.TotalVms} VMs";
+            string gpuPart = snap.TotalGpuCores > 0 ? $" · GPU {live.GpuUtilPct:F0}%" : $" · {snap.TotalCpuCores} pCPU";
+            string compSub = $"{vmPart}{gpuPart}";
             Vector4 compAcc = live.CpuContention ? MsrImGuiStyle.StatusErr
                             : (live.CpuUtilPct > 85f || live.RamUtilPct > 90f) ? MsrImGuiStyle.StatusWarn
                             : MsrImGuiStyle.UnitCompute;
 
-            // Card 4: SAN Storage & WAN Fabric
+            // Card 3: SAN Storage & WAN Fabric
             bool zeroLan = snap.ManagedServers > 0 && snap.TotalLanMaxServers == 0;
             string sanVal = snap.TotalStorageTb > 0.01f
                 ? $"{MsrHardwareSpecs.FormatStorageTb(live.LiveSanTb)} / {MsrHardwareSpecs.FormatStorageTb(snap.TotalStorageTb)}"
@@ -159,29 +176,53 @@ namespace ModularServerRack.UI
                         : live.AnySanHigh
                             ? $"SAN HIGH · Virt {MsrHardwareSpecs.FormatStorageTb(live.UsedSanTb)}"
                             : snap.TotalWanBandwidthGbps > 0.01f
-                                ? (live.UsedSanTb > snap.TotalStorageTb + 0.5f
-                                    ? $"Virt {MsrHardwareSpecs.FormatStorageTb(live.UsedSanTb)} · WAN {live.LiveWanGbps:F1}/{snap.TotalWanBandwidthGbps:F0}G"
-                                    : $"WAN {live.LiveWanGbps:F1}/{snap.TotalWanBandwidthGbps:F0} Gbps · T{snap.BestWanTier}")
+                                ? $"WAN {live.LiveWanGbps:F1}/{snap.TotalWanBandwidthGbps:F0}G · LAN {snap.ManagedServers}/{snap.TotalLanMaxServers}"
                                 : "No WAN Uplink";
             Vector4 sanAcc = (zeroLan || snap.LanCapacityShortfall || live.AnySanFull) ? MsrImGuiStyle.StatusErr
                            : live.AnySanHigh ? MsrImGuiStyle.StatusWarn
                            : MsrImGuiStyle.UnitStorage;
 
-            // Card 5: Active Power & Thermal
+            // Card 4: Active Power & Thermal
+            string pwrVal = $"{MsrHardwareSpecs.FormatPower(snap.TotalWatts)} · {snap.MaxRackTempC:F0}°C";
             string pwrSub = snap.EnvFaultRacks > 0 ? $"{snap.EnvFaultRacks} RACK ENV FAULT!"
                           : snap.ThermalShutdownRacks > 0 ? $"{snap.ThermalShutdownRacks} RACK OVERHEAT!"
-                          : snap.ThrottlingRacks > 0 ? $"{snap.ThrottlingRacks} throttling · Max {snap.MaxRackTempC:F0}°C"
-                          : $"Peak {MsrHardwareSpecs.FormatPower(snap.TotalPeakWatts)} · Max {snap.MaxRackTempC:F0}°C";
+                          : snap.ThrottlingRacks > 0 ? $"{snap.ThrottlingRacks} throttling · Peak {MsrHardwareSpecs.FormatPower(snap.TotalPeakWatts)}"
+                          : $"Peak {MsrHardwareSpecs.FormatPower(snap.TotalPeakWatts)} · {snap.UsedU}/{snap.TotalU} U";
             Vector4 pwrAcc = (snap.EnvFaultRacks > 0 || snap.ThermalShutdownRacks > 0 || snap.UnpoweredRacks > 0) ? MsrImGuiStyle.StatusErr
                            : (snap.ThrottlingRacks > 0 || snap.WarmRacks > 0) ? MsrImGuiStyle.StatusWarn
                            : MsrImGuiStyle.StatusOk;
 
-            MsrImGuiWidgets.KpiStrip(
-                new MsrKpiItem("DATACENTER STATUS", statusVal, statusSub, statusAcc),
+            int clicked = MsrImGuiWidgets.KpiStripInteractive(
+                "OvKpi",
+                new MsrKpiItem("HEALTH & SITES", statusVal, statusSub, statusAcc),
                 new MsrKpiItem(crTitle, crVal, crSub, crAcc),
-                new MsrKpiItem("COMPUTE & GPU", compVal, compSub, compAcc),
+                new MsrKpiItem("COMPUTE & VMs", compVal, compSub, compAcc),
                 new MsrKpiItem("SAN & FABRIC", sanVal, sanSub, sanAcc),
-                new MsrKpiItem("ACTIVE POWER", MsrHardwareSpecs.FormatPower(snap.TotalWatts), pwrSub, pwrAcc));
+                new MsrKpiItem("POWER & THERMAL", pwrVal, pwrSub, pwrAcc));
+
+            if (clicked == 0)
+            {
+                if (_incidentsView.TotalCount > 0)
+                    ctx.OpenMonitoring(MsrMonitoringSubTab.HealthAndTriage);
+                else
+                    ctx.SwitchTab(MsrConsoleTabId.MsrVe);
+            }
+            else if (clicked == 1)
+            {
+                ctx.OpenContracts(MsrContractsSubTab.Active);
+            }
+            else if (clicked == 2)
+            {
+                ctx.OpenMonitoring(MsrMonitoringSubTab.AllVms);
+            }
+            else if (clicked == 3)
+            {
+                ctx.OpenSiteSecurity(snap.ScopeId);
+            }
+            else if (clicked == 4)
+            {
+                ctx.SwitchTab(MsrConsoleTabId.Hardware);
+            }
         }
     }
 }

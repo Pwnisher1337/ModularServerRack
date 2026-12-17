@@ -161,61 +161,91 @@ namespace ModularServerRack.UI
             }
         }
 
-        public static void DrawHardwareSlotTooltip(MsrSlotSnapshot ss, MsrUnitKind unitKind)
+        /// <summary>
+        /// Routes a crisp single-line hardware bay spec/power summary to the fixed Console Bottom Hint Bar
+        /// instead of spawning a floating cursor-following tooltip over the schematic.
+        /// </summary>
+        public static void SetHardwareSlotHint(MsrSlotSnapshot ss, MsrUnitKind unitKind)
         {
             if (ss == null || !MsrUiRuntime.CursorVisible) return;
-            ImGui.BeginTooltip();
             if (ss.IsOccupied)
             {
                 if (ss.InstalledKind == MsrComponentKind.FirewallModule)
                 {
                     string fwId = ss.FirewallRef != null ? ss.FirewallRef.MgmtNetworkId : "Firewall";
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, $"{ss.SlotLabel}  ·  Firewall & Mgmt Module");
-                    ImGui.Separator();
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, $"Network ID: {fwId}");
-                    if (ss.FirewallRef != null)
-                    {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                            $"PIN: {(ss.FirewallRef.HasPin ? "Locked" : "Open")}  ·  Wireless: {(ss.FirewallRef.WirelessEnabled ? (ss.FirewallRef.HideNetworkId ? "Stealth (35m)" : "Visible (35m)") : "Off")}");
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "Click this bay to open MSR-VE -> Firewall & SDN.");
-                    }
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted,
-                        $"Power: Idle {MsrHardwareSpecs.FirewallIdleWatts:F0} W · Peak {MsrHardwareSpecs.FirewallLoadWatts:F0} W");
+                    string fwMeta = ss.FirewallRef != null
+                        ? $"PIN {(ss.FirewallRef.HasPin ? "Locked" : "Open")} · WiFi {(ss.FirewallRef.WirelessEnabled ? (ss.FirewallRef.HideNetworkId ? "Stealth 35m" : "Visible 35m") : "Off")} · Click to configure Security"
+                        : "Security & Wireless Module";
+                    MsrImGuiWidgets.SetHoverHint(
+                        $"Firewall & Mgmt ({fwId}) · {fwMeta} · {MsrHardwareSpecs.FirewallIdleWatts:F0}–{MsrHardwareSpecs.FirewallLoadWatts:F0} W",
+                        MsrHintTone.Metric,
+                        ss.SlotLabel);
                 }
                 else
                 {
-                    Vector4 tCol = MsrImGuiStyle.GetTierVec(ss.InstalledTier);
-                    MsrImGuiWidgets.TextColored(tCol, $"{ss.SlotLabel}  ·  [T{ss.InstalledTier}] {MsrConsoleFormatters.FormatCompactPart(ss)}");
-                    if (!string.IsNullOrEmpty(ss.InstalledName))
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, ss.InstalledName);
-                    ImGui.Separator();
                     string spec = MsrHardwareSpecs.FormatComponentSpecBadge(ss.InstalledKind, ss.InstalledTier);
-                    if (!string.IsNullOrEmpty(spec))
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, spec);
                     MsrConsoleFormatters.GetComponentWatts(ss.InstalledKind, ss.InstalledTier, out float idleW, out float peakW);
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"Power: Idle {idleW:F0} W · Peak {peakW:F0} W");
+                    string specPart = !string.IsNullOrEmpty(spec) ? $" · {spec}" : string.Empty;
+                    string namePart = !string.IsNullOrEmpty(ss.InstalledName) ? ss.InstalledName : MsrConsoleFormatters.FormatCompactPart(ss);
+                    MsrImGuiWidgets.SetHoverHint(
+                        $"[T{ss.InstalledTier}] {namePart}{specPart} · Power {idleW:F0} W idle / {peakW:F0} W peak",
+                        MsrHintTone.Metric,
+                        ss.SlotLabel);
                 }
             }
             else
             {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"{ss.SlotLabel}  ·  Empty Bay");
-                ImGui.Separator();
                 string acceptHint;
                 switch (ss.ExpectedKind)
                 {
-                    case MsrComponentKind.Cpu:   acceptHint = "Accepts Server CPU (T1–T4) on Workbench"; break;
-                    case MsrComponentKind.Ram:   acceptHint = "Accepts ECC RAM DIMM (T1–T4) on Workbench"; break;
-                    case MsrComponentKind.Gpu:   acceptHint = "Accepts Compute GPU (T1–T4) on Workbench"; break;
-                    case MsrComponentKind.Drive: acceptHint = "Accepts Hot-Swap Enterprise SSD (T1–T4)"; break;
+                    case MsrComponentKind.Cpu:   acceptHint = "Empty Bay · Accepts Server CPU (T1–T4) on Workbench"; break;
+                    case MsrComponentKind.Ram:   acceptHint = "Empty Bay · Accepts ECC RAM DIMM (T1–T4) on Workbench"; break;
+                    case MsrComponentKind.Gpu:   acceptHint = "Empty Bay · Accepts Compute GPU (T1–T4) on Workbench"; break;
+                    case MsrComponentKind.Drive: acceptHint = "Empty Bay · Accepts Hot-Swap Enterprise SSD (T1–T4)"; break;
                     default:
                         acceptHint = unitKind == MsrUnitKind.Network1U
-                            ? "Accepts Hot-Swap LAN Switch, WAN Uplink, or Firewall Module"
+                            ? "Empty Bay · Accepts Hot-Swap LAN Switch, WAN Uplink, or Firewall Module"
                             : "Empty hardware socket";
                         break;
                 }
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, acceptHint);
+                MsrImGuiWidgets.SetHoverHint(acceptHint, MsrHintTone.Info, ss.SlotLabel);
             }
-            ImGui.EndTooltip();
+        }
+
+        /// <summary>
+        /// Renders a compact, consistent form-factor pill badge (<c>1U</c>, <c>2U</c>, <c>S1</c>,
+        /// <c>G1</c>, <c>H2</c>, <c>4U</c>, <c>SAN</c>, <c>NET</c>) for any rack unit or blade.
+        /// </summary>
+        public static void DrawUnitKindBadge(MsrUnitSnapshot u)
+        {
+            if (u == null) return;
+            switch (u.Kind)
+            {
+                case MsrUnitKind.Storage2U:
+                    MsrImGuiWidgets.Badge("SAN", MsrImGuiStyle.UnitStorage);
+                    break;
+                case MsrUnitKind.BladeCompute:
+                {
+                    string tag = u.BladeKind == BladeModelKind.Heavy ? "H2"
+                               : u.BladeKind == BladeModelKind.Gpu ? "G1"
+                               : "S1";
+                    Vector4 col = u.BladeKind == BladeModelKind.Gpu ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.UnitCompute;
+                    MsrImGuiWidgets.Badge(tag, col);
+                    break;
+                }
+                case MsrUnitKind.BladeChassis4U:
+                    MsrImGuiWidgets.Badge("4U", MsrImGuiStyle.UnitCompute);
+                    break;
+                case MsrUnitKind.Compute1U:
+                    MsrImGuiWidgets.Badge("1U", MsrImGuiStyle.UnitCompute);
+                    break;
+                case MsrUnitKind.Network1U:
+                    MsrImGuiWidgets.Badge("NET", MsrImGuiStyle.UnitNetwork);
+                    break;
+                default:
+                    MsrImGuiWidgets.Badge("2U", MsrImGuiStyle.UnitCompute);
+                    break;
+            }
         }
     }
 }

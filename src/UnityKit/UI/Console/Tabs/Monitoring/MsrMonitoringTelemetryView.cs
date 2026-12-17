@@ -185,7 +185,6 @@ namespace ModularServerRack.UI
                                 ImGui.GetWindowDrawList().AddLine(
                                     new Vector2(min.x, max.y), new Vector2(max.x, max.y),
                                     MsrImGuiStyle.WithAlpha(MsrImGuiStyle.AccentOrange, 0.85f), 1f);
-                                MsrImGuiWidgets.ShowTooltip($"Click to inspect MSR-VE Cluster '{grp.GroupName}'.");
                                 if (ImGui.IsItemClicked())
                                     ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterRoot, sScopeId);
                             }
@@ -201,7 +200,11 @@ namespace ModularServerRack.UI
                             MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitCompute, vmLbl);
                             if (ImGui.IsItemHovered())
                             {
-                                MsrImGuiWidgets.ShowTooltip($"Click to filter All VMs to Cluster '{grp.GroupName}'.");
+                                Vector2 min = ImGui.GetItemRectMin();
+                                Vector2 max = ImGui.GetItemRectMax();
+                                ImGui.GetWindowDrawList().AddLine(
+                                    new Vector2(min.x, max.y), new Vector2(max.x, max.y),
+                                    MsrImGuiStyle.WithAlpha(MsrImGuiStyle.UnitCompute, 0.85f), 1f);
                                 if (ImGui.IsItemClicked())
                                     ctx.OpenMonitoring(MsrMonitoringSubTab.AllVms, grp.GroupName);
                             }

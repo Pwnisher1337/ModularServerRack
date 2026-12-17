@@ -20,6 +20,7 @@ namespace ModularServerRack.UI
         private readonly MsrVeNodesView _nodesView = new MsrVeNodesView();
         private readonly MsrVeStorageView _storageView = new MsrVeStorageView();
         private readonly MsrVeVlansView _vlansView = new MsrVeVlansView();
+        private readonly MsrHardwareAssignView _siteAssignView = new MsrHardwareAssignView();
         private readonly MsrVmViewState _workloadVmViewState = new MsrVmViewState();
         private readonly List<MsrActiveContract> _clusterContracts = new List<MsrActiveContract>();
 
@@ -84,6 +85,7 @@ namespace ModularServerRack.UI
             _siteSecurityView.Reset(ctx);
             _clusterSummaryView.Reset();
             _vlansView.Reset();
+            _siteAssignView.Reset();
             _workloadVmViewState.Reset();
             _migContractId = 0;
             _feedback.Clear();
@@ -99,10 +101,12 @@ namespace ModularServerRack.UI
             _siteSecurityView.ClearConfirmations();
             _clusterSummaryView.OnViewOnlyEnforced();
             _vlansView.ResetEditState();
+            _siteAssignView.ClearConfirmations();
         }
 
         public bool TryHandleEscape(MsrConsoleContext ctx)
         {
+            if (_siteAssignView.TryHandleEscape()) return true;
             if (_siteSecurityView.TryHandleEscape()) return true;
             if (_clusterSummaryView.TryHandleEscape()) return true;
             if (_migContractId > 0)
@@ -173,7 +177,16 @@ namespace ModularServerRack.UI
 
             if (sel.Kind == MsrVeNodeKind.SiteUnassigned)
             {
-                MsrVeNodesView.DrawSiteUnassignedPool(ctx, targetSnap, targetSnap.UnassignedGroup);
+                MsrImGuiWidgets.BadgedSectionHeader(
+                    $"HARDWARE & POOL ASSIGNMENT — {targetSnap.NetworkName}",
+                    "Batch-assign unassigned servers or reorganize idle hosts safely across VE pools",
+                    targetSnap.UnassignedGroup.MemberCount > 0 ? $"{targetSnap.UnassignedGroup.MemberCount} UNASSIGNED" : "ALL ASSIGNED",
+                    targetSnap.UnassignedGroup.MemberCount > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk,
+                    null,
+                    MsrImGuiStyle.AccentOrange);
+                ImGui.Spacing();
+                _siteAssignView.EnsureEmbeddedTargetValid(targetSnap);
+                _siteAssignView.Draw(ctx, targetSnap, isPopup: false, ref _feedback);
                 return;
             }
 
@@ -243,6 +256,24 @@ namespace ModularServerRack.UI
                 bool isCur = activeKind == kinds[i];
                 if (MsrImGuiWidgets.Button(labels[i], isCur ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
                     ctx.OpenCluster(grp.GroupName, kinds[i], scopeId);
+            }
+
+            if (!ctx.ViewOnly)
+            {
+                int unCnt = snap.UnassignedGroup.MemberCount;
+                string assLbl = unCnt > 0
+                    ? $"+ Assign Hardware ({unCnt})##msrass_{grp.GroupName}"
+                    : $"+ Assign Hardware##msrass_{grp.GroupName}";
+                float assW = MsrImGuiWidgets.MeasureButtonWidth(assLbl) + 4f;
+                ImGui.SameLine();
+                MsrImGuiWidgets.AlignRight(assW, minGap: 8f);
+                if (MsrImGuiWidgets.Button(assLbl, unCnt > 0 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark))
+                {
+                    MsrAssignTypeFilter tf = activeKind == MsrVeNodeKind.ClusterNodes ? MsrAssignTypeFilter.Compute
+                                           : activeKind == MsrVeNodeKind.ClusterStorage ? MsrAssignTypeFilter.Storage
+                                           : MsrAssignTypeFilter.All;
+                    ctx.HardwareAssignPopup.OpenForCluster(snap, grp.GroupName, tf);
+                }
             }
         }
 

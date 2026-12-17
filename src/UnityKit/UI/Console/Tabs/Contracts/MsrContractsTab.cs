@@ -213,8 +213,10 @@ namespace ModularServerRack.UI
             }
             else if (ctx.ContractsSubTab == MsrContractsSubTab.Offers)
             {
-                _offersView.Draw(ctx, ref _feedback, onOfferAccepted: () =>
+                _offersView.Draw(ctx, ref _feedback, onOfferAccepted: msg =>
                 {
+                    if (!string.IsNullOrEmpty(msg))
+                        _feedback.Show(msg, 5.0f, MsrImGuiStyle.StatusOk);
                     _activeView.RequestSelectNewest();
                     ctx.ContractsSubTab = MsrContractsSubTab.Active;
                 });

@@ -399,7 +399,6 @@ namespace ModularServerRack.UI
                 selected,
                 rightTag: rightTag,
                 rightTagColor: rightCol,
-                drawHoverTooltip: () => MsrImGuiWidgets.ShowTooltip($"{c.Title} — {c.ClientName}\nStatus: {phTxt}\n{c.HealthNote}"),
                 borderColor: borderTint,
                 progressFrac: barFrac,
                 progressColor: barCol);
@@ -722,8 +721,6 @@ namespace ModularServerRack.UI
                     InitMigratePopupForContract(c);
                     ImGui.OpenPopup(migPopId);
                 }
-                if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip("Live migrate this contract to another Cluster, VLAN, or UP Site.");
                 ImGui.SameLine();
             }
 
@@ -748,7 +745,7 @@ namespace ModularServerRack.UI
                                       : isEarlyTermBreak ? "Early Term Buyout"
                                       : isActiveBatch ? "Abandonment"
                                       : "mid-download Cancel";
-                    MsrImGuiWidgets.ShowTooltip($"Click to confirm {actionVerb}: -{penCr:N0} Cr fine and -{penRep} Rep.");
+                    MsrImGuiWidgets.SetHoverHint($"Confirm {actionVerb}: -{penCr:N0} Cr fine and -{penRep} Rep.", MsrHintTone.Warn, "PENALTY");
                 }
 
                 ImGui.SameLine();
@@ -778,31 +775,41 @@ namespace ModularServerRack.UI
                 if (ImGui.IsItemHovered())
                 {
                     string tip;
+                    MsrHintTone hTone = MsrHintTone.Warn;
                     if (isTerminating)
                     {
                         string surTag = c.EarlyBreakPenaltyApplied ? "50% dirty-cut surcharge" : "Full breach fine";
-                        tip = $"Abruptly cuts offboarding before notice/export finishes!\nPenalty ({surTag}): -{penCr:N0} Cr fine and -{penRep} Rep.\nRequires 2-step confirmation.";
+                        tip = $"Force-cut before export finishes ({surTag}): -{penCr:N0} Cr fine, -{penRep} Rep (2-step confirm).";
                     }
                     else if (isEarlyTermBreak)
                     {
                         float noticeSec = MsrHypervisorEngine.ComputeOffboardNoticeSeconds(c.Tier);
-                        tip = $"Breaks this fixed-term SLA contract early ({MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} left).\nProrated Early Buyout: -{penCr:N0} Cr and -{penRep} Rep, followed by {MsrConsoleFormatters.FormatTimeShort(noticeSec)} notice + {c.ComputeOffboardPayloadGb():F1} GB export.\nWait for maturity at 0.0d (or let renewal expire) to avoid buyout fees!\nRequires 2-step confirmation.";
+                        tip = $"Early break ({MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} left): -{penCr:N0} Cr & -{penRep} Rep buyout + {MsrConsoleFormatters.FormatTimeShort(noticeSec)} notice + {c.ComputeOffboardPayloadGb():F1} GB export.";
                     }
                     else if (isLongTermActive)
                     {
                         float noticeSec = MsrHypervisorEngine.ComputeOffboardNoticeSeconds(c.Tier);
-                        tip = $"Serves termination notice:\n1. Mandatory Notice Period ({MsrConsoleFormatters.FormatTimeShort(noticeSec)}): VMs stay live and SLA remains active.\n2. Final WAN Data Export ({c.ComputeOffboardPayloadGb():F1} GB).\nFinish with >= 80% SLA for 0 Cr fine.";
+                        hTone = MsrHintTone.Info;
+                        tip = $"Termination notice: {MsrConsoleFormatters.FormatTimeShort(noticeSec)} notice + {c.ComputeOffboardPayloadGb():F1} GB WAN export (keep SLA >= 80% for 0 Cr fine).";
                     }
                     else if (isActiveBatch)
-                        tip = $"Abandons this active Batch Job before completion.\nPenalty: -{penCr:N0} Cr fine and -{penRep} Rep.\nRequires 2-step confirmation.";
+                    {
+                        tip = $"Abandon active Batch Job: -{penCr:N0} Cr fine and -{penRep} Rep (2-step confirm).";
+                    }
                     else
                     {
                         float graceLeft = MsrHypervisorEngine.DownloadFreeCancelGraceSec - c.AgeSeconds;
-                        tip = graceLeft > 0.5f
-                            ? $"Cancel during initial grace window ({graceLeft:F0}s left): 0 Cr fine, 0 Rep loss."
-                            : $"Mid-download cancellation fee (25%): -{penCr:N0} Cr and -{penRep} Rep.\nRequires 2-step confirmation.";
+                        if (graceLeft > 0.5f)
+                        {
+                            hTone = MsrHintTone.Info;
+                            tip = $"Free grace cancel ({graceLeft:F0}s left): 0 Cr fine, 0 Rep loss.";
+                        }
+                        else
+                        {
+                            tip = $"Mid-download cancel fee (25%): -{penCr:N0} Cr and -{penRep} Rep (2-step confirm).";
+                        }
                     }
-                    MsrImGuiWidgets.ShowTooltip(tip);
+                    MsrImGuiWidgets.SetHoverHint(tip, hTone, hTone == MsrHintTone.Warn ? "PENALTY" : "NOTICE");
                 }
             }
 
@@ -819,7 +826,7 @@ namespace ModularServerRack.UI
             (string archTxt, Vector4 archCol, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(c.Archetype);
             MsrImGuiWidgets.Badge(archTxt, archCol);
             if (ImGui.IsItemHovered())
-                MsrImGuiWidgets.ShowTooltip(archTip);
+                MsrImGuiWidgets.SetHoverHint(archTip, MsrHintTone.Info, archTxt);
             ImGui.SameLine();
             MsrConsoleFormatters.DrawDiurnalBadge(c.DiurnalProfile);
             ImGui.SameLine();
@@ -827,8 +834,6 @@ namespace ModularServerRack.UI
             if (srcSnap != null && ctx.Snapshot != null && srcSnap.ScopeId != ctx.Snapshot.ScopeId)
             {
                 MsrImGuiWidgets.Badge(srcSnap.NetworkName, MsrImGuiStyle.StatusOk);
-                if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip($"Hosted on paired Site '{srcSnap.NetworkName}'. Click Cluster badge to inspect in MSR-VE.");
                 ImGui.SameLine();
             }
 
@@ -836,12 +841,8 @@ namespace ModularServerRack.UI
                 ? $"{c.GroupName} -> {c.MigratingToGroup}"
                 : (c.IsDedicatedGroup ? $"Exclusive: {c.GroupName}" : $"Cluster: {c.GroupName}");
             MsrImGuiWidgets.Badge(groupBadge, MsrImGuiStyle.AccentOrange);
-            if (ImGui.IsItemHovered())
-            {
-                MsrImGuiWidgets.ShowTooltip($"Click to inspect MSR-VE Cluster '{c.GroupName}'.");
-                if (ImGui.IsItemClicked())
-                    ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterRoot, srcScopeId);
-            }
+            if (ImGui.IsItemClicked())
+                ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterRoot, srcScopeId);
             ImGui.SameLine();
 
             MsrImGuiWidgets.Badge($"VLAN {c.VlanId}", MsrImGuiStyle.UnitNetwork);
@@ -849,7 +850,7 @@ namespace ModularServerRack.UI
             {
                 MsrVeClusterConfig cCfg = MsrHypervisorEngine.FindClusterConfig(srcScopeId, c.GroupName);
                 MsrVlanConfig vCfg = cCfg != null ? cCfg.GetVlan(c.VlanId) : MsrVlanConfig.CreateDefault();
-                MsrImGuiWidgets.ShowTooltip($"VLAN {vCfg.VlanId} ({vCfg.Name}) · {MsrVeVlansView.FormatRoutingShort(vCfg.RoutingMode)} · WAN QoS {vCfg.WanQosCapPct}%\nClick to inspect VLANs in MSR-VE.");
+                MsrImGuiWidgets.SetHoverHint($"VLAN {vCfg.VlanId} ({vCfg.Name}) · {MsrVeVlansView.FormatRoutingShort(vCfg.RoutingMode)} · WAN QoS {vCfg.WanQosCapPct}%", MsrHintTone.Info, "VLAN");
                 if (ImGui.IsItemClicked())
                     ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterVlans, srcScopeId);
             }
@@ -1141,8 +1142,6 @@ namespace ModularServerRack.UI
                             localFeedback.Show($"Applied scale-down on '{c.Title}' — released unused capacity.", 5.0f, MsrImGuiStyle.AccentCyan);
                             ctx.RequestRefresh();
                         }
-                        if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip("Immediately drains the unneeded VMs/SAN instead of waiting for the 10-minute notice window.");
                     }
                     else
                     {
@@ -1168,8 +1167,6 @@ namespace ModularServerRack.UI
                             localFeedback.Show($"Declined expansion on '{c.Title}'.", 5.0f);
                             ctx.RequestRefresh();
                         }
-                        if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.ShowTooltip("Dismisses this expansion request with no penalty. A new scaling request may arrive later.");
 
                         if (!canApprove)
                         {
@@ -1187,14 +1184,14 @@ namespace ModularServerRack.UI
             {
                 MsrImGuiWidgets.Badge("AUTONOMOUS", MsrImGuiStyle.AccentCyan);
                 if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip("Dedicated Private Cloud tenant — dynamically spawns/drains VMs and scales SAN inside your leased Group floor automatically.");
+                    MsrImGuiWidgets.SetHoverHint("Dedicated Private Cloud tenant — dynamically spawns/drains VMs & scales SAN inside your leased Group floor.", MsrHintTone.Info, "DEDICATED");
 
                 if (c.RequiresBlackBoxL2)
                 {
                     ImGui.SameLine();
                     MsrImGuiWidgets.Badge("R&D LOCKED", MsrImGuiStyle.StatusWarn);
                     if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.ShowTooltip("Air-gapped Black-Box defense lease prevents background R&D workloads on this Group.");
+                        MsrImGuiWidgets.SetHoverHint("Air-gapped Black-Box defense lease prevents background R&D workloads on this Group.", MsrHintTone.Warn, "LOCK");
                 }
                 ImGui.SameLine();
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Tenant dynamically manages VMs & SAN inside leased floor.");
@@ -1207,8 +1204,6 @@ namespace ModularServerRack.UI
                     ctx.Motherboard.SendSetAutoApprove(c.ContractId, aa);
                     feedback.Show(aa ? $"Auto-Approve enabled for '{c.Title}'." : $"Auto-Approve disabled for '{c.Title}'.", 5.0f);
                 }
-                if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.ShowTooltip("Automatically approves incoming Scale-Up requests when your Server Group has free headroom.");
             }
             else if (c.StrictZeroThrottle)
             {
@@ -1310,10 +1305,10 @@ namespace ModularServerRack.UI
                     ImGui.TableSetColumnIndex(1);
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, shareTxt);
                     ImGui.TableSetColumnIndex(2);
-                    string fullTip = string.IsNullOrEmpty(detailTip) ? null : $"{detailTxt}\n{detailTip}";
+                    string fullTip = string.IsNullOrEmpty(detailTip) ? null : $"{detailTxt} · {detailTip}";
                     string fitted = MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, detailTxt, tooltipWhenTruncated: fullTip);
-                    if (fitted == detailTxt && !string.IsNullOrEmpty(fullTip) && ImGui.IsItemHovered())
-                        MsrImGuiWidgets.ShowTooltip(fullTip);
+                    if (fitted == detailTxt && !string.IsNullOrEmpty(detailTip) && ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint(detailTip, MsrHintTone.Metric, "BILL");
                     ImGui.TableSetColumnIndex(3);
                     MsrImGuiWidgets.TextColored(rateCol, valCrHr > 0.001f ? $"+{valCrHr:F1} Cr/hr" : "0.0 Cr/hr");
                 }
