@@ -13,7 +13,7 @@ namespace ModularServerRack
     {
         public const string PluginGuid = "com.modularserverrack";
         public const string PluginName = "Modular Server Rack";
-        public const string PluginVersion = "0.5.0";
+        public const string PluginVersion = "0.6.0";
 
         public static Mod LaunchPadMod { get; private set; }
         internal static ManualLogSource Log { get; private set; }

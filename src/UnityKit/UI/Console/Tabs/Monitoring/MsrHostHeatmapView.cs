@@ -440,6 +440,48 @@ namespace ModularServerRack.UI
                 ctx.OpenCluster(tile.Unit.GroupName, MsrVeNodeKind.ClusterRoot, tile.SiteScopeId);
             }
 
+            if (tile.Unit != null && tile.Unit.IsCompute && !ctx.ViewOnly)
+            {
+                MsrNetworkSnapshot tileSnap = ctx.GetSiteSnapshot(tile.SiteScopeId, allowPaused: false) ?? ctx.Snapshot;
+                MsrRack12U anchorRack = tile.Rack?.RackRef ?? ctx.GetAnchorRackForSnapshot(tileSnap);
+                int custVms = Math.Max(tile.Unit.HostedLiveCustVms, MsrHypervisorEngine.GetHostedLiveCustVms(tile.UnitRefId));
+
+                ImGui.Separator();
+                if (!tile.Unit.IsDraining && !tile.Unit.IsInMaintenance && custVms > 0 &&
+                    ImGui.Selectable($"Migrate VMs Off Host ({custVms})...##hm_m_mig"))
+                {
+                    ctx.HostMigratePopup.Open(tileSnap, tile.Rack, tile.Unit);
+                }
+
+                if (tile.PinnedVmCount > 0 &&
+                    ImGui.Selectable($"Unpin All VMs on Host ({tile.PinnedVmCount})##hm_m_unpin"))
+                {
+                    if (!ctx.GuardPreviewMutation($"Unpin all on {tile.ShortTitle}"))
+                    {
+                        ctx.Motherboard.SendUnpinHostVms(anchorRack, tile.UnitRefId);
+                        ctx.RequestRefresh();
+                    }
+                }
+
+                if (tile.Unit.IsDraining || tile.Unit.IsInMaintenance)
+                {
+                    string mLbl = tile.Unit.IsDraining ? "Cancel Maintenance Drain##hm_m_maint" : "Exit Maintenance Mode##hm_m_maint";
+                    if (ImGui.Selectable(mLbl) && !ctx.GuardPreviewMutation(mLbl))
+                    {
+                        ctx.Motherboard.SendSetHostMaintenance(anchorRack, tile.UnitRefId, enter: false);
+                        ctx.RequestRefresh();
+                    }
+                }
+                else
+                {
+                    if (ImGui.Selectable("Enter Maintenance Mode (Drain)##hm_m_maint") && !ctx.GuardPreviewMutation("Enter Maintenance"))
+                    {
+                        ctx.Motherboard.SendSetHostMaintenance(anchorRack, tile.UnitRefId, enter: true);
+                        ctx.RequestRefresh();
+                    }
+                }
+            }
+
             ImGui.EndPopup();
         }
 

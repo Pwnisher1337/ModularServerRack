@@ -83,7 +83,104 @@ namespace ModularServerRack.UI
             "T4 · FLAGSHIP"
         };
 
+        private readonly struct EndgameSpecTeaser
+        {
+            public readonly string Code;
+            public readonly string ShortTitle;
+            public readonly string FullTitle;
+            public readonly string Tagline;
+            public readonly string CardHardwareLine;
+            public readonly string Device1;
+            public readonly string Device2;
+            public readonly string CoreLoop;
+            public readonly string EngineeringChallenge;
+            public readonly string PrereqHint;
+            public readonly Vector4 Accent;
+
+            public EndgameSpecTeaser(
+                string code,
+                string shortTitle,
+                string fullTitle,
+                string tagline,
+                string cardHardwareLine,
+                string device1,
+                string device2,
+                string coreLoop,
+                string engineeringChallenge,
+                string prereqHint,
+                Vector4 accent)
+            {
+                Code = code;
+                ShortTitle = shortTitle;
+                FullTitle = fullTitle;
+                Tagline = tagline;
+                CardHardwareLine = cardHardwareLine;
+                Device1 = device1;
+                Device2 = device2;
+                CoreLoop = coreLoop;
+                EngineeringChallenge = engineeringChallenge;
+                PrereqHint = prereqHint;
+                Accent = accent;
+            }
+        }
+
+        private static readonly EndgameSpecTeaser[] EndgameTeasers =
+        {
+            new EndgameSpecTeaser(
+                "PATH 1",
+                "Frontier LLM",
+                "Frontier LLM Provider",
+                "AI Tensor Clusters + Full-Stack Model Publishing",
+                "4U Tensor · Optical SW",
+                "4U AI Tensor Server + 8x Tensor Accelerator Cards (~2.5-3.5 kW heavy-cable heat sink)",
+                "1U Optical Fabric Switch (ultra-high-bandwidth east-west gradient sync)",
+                "Run a 6-stage solar-system AI pipeline: scrape off-world feeds, curate & tokenize shards, execute sustained 100% pre-training with live loss graphs, post-train, publish benchmarked Model Cards, and host live inference against competing rivals.",
+                "Heavy-cable power delivery, high-pressure cooling loops, and multi-rack Optical Fabric sync.",
+                "Planned Unlock: T4 Flagship Silicon + T4 Carrier Fabric",
+                MsrImGuiStyle.GetTierVec(4)),
+
+            new EndgameSpecTeaser(
+                "PATH 2",
+                "Crypto Coin",
+                "Crypto Coin Network",
+                "Bare-Metal ASIC Power-to-Credits Furnace",
+                "2U ASIC · IC10 PDU",
+                "2U ASIC Hash-Miner + Hot-Swap ASIC Hash-Boards (roaring blowers, ~100% heat soak)",
+                "1U Smart IC10 PDU (exposes live 0-100% rack power-throttle pin for eclipse shedding)",
+                "Convert surplus base electricity and cooling headroom directly into volatile solar-system coin as global difficulty climbs — hold reserves or liquidate on market spikes.",
+                "Continuous bare-metal thermal dissipation paired with IC10 Smart PDU power automation.",
+                "Planned Unlock: T4 Flagship Silicon + Industrial Power Grid",
+                MsrImGuiStyle.AccentOrange),
+
+            new EndgameSpecTeaser(
+                "PATH 3",
+                "Petabyte Vault",
+                "Petabyte Archival Vault",
+                "Extreme Cold-Storage Density & Zero Data Loss",
+                "4U JBOD · Holo-Crystal",
+                "4U 24-Bay JBOD Storage Array (3x density of a 2U Storage Server at minimal wattage/TB)",
+                "Optical Holo-Crystal Archival Cartridges (250-500 TB whisper-quiet long-term media)",
+                "Operate massive solar-system preservation vaults with automated integrity scrub cycles, redundant backup storage pools, and strict zero-outage power & live-pull guarantees.",
+                "Multi-petabyte storage topology, backup redundancy overhead, and bulletproof uptime.",
+                "Planned Unlock: T4 Enterprise SAN + SAN Deduplication",
+                MsrImGuiStyle.StatusOk),
+
+            new EndgameSpecTeaser(
+                "PATH 4",
+                "Blade Frontends",
+                "Hyperscale Blade Frontends",
+                "High-Concurrency Blade H2 Platform Halls",
+                "1U Load Bal · Blade M1",
+                "1U Hardware Load Balancer (distributes massive concurrent traffic across Blade halls)",
+                "Blade M1 Shared Cache Blade (slides into 4U Enclosures to cut sibling Blade H2 p95 latency)",
+                "Host your own solar-system web, commerce, and colony platforms on dense 4U Blade H2 (2C/16R) halls — grow active users through ultra-low p95 latency and ride DAY/NIGHT surges.",
+                "Enclosure-wide cache placement, load-balanced multi-rack Blade halls, and sub-15 ms p95 latency.",
+                "Planned Unlock: Heavy Blade H2 (T3) + Low-Jitter Kernel",
+                MsrImGuiStyle.AccentCyan)
+        };
+
         private MsrResearchNodeId _selectedNodeId = MsrResearchNodeId.None;
+        private int _selectedTeaserIndex = -1;
         private MsrResearchFundingTier _pendingFundingTier = MsrResearchFundingTier.Standard;
         private bool _expandSweepVms;
         private MsrInlineConfirmState _confirmCancel;
@@ -96,6 +193,7 @@ namespace ModularServerRack.UI
         public void Reset()
         {
             _selectedNodeId = MsrResearchNodeId.None;
+            _selectedTeaserIndex = -1;
             _pendingFundingTier = MsrResearchFundingTier.Standard;
             _expandSweepVms = false;
             _confirmCancel.Clear();
@@ -139,7 +237,10 @@ namespace ModularServerRack.UI
                 {
                     try
                     {
-                        DrawLabInspectorDrawer(ctx, selected, ref feedback);
+                        if (_selectedTeaserIndex >= 0 && _selectedTeaserIndex < EndgameTeasers.Length)
+                            DrawEndgameTeaserInspector(_selectedTeaserIndex);
+                        else
+                            DrawLabInspectorDrawer(ctx, selected, ref feedback);
                     }
                     finally
                     {
@@ -177,7 +278,10 @@ namespace ModularServerRack.UI
                 {
                     try
                     {
-                        DrawLabInspectorDrawer(ctx, selected, ref feedback);
+                        if (_selectedTeaserIndex >= 0 && _selectedTeaserIndex < EndgameTeasers.Length)
+                            DrawEndgameTeaserInspector(_selectedTeaserIndex);
+                        else
+                            DrawLabInspectorDrawer(ctx, selected, ref feedback);
                     }
                     finally
                     {
@@ -262,10 +366,15 @@ namespace ModularServerRack.UI
             float cardW = Mathf.Max(minCardW, Mathf.Min(232f, fitCardW));
             float cardH = Mathf.Max(90f, Mathf.Ceil(8f + (lineH + 6f) + 6f + lineH + 8f + 6f + 7f + lineH + 8f));
 
-            float canvasW = railBoxW + railGap + 4 * cardW + 3 * colGap + padRight;
-            float canvasH = headerH + 5 * cardH + 4 * rowGap + padBottom;
+            const float teaserGapTop = 26f;
+            float teaserH = Mathf.Max(78f, Mathf.Ceil(8f + (lineH + 4f) + 6f + lineH + 6f + lineH + 10f));
+            float mainRowsEndY = origin.y + headerH + 5 * cardH + 4 * rowGap;
+            float teaserY = mainRowsEndY + teaserGapTop;
 
-            // Column header cap bars & subtle vertical tier lanes
+            float canvasW = railBoxW + railGap + 4 * cardW + 3 * colGap + padRight;
+            float canvasH = (teaserY - origin.y) + teaserH + padBottom;
+
+            // Column header cap bars & subtle vertical tier lanes (spanning the 5 active tech tracks)
             for (int c = 0; c < 4; c++)
             {
                 float cx = gridStartX + c * (cardW + colGap);
@@ -276,7 +385,7 @@ namespace ModularServerRack.UI
                     MsrImGuiStyle.WithAlpha(tCol, 0.11f), 5f);
                 dl.AddRectFilled(
                     new Vector2(cx - 6f, origin.y + headerH - 4f),
-                    new Vector2(cx + cardW + 6f, origin.y + canvasH - 4f),
+                    new Vector2(cx + cardW + 6f, mainRowsEndY + 6f),
                     MsrImGuiStyle.WithAlpha(tCol, 0.035f), 5f);
                 float capTextY = origin.y + Mathf.Max(2f, (headerH - 4f - lineH) * 0.5f);
                 dl.AddText(
@@ -341,12 +450,15 @@ namespace ModularServerRack.UI
                 if (node == null) continue;
 
                 Vector2 cardPos = GetCardPos(gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, pl.Row, pl.Col);
-                DrawNodeCard(dl, node, cardPos, new Vector2(cardW, cardH), selected != null && selected.Id == node.Id);
+                DrawNodeCard(dl, node, cardPos, new Vector2(cardW, cardH), _selectedTeaserIndex < 0 && selected != null && selected.Id == node.Id);
             }
 
             // Dashed Ghost Box for T4+ Chassis Reserved (Row 1, Col 3)
             Vector2 ghostPos = GetCardPos(gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, 1, 3);
             DrawReservedGhostCard(dl, ghostPos, new Vector2(cardW, cardH));
+
+            // Pass 3: Upcoming Endgame Specialization Paths Teaser Track (Row 5)
+            DrawEndgameTeaserTrack(dl, origin.x, gridStartX, teaserY, railBoxW, cardW, teaserH, colGap, canvasW);
 
             // Reserve full scrolling canvas bounds for Dear ImGui cleanly
             ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + canvasH));
@@ -490,6 +602,7 @@ namespace ModularServerRack.UI
                 if (_selectedNodeId != node.Id)
                     _expandSweepVms = false;
                 _selectedNodeId = node.Id;
+                _selectedTeaserIndex = -1;
                 _confirmCancel.Clear();
                 if (node.Phase != MsrResearchPhase.Idle)
                     _pendingFundingTier = node.FundingTier;
@@ -623,14 +736,19 @@ namespace ModularServerRack.UI
             return $"{cr:N0} Cr";
         }
 
-        private static void DrawReservedGhostCard(ImDrawListPtr dl, Vector2 pos, Vector2 size)
+        private void DrawReservedGhostCard(ImDrawListPtr dl, Vector2 pos, Vector2 size)
         {
             ImGui.SetCursorScreenPos(pos);
-            ImGui.InvisibleButton("##RdT4ChassisGhost", size);
+            bool clicked = ImGui.InvisibleButton("##RdT4ChassisGhost", size);
+            bool hovered = ImGui.IsItemHovered();
+            if (clicked)
+                _selectedTeaserIndex = 0;
+            if (hovered)
+                MsrImGuiWidgets.SetHoverHint("Post-T4 Endgame Chassis (4U Tensor, 2U ASIC, 4U JBOD, Blade M1) — click to preview Specialization Paths below.", MsrHintTone.Info, "ENDGAME");
 
             Vector2 max = pos + size;
-            dl.AddRectFilled(pos, max, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.ChildBg, 0.35f), 6f);
-            DrawDashedRect(dl, pos, max, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.TextMuted, 0.45f), 7f, 5f, 1.2f);
+            dl.AddRectFilled(pos, max, MsrImGuiStyle.WithAlpha(hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.ChildBg, hovered ? 0.60f : 0.35f), 6f);
+            DrawDashedRect(dl, pos, max, MsrImGuiStyle.WithAlpha(hovered ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.TextMuted, hovered ? 0.78f : 0.45f), 7f, 5f, 1.2f);
 
             float lineH = MsrImGuiWidgets.LineHeight;
             float maxTextW = size.x - 20f;
@@ -638,12 +756,220 @@ namespace ModularServerRack.UI
             float y = pos.y + Mathf.Max(10f, (size.y - blockH) * 0.5f);
 
             string l1 = MsrImGuiWidgets.TruncateToWidth("T4+ CHASSIS", maxTextW);
-            string l2 = MsrImGuiWidgets.TruncateToWidth("Future Enclosures", maxTextW);
-            string l3 = MsrImGuiWidgets.TruncateToWidth("(Reserved Slot)", maxTextW);
+            string l2 = MsrImGuiWidgets.TruncateToWidth("Endgame Enclosures", maxTextW);
+            string l3 = MsrImGuiWidgets.TruncateToWidth("(Preview Below)", maxTextW);
 
             dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l1).x) * 0.5f, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), l1);
             dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l2).x) * 0.5f, y + lineH + 5f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), l2);
-            dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l3).x) * 0.5f, y + lineH * 2f + 11f), MsrImGuiStyle.WithAlpha(MsrImGuiStyle.TextMuted, 0.72f), l3);
+            dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l3).x) * 0.5f, y + lineH * 2f + 11f), MsrImGuiStyle.WithAlpha(MsrImGuiStyle.GetTierVec(4), 0.85f), l3);
+        }
+
+        private void DrawEndgameTeaserTrack(
+            ImDrawListPtr dl,
+            float originX,
+            float gridStartX,
+            float teaserY,
+            float railBoxW,
+            float cardW,
+            float teaserH,
+            float colGap,
+            float canvasW)
+        {
+            float lineH = MsrImGuiWidgets.LineHeight;
+            Vector4 endgameAccent = MsrImGuiStyle.GetTierVec(4);
+
+            // Subtle section divider + preview caption
+            float divY = teaserY - 18f;
+            string capTxt = "POST-T4 SPECIALIZATION PATHS · COMING SOON (Click any path to preview)";
+            Vector2 capSz = ImGui.CalcTextSize(capTxt);
+            dl.AddText(new Vector2(originX + 4f, divY - 1f), MsrImGuiStyle.WithAlpha(endgameAccent, 0.88f), capTxt);
+            float lineStartX = originX + capSz.x + 14f;
+            float lineEndX = originX + canvasW - 6f;
+            if (lineEndX > lineStartX + 16f)
+            {
+                DrawDashedSegment(
+                    dl,
+                    new Vector2(lineStartX, divY + lineH * 0.5f),
+                    new Vector2(lineEndX, divY + lineH * 0.5f),
+                    MsrImGuiStyle.WithAlpha(endgameAccent, 0.35f),
+                    6f, 4f, 1f);
+            }
+
+            // Left rail pill ("5. ENDGAME · Specializations")
+            Vector2 railMin = new Vector2(originX, teaserY + 2f);
+            Vector2 railMax = new Vector2(originX + railBoxW, teaserY + teaserH - 2f);
+            dl.AddRectFilled(railMin, railMax, MsrImGuiStyle.WithAlpha(endgameAccent, 0.08f), 5f);
+            DrawDashedRect(dl, railMin, railMax, MsrImGuiStyle.WithAlpha(endgameAccent, 0.45f), 6f, 4f, 1f);
+            dl.AddRectFilled(
+                new Vector2(originX + 1f, teaserY + 7f),
+                new Vector2(originX + 5f, teaserY + teaserH - 7f),
+                MsrImGuiStyle.ToU32(endgameAccent), 2f);
+
+            float railTextW = railBoxW - 18f;
+            float railTextBlockH = lineH * 2f + 5f;
+            float ty = teaserY + Mathf.Max(8f, (teaserH - railTextBlockH) * 0.5f);
+            dl.AddText(
+                new Vector2(originX + 12f, ty),
+                MsrImGuiStyle.ToU32(endgameAccent),
+                MsrImGuiWidgets.TruncateToWidth("5. ENDGAME", railTextW));
+            dl.AddText(
+                new Vector2(originX + 12f, ty + lineH + 5f),
+                MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                MsrImGuiWidgets.TruncateToWidth("4 Spec Paths", railTextW));
+
+            // 4 Interactive Dashed Specialization Teaser Cards aligned cleanly under Col 0..3
+            for (int i = 0; i < EndgameTeasers.Length; i++)
+            {
+                EndgameSpecTeaser t = EndgameTeasers[i];
+                Vector2 pos = new Vector2(gridStartX + i * (cardW + colGap), teaserY);
+                Vector2 size = new Vector2(cardW, teaserH);
+                Vector2 max = pos + size;
+
+                ImGui.SetCursorScreenPos(pos);
+                bool clicked = ImGui.InvisibleButton($"##RdEndgameSpec_{i}", size);
+                bool hovered = ImGui.IsItemHovered();
+                bool isSel = _selectedTeaserIndex == i;
+
+                if (clicked)
+                    _selectedTeaserIndex = isSel ? -1 : i;
+                if (hovered)
+                    MsrImGuiWidgets.SetHoverHint($"Upcoming Endgame Specialization: {t.FullTitle} ({t.CardHardwareLine}) — click to preview.", MsrHintTone.Info, "COMING SOON");
+
+                Vector4 bg = isSel ? MsrImGuiStyle.CardSelectedBg
+                           : hovered ? MsrImGuiStyle.CardHoverBg
+                           : new Vector4(MsrImGuiStyle.ChildBg.x, MsrImGuiStyle.ChildBg.y, MsrImGuiStyle.ChildBg.z, 0.84f);
+                dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(bg), 6f);
+                if (isSel)
+                {
+                    dl.AddRect(pos - new Vector2(2f, 2f), max + new Vector2(2f, 2f), MsrImGuiStyle.WithAlpha(t.Accent, 0.35f), 7f, 1.5f);
+                    dl.AddRect(pos, max, MsrImGuiStyle.ToU32(t.Accent), 6f, 2.0f);
+                }
+                else
+                {
+                    DrawDashedRect(dl, pos, max, MsrImGuiStyle.WithAlpha(hovered ? t.Accent : MsrImGuiStyle.Border, hovered ? 0.85f : 0.65f), 7f, 4f, 1.2f);
+                }
+
+                // Left accent stripe
+                dl.AddRectFilled(
+                    new Vector2(pos.x + 1f, pos.y + 6f),
+                    new Vector2(pos.x + 5f, max.y - 6f),
+                    MsrImGuiStyle.WithAlpha(t.Accent, isSel || hovered ? 1.0f : 0.72f), 2f);
+
+                float x = pos.x + 11f;
+                float y = pos.y + 8f;
+                float innerW = size.x - 19f;
+
+                // Row 1: Path code + SOON mini pill
+                const string soonTxt = "SOON";
+                float soonW = ImGui.CalcTextSize(soonTxt).x + 10f;
+                float pillH = lineH + 2f;
+                Vector2 pMin = new Vector2(max.x - 8f - soonW, y - 1f);
+                Vector2 pMax = new Vector2(max.x - 8f, y - 1f + pillH);
+                dl.AddRectFilled(pMin, pMax, MsrImGuiStyle.WithAlpha(t.Accent, 0.14f), 3f);
+                dl.AddRect(pMin, pMax, MsrImGuiStyle.WithAlpha(t.Accent, 0.55f), 3f, 1f);
+                dl.AddText(new Vector2(pMin.x + 5f, y), MsrImGuiStyle.ToU32(t.Accent), soonTxt);
+
+                dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(t.Accent), MsrImGuiWidgets.TruncateToWidth(t.Code, Mathf.Max(30f, innerW - soonW - 6f)));
+                y += lineH + 6f;
+
+                // Row 2: Short Title
+                dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), MsrImGuiWidgets.TruncateToWidth(t.ShortTitle, innerW));
+                y += lineH + 6f;
+
+                // Row 3: Signature Hardware Tease
+                dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), MsrImGuiWidgets.TruncateToWidth(t.CardHardwareLine, innerW));
+            }
+        }
+
+        private void DrawEndgameTeaserInspector(int index)
+        {
+            EndgameSpecTeaser t = EndgameTeasers[index];
+
+            MsrImGuiWidgets.BadgedSectionHeader(
+                $"ENDGAME SPECIALIZATION · {t.Code}",
+                "Post-Tier 4 Self-Hosted Platform",
+                "COMING SOON",
+                t.Accent,
+                null,
+                t.Accent);
+            ImGui.Spacing();
+
+            if (MsrImGuiWidgets.Button("<- Back to Tech Tree Node##RdBackSpec", MsrImGuiStyle.ToneDark))
+                _selectedTeaserIndex = -1;
+            ImGui.Spacing();
+
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, t.FullTitle);
+            MsrImGuiWidgets.TextColored(t.Accent, t.Tagline);
+            ImGui.Spacing();
+
+            MsrImGuiWidgets.FramedCard(
+                $"RdEndgamePreviewCard_{index}",
+                MsrImGuiStyle.CardBg,
+                t.Accent,
+                t.Accent,
+                4f,
+                padR =>
+                {
+                    float w = Mathf.Max(160f, ImGui.GetContentRegionAvail().x - padR);
+                    MsrImGuiWidgets.Badge("IN DEVELOPMENT", t.Accent);
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, "Future Milestone G — Tab 7: Platforms", Mathf.Max(80f, w - 120f));
+                    ImGui.Spacing();
+
+                    ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + w);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, t.CoreLoop);
+                    ImGui.PopTextWrapPos();
+                    ImGui.Spacing();
+
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, t.PrereqHint);
+                });
+
+            ImGui.Spacing();
+
+            MsrImGuiWidgets.SectionHeader("SIGNATURE STATIONEERS HARDWARE (2 DEVICES)", "Planned unlocks for this path", t.Accent);
+            ImGui.Spacing();
+
+            MsrImGuiWidgets.FramedCard(
+                $"RdEndgameDevicesCard_{index}",
+                MsrImGuiStyle.CardBg,
+                MsrImGuiStyle.Border,
+                MsrImGuiStyle.AccentCyan,
+                3.5f,
+                padR =>
+                {
+                    float w = Mathf.Max(160f, ImGui.GetContentRegionAvail().x - padR);
+                    ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + w);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "1. " + t.Device1);
+                    ImGui.Spacing();
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "2. " + t.Device2);
+                    ImGui.PopTextWrapPos();
+                });
+
+            ImGui.Spacing();
+
+            MsrImGuiWidgets.SectionHeader("ENGINEERING CHALLENGE", "What this wing tests in your base", MsrImGuiStyle.AccentOrange);
+            ImGui.Spacing();
+
+            float wrapW = Mathf.Max(160f, ImGui.GetContentRegionAvail().x - 8f);
+            ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + wrapW);
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, t.EngineeringChallenge);
+            ImGui.PopTextWrapPos();
+
+            ImGui.Spacing();
+            ImGui.Separator();
+            ImGui.Spacing();
+
+            // Quick switcher pills for all 4 upcoming specializations
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Preview other upcoming paths:");
+            for (int i = 0; i < EndgameTeasers.Length; i++)
+            {
+                if (i > 0) ImGui.SameLine();
+                if (MsrImGuiWidgets.Button($"{EndgameTeasers[i].ShortTitle}##RdSpecSw_{i}",
+                        i == index ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                {
+                    _selectedTeaserIndex = i;
+                }
+            }
         }
 
         private static void DrawDashedRect(ImDrawListPtr dl, Vector2 min, Vector2 max, uint col, float dashLen, float gapLen, float thickness)

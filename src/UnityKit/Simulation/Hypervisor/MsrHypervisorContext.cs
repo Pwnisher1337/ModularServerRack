@@ -27,8 +27,10 @@ namespace ModularServerRack.Simulation
         public static readonly List<MsrCompletedLogEntry> RecentHistory = new List<MsrCompletedLogEntry>();
 
         // Authoritative per-cluster MSR-VE policy store keyed by MakeScopedGroupKey(scopeId, clusterName)
-        // (unifies vCPU overcommit, placement policy, SAN thin provisioning, HA Quorum, Auto-DRS, and VLANs)
         public static readonly Dictionary<string, MsrVeClusterConfig> ClusterConfigs = new Dictionary<string, MsrVeClusterConfig>(StringComparer.OrdinalIgnoreCase);
+
+        // Authoritative site-wide network & VLAN store keyed by Data Cable Network ScopeId
+        public static readonly Dictionary<long, MsrSiteNetworkConfig> SiteNetworkConfigs = new Dictionary<long, MsrSiteNetworkConfig>();
 
         // Federated Firewall-to-Firewall inter-site tunnels ordered by CreatedOrder
         public static readonly List<MsrSiteTunnelRecord> SiteTunnels = new List<MsrSiteTunnelRecord>();
@@ -241,6 +243,7 @@ namespace ModularServerRack.Simulation
             ActiveContracts.Clear();
             RecentHistory.Clear();
             ClusterConfigs.Clear();
+            SiteNetworkConfigs.Clear();
             SiteTunnels.Clear();
             NextTunnelCreatedOrder = 1;
             MaintenanceHosts.Clear();
@@ -673,16 +676,28 @@ namespace ModularServerRack.Simulation
                 changed = true;
             }
 
+            var siteToMove = new List<(long oldScope, MsrSiteNetworkConfig cfg)>();
+            foreach (var kv in SiteNetworkConfigs)
+            {
+                if (kv.Key > 0L && kv.Key != resolvedScopeId && memberRackIds.Contains(kv.Key))
+                    siteToMove.Add((kv.Key, kv.Value));
+            }
+            for (int i = 0; i < siteToMove.Count; i++)
+            {
+                SiteNetworkConfigs.Remove(siteToMove[i].oldScope);
+                if (SiteNetworkConfigs.TryGetValue(resolvedScopeId, out MsrSiteNetworkConfig dstSite))
+                    MergeSiteNetworkConfigs(dstSite, siteToMove[i].cfg);
+                else
+                    SiteNetworkConfigs[resolvedScopeId] = siteToMove[i].cfg;
+                changed = true;
+            }
+
             if (changed) StateRevision++;
         }
 
-        private static void MergeClusterConfigsStrict(MsrVeClusterConfig dst, MsrVeClusterConfig src)
+        private static void MergeSiteNetworkConfigs(MsrSiteNetworkConfig dst, MsrSiteNetworkConfig src)
         {
             if (dst == null || src == null) return;
-            dst.OvercommitRatio = Math.Min(NormalizeOvercommitRatio(dst.OvercommitRatio), NormalizeOvercommitRatio(src.OvercommitRatio));
-            dst.SanThinRatio = Math.Min(NormalizeSanThinRatio(dst.SanThinRatio), NormalizeSanThinRatio(src.SanThinRatio));
-            if (dst.Role == MsrClusterRole.Production || src.Role == MsrClusterRole.Production)
-                dst.Role = MsrClusterRole.Production;
             for (int i = 0; i < src.Vlans.Count; i++)
             {
                 MsrVlanConfig sv = src.Vlans[i];
@@ -692,9 +707,18 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        private static void MergeClusterConfigsStrict(MsrVeClusterConfig dst, MsrVeClusterConfig src)
+        {
+            if (dst == null || src == null) return;
+            dst.OvercommitRatio = Math.Min(NormalizeOvercommitRatio(dst.OvercommitRatio), NormalizeOvercommitRatio(src.OvercommitRatio));
+            dst.SanThinRatio = Math.Min(NormalizeSanThinRatio(dst.SanThinRatio), NormalizeSanThinRatio(src.SanThinRatio));
+            if (dst.Role == MsrClusterRole.Production || src.Role == MsrClusterRole.Production)
+                dst.Role = MsrClusterRole.Production;
+        }
+
         private static MsrVeClusterConfig CloneClusterConfig(MsrVeClusterConfig src)
         {
-            var copy = new MsrVeClusterConfig
+            return new MsrVeClusterConfig
             {
                 OvercommitRatio = NormalizeOvercommitRatio(src.OvercommitRatio),
                 PlacementPolicy = src.PlacementPolicy,
@@ -704,16 +728,6 @@ namespace ModularServerRack.Simulation
                 Role = src.Role,
                 DrsCooldownRemainingSec = src.DrsCooldownRemainingSec
             };
-            copy.Vlans.Clear();
-            for (int i = 0; i < src.Vlans.Count; i++)
-            {
-                MsrVlanConfig v = src.Vlans[i];
-                if (v == null) continue;
-                copy.UpsertVlan(v.VlanId, v.Name, v.RoutingMode, v.TenancyMode, v.WanQosCapPct);
-            }
-            if (copy.FindVlan(1) == null)
-                copy.Vlans.Insert(0, MsrVlanConfig.CreateDefault());
-            return copy;
         }
 
         public static void OnRackDestroying(MsrRack12U dyingRack)
@@ -762,6 +776,16 @@ namespace ModularServerRack.Simulation
                 ClusterConfigs.Remove(cfgToMove[i].oldKey);
                 if (!ClusterConfigs.ContainsKey(cfgToMove[i].newKey))
                     ClusterConfigs[cfgToMove[i].newKey] = cfgToMove[i].cfg;
+                changed = true;
+            }
+
+            if (SiteNetworkConfigs.TryGetValue(dyingRack.ReferenceId, out MsrSiteNetworkConfig dyingSite))
+            {
+                SiteNetworkConfigs.Remove(dyingRack.ReferenceId);
+                if (SiteNetworkConfigs.TryGetValue(nextScopeId, out MsrSiteNetworkConfig targetSite))
+                    MergeSiteNetworkConfigs(targetSite, dyingSite);
+                else
+                    SiteNetworkConfigs[nextScopeId] = dyingSite;
                 changed = true;
             }
 
@@ -843,6 +867,32 @@ namespace ModularServerRack.Simulation
                 changed = true;
             }
             if (changed) StateRevision++;
+        }
+
+        internal static MsrSiteNetworkConfig FindSiteNetworkConfig(long scopeId)
+        {
+            if (SiteNetworkConfigs.TryGetValue(scopeId, out MsrSiteNetworkConfig cfg))
+                return cfg;
+            if (scopeId > 0L && SiteNetworkConfigs.TryGetValue(0L, out cfg))
+                return cfg;
+            return null;
+        }
+
+        internal static MsrSiteNetworkConfig GetOrCreateSiteNetworkConfig(long scopeId)
+        {
+            if (SiteNetworkConfigs.TryGetValue(scopeId, out MsrSiteNetworkConfig cfg))
+                return cfg;
+            cfg = new MsrSiteNetworkConfig();
+            if (scopeId > 0L && SiteNetworkConfigs.TryGetValue(0L, out MsrSiteNetworkConfig legacy))
+                MergeSiteNetworkConfigs(cfg, legacy);
+            SiteNetworkConfigs[scopeId] = cfg;
+            return cfg;
+        }
+
+        internal static MsrVlanConfig GetSiteVlan(long scopeId, int vlanId)
+        {
+            MsrSiteNetworkConfig cfg = FindSiteNetworkConfig(scopeId);
+            return cfg != null ? cfg.GetVlan(vlanId) : MsrVlanConfig.CreateDefault();
         }
 
         internal static MsrVeClusterConfig FindClusterConfig(long scopeId, string groupName)

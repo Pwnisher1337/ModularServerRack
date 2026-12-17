@@ -15,12 +15,12 @@ namespace ModularServerRack.Simulation
         private static readonly List<MsrActiveContract> _migratingScratch = new List<MsrActiveContract>(8);
         private static readonly List<(MsrActiveContract contract, MsrNetworkBucket srcBucket)> _crossSiteMigsScratch =
             new List<(MsrActiveContract contract, MsrNetworkBucket srcBucket)>(8);
-        private static readonly Dictionary<MsrVlanGroupKey, float> _vlanLiveSlaWanScratch =
-            new Dictionary<MsrVlanGroupKey, float>(32);
-        private static readonly Dictionary<MsrVlanGroupKey, float> _vlanUsedBulkWanScratch =
-            new Dictionary<MsrVlanGroupKey, float>(32);
-        private static readonly Dictionary<MsrVlanGroupKey, int> _vlanTransferRemCountScratch =
-            new Dictionary<MsrVlanGroupKey, int>(32);
+        private static readonly Dictionary<int, float> _vlanLiveSlaWanScratch =
+            new Dictionary<int, float>(16);
+        private static readonly Dictionary<int, float> _vlanUsedBulkWanScratch =
+            new Dictionary<int, float>(16);
+        private static readonly Dictionary<int, int> _vlanTransferRemCountScratch =
+            new Dictionary<int, int>(16);
 
         public static void TickNetworkWanTransfers(
             MsrNetworkBucket net, List<MsrActiveContract> contracts, float dt, List<MsrActiveContract> toRemove)
@@ -35,7 +35,7 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < contracts.Count; i++)
             {
                 MsrActiveContract c = contracts[i];
-                var vKey = new MsrVlanGroupKey(c.GroupName, c.VlanId);
+                int vKey = MsrVlanConfig.ClampVlanId(c.VlanId);
                 if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading)
                 {
                     activeTransfers.Add((c, null));
@@ -125,8 +125,7 @@ namespace ModularServerRack.Simulation
                     continue;
                 }
 
-                MsrVeClusterConfig cfg = MsrHypervisorContext.FindClusterConfig(net.ScopeId, c.GroupName);
-                MsrVlanConfig vlan = cfg != null ? cfg.GetVlan(c.VlanId) : null;
+                MsrVlanConfig vlan = MsrHypervisorContext.GetSiteVlan(net.ScopeId, c.VlanId);
                 if (vlan != null && vlan.RoutingMode == MsrVlanRoutingMode.InternalSanOnly)
                 {
                     c.LastTransferRateGBps = 0f;
@@ -136,7 +135,7 @@ namespace ModularServerRack.Simulation
                     continue;
                 }
 
-                var vKey = new MsrVlanGroupKey(c.GroupName, c.VlanId);
+                int vKey = MsrVlanConfig.ClampVlanId(c.VlanId);
                 float rateGBps = Math.Min(perTransferWanGBps, groupSanGBps);
                 bool qosClamped = false;
                 int qosPct = vlan != null ? vlan.WanQosCapPct : 100;
@@ -421,10 +420,8 @@ namespace ModularServerRack.Simulation
                     continue;
                 }
 
-                MsrVeClusterConfig srcCfg = MsrHypervisorContext.FindClusterConfig(srcBucket.ScopeId, srcCluster);
-                MsrVlanConfig srcVlan = srcCfg != null ? srcCfg.GetVlan(srcVlanId) : null;
-                MsrVeClusterConfig dstCfg = MsrHypervisorContext.FindClusterConfig(dstBucket.ScopeId, dstCluster);
-                MsrVlanConfig dstVlan = dstCfg != null ? dstCfg.GetVlan(dstVlanId) : null;
+                MsrVlanConfig srcVlan = MsrHypervisorContext.GetSiteVlan(srcBucket.ScopeId, srcVlanId);
+                MsrVlanConfig dstVlan = MsrHypervisorContext.GetSiteVlan(dstBucket.ScopeId, dstVlanId);
                 if (srcVlan != null && srcVlan.RoutingMode == MsrVlanRoutingMode.InternalSanOnly)
                 {
                     c.LastMigrationRateGBps = 0f;

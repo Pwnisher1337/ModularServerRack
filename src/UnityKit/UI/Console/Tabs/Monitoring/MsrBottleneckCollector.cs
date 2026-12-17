@@ -230,12 +230,93 @@ namespace ModularServerRack.UI
                         liveSanIo += Math.Max(0f, con.LastMigrationRateGBps) * 2f;
                     }
 
-                    // Milestone D: VLAN WAN QoS Cap bottleneck check
+                    // Site-wide VLAN & Security Compliance + WAN QoS Cap checks
                     if ((con.Phase == MsrContractPhase.Running || con.Phase == MsrContractPhase.Downloading || con.Phase == MsrContractPhase.Uploading) &&
                         conSnap != null && !string.IsNullOrEmpty(con.GroupName))
                     {
-                        MsrVeClusterConfig vCfgCluster = MsrHypervisorEngine.FindClusterConfig(conScopeId, con.GroupName);
-                        MsrVlanConfig vCfg = vCfgCluster != null ? vCfgCluster.GetVlan(con.VlanId) : null;
+                        MsrVlanConfig vCfg = MsrHypervisorEngine.GetSiteVlan(conScopeId, con.VlanId);
+                        bool conUsesWan = con.TotalWanGbps > 0.01f || con.Phase == MsrContractPhase.Downloading || con.UploadResultGb > 0.01f;
+                        float breachEta = MsrWorkloadSlaEvaluator.EstimateSecondsToBreach(con);
+                        string etaSuffix = !float.IsInfinity(breachEta) && breachEta > 0.5f
+                            ? $" (Breach ~{MsrConsoleFormatters.FormatTimeShort(breachEta)})"
+                            : string.Empty;
+
+                        // 1. VLAN LAN-Only Route Blocking WAN
+                        if (vCfg != null && vCfg.RoutingMode == MsrVlanRoutingMode.InternalSanOnly && conUsesWan)
+                        {
+                            AddItem(new MsrBottleneckItem
+                            {
+                                Severity = MsrBottleneckSeverity.Critical,
+                                Category = MsrBottleneckCategory.NetworkFabric,
+                                SortScore = 97f,
+                                SiteNetworkId = conSiteId,
+                                BadgeText = "VLAN ROUTE",
+                                BadgeColor = MsrImGuiStyle.StatusErr,
+                                TargetLabel = PrefixSite(multiSite, conSiteId, $"{con.Title} (VLAN {con.VlanId})"),
+                                Diagnosis = $"Site VLAN {con.VlanId} ({vCfg.Name}) is LAN-Only — external WAN blocked{etaSuffix}. Re-tag VLAN in Active Contracts or change VLAN routing.",
+                                JumpKind = MsrBottleneckJumpKind.OpenContract,
+                                JumpSiteScopeId = conScopeId,
+                                JumpContractId = con.ContractId,
+                                PrimaryActionLabel = "Re-Tag VLAN"
+                            });
+                        }
+
+                        // 2. VLAN Isolation Violation (Dedicated / Black-Box on Shared VLAN, or >1 tenant sharing Isolated VLAN)
+                        bool needsIsoVlan = con.IsDedicatedGroup || con.RequiresBlackBoxL2;
+                        bool sharedWhenIsoNeeded = needsIsoVlan && (vCfg == null || vCfg.TenancyMode != MsrVlanTenancyMode.SingleClientIsolated);
+                        bool isoDoubleBooked = vCfg != null && vCfg.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated &&
+                                               MsrGroupAdmissionService.TryFindSiteVlanOccupant(conSnap, conScopeId, vCfg.VlanId, con.ContractId, out _);
+                        if (sharedWhenIsoNeeded || isoDoubleBooked)
+                        {
+                            AddItem(new MsrBottleneckItem
+                            {
+                                Severity = MsrBottleneckSeverity.Critical,
+                                Category = MsrBottleneckCategory.NetworkFabric,
+                                SortScore = 98f,
+                                SiteNetworkId = conSiteId,
+                                BadgeText = "VLAN ISO",
+                                BadgeColor = MsrImGuiStyle.StatusErr,
+                                TargetLabel = PrefixSite(multiSite, conSiteId, $"{con.Title} (VLAN {con.VlanId})"),
+                                Diagnosis = sharedWhenIsoNeeded
+                                    ? $"Dedicated/Black-Box contract is on Shared VLAN {con.VlanId} — move to a Single-Client Isolated Site VLAN via Live Migrate{etaSuffix}."
+                                    : $"Isolated Site VLAN {con.VlanId} has multiple contracts — re-tag one onto its own Isolated VLAN{etaSuffix}.",
+                                JumpKind = MsrBottleneckJumpKind.OpenContract,
+                                JumpSiteScopeId = conScopeId,
+                                JumpContractId = con.ContractId,
+                                PrimaryActionLabel = "Re-Tag VLAN"
+                            });
+                        }
+
+                        // 3. Firewall / Perimeter Security Policy Breach (Contract or VLAN zone requirement)
+                        bool needsL2Sec = con.RequiresBlackBoxL2 || (vCfg != null && vCfg.RoutingMode == MsrVlanRoutingMode.AirGapEnclave);
+                        bool needsPinSec = con.RequiresPinFirewall || (vCfg != null && vCfg.RoutingMode == MsrVlanRoutingMode.FirewallPin);
+                        bool secViolated = (needsL2Sec && conSnap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox) ||
+                                           (needsPinSec && !(conSnap.HasFirewall && conSnap.PrimaryFirewallRackOnline && conSnap.HasPin));
+                        if (secViolated)
+                        {
+                            string secDetail = needsL2Sec
+                                ? (conSnap.IsBridgedAirGapBroken
+                                    ? "Bridged Firewall air-gap broken (Wireless ON or missing PIN)"
+                                    : "Requires Hardened L2 Air-Gap (Online Firewall · PIN ON · Wireless OFF)")
+                                : "Requires online Firewall Module with Access PIN enabled";
+                            AddItem(new MsrBottleneckItem
+                            {
+                                Severity = MsrBottleneckSeverity.Critical,
+                                Category = MsrBottleneckCategory.NetworkFabric,
+                                SortScore = 96f,
+                                SiteNetworkId = conSiteId,
+                                BadgeText = "SEC POLICY",
+                                BadgeColor = MsrImGuiStyle.StatusErr,
+                                TargetLabel = PrefixSite(multiSite, conSiteId, $"{con.Title} ({con.GroupName})"),
+                                Diagnosis = $"Security compliance fault: {secDetail}{etaSuffix} — configure in MSR-VE -> Network & SDN.",
+                                JumpKind = MsrBottleneckJumpKind.OpenSecurity,
+                                JumpSiteScopeId = conScopeId,
+                                JumpFocusTunnels = false,
+                                PrimaryActionLabel = "Firewall"
+                            });
+                        }
+
+                        // 4. Site-wide VLAN WAN QoS Cap bottleneck check
                         bool xferSaysVlan = !string.IsNullOrEmpty(con.TransferBottleneck) &&
                                             con.TransferBottleneck.IndexOf("VLAN", StringComparison.OrdinalIgnoreCase) >= 0;
                         float vlanWanCap = (vCfg != null && conSnap.TotalWanBandwidthGbps > 0.01f)
@@ -246,7 +327,7 @@ namespace ModularServerRack.UI
                                                  con.TotalWanGbps > vlanWanCap + 0.05f;
 
                         if ((xferSaysVlan || runtimeVlanCapped) &&
-                            _emittedQosCaps.Add(new QosCapKey(conScopeId, con.GroupName, con.VlanId)))
+                            _emittedQosCaps.Add(new QosCapKey(conScopeId, string.Empty, con.VlanId)))
                         {
                             int capPct = vCfg != null ? vCfg.WanQosCapPct : 100;
                             string capNote = conSnap.TotalWanBandwidthGbps > 0.01f
@@ -260,13 +341,13 @@ namespace ModularServerRack.UI
                                 SiteNetworkId = conSiteId,
                                 BadgeText = "VLAN QOS",
                                 BadgeColor = MsrImGuiStyle.StatusWarn,
-                                TargetLabel = PrefixSite(multiSite, conSiteId, $"VLAN {con.VlanId} ({con.GroupName})"),
-                                Diagnosis = $"VLAN {con.VlanId} WAN throughput throttled at {capNote} — raise VLAN QoS % in MSR-VE -> VLANs.",
+                                TargetLabel = PrefixSite(multiSite, conSiteId, $"Site VLAN {con.VlanId} ({vCfg?.Name ?? "Default"})"),
+                                Diagnosis = $"Site VLAN {con.VlanId} WAN throughput throttled at {capNote} — adjust QoS % in MSR-VE -> Network & SDN.",
                                 JumpKind = MsrBottleneckJumpKind.OpenGroup,
                                 JumpSiteScopeId = conScopeId,
                                 JumpGroupName = con.GroupName,
                                 JumpVeKind = MsrVeNodeKind.ClusterVlans,
-                                PrimaryActionLabel = "VLAN QoS"
+                                PrimaryActionLabel = "Site VLANs"
                             });
                         }
                     }

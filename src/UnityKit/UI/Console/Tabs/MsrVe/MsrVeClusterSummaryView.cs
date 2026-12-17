@@ -648,8 +648,8 @@ namespace ModularServerRack.UI
                 null, MsrImGuiStyle.AccentOrange);
             ImGui.Spacing();
 
-            if (MsrImGuiWidgets.Button("Firewall & SDN ->##VeRdSec", MsrImGuiStyle.ToneDark))
-                ctx.OpenSiteSecurity(snap.ScopeId);
+            if (MsrImGuiWidgets.Button("Network & SDN ->##VeRdSec", MsrImGuiStyle.ToneDark))
+                ctx.OpenSiteNetwork(snap.ScopeId, MsrSiteNetworkSubTab.VlansAndTraffic);
             ImGui.SameLine();
             if (MsrImGuiWidgets.Button("Browse Offers ->##VeRdOff", MsrImGuiStyle.ToneOrange))
                 ctx.OpenContracts(MsrContractsSubTab.Offers);

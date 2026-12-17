@@ -12,10 +12,30 @@ namespace ModularServerRack.UI
     /// </summary>
     internal sealed class MsrVeDatacenterView
     {
-        public void Draw(MsrConsoleContext ctx)
+        private const int ConfirmUnlinkId = 1;
+        private MsrInlineConfirmState _confirm;
+        private long _pendingUnlinkFwA;
+        private long _pendingUnlinkFwB;
+
+        public void ClearConfirmations()
+        {
+            _confirm.Clear();
+            _pendingUnlinkFwA = 0L;
+            _pendingUnlinkFwB = 0L;
+        }
+
+        public bool TryHandleEscape()
+        {
+            if (!_confirm.IsActive) return false;
+            ClearConfirmations();
+            return true;
+        }
+
+        public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback)
         {
             MsrNetworkSnapshot localSnap = ctx.Snapshot;
             if (localSnap == null) return;
+            _confirm.TickExpiry();
 
             int totalSites = 1 + ctx.LinkedSites.Count;
             int totalClusters = localSnap.Groups.Count;
@@ -83,10 +103,13 @@ namespace ModularServerRack.UI
                     upTunnels > 0 ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted));
 
             ImGui.Spacing();
-            DrawSitesMatrixTable(ctx, localSnap);
+            DrawSitesMatrixTable(ctx, localSnap, ref feedback);
             ImGui.Spacing();
 
-            if (MsrImGuiWidgets.Button("+ Pair Remote Site Tunnel ->##DcPairTun", MsrImGuiStyle.ToneOrange))
+            string tunBtnLbl = ctx.LinkedSites.Count > 0
+                ? "Manage & Pair Site Tunnels ->##DcPairTun"
+                : "+ Pair Remote Site Tunnel ->##DcPairTun";
+            if (MsrImGuiWidgets.Button(tunBtnLbl, MsrImGuiStyle.ToneOrange))
                 ctx.OpenSiteSecurity(localSnap.ScopeId, focusTunnels: true);
 
             ImGui.Spacing();
@@ -94,13 +117,19 @@ namespace ModularServerRack.UI
             DrawClusterDirectorySection(ctx, localSnap, totalClusters);
         }
 
-        private static void DrawSitesMatrixTable(MsrConsoleContext ctx, MsrNetworkSnapshot localSnap)
+        private void DrawSitesMatrixTable(MsrConsoleContext ctx, MsrNetworkSnapshot localSnap, ref MsrTimedBanner feedback)
         {
             ImGuiStylePtr st = ImGui.GetStyle();
-            float roleW = Mathf.Max(86f, MsrImGuiWidgets.MeasureBadgeWidth("TUNNEL") + st.CellPadding.x * 2f);
-            float secW = Mathf.Max(118f, MsrImGuiWidgets.MeasureBadgeWidth("L2 HARDENED") + st.CellPadding.x * 2f);
-            float cntW = Mathf.Max(78f, ImGui.CalcTextSize("99 R / 99 C").x + st.CellPadding.x * 2f + 6f);
-            float actW = MsrImGuiWidgets.MeasureButtonWidth("Inspect") + MsrImGuiWidgets.MeasureButtonWidth("SDN") + st.ItemSpacing.x + st.CellPadding.x * 2f + 12f;
+            bool hasTunnels = ctx.LinkedSites.Count > 0;
+            float roleW = Mathf.Max(78f, MsrImGuiWidgets.MeasureBadgeWidth("TUNNEL") + 4f);
+            float secW = Mathf.Max(110f, MsrImGuiWidgets.MeasureBadgeWidth("L2 HARDENED") + 4f);
+            float cntW = Mathf.Max(74f, ImGui.CalcTextSize("99 R / 99 C").x + 6f);
+            float inspW = MsrImGuiWidgets.MeasureChipButtonWidth("Inspect");
+            float sdnW = MsrImGuiWidgets.MeasureChipButtonWidth("SDN");
+            float confW = MsrImGuiWidgets.MeasureChipButtonWidth("Confirm?") + MsrImGuiWidgets.MeasureChipButtonWidth("Keep") + 6f;
+            float actW = hasTunnels
+                ? (inspW + sdnW + confW + 18f)
+                : (inspW + sdnW + 12f);
 
             ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
@@ -115,25 +144,27 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
                 ImGui.TableHeadersRow();
 
-                float rH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 10f);
-                DrawSiteRow(ctx, localSnap, isLocal: true, linked: null, rH);
+                float rH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 8f);
+                DrawSiteRow(ctx, localSnap, localSnap, isLocal: true, linked: null, rH, ref feedback);
                 for (int s = 0; s < ctx.LinkedSites.Count; s++)
                 {
                     MsrLinkedSiteSnapshot ls = ctx.LinkedSites[s];
                     if (ls != null)
-                        DrawSiteRow(ctx, ls.Snapshot, isLocal: false, linked: ls, rH);
+                        DrawSiteRow(ctx, localSnap, ls.Snapshot, isLocal: false, linked: ls, rH, ref feedback);
                 }
 
                 ImGui.EndTable();
             }
         }
 
-        private static void DrawSiteRow(
+        private void DrawSiteRow(
             MsrConsoleContext ctx,
+            MsrNetworkSnapshot localSnap,
             MsrNetworkSnapshot snap,
             bool isLocal,
             MsrLinkedSiteSnapshot linked,
-            float rowH)
+            float rowH,
+            ref MsrTimedBanner feedback)
         {
             long rowId = snap != null ? snap.ScopeId : (linked?.Tunnel?.FirewallBRefId ?? 0L);
             ImGui.PushID($"dcsite_{rowId}_{isLocal}");
@@ -201,7 +232,7 @@ namespace ModularServerRack.UI
             ImGui.TableSetColumnIndex(6);
             if (snap != null)
             {
-                if (MsrImGuiWidgets.Button("Inspect##dcsp_ins", MsrImGuiStyle.TonePrimary))
+                if (MsrImGuiWidgets.ChipButton("##dcsp_ins", "Inspect", MsrImGuiStyle.AccentCyan))
                 {
                     ctx.MsrVeSelection = new MsrVeTreeSelection
                     {
@@ -210,14 +241,54 @@ namespace ModularServerRack.UI
                         ClusterName = string.Empty
                     };
                 }
-                ImGui.SameLine();
-                if (MsrImGuiWidgets.Button("SDN##dcsp_sdn", MsrImGuiStyle.ToneDark))
-                    ctx.OpenSiteSecurity(snap.ScopeId, focusTunnels: true);
+                ImGui.SameLine(0f, 4f);
+                if (MsrImGuiWidgets.ChipButton("##dcsp_sdn", "SDN", MsrImGuiStyle.TextSecondary))
+                    ctx.OpenSiteNetwork(snap.ScopeId, isLocal ? MsrSiteNetworkSubTab.MultiSiteTunnels : MsrSiteNetworkSubTab.VlansAndTraffic);
             }
             else
             {
-                if (MsrImGuiWidgets.Button("Tunnels##dcsp_tun", MsrImGuiStyle.ToneDark))
-                    ctx.OpenSiteSecurity(ctx.Snapshot.ScopeId, focusTunnels: true);
+                if (MsrImGuiWidgets.ChipButton("##dcsp_tun", "Tunnels", MsrImGuiStyle.TextSecondary))
+                    ctx.OpenSiteSecurity(localSnap.ScopeId, focusTunnels: true);
+            }
+
+            if (!isLocal && !ctx.ViewOnly && linked?.Tunnel != null)
+            {
+                ImGui.SameLine(0f, 4f);
+                bool confirming = _confirm.IsPending(ConfirmUnlinkId) &&
+                                  _pendingUnlinkFwA == linked.Tunnel.FirewallARefId &&
+                                  _pendingUnlinkFwB == linked.Tunnel.FirewallBRefId;
+                if (confirming)
+                {
+                    if (MsrImGuiWidgets.ChipButton("##dcsp_conf", "Confirm?", MsrImGuiStyle.StatusErr))
+                    {
+                        if (!ctx.GuardPreviewMutation($"Unlink tunnel {linked.SiteName}"))
+                        {
+                            MsrRack12U localAnchor = ctx.GetAnchorRackForSnapshot(localSnap);
+                            ctx.Motherboard.SendUnlinkSiteTunnel(localAnchor, linked.Tunnel.FirewallARefId, linked.Tunnel.FirewallBRefId);
+                            ClearConfirmations();
+                            feedback.Show($"Unlinked tunnel with '{linked.SiteName}'.", 4.0f, MsrImGuiStyle.StatusWarn);
+                            ctx.RequestRefresh();
+                        }
+                        else
+                        {
+                            ClearConfirmations();
+                        }
+                    }
+                    ImGui.SameLine(0f, 4f);
+                    if (MsrImGuiWidgets.ChipButton("##dcsp_keep", "Keep", MsrImGuiStyle.TextSecondary))
+                        ClearConfirmations();
+                }
+                else
+                {
+                    if (MsrImGuiWidgets.ChipButton("##dcsp_unl", "Unlink", MsrImGuiStyle.StatusErr))
+                    {
+                        _pendingUnlinkFwA = linked.Tunnel.FirewallARefId;
+                        _pendingUnlinkFwB = linked.Tunnel.FirewallBRefId;
+                        _confirm.Arm(ConfirmUnlinkId, 6f);
+                    }
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint($"Remove the encrypted WAN tunnel to '{linked.SiteName}'.", MsrHintTone.Warn, "TUNNEL");
+                }
             }
 
             ImGui.PopID();
@@ -227,7 +298,7 @@ namespace ModularServerRack.UI
         {
             MsrImGuiWidgets.BadgedSectionHeader(
                 $"MSR-VE CLUSTER DIRECTORY ({totalClusters})",
-                "Click any cluster to inspect nodes, SAN storage, VLANs, and hosted workloads",
+                "Click any cluster to inspect nodes, SAN storage, DRS policy, and hosted workloads",
                 totalClusters > 0 ? $"{totalClusters} ACTIVE" : "NONE",
                 totalClusters > 0 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted,
                 null,
@@ -249,7 +320,7 @@ namespace ModularServerRack.UI
             ImGuiStylePtr st = ImGui.GetStyle();
             float haW = Mathf.Max(104f, MsrImGuiWidgets.MeasureBadgeWidth("HA QUORUM") + st.CellPadding.x * 2f + 4f);
             float nodeW = Mathf.Max(78f, ImGui.CalcTextSize("99/99 · 9M").x + st.CellPadding.x * 2f + 4f);
-            float vlanW = Mathf.Max(66f, ImGui.CalcTextSize("99 VLAN").x + st.CellPadding.x * 2f + 4f);
+            float drsW = Mathf.Max(74f, ImGui.CalcTextSize("Auto-DRS").x + st.CellPadding.x * 2f + 6f);
             float wkW = Mathf.Max(102f, ImGui.CalcTextSize("99 Con · 99 VM").x + st.CellPadding.x * 2f + 4f);
             float actW = MsrImGuiWidgets.MeasureButtonWidth("Inspect") + st.CellPadding.x * 2f + 10f;
 
@@ -265,7 +336,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Nodes", ImGuiTableColumnFlags.WidthFixed, nodeW);
                 ImGui.TableSetupColumn("Compute & RAM", ImGuiTableColumnFlags.WidthStretch, 1.15f);
                 ImGui.TableSetupColumn("SAN Storage", ImGuiTableColumnFlags.WidthStretch, 0.85f);
-                ImGui.TableSetupColumn("VLANs", ImGuiTableColumnFlags.WidthFixed, vlanW);
+                ImGui.TableSetupColumn("Policy", ImGuiTableColumnFlags.WidthFixed, drsW);
                 ImGui.TableSetupColumn("Workloads", ImGuiTableColumnFlags.WidthFixed, wkW);
                 ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
                 ImGui.TableHeadersRow();
@@ -295,8 +366,6 @@ namespace ModularServerRack.UI
             {
                 MsrGroupSnapshot grp = snap.Groups[i];
                 MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName);
-                MsrVeClusterConfig cfg = MsrHypervisorEngine.FindClusterConfig(snap.ScopeId, grp.GroupName);
-                int vlanCnt = cfg != null ? cfg.Vlans.Count : 1;
 
                 bool isFault = grp.IsSplitQuorumFault || grp.HasOverheatMember || alloc.IsSanFull;
                 bool isWarn = grp.HasOfflineMember || grp.HasSingleRackQuorumRisk || alloc.IsSanHigh;
@@ -348,7 +417,14 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.TextEllipsis(sanCol, sanStr);
 
                 ImGui.TableSetColumnIndex(c++);
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"{vlanCnt} VLAN");
+                string polStr = grp.Role == MsrClusterRole.ResearchLab ? "R&D Lab"
+                              : grp.DrsMode == MsrClusterDrsMode.AutoLatencyAware ? "Auto-DRS"
+                              : "Manual";
+                MsrImGuiWidgets.TextColored(
+                    grp.Role == MsrClusterRole.ResearchLab ? MsrImGuiStyle.AccentCyan
+                    : grp.DrsMode == MsrClusterDrsMode.AutoLatencyAware ? MsrImGuiStyle.StatusOk
+                    : MsrImGuiStyle.TextSecondary,
+                    polStr);
 
                 ImGui.TableSetColumnIndex(c++);
                 bool isLab = grp.Role == MsrClusterRole.ResearchLab;

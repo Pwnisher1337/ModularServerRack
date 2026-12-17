@@ -200,6 +200,7 @@ namespace ModularServerRack.UI
             _popupWindows.Add(_ctx.TelemetryPopup);
             _popupWindows.Add(_ctx.HardwareAssignPopup);
             _popupWindows.Add(_ctx.ContractDeployPopup);
+            _popupWindows.Add(_ctx.HostMigratePopup);
         }
 
         public static void Open(MsrRackControlMotherboard motherboard)
@@ -217,6 +218,8 @@ namespace ModularServerRack.UI
         public static void Close()
         {
             if (!Instance._isOpen) return;
+            if (Instance._ctx.HostMigratePopup.TryHandleEscape())
+                return;
             if (Instance._ctx.ContractDeployPopup.TryHandleEscape())
                 return;
             if (Instance._ctx.HardwareAssignPopup.TryHandleEscape())

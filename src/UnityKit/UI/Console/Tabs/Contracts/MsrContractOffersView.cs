@@ -7,114 +7,34 @@ using UnityEngine;
 namespace ModularServerRack.UI
 {
     /// <summary>
-    /// Contracts Sub-Tab 2: Master–Detail Available Offers ("Deal Sheet") view.
-    /// Features a compact single-row filter/sort toolbar, scrollable left offer list with live
-    /// readiness indicators, and a right Deal Sheet with 4-card financial KPIs, Target Group
-    /// admission controls, a live row-by-row compatibility checklist, and VM fleet blueprint.
+    /// Contracts Sub-Tab 2: Neutral Master–Detail Client RFP ("Available Offers") board.
+    /// Lists incoming off-world client proposals without pre-grading cluster fit or spoiling
+    /// hardware compatibility; operators inspect client specs and launch the centered
+    /// <see cref="MsrContractDeployPopup"/> to choose target cluster, Site VLAN, and VM placement.
     /// </summary>
     internal sealed class MsrContractOffersView
     {
         private enum OfferSortMode
         {
-            ReadyFirst = 0,
+            Tier = 0,
             HighestPayout = 1,
             BestMarketLockIn = 2,
             ShortestBridgeTerm = 3,
             LongestBoomLockIn = 4,
-            Tier = 5,
-            Scale = 6
-        }
-
-        private readonly struct OfferFitKey : IEquatable<OfferFitKey>
-        {
-            public readonly int OfferId;
-            public readonly long ScopeId;
-            public readonly string GroupName;
-            public readonly int VlanId;
-            public readonly bool AutoIso;
-
-            public OfferFitKey(int offerId, long scopeId, string groupName, int vlanId, bool autoIso)
-            {
-                OfferId = offerId;
-                ScopeId = scopeId;
-                GroupName = groupName ?? string.Empty;
-                VlanId = vlanId;
-                AutoIso = autoIso;
-            }
-
-            public bool Equals(OfferFitKey other)
-            {
-                return OfferId == other.OfferId &&
-                       ScopeId == other.ScopeId &&
-                       VlanId == other.VlanId &&
-                       AutoIso == other.AutoIso &&
-                       string.Equals(GroupName, other.GroupName, StringComparison.OrdinalIgnoreCase);
-            }
-
-            public override bool Equals(object obj) => obj is OfferFitKey other && Equals(other);
-
-            public override int GetHashCode()
-            {
-                unchecked
-                {
-                    int h = OfferId;
-                    h = (h * 397) ^ ScopeId.GetHashCode();
-                    h = (h * 397) ^ VlanId;
-                    h = (h * 397) ^ (AutoIso ? 1 : 0);
-                    h = (h * 397) ^ StringComparer.OrdinalIgnoreCase.GetHashCode(GroupName);
-                    return h;
-                }
-            }
-        }
-
-        private readonly struct CachedOfferFit
-        {
-            public readonly bool Fits;
-            public readonly string Reason;
-
-            public CachedOfferFit(bool fits, string reason)
-            {
-                Fits = fits;
-                Reason = reason;
-            }
-        }
-
-        private struct OfferListRow
-        {
-            public MsrContractOffer Offer;
-            public bool FitsAnyGroup;
-            public long BestScopeId;
-            public string BestSiteName;
-            public string BestGroupName;
-            public int BestVlanId;
-            public bool BestAutoIso;
+            Scale = 5
         }
 
         private int _offerPathFilter = -1;
         private int _offerTierFilter;
         private int _offerSizeFilter = -1;
-        private bool _readyOnlyFilter;
-        private bool _showAdvancedFiltersLocal;
-        private OfferSortMode _sortMode = OfferSortMode.ReadyFirst;
+        private OfferSortMode _sortMode = OfferSortMode.Tier;
         private int _selectedOfferId;
 
-        private readonly Dictionary<OfferFitKey, CachedOfferFit> _offerFitCache = new Dictionary<OfferFitKey, CachedOfferFit>();
-        private readonly List<OfferListRow> _filteredRows = new List<OfferListRow>();
-        private readonly List<MsrChecklistRow> _compatChecklistRows = new List<MsrChecklistRow>();
-        private MsrNetworkSnapshot _cachedFitPrimarySnap;
-        private int _cachedFitStateRev = -1;
-        private int _cachedFitUnlockedCnt = -1;
-        private int _cachedFitLinkedSig;
+        private readonly List<MsrContractOffer> _filteredOffers = new List<MsrContractOffer>();
 
         public void Reset()
         {
-            _offerFitCache.Clear();
-            _cachedFitPrimarySnap = null;
-            _cachedFitStateRev = -1;
-            _cachedFitUnlockedCnt = -1;
-            _cachedFitLinkedSig = 0;
             _selectedOfferId = 0;
-            _showAdvancedFiltersLocal = false;
         }
 
         public void SelectPathFilter(MsrHostingPathKind path)
@@ -122,8 +42,6 @@ namespace ModularServerRack.UI
             _offerPathFilter = (int)path;
             _offerTierFilter = 0;
             _offerSizeFilter = -1;
-            _readyOnlyFilter = false;
-            _showAdvancedFiltersLocal = true;
         }
 
         public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback, Action<string> onOfferAccepted)
@@ -131,91 +49,31 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap = ctx.Snapshot;
             if (snap == null) return;
 
-            EnsureOfferFitCacheFresh(ctx);
-
-            // Build filtered + sorted offer rows first so top guidance & toolbar have exact counts
-            _filteredRows.Clear();
+            _filteredOffers.Clear();
             int totalOffers = MsrHypervisorEngine.AvailableOffers.Count;
-            int totalReadyOffers = 0;
 
             for (int i = 0; i < totalOffers; i++)
             {
                 MsrContractOffer o = MsrHypervisorEngine.AvailableOffers[i];
-                bool fitsAny = FindBestFittingGroup(ctx, o, out long bestScope, out string bestSite, out string bestGrp, out int bestVlan, out bool bestAutoIso);
-                if (fitsAny) totalReadyOffers++;
-
                 if (_offerPathFilter >= 0 && (int)o.Path != _offerPathFilter) continue;
                 if (_offerTierFilter > 0 && o.Tier != _offerTierFilter) continue;
                 if (_offerSizeFilter >= 0 && (int)o.Size != _offerSizeFilter) continue;
-                if (_readyOnlyFilter && !fitsAny) continue;
-
-                _filteredRows.Add(new OfferListRow
-                {
-                    Offer = o,
-                    FitsAnyGroup = fitsAny,
-                    BestScopeId = bestScope,
-                    BestSiteName = bestSite,
-                    BestGroupName = bestGrp,
-                    BestVlanId = bestVlan,
-                    BestAutoIso = bestAutoIso
-                });
+                _filteredOffers.Add(o);
             }
 
-            _filteredRows.Sort(CompareOfferRows);
+            _filteredOffers.Sort(CompareOffers);
 
-            bool muteLockedWall = false;
-            if (totalReadyOffers == 0)
-            {
-                MsrOfferBlockerDiagnosis diag = MsrOnboardingAdvisor.DiagnoseOffersZeroReady(snap);
-                muteLockedWall = diag.IsSetupBlocker;
-                MsrTimedBanner localDiagFeedback = feedback;
-
-                MsrImGuiWidgets.InfoBox(
-                    "OffersZeroReadyBox",
-                    diag.Headline,
-                    diag.Detail,
-                    diag.Accent,
-                    badgeText: diag.Badge,
-                    drawFooter: () =>
-                    {
-                        if (!string.IsNullOrEmpty(diag.PrimaryLabel) && diag.OnPrimary != null)
-                        {
-                            MsrButtonTone tone = diag.PrimaryEmphasized ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary;
-                            bool clicked = diag.PrimaryRequiresControl
-                                ? ctx.ControlButton($"{diag.PrimaryLabel}##OffDiagPri", tone)
-                                : MsrImGuiWidgets.Button($"{diag.PrimaryLabel}##OffDiagPri", tone);
-                            if (clicked)
-                            {
-                                diag.OnPrimary(ctx);
-                                if (!string.IsNullOrEmpty(diag.FeedbackMessage))
-                                    localDiagFeedback.Show(diag.FeedbackMessage, 5.0f, MsrImGuiStyle.StatusOk);
-                            }
-                        }
-
-                        if (!string.IsNullOrEmpty(diag.SecondaryLabel) && diag.OnSecondary != null)
-                        {
-                            ImGui.SameLine();
-                            if (MsrImGuiWidgets.Button($"{diag.SecondaryLabel}##OffDiagSec", MsrImGuiStyle.ToneDark))
-                                diag.OnSecondary(ctx);
-                        }
-                    });
-                feedback = localDiagFeedback;
-                ImGui.Spacing();
-            }
-
-            // =================================================================
-            // COMPACT SINGLE-ROW FILTER & SORT TOOLBAR
-            // =================================================================
-            DrawFilterToolbar(ctx, totalReadyOffers, ref feedback);
+            // Compact single-row filter & sort toolbar
+            DrawFilterToolbar(ctx, ref feedback);
             ImGui.Spacing();
 
-            if (_filteredRows.Count == 0)
+            if (_filteredOffers.Count == 0)
             {
                 MsrTimedBanner localEmptyFeedback = feedback;
                 MsrImGuiWidgets.InfoBox(
                     "NoMatchingOffersBox",
                     "No offers match the active filters",
-                    "Reset your Path / Tier / Size / Ready-Only filters or click Refresh Offers to pull a fresh batch of off-world client proposals.",
+                    "Reset your Path / Tier / Size filters or click Refresh Offers to pull a fresh batch of off-world client proposals.",
                     MsrImGuiStyle.TextSecondary,
                     badgeText: "EMPTY",
                     drawFooter: () =>
@@ -225,7 +83,6 @@ namespace ModularServerRack.UI
                             _offerPathFilter = -1;
                             _offerTierFilter = 0;
                             _offerSizeFilter = -1;
-                            _readyOnlyFilter = false;
                         }
                         ImGui.SameLine();
                         if (ctx.ControlButton("Refresh Offers##EmptyRefOff", MsrImGuiStyle.ToneDark))
@@ -239,19 +96,19 @@ namespace ModularServerRack.UI
             }
 
             // Keep selection sticky by OfferId
-            OfferListRow selectedRow = _filteredRows[0];
+            MsrContractOffer selectedOffer = _filteredOffers[0];
             bool foundSel = false;
-            for (int i = 0; i < _filteredRows.Count; i++)
+            for (int i = 0; i < _filteredOffers.Count; i++)
             {
-                if (_filteredRows[i].Offer.OfferId == _selectedOfferId)
+                if (_filteredOffers[i].OfferId == _selectedOfferId)
                 {
-                    selectedRow = _filteredRows[i];
+                    selectedOffer = _filteredOffers[i];
                     foundSel = true;
                     break;
                 }
             }
             if (!foundSel)
-                _selectedOfferId = selectedRow.Offer.OfferId;
+                _selectedOfferId = selectedOffer.OfferId;
 
             float totalAvailW = ImGui.GetContentRegionAvail().x;
             float minLeftW = Mathf.Ceil(ImGui.CalcTextSize("T4 DED · AI Training · +999 Cr/hr · 24 VMs").x + 48f);
@@ -260,28 +117,23 @@ namespace ModularServerRack.UI
             float hardCapLeftW = Mathf.Max(320f, Mathf.Floor(totalAvailW * 0.44f));
             if (leftW > hardCapLeftW) leftW = hardCapLeftW;
 
-            // --- PANE 1: Scrollable Offer List ---
+            // --- PANE 1: Scrollable Client RFP List ---
             if (ImGui.BeginChild("##OffersListPane", new Vector2(leftW, 0f), true))
             {
-                string rightHint = totalReadyOffers > 0
-                    ? $"{totalReadyOffers} Ready"
-                    : muteLockedWall
-                        ? "Setup step above unlocks T1"
-                        : $"{MsrContractCatalog.All.Length} catalog";
                 MsrImGuiWidgets.SectionHeader(
-                    $"OFFERS ({_filteredRows.Count}/{totalOffers})",
-                    rightHint,
-                    totalReadyOffers > 0 ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.AccentOrange);
+                    $"CLIENT RFPs ({_filteredOffers.Count}/{totalOffers})",
+                    $"{MsrContractCatalog.All.Length} catalog",
+                    MsrImGuiStyle.AccentOrange);
                 ImGui.Spacing();
 
-                for (int i = 0; i < _filteredRows.Count; i++)
+                for (int i = 0; i < _filteredOffers.Count; i++)
                 {
-                    OfferListRow row = _filteredRows[i];
-                    bool isSel = row.Offer.OfferId == selectedRow.Offer.OfferId;
-                    if (DrawOfferListCard(row, isSel, muteLockedWall))
+                    MsrContractOffer o = _filteredOffers[i];
+                    bool isSel = o.OfferId == selectedOffer.OfferId;
+                    if (DrawOfferListCard(o, isSel))
                     {
-                        _selectedOfferId = row.Offer.OfferId;
-                        selectedRow = row;
+                        _selectedOfferId = o.OfferId;
+                        selectedOffer = o;
                     }
                 }
             }
@@ -289,95 +141,81 @@ namespace ModularServerRack.UI
 
             ImGui.SameLine();
 
-            // --- PANE 2: Selected Offer Deal Sheet ---
+            // --- PANE 2: Selected Client RFP Brief ---
             if (ImGui.BeginChild("##OfferDealSheetPane", Vector2.zero, true))
             {
-                DrawOfferDealSheet(ctx, selectedRow, ref feedback, onOfferAccepted);
+                DrawOfferRfpBrief(ctx, selectedOffer, onOfferAccepted);
             }
             ImGui.EndChild();
         }
 
-        private void DrawFilterToolbar(
-            MsrConsoleContext ctx,
-            int readyCount,
-            ref MsrTimedBanner feedback)
+        private void DrawFilterToolbar(MsrConsoleContext ctx, ref MsrTimedBanner feedback)
         {
             float sp = ImGui.GetStyle().ItemSpacing.x;
-            bool compactStage1 = MsrProgressionTracker.EvaluateStage(ctx.Snapshot) == MsrProgressionStage.ClosetSetup &&
-                                 MsrProgressionTracker.GetHighestUnlockedTier() == 1 &&
-                                 !_showAdvancedFiltersLocal &&
-                                 _offerPathFilter < 0 &&
-                                 _offerTierFilter == 0 &&
-                                 _offerSizeFilter < 0;
 
-            if (!compactStage1)
+            // Path Combo
+            string pathPrev = _offerPathFilter < 0
+                ? "Path: All"
+                : $"Path: {MsrContractGenerator.GetPathShortName((MsrHostingPathKind)_offerPathFilter)}";
+            if (MsrImGuiWidgets.BeginAutoCombo("##OfferPathCombo", pathPrev, minWidth: 145f))
             {
-                // Path Combo (auto-sized to exact font metrics)
-                string pathPrev = _offerPathFilter < 0
-                    ? "Path: All"
-                    : $"Path: {MsrContractGenerator.GetPathShortName((MsrHostingPathKind)_offerPathFilter)}";
-                if (MsrImGuiWidgets.BeginAutoCombo("##OfferPathCombo", pathPrev, minWidth: 145f))
+                if (ImGui.Selectable("All Hosting Paths##op_all", _offerPathFilter == -1))
+                    _offerPathFilter = -1;
+                ImGui.Separator();
+                for (int p = 0; p < 8; p++)
                 {
-                    if (ImGui.Selectable("All Hosting Paths##op_all", _offerPathFilter == -1))
-                        _offerPathFilter = -1;
-                    ImGui.Separator();
-                    for (int p = 0; p < 8; p++)
-                    {
-                        string pName = MsrContractGenerator.GetPathShortName((MsrHostingPathKind)p);
-                        if (ImGui.Selectable($"{pName}##op_{p}", _offerPathFilter == p))
-                            _offerPathFilter = p;
-                    }
-                    ImGui.EndCombo();
+                    string pName = MsrContractGenerator.GetPathShortName((MsrHostingPathKind)p);
+                    if (ImGui.Selectable($"{pName}##op_{p}", _offerPathFilter == p))
+                        _offerPathFilter = p;
                 }
+                ImGui.EndCombo();
+            }
 
-                // Tier Combo
-                ImGui.SameLine();
-                string tierPrev = _offerTierFilter == 0 ? "Tier: All" : $"Tier: T{_offerTierFilter}";
-                if (MsrImGuiWidgets.BeginAutoCombo("##OfferTierCombo", tierPrev, minWidth: 96f))
+            // Tier Combo
+            ImGui.SameLine();
+            string tierPrev = _offerTierFilter == 0 ? "Tier: All" : $"Tier: T{_offerTierFilter}";
+            if (MsrImGuiWidgets.BeginAutoCombo("##OfferTierCombo", tierPrev, minWidth: 96f))
+            {
+                if (ImGui.Selectable("All Tiers##ot_0", _offerTierFilter == 0))
+                    _offerTierFilter = 0;
+                for (int t = 1; t <= 4; t++)
                 {
-                    if (ImGui.Selectable("All Tiers##ot_0", _offerTierFilter == 0))
-                        _offerTierFilter = 0;
-                    for (int t = 1; t <= 4; t++)
-                    {
-                        if (ImGui.Selectable($"Tier {t} (T{t})##ot_{t}", _offerTierFilter == t))
-                            _offerTierFilter = t;
-                    }
-                    ImGui.EndCombo();
+                    if (ImGui.Selectable($"Tier {t} (T{t})##ot_{t}", _offerTierFilter == t))
+                        _offerTierFilter = t;
                 }
+                ImGui.EndCombo();
+            }
 
-                // Size Combo
-                ImGui.SameLine();
-                string[] sizeComboLabels = { "All Sizes", "Low (3–8 VMs)", "Medium (8–16 VMs)", "High (16–28 VMs)", "Dedicated Group" };
-                int[] sizeVals = { -1, 0, 1, 2, 3 };
-                string sizePrev = _offerSizeFilter < 0
-                    ? "Size: All"
-                    : $"Size: {MsrContractGenerator.GetContractSizeShort((MsrContractSize)_offerSizeFilter)}";
-                if (MsrImGuiWidgets.BeginAutoCombo("##OfferSizeCombo", sizePrev, minWidth: 118f))
+            // Size Combo
+            ImGui.SameLine();
+            string[] sizeComboLabels = { "All Sizes", "Low (3–8 VMs)", "Medium (8–16 VMs)", "High (16–28 VMs)", "Dedicated Group" };
+            int[] sizeVals = { -1, 0, 1, 2, 3 };
+            string sizePrev = _offerSizeFilter < 0
+                ? "Size: All"
+                : $"Size: {MsrContractGenerator.GetContractSizeShort((MsrContractSize)_offerSizeFilter)}";
+            if (MsrImGuiWidgets.BeginAutoCombo("##OfferSizeCombo", sizePrev, minWidth: 118f))
+            {
+                for (int si = 0; si < sizeComboLabels.Length; si++)
                 {
-                    for (int si = 0; si < sizeComboLabels.Length; si++)
-                    {
-                        if (ImGui.Selectable($"{sizeComboLabels[si]}##os_{si}", _offerSizeFilter == sizeVals[si]))
-                            _offerSizeFilter = sizeVals[si];
-                    }
-                    ImGui.EndCombo();
+                    if (ImGui.Selectable($"{sizeComboLabels[si]}##os_{si}", _offerSizeFilter == sizeVals[si]))
+                        _offerSizeFilter = sizeVals[si];
                 }
-
-                ImGui.SameLine();
+                ImGui.EndCombo();
             }
 
             // Sort Combo
+            ImGui.SameLine();
             string[] sortLabels =
             {
-                "Ready First",
+                "Tier",
                 "Effective Payout",
                 "Best Market Lock",
                 "Shortest Bridge Term",
                 "Longest Boom Lock",
-                "Tier",
                 "Scale / Size"
             };
             string sortPrev = $"Sort: {sortLabels[(int)_sortMode]}";
-            if (MsrImGuiWidgets.BeginAutoCombo("##OfferSortCombo", sortPrev, minWidth: 158f))
+            if (MsrImGuiWidgets.BeginAutoCombo("##OfferSortCombo", sortPrev, minWidth: 155f))
             {
                 for (int s = 0; s < sortLabels.Length; s++)
                 {
@@ -387,19 +225,7 @@ namespace ModularServerRack.UI
                 ImGui.EndCombo();
             }
 
-            // Ready Only Checkbox
-            ImGui.SameLine();
-            ImGui.Checkbox($"Ready ({readyCount})##OfferReadyOnly", ref _readyOnlyFilter);
-
-            if (compactStage1)
-            {
-                ImGui.SameLine();
-                if (MsrImGuiWidgets.Button("Filters...##OfferShowAdvFlt", MsrImGuiStyle.ToneDark))
-                    _showAdvancedFiltersLocal = true;
-            }
-
-            // Reset link if any filter is active
-            bool anyFilter = _offerPathFilter >= 0 || _offerTierFilter > 0 || _offerSizeFilter >= 0 || _readyOnlyFilter;
+            bool anyFilter = _offerPathFilter >= 0 || _offerTierFilter > 0 || _offerSizeFilter >= 0;
             float refreshW = MsrImGuiWidgets.MeasureButtonWidth("Refresh Offers##RefOffersBtn");
             float resetW = anyFilter ? MsrImGuiWidgets.MeasureButtonWidth("Reset##RstOffTop") + sp : 0f;
             float rightW = refreshW + resetW + 4f;
@@ -413,7 +239,6 @@ namespace ModularServerRack.UI
                     _offerPathFilter = -1;
                     _offerTierFilter = 0;
                     _offerSizeFilter = -1;
-                    _readyOnlyFilter = false;
                 }
                 ImGui.SameLine();
             }
@@ -424,19 +249,16 @@ namespace ModularServerRack.UI
             }
         }
 
-        private static bool DrawOfferListCard(OfferListRow row, bool selected, bool muteLockedWall)
+        private static bool DrawOfferListCard(MsrContractOffer o, bool selected)
         {
-            MsrContractOffer o = row.Offer;
-            Vector4 dotCol = row.FitsAnyGroup
-                ? MsrImGuiStyle.StatusOk
-                : (o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.GetTierVec(o.Tier));
+            Vector4 dotCol = o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.GetTierVec(o.Tier);
 
-            string rightTag = row.FitsAnyGroup ? "READY"
-                            : o.IsDedicatedGroup ? "DEDICATED"
-                            : (muteLockedWall ? $"T{o.Tier}" : "LOCKED");
-            Vector4 rightCol = row.FitsAnyGroup ? MsrImGuiStyle.StatusOk
-                             : o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4)
-                             : MsrImGuiStyle.TextMuted;
+            string rightTag = o.IsDedicatedGroup ? "DEDICATED"
+                            : o.Mode == MsrWorkloadMode.BatchJob ? "BATCH"
+                            : $"T{o.Tier} SLA";
+            Vector4 rightCol = o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4)
+                             : o.Mode == MsrWorkloadMode.BatchJob ? MsrImGuiStyle.UnitCompute
+                             : MsrImGuiStyle.GetTierVec(o.Tier);
 
             float pathMkt = MsrGlobalMarketEngine.GetPathMarketMultiplier(o.Path);
             float effMult = MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(o);
@@ -450,10 +272,6 @@ namespace ModularServerRack.UI
             string vmPart = o.MaxVms > o.MinVms ? $"{o.StartVms}–{o.MaxVms} VM" : $"{o.StartVms} VM";
             string sub = $"T{o.Tier} {sizeShort} · {termPart} · {pathShort} · {payPart} · {vmPart}";
 
-            Vector4? readyBorder = row.FitsAnyGroup
-                ? (Vector4?)new Vector4(MsrImGuiStyle.StatusOk.x, MsrImGuiStyle.StatusOk.y, MsrImGuiStyle.StatusOk.z, 0.55f)
-                : null;
-
             return MsrImGuiWidgets.SelectableCard(
                 $"offer_row_{o.OfferId}",
                 o.Title,
@@ -461,42 +279,27 @@ namespace ModularServerRack.UI
                 dotCol,
                 selected,
                 rightTag: rightTag,
-                rightTagColor: rightCol,
-                borderColor: readyBorder);
+                rightTagColor: rightCol);
         }
 
-        private void DrawOfferDealSheet(
+        private static void DrawOfferRfpBrief(
             MsrConsoleContext ctx,
-            OfferListRow row,
-            ref MsrTimedBanner feedback,
+            MsrContractOffer o,
             Action<string> onOfferAccepted)
         {
-            MsrContractOffer o = row.Offer;
-
-            MsrNetworkSnapshot targetSnap = (row.BestScopeId != 0L ? ctx.GetSiteSnapshot(row.BestScopeId) : null) ?? ctx.Snapshot;
-            string selGrp = row.BestGroupName ?? string.Empty;
-            int selVlanId = row.BestVlanId <= 1 ? 1 : row.BestVlanId;
-            bool autoIsoVlan = row.BestAutoIso;
-
-            if (string.IsNullOrEmpty(selGrp) && targetSnap != null && targetSnap.Groups.Count > 0)
+            MsrNetworkSnapshot localSnap = ctx.Snapshot;
+            bool hasAnyCluster = (localSnap != null && localSnap.Groups.Count > 0);
+            if (!hasAnyCluster)
             {
-                for (int g = 0; g < targetSnap.Groups.Count; g++)
+                for (int i = 0; i < ctx.LinkedSites.Count; i++)
                 {
-                    if (targetSnap.Groups[g].Role != MsrClusterRole.ResearchLab)
+                    if (ctx.LinkedSites[i].IsUp && ctx.LinkedSites[i].Snapshot != null && ctx.LinkedSites[i].Snapshot.Groups.Count > 0)
                     {
-                        selGrp = targetSnap.Groups[g].GroupName;
+                        hasAnyCluster = true;
                         break;
                     }
                 }
-                if (string.IsNullOrEmpty(selGrp))
-                    selGrp = targetSnap.Groups[0].GroupName;
-                MsrDeploymentMatrixView.FindBestVlanForCluster(targetSnap, o, selGrp, out selVlanId, out autoIsoVlan);
             }
-
-            string rejectReason = string.Empty;
-            bool canAccept = !string.IsNullOrEmpty(selGrp) && CheckOfferFitCached(targetSnap, o, selGrp, selVlanId, autoIsoVlan, out rejectReason);
-            if (string.IsNullOrEmpty(selGrp))
-                rejectReason = "Create an MSR-VE Cluster first";
 
             string modeTag = o.Mode == MsrWorkloadMode.SlaContinuous ? "SLA" : "BATCH";
             string sizeFull = MsrContractGenerator.GetContractSizeFull(o.Size);
@@ -511,17 +314,14 @@ namespace ModularServerRack.UI
             string calWaveTag = MsrCalendarAndMarketMath.FormatCalendarWaveTag(o.Path, MsrGlobalMarketEngine.WorldCalendarSeconds);
 
             // =================================================================
-            // 1. DEAL SHEET HEADER
+            // 1. CLIENT RFP HEADER
             // =================================================================
-            MsrImGuiWidgets.Badge(canAccept ? "READY" : (o.IsDedicatedGroup ? "DEDICATED" : "LOCKED"),
-                canAccept ? MsrImGuiStyle.StatusOk : (o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.StatusWarn));
-            ImGui.SameLine();
+            MsrImGuiWidgets.Badge(modeTag, o.Mode == MsrWorkloadMode.SlaContinuous ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.UnitCompute);
+            ImGui.SameLine(0f, 6f);
+            MsrImGuiWidgets.Badge($"T{o.Tier}", MsrImGuiStyle.GetTierVec(o.Tier));
+            ImGui.SameLine(0f, 8f);
             MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, o.Title, Mathf.Max(120f, ImGui.GetContentRegionAvail().x));
 
-            MsrImGuiWidgets.Badge(modeTag, o.Mode == MsrWorkloadMode.SlaContinuous ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.UnitCompute);
-            ImGui.SameLine();
-            MsrImGuiWidgets.Badge($"T{o.Tier}", MsrImGuiStyle.GetTierVec(o.Tier));
-            ImGui.SameLine();
             MsrImGuiWidgets.Badge(sizeFull, o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentCyan);
             ImGui.SameLine();
             if (o.Mode == MsrWorkloadMode.SlaContinuous)
@@ -548,9 +348,6 @@ namespace ModularServerRack.UI
             // 2. 4-CARD FINANCIAL & TERM KPI STRIP
             // =================================================================
             float yieldPct = (repYield - 1f) * 100f;
-            float wanGBps = targetSnap.TotalWanBandwidthGbps / 8f;
-            string etaShort = wanGBps > 0.001f ? MsrConsoleFormatters.FormatTimeShort(o.InitialDownloadGb / wanGBps) : "NO WAN";
-
             string payVal = o.Mode == MsrWorkloadMode.SlaContinuous ? $"+{dispOfferPay:N0} Cr/hr" : $"{dispOfferPay:N0} Cr";
             string paySub = o.Mode == MsrWorkloadMode.SlaContinuous
                 ? $"Lock {spotMkt:F2}x · +{yieldPct:F0}% yield (base +{baseOfferPay:N0})"
@@ -565,12 +362,12 @@ namespace ModularServerRack.UI
                 int estTermBonus = MsrCalendarAndMarketMath.ComputeTermCompletionBonus(
                     o.PayoutPerCycle, o.TermDays, spotMkt, repYield, MsrConfig.ContractPayoutMultiplier, 100f);
                 termVal = $"{o.TermDays} Days · {MsrCalendarAndMarketMath.FormatCadenceLabel(o.BillingCadence)}";
-                termSub = $"+15% maturity ~+{estTermBonus:N0} Cr · DL ~{etaShort}";
+                termSub = $"+15% maturity ~+{estTermBonus:N0} Cr · Image {o.InitialDownloadGb:F1} GB";
             }
             else
             {
                 termVal = $"Deadline {MsrConsoleFormatters.FormatTimeShort(o.BatchDeadlineSeconds)}";
-                termSub = $"DL {o.InitialDownloadGb:F1} GB (~{etaShort} @ {targetSnap.TotalWanBandwidthGbps:F0}G)";
+                termSub = $"DL {o.InitialDownloadGb:F1} GB · Upload {o.UploadResultGb:F1} GB";
             }
 
             string vmShort = o.MaxVms > o.MinVms ? $"{o.StartVms} ({o.MinVms}–{o.MaxVms}) VM" : $"{o.StartVms} VM";
@@ -595,33 +392,32 @@ namespace ModularServerRack.UI
             }
 
             MsrImGuiWidgets.KpiStrip(
-                new MsrKpiItem("LOCKED RATE", payVal, paySub, rateAcc),
-                new MsrKpiItem("CONTRACT TERM", termVal, termSub, o.Mode == MsrWorkloadMode.SlaContinuous ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.UnitCompute),
+                new MsrKpiItem("CONTRACT RATE", payVal, paySub, rateAcc),
+                new MsrKpiItem("TERM & TRANSFER", termVal, termSub, o.Mode == MsrWorkloadMode.SlaContinuous ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.UnitCompute),
                 new MsrKpiItem("VM FLEET & SAN", fleetVal, fleetSub, MsrImGuiStyle.UnitStorage),
-                new MsrKpiItem("BREAK / BREACH RISK", riskVal, riskSub, wanGBps > 0.001f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusErr));
+                new MsrKpiItem("BREAK / BREACH RISK", riskVal, riskSub, MsrImGuiStyle.StatusWarn));
 
             ImGui.Spacing();
 
             // =================================================================
-            // 3. SLIM ONBOARDING LAUNCH BAR (OPENS CENTERED DEPLOY POPUP)
+            // 3. ONBOARDING LAUNCH BAR (NEUTRAL — OPENS BLANK DEPLOY MODAL)
             // =================================================================
-            Vector4 fitAccent = canAccept ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn;
             MsrImGuiWidgets.FramedCard(
                 $"OfferOnboardBar_{o.OfferId}",
                 MsrImGuiStyle.CardBg,
-                fitAccent,
-                fitAccent,
+                MsrImGuiStyle.Border,
+                MsrImGuiStyle.AccentOrange,
                 4f,
                 padR =>
                 {
-                    if (string.IsNullOrEmpty(selGrp))
+                    if (!hasAnyCluster)
                     {
-                        const string mkClusLbl = "Create Cluster in MSR-VE ->##DealMkClus";
+                        const string mkClusLbl = "Open MSR-VE ->##DealMkClus";
                         float mkW = MsrImGuiWidgets.MeasureButtonWidth(mkClusLbl) + 4f;
                         MsrImGuiWidgets.Badge("NO CLUSTERS", MsrImGuiStyle.StatusWarn);
                         ImGui.SameLine();
                         MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary,
-                            "Create an MSR-VE Cluster with Compute & SAN Storage before onboarding contracts.",
+                            "Create an MSR-VE Cluster before onboarding off-world clients.",
                             Mathf.Max(120f, ImGui.GetContentRegionAvail().x - mkW - padR - 14f));
                         ImGui.SameLine();
                         MsrImGuiWidgets.AlignRight(mkW + padR, minGap: 8f);
@@ -630,34 +426,22 @@ namespace ModularServerRack.UI
                         return;
                     }
 
-                    string openBtnLbl = canAccept
-                        ? $"Configure & Deploy ({o.InitialDownloadGb:F1} GB) ->##DealLaunch_{o.OfferId}"
-                        : $"Compare Clusters & Configure ->##DealLaunch_{o.OfferId}";
+                    string openBtnLbl = $"Onboard Client... ->##DealLaunch_{o.OfferId}";
                     float openW = MsrImGuiWidgets.MeasureButtonWidth(openBtnLbl) + 4f;
+                    string gpuSummary = startAgg.GpuCores > 0 ? $" · {startAgg.GpuCores} vGPU" : string.Empty;
+                    string specLine = $"{o.StartVms} VM(s) · {startAgg.CpuCores} vCPU · {MsrHardwareSpecs.FormatCapacityGb(startAgg.RamGb)}{gpuSummary} · {MsrHardwareSpecs.FormatStorageTb(o.StartTotalStorageTb)} SAN · {startAgg.WanGbps:F1}G WAN";
 
-                    string siteTag = ctx.HasUpLinkedSites ? $"{targetSnap.NetworkName} · " : string.Empty;
-                    string vlanTag = autoIsoVlan ? "Auto-Isolated VLAN" : $"VLAN {selVlanId}";
-                    bool autoDrs = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.AutoDrs);
-                    string placeMode = o.IsDedicatedGroup ? "Autonomous Lease"
-                                     : autoDrs ? "Auto-DRS Ready"
-                                     : "Manual Host Placement";
-
-                    MsrImGuiWidgets.Badge(canAccept ? "BEST FIT" : "NEEDS CAPACITY", fitAccent);
+                    MsrImGuiWidgets.Badge("PROVISIONING", MsrImGuiStyle.AccentCyan);
                     ImGui.SameLine();
-                    string line = canAccept
-                        ? $"{siteTag}{selGrp} ({vlanTag})  ·  {placeMode}  ·  {o.StartVms} VM(s) ready to configure"
-                        : $"{siteTag}{selGrp}: {rejectReason}";
                     MsrImGuiWidgets.TextEllipsis(
-                        canAccept ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.StatusWarn,
-                        line,
+                        MsrImGuiStyle.TextPrimary,
+                        specLine,
                         Mathf.Max(120f, ImGui.GetContentRegionAvail().x - openW - padR - 14f));
 
                     ImGui.SameLine();
                     MsrImGuiWidgets.AlignRight(openW + padR, minGap: 8f);
-                    if (MsrImGuiWidgets.Button(openBtnLbl, canAccept ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark))
-                    {
-                        ctx.ContractDeployPopup.Open(o, targetSnap.ScopeId, selGrp, selVlanId, autoIsoVlan, onOfferAccepted);
-                    }
+                    if (MsrImGuiWidgets.Button(openBtnLbl, MsrImGuiStyle.ToneOrange))
+                        ctx.ContractDeployPopup.Open(o, onOfferAccepted);
                 });
 
             ImGui.Spacing();
@@ -673,7 +457,7 @@ namespace ModularServerRack.UI
                         ? $"Signing now permanently locks {spotMkt:F2}x market pricing for the full {o.TermDays}-day fixed term (+15% maturity bonus)."
                         : o.TermDays <= 10
                             ? $"Spot rate is depressed ({spotMkt:F2}x), making this {o.TermDays}d short bridge useful filler until a boom returns."
-                            : $"Warning: {o.TermDays}-day term will lock in a depressed {spotMkt:F2}x market rate. Consider a short bridge term instead.")
+                            : $"Note: {o.TermDays}-day term locks in a depressed {spotMkt:F2}x market rate.")
                     : (isBoom
                         ? $"Batch payout reflects strong {spotMkt:F2}x sector demand."
                         : $"Spot sector rate is depressed ({spotMkt:F2}x) during current market slump.");
@@ -694,31 +478,23 @@ namespace ModularServerRack.UI
             }
 
             // =================================================================
-            // 3B. BATCH CAMPAIGN & DEADLINE BREAKDOWN (BATCH OFFERS ONLY)
+            // 3B. BATCH CAMPAIGN SPECIFICATION (RAW RFP TERMS, NO ETA SPOILER)
             // =================================================================
             if (o.Mode == MsrWorkloadMode.BatchJob)
             {
                 MsrBatchDeadlineBreakdown bdb = MsrComputePhysics.ComputeBatchDeadlineBreakdown(
                     o.Tier, o.MinWanTier, o.InitialDownloadGb, o.BatchComputeWorkUnits,
                     o.UploadResultGb, startAgg.StorageIoGbps, o.BatchDeadlineMargin);
-                MsrGroupSnapshot estGrp = MsrConsoleContext.FindGroup(targetSnap, selGrp);
-                float estEtaSec = estGrp != null
-                    ? MsrComputePhysics.EstimateBatchEtaOnCluster(
-                        o.Tier, o.InitialDownloadGb, 0f, o.BatchComputeWorkUnits, 0f, o.UploadResultGb, 0f,
-                        MsrContractPhase.Downloading, estGrp.OnlineCpuCores, estGrp.OnlineGpuCores,
-                        estGrp.AvgCpuClockGhz, estGrp.AvgGpuClockGhz, 0f,
-                        targetSnap.TotalWanBandwidthGbps, targetSnap.TotalLanFabricGbps, estGrp.OnlineStorageThroughputGbps)
-                    : bdb.IdealTotalSec;
 
                 MsrImGuiWidgets.FramedCard(
                     $"OfferBatchBreakdown_{o.OfferId}",
                     MsrImGuiStyle.CardBg,
-                    MsrImGuiStyle.AccentCyan,
-                    MsrImGuiStyle.AccentCyan,
+                    MsrImGuiStyle.Border,
+                    MsrImGuiStyle.UnitCompute,
                     4f,
                     padR =>
                     {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "BATCH CAMPAIGN & DEADLINE BREAKDOWN");
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitCompute, "BATCH CAMPAIGN SPECIFICATION");
                         ImGui.SameLine();
                         if (o.BatchForbidInterruptions)
                         {
@@ -730,7 +506,7 @@ namespace ModularServerRack.UI
                         {
                             MsrImGuiWidgets.Badge("20% SAN CHECKPOINTS", MsrImGuiStyle.AccentCyan);
                             if (ImGui.IsItemHovered())
-                                MsrImGuiWidgets.SetHoverHint("Saves 20% checkpoints to Group SAN (6s I/O burst); faults roll back to last saved checkpoint.", MsrHintTone.Info, "CKPT");
+                                MsrImGuiWidgets.SetHoverHint("Saves 20% checkpoints to Cluster SAN (6s I/O burst); faults roll back to last saved checkpoint.", MsrHintTone.Info, "CKPT");
                         }
                         ImGui.SameLine();
                         MsrImGuiWidgets.Badge("EXPRESS +20%", MsrImGuiStyle.StatusOk);
@@ -739,36 +515,21 @@ namespace ModularServerRack.UI
 
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.TextPrimary,
-                            $"Deadline {MsrConsoleFormatters.FormatTimeShort(o.BatchDeadlineSeconds)} ({bdb.DeadlineMargin:F2}x)  =  DL {MsrConsoleFormatters.FormatTimeShort(bdb.MinWanIngestSec)} (T{bdb.RefWanTier} ref {bdb.RefWanGbps:F0}G) + Compute {MsrConsoleFormatters.FormatTimeShort(bdb.IdealComputeSec)} + Upload {MsrConsoleFormatters.FormatTimeShort(bdb.MinWanUploadSec)}",
+                            $"Deadline {MsrConsoleFormatters.FormatTimeShort(o.BatchDeadlineSeconds)}  ·  Download {o.InitialDownloadGb:F1} GB  ·  Compute {o.BatchComputeWorkUnits:N0} WU (Ref T{o.Tier} / T{bdb.RefWanTier} {bdb.RefWanGbps:F0}G)  ·  Upload {o.UploadResultGb:F1} GB",
                             Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
-
-                        if (estGrp != null)
-                        {
-                            bool fitsDeadline = estEtaSec <= o.BatchDeadlineSeconds;
-                            bool fitsExpress = estEtaSec <= o.BatchDeadlineSeconds * 0.80f;
-                            Vector4 etaCol = !fitsDeadline ? MsrImGuiStyle.StatusErr : (fitsExpress ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn);
-                            string etaVerdict = fitsExpress ? "Express +20% achievable"
-                                              : fitsDeadline ? "Fits deadline (tight margin)"
-                                              : "ETA EXCEEDS DEADLINE — add faster silicon or WAN!";
-                            MsrImGuiWidgets.TextEllipsis(
-                                etaCol,
-                                $"Live Est. on '{estGrp.GroupName}': {MsrConsoleFormatters.FormatTimeShort(estEtaSec)}  ({etaVerdict})",
-                                Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
-                        }
                     });
                 ImGui.Spacing();
             }
 
             // =================================================================
-            // 4. LIVE COMPATIBILITY CHECKLIST (MIRRORS CanGroupFit 1:1)
+            // 4. NEUTRAL CLIENT TECHNICAL SPECIFICATION TABLE
             // =================================================================
-            MsrContractCompatChecklist.DrawFullTable(
-                ctx, targetSnap, o, selGrp, selVlanId, autoIsoVlan, startAgg, canAccept, rejectReason, _compatChecklistRows);
+            MsrContractCompatChecklist.DrawClientRfpSpecsTable(o, startAgg);
 
             ImGui.Spacing();
 
             // =================================================================
-            // 5. STARTING VM FLEET BLUEPRINT & CONTRACT TERMS
+            // 5. STARTING VM FLEET BLUEPRINT & CONTRACT CLAUSES
             // =================================================================
             DrawVmBlueprintAndTerms(o, oFine, oRepLoss);
         }
@@ -780,7 +541,7 @@ namespace ModularServerRack.UI
                 MsrContractGenerator.FormatOfferVmClassMix(o),
                 o.IsDedicatedGroup ? "AUTONOMOUS" : (o.MaxVms > o.MinVms ? "SCALABLE" : "FIXED"),
                 o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentCyan,
-                "Each VM must fit inside a single physical Compute Server's RAM, GPU, and overcommit-scaled vCPU limits.",
+                "Each VM runs inside a single physical Compute Server's RAM, GPU, and vCPU allocation.",
                 MsrImGuiStyle.TextPrimary);
             ImGui.Spacing();
 
@@ -788,13 +549,12 @@ namespace ModularServerRack.UI
 
             ImGui.Spacing();
 
-            // Contract Terms & Special Clauses
             if (o.IsDedicatedGroup)
             {
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
-                    $"Lease Terms: Exclusive Private Cloud Group · Tenant dynamically scales {o.MinVms}–{o.MaxVms} VMs & {MsrHardwareSpecs.FormatStorageTb(o.MinTotalStorageTb)}–{MsrHardwareSpecs.FormatStorageTb(o.MaxTotalStorageTb)} SAN.");
+                    $"Lease Terms: Exclusive Private Cloud Cluster · Tenant dynamically scales {o.MinVms}–{o.MaxVms} VMs & {MsrHardwareSpecs.FormatStorageTb(o.MinTotalStorageTb)}–{MsrHardwareSpecs.FormatStorageTb(o.MaxTotalStorageTb)} SAN.");
                 if (o.RequiresBlackBoxL2)
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, "Air-Gap Clause: R&D compute is locked out of this Group while leased.");
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, "Air-Gap Clause: R&D compute is locked out of this Cluster while leased.");
             }
             else if (o.MaxVms > o.MinVms)
             {
@@ -816,203 +576,68 @@ namespace ModularServerRack.UI
                 $"Breach / Miss Penalty: -{breachFine:N0} Cr fine & -{breachRep} Sector Rep · Initial 20s free cancel grace window.");
         }
 
-        private bool FindBestFittingGroup(
-            MsrConsoleContext ctx,
-            MsrContractOffer offer,
-            out long bestScopeId,
-            out string bestSiteName,
-            out string groupName,
-            out int bestVlanId,
-            out bool bestAutoIso)
-        {
-            bestScopeId = 0L;
-            bestSiteName = string.Empty;
-            groupName = string.Empty;
-            bestVlanId = 1;
-            bestAutoIso = false;
-            if (ctx == null || ctx.Snapshot == null || offer == null) return false;
-
-            if (TryFindFittingGroupInSnapshot(ctx.Snapshot, offer, out groupName, out bestVlanId, out bestAutoIso))
-            {
-                bestScopeId = ctx.Snapshot.ScopeId;
-                bestSiteName = ctx.Snapshot.NetworkName;
-                return true;
-            }
-
-            for (int i = 0; i < ctx.LinkedSites.Count; i++)
-            {
-                MsrLinkedSiteSnapshot ls = ctx.LinkedSites[i];
-                if (!ls.IsUp || ls.Snapshot == null) continue;
-                if (TryFindFittingGroupInSnapshot(ls.Snapshot, offer, out groupName, out bestVlanId, out bestAutoIso))
-                {
-                    bestScopeId = ls.ScopeId;
-                    bestSiteName = ls.SiteName;
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private bool TryFindFittingGroupInSnapshot(
-            MsrNetworkSnapshot snap,
-            MsrContractOffer offer,
-            out string groupName,
-            out int vlanId,
-            out bool autoIso)
-        {
-            groupName = string.Empty;
-            vlanId = 1;
-            autoIso = false;
-            if (snap == null || offer == null || snap.Groups.Count == 0) return false;
-            for (int g = 0; g < snap.Groups.Count; g++)
-            {
-                if (snap.Groups[g].Role == MsrClusterRole.ResearchLab) continue;
-                string gn = snap.Groups[g].GroupName;
-                MsrDeploymentMatrixView.FindBestVlanForCluster(snap, offer, gn, out int vid, out bool aIso);
-                if (CheckOfferFitCached(snap, offer, gn, vid, aIso, out _))
-                {
-                    groupName = gn;
-                    vlanId = vid;
-                    autoIso = aIso;
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private int CompareOfferRows(OfferListRow a, OfferListRow b)
+        private int CompareOffers(MsrContractOffer a, MsrContractOffer b)
         {
             switch (_sortMode)
             {
                 case OfferSortMode.HighestPayout:
                 {
-                    int payA = Mathf.RoundToInt(a.Offer.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(a.Offer));
-                    int payB = Mathf.RoundToInt(b.Offer.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(b.Offer));
+                    int payA = Mathf.RoundToInt(a.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(a));
+                    int payB = Mathf.RoundToInt(b.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(b));
                     int pay = payB.CompareTo(payA);
                     if (pay != 0) return pay;
                     break;
                 }
                 case OfferSortMode.BestMarketLockIn:
                 {
-                    float ma = MsrGlobalMarketEngine.GetPathMarketMultiplier(a.Offer.Path);
-                    float mb = MsrGlobalMarketEngine.GetPathMarketMultiplier(b.Offer.Path);
+                    float ma = MsrGlobalMarketEngine.GetPathMarketMultiplier(a.Path);
+                    float mb = MsrGlobalMarketEngine.GetPathMarketMultiplier(b.Path);
                     int mktCmp = mb.CompareTo(ma);
                     if (mktCmp != 0) return mktCmp;
-                    int ready = b.FitsAnyGroup.CompareTo(a.FitsAnyGroup);
-                    if (ready != 0) return ready;
                     break;
                 }
                 case OfferSortMode.ShortestBridgeTerm:
                 {
-                    int ta = a.Offer.Mode == MsrWorkloadMode.SlaContinuous ? a.Offer.TermDays : 999;
-                    int tb = b.Offer.Mode == MsrWorkloadMode.SlaContinuous ? b.Offer.TermDays : 999;
+                    int ta = a.Mode == MsrWorkloadMode.SlaContinuous ? a.TermDays : 999;
+                    int tb = b.Mode == MsrWorkloadMode.SlaContinuous ? b.TermDays : 999;
                     int termCmp = ta.CompareTo(tb);
                     if (termCmp != 0) return termCmp;
-                    int ready = b.FitsAnyGroup.CompareTo(a.FitsAnyGroup);
-                    if (ready != 0) return ready;
                     break;
                 }
                 case OfferSortMode.LongestBoomLockIn:
                 {
-                    float sa = a.Offer.Mode == MsrWorkloadMode.SlaContinuous
-                        ? a.Offer.TermDays * Math.Max(0.5f, MsrGlobalMarketEngine.GetPathMarketMultiplier(a.Offer.Path))
+                    float sa = a.Mode == MsrWorkloadMode.SlaContinuous
+                        ? a.TermDays * Math.Max(0.5f, MsrGlobalMarketEngine.GetPathMarketMultiplier(a.Path))
                         : 0f;
-                    float sb = b.Offer.Mode == MsrWorkloadMode.SlaContinuous
-                        ? b.Offer.TermDays * Math.Max(0.5f, MsrGlobalMarketEngine.GetPathMarketMultiplier(b.Offer.Path))
+                    float sb = b.Mode == MsrWorkloadMode.SlaContinuous
+                        ? b.TermDays * Math.Max(0.5f, MsrGlobalMarketEngine.GetPathMarketMultiplier(b.Path))
                         : 0f;
                     int lockCmp = sb.CompareTo(sa);
                     if (lockCmp != 0) return lockCmp;
-                    int ready = b.FitsAnyGroup.CompareTo(a.FitsAnyGroup);
-                    if (ready != 0) return ready;
-                    break;
-                }
-                case OfferSortMode.Tier:
-                {
-                    int tier = b.Offer.Tier.CompareTo(a.Offer.Tier);
-                    if (tier != 0) return tier;
-                    int ready = b.FitsAnyGroup.CompareTo(a.FitsAnyGroup);
-                    if (ready != 0) return ready;
-                    int pay = b.Offer.PayoutPerCycle.CompareTo(a.Offer.PayoutPerCycle);
-                    if (pay != 0) return pay;
                     break;
                 }
                 case OfferSortMode.Scale:
                 {
-                    int sz = b.Offer.Size.CompareTo(a.Offer.Size);
+                    int sz = b.Size.CompareTo(a.Size);
                     if (sz != 0) return sz;
-                    int vms = b.Offer.StartVms.CompareTo(a.Offer.StartVms);
+                    int vms = b.StartVms.CompareTo(a.StartVms);
                     if (vms != 0) return vms;
-                    int pay = b.Offer.PayoutPerCycle.CompareTo(a.Offer.PayoutPerCycle);
+                    int pay = b.PayoutPerCycle.CompareTo(a.PayoutPerCycle);
                     if (pay != 0) return pay;
                     break;
                 }
-                default: // ReadyFirst
+                default: // Tier (ascending T1 -> T4, then payout descending)
                 {
-                    int ready = b.FitsAnyGroup.CompareTo(a.FitsAnyGroup);
-                    if (ready != 0) return ready;
-                    int tier = b.Offer.Tier.CompareTo(a.Offer.Tier);
+                    int tier = a.Tier.CompareTo(b.Tier);
                     if (tier != 0) return tier;
-                    int payA = Mathf.RoundToInt(a.Offer.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(a.Offer));
-                    int payB = Mathf.RoundToInt(b.Offer.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(b.Offer));
+                    int payA = Mathf.RoundToInt(a.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(a));
+                    int payB = Mathf.RoundToInt(b.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(b));
                     int pay = payB.CompareTo(payA);
                     if (pay != 0) return pay;
                     break;
                 }
             }
-            return a.Offer.OfferId.CompareTo(b.Offer.OfferId);
-        }
-
-        private void EnsureOfferFitCacheFresh(MsrConsoleContext ctx)
-        {
-            int stateRev = MsrHypervisorEngine.StateRevision;
-            int unlockedCnt = MsrResearchEngine.CountUnlockedNodes();
-            int linkedSig = 17;
-            for (int i = 0; i < ctx.LinkedSites.Count; i++)
-            {
-                MsrLinkedSiteSnapshot ls = ctx.LinkedSites[i];
-                linkedSig = unchecked(linkedSig * 31 + ls.ScopeId.GetHashCode());
-                linkedSig = unchecked(linkedSig * 31 + (int)ls.TunnelStatus);
-                linkedSig = unchecked(linkedSig * 31 + (ls.Snapshot != null ? ls.Snapshot.Groups.Count : 0));
-            }
-
-            if (!ReferenceEquals(_cachedFitPrimarySnap, ctx.Snapshot) ||
-                _cachedFitStateRev != stateRev ||
-                _cachedFitUnlockedCnt != unlockedCnt ||
-                _cachedFitLinkedSig != linkedSig)
-            {
-                _offerFitCache.Clear();
-                _cachedFitPrimarySnap = ctx.Snapshot;
-                _cachedFitStateRev = stateRev;
-                _cachedFitUnlockedCnt = unlockedCnt;
-                _cachedFitLinkedSig = linkedSig;
-            }
-        }
-
-        private bool CheckOfferFitCached(
-            MsrNetworkSnapshot snap,
-            MsrContractOffer offer,
-            string groupName,
-            int vlanId,
-            bool autoCreateIsoVlan,
-            out string reason)
-        {
-            if (snap == null || offer == null)
-            {
-                reason = "Offer unavailable";
-                return false;
-            }
-
-            var key = new OfferFitKey(offer.OfferId, snap.ScopeId, groupName, vlanId, autoCreateIsoVlan);
-            if (_offerFitCache.TryGetValue(key, out CachedOfferFit cached))
-            {
-                reason = cached.Reason;
-                return cached.Fits;
-            }
-
-            bool fits = MsrHypervisorEngine.CanAcceptOffer(snap, offer, groupName, vlanId, autoCreateIsoVlan, out reason);
-            _offerFitCache[key] = new CachedOfferFit(fits, reason);
-            return fits;
+            return a.OfferId.CompareTo(b.OfferId);
         }
     }
 }

@@ -263,13 +263,13 @@ namespace ModularServerRack.Simulation
             }
 
             long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
-            MsrVeClusterConfig cfg = MsrHypervisorContext.FindClusterConfig(scopeId, clusterName);
+            MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.FindSiteNetworkConfig(scopeId);
 
             if (autoCreateIsolatedVlan)
             {
-                if (cfg != null && cfg.Vlans.Count >= MsrVeClusterConfig.MaxVlansPerCluster)
+                if (siteCfg != null && siteCfg.Vlans.Count >= MsrSiteNetworkConfig.MaxVlansPerSite)
                 {
-                    reason = $"Cluster '{clusterName}' reached max {MsrVeClusterConfig.MaxVlansPerCluster} VLANs";
+                    reason = $"Site reached max {MsrSiteNetworkConfig.MaxVlansPerSite} VLANs";
                     return false;
                 }
                 if (reqBlackBoxL2 && snap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
@@ -285,15 +285,15 @@ namespace ModularServerRack.Simulation
                 return true;
             }
 
-            MsrVlanConfig vlan = cfg != null ? cfg.GetVlan(vlanId) : MsrVlanConfig.CreateDefault();
+            MsrVlanConfig vlan = siteCfg != null ? siteCfg.GetVlan(vlanId) : MsrVlanConfig.CreateDefault();
             if (vlan.RoutingMode == MsrVlanRoutingMode.InternalSanOnly && contractUsesWan)
             {
-                reason = $"VLAN {vlan.VlanId} ({vlan.Name}) is Internal/SAN-Only (no WAN route)";
+                reason = $"VLAN {vlan.VlanId} ({vlan.Name}) is LAN-Only (no WAN route)";
                 return false;
             }
             if (vlan.RoutingMode == MsrVlanRoutingMode.FirewallPin && !(snap.HasFirewall && snap.PrimaryFirewallRackOnline && snap.HasPin))
             {
-                reason = $"VLAN {vlan.VlanId} Firewall-PIN mode requires an online PIN Firewall";
+                reason = $"VLAN {vlan.VlanId} PIN Protected zone requires an online PIN Firewall";
                 return false;
             }
             if (vlan.RoutingMode == MsrVlanRoutingMode.AirGapEnclave && snap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
@@ -304,32 +304,124 @@ namespace ModularServerRack.Simulation
             if ((isDedicatedGroup || reqBlackBoxL2) && vlan.TenancyMode != MsrVlanTenancyMode.SingleClientIsolated)
             {
                 reason = isDedicatedGroup
-                    ? "Dedicated lease requires a Single-Client Isolated VLAN (or [+ Auto-Create Isolated VLAN])"
-                    : "Black-Box L2 requires a Single-Client Isolated VLAN (or [+ Auto-Create Isolated VLAN])";
+                    ? "Dedicated lease requires a Single-Client Isolated VLAN"
+                    : "Black-Box L2 requires a Single-Client Isolated VLAN";
                 return false;
             }
             if (vlan.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated)
             {
-                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                if (TryFindSiteVlanOccupant(snap, scopeId, vlan.VlanId, excludeContractId, out MsrActiveContract occ))
                 {
-                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
-                    if (c.ContractId == excludeContractId) continue;
-                    if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice) continue;
-
-                    bool hostedHere = (c.AnchorRackRefId == 0L || snap.Racks.Exists(r => r.ReferenceId == c.AnchorRackRefId)) &&
-                                      string.Equals(c.GroupName, clusterName, StringComparison.OrdinalIgnoreCase) &&
-                                      MsrVlanConfig.ClampVlanId(c.VlanId) == vlan.VlanId;
-                    bool migratingHere = c.Phase == MsrContractPhase.Migrating &&
-                                         (c.MigratingToScopeId == 0L ? (c.AnchorRackRefId == 0L || snap.Racks.Exists(r => r.ReferenceId == c.AnchorRackRefId)) : c.MigratingToScopeId == scopeId) &&
-                                         string.Equals(c.MigratingToGroup, clusterName, StringComparison.OrdinalIgnoreCase) &&
-                                         MsrVlanConfig.ClampVlanId(c.MigratingToVlanId) == vlan.VlanId;
-                    if (hostedHere || migratingHere)
-                    {
-                        reason = $"VLAN {vlan.VlanId} ({vlan.Name}) is Single-Client Isolated (occupied by '{c.Title}')";
-                        return false;
-                    }
+                    reason = $"VLAN {vlan.VlanId} ({vlan.Name}) is Single-Client Isolated (occupied by '{occ.Title}')";
+                    return false;
                 }
             }
+            return true;
+        }
+
+        public static bool TryFindSiteVlanOccupant(
+            MsrNetworkSnapshot snap,
+            long scopeId,
+            int vlanId,
+            int excludeContractId,
+            out MsrActiveContract occupant)
+        {
+            occupant = null;
+            int cleanVid = MsrVlanConfig.ClampVlanId(vlanId);
+            for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                if (c.ContractId == excludeContractId) continue;
+                if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice) continue;
+
+                bool hostedOnSite = (c.AnchorRackRefId == 0L || (snap != null && snap.Racks.Exists(r => r.ReferenceId == c.AnchorRackRefId))) &&
+                                    MsrVlanConfig.ClampVlanId(c.VlanId) == cleanVid;
+                bool migratingToSite = c.Phase == MsrContractPhase.Migrating &&
+                                       (c.MigratingToScopeId == 0L
+                                           ? (c.AnchorRackRefId == 0L || (snap != null && snap.Racks.Exists(r => r.ReferenceId == c.AnchorRackRefId)))
+                                           : c.MigratingToScopeId == scopeId) &&
+                                       MsrVlanConfig.ClampVlanId(c.MigratingToVlanId) == cleanVid;
+                if (hostedOnSite || migratingToSite)
+                {
+                    occupant = c;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Structural-only admission check for Stationeers-style "Sign at Your Own Risk" onboarding:
+        /// blocks only truly impossible targets (missing cluster, R&amp;D Lab cluster, Exclusive lease lock,
+        /// or an already-occupied Isolated VLAN) while allowing under-provisioned, misconfigured, or
+        /// risky deployments to proceed and face live operational consequences.
+        /// </summary>
+        public static bool CanAcceptOfferStructural(
+            MsrNetworkSnapshot snap,
+            MsrContractOffer offer,
+            string groupName,
+            int vlanId,
+            out string reason)
+        {
+            reason = string.Empty;
+            if (offer == null)
+            {
+                reason = "Offer unavailable";
+                return false;
+            }
+            if (snap == null)
+            {
+                reason = "No network snapshot";
+                return false;
+            }
+            string cleanGroup = MsrServerGroups.SanitizeGroupName(groupName);
+            if (string.IsNullOrEmpty(cleanGroup))
+            {
+                reason = "Select a target MSR-VE Cluster";
+                return false;
+            }
+
+            MsrGroupSnapshot grp = null;
+            for (int i = 0; i < snap.Groups.Count; i++)
+            {
+                if (string.Equals(snap.Groups[i].GroupName, cleanGroup, StringComparison.OrdinalIgnoreCase))
+                {
+                    grp = snap.Groups[i];
+                    break;
+                }
+            }
+            if (grp == null)
+            {
+                reason = $"Cluster '{cleanGroup}' not found on site";
+                return false;
+            }
+            if (grp.Role == MsrClusterRole.ResearchLab)
+            {
+                reason = $"Cluster '{cleanGroup}' is dedicated to R&D Labs (contracts excluded)";
+                return false;
+            }
+
+            MsrActiveContract existingDed = FindDedicatedContractForGroup(snap, cleanGroup);
+            if (existingDed != null)
+            {
+                reason = $"Cluster '{cleanGroup}' is exclusively leased by '{existingDed.Title}'";
+                return false;
+            }
+            if (offer.IsDedicatedGroup && HasAnyOtherActiveContractInGroup(snap, cleanGroup, excludeContractId: 0))
+            {
+                reason = $"Dedicated lease requires an empty Cluster ('{cleanGroup}' has active contracts)";
+                return false;
+            }
+
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            MsrVlanConfig vlan = MsrHypervisorContext.GetSiteVlan(scopeId, vlanId);
+            if (vlan != null && vlan.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated &&
+                TryFindSiteVlanOccupant(snap, scopeId, vlan.VlanId, excludeContractId: 0, out MsrActiveContract occ))
+            {
+                reason = $"VLAN {vlan.VlanId} ({vlan.Name}) is Isolated and occupied by '{occ.Title}'";
+                return false;
+            }
+
             return true;
         }
 
@@ -447,21 +539,21 @@ namespace ModularServerRack.Simulation
                 if (snap.IsBridgedAirGapBroken)
                     reason = "Air-gap broken (bridged wireless/unsecured firewall)";
                 else if (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
-                    reason = "Install & power a Firewall Module, then set PIN ON + Wireless OFF (MSR-VE -> Firewall & SDN)";
+                    reason = "Install & power a Firewall Module, then set PIN ON + Wireless OFF (MSR-VE -> Network & SDN)";
                 else if (!snap.HasPin && snap.WirelessEnabled)
-                    reason = "MSR-VE -> Firewall & SDN: enable PIN + turn Wireless OFF on Firewall";
+                    reason = "MSR-VE -> Network & SDN: enable PIN + turn Wireless OFF on Firewall";
                 else if (!snap.HasPin)
-                    reason = "MSR-VE -> Firewall & SDN: enable PIN on Firewall";
+                    reason = "MSR-VE -> Network & SDN: enable PIN on Firewall";
                 else
-                    reason = "MSR-VE -> Firewall & SDN: turn Wireless OFF on Firewall";
+                    reason = "MSR-VE -> Network & SDN: turn Wireless OFF on Firewall";
                 return false;
             }
 
             if (reqPinFirewall && !(snap.HasFirewall && snap.HasPin && snap.PrimaryFirewallRackOnline))
             {
                 reason = (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
-                    ? "Install & power a Firewall Module, then enable PIN (MSR-VE -> Firewall & SDN)"
-                    : "MSR-VE -> Firewall & SDN: enable PIN on Firewall";
+                    ? "Install & power a Firewall Module, then enable PIN (MSR-VE -> Network & SDN)"
+                    : "MSR-VE -> Network & SDN: enable PIN on Firewall";
                 return false;
             }
 
@@ -653,11 +745,26 @@ namespace ModularServerRack.Simulation
             long srcScope = MsrHypervisorContext.GetNetworkScopeId(srcSnap);
             long dstScope = MsrHypervisorContext.GetNetworkScopeId(dstSnap);
             bool crossSite = srcScope != 0L && dstScope != 0L && srcScope != dstScope;
+            bool sameCluster = !crossSite && string.Equals(contract.GroupName, destGroup, StringComparison.OrdinalIgnoreCase);
 
-            if (!crossSite && string.Equals(contract.GroupName, destGroup, StringComparison.OrdinalIgnoreCase))
+            if (sameCluster)
             {
-                reason = "Already in this Cluster (choose another Cluster or Site)";
-                return false;
+                if (!autoCreateIsolatedVlan && MsrVlanConfig.ClampVlanId(destVlanId) == MsrVlanConfig.ClampVlanId(contract.VlanId))
+                {
+                    reason = "Already on this Cluster and VLAN (pick a different VLAN or Cluster)";
+                    return false;
+                }
+                // Pure same-cluster VLAN re-tag: check only VLAN occupancy/isolation so players can fix a bad VLAN live
+                long scId = dstScope != 0L ? dstScope : srcScope;
+                MsrVlanConfig targetV = MsrHypervisorContext.GetSiteVlan(scId, destVlanId);
+                if (!autoCreateIsolatedVlan && targetV != null && targetV.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated &&
+                    TryFindSiteVlanOccupant(dstSnap, scId, targetV.VlanId, contract.ContractId, out MsrActiveContract occ))
+                {
+                    reason = $"VLAN {targetV.VlanId} ({targetV.Name}) is Isolated and occupied by '{occ.Title}'";
+                    return false;
+                }
+                reason = string.Empty;
+                return true;
             }
 
             if (crossSite)

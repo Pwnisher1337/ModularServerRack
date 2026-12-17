@@ -185,7 +185,7 @@ namespace ModularServerRack.Simulation
                     float lanEff = lanOk ? 1.0f : 0.50f;
 
                     MsrVeClusterConfig cfg = MsrHypervisorContext.FindClusterConfig(net.ScopeId, g);
-                    MsrVlanConfig defVlan = cfg != null ? cfg.GetVlan(1) : null;
+                    MsrVlanConfig defVlan = MsrHypervisorContext.GetSiteVlan(net.ScopeId, 1);
                     float vlanQosFrac = (defVlan != null && defVlan.RoutingMode != MsrVlanRoutingMode.InternalSanOnly)
                         ? defVlan.WanQosCapPct * 0.01f
                         : (defVlan != null && defVlan.RoutingMode == MsrVlanRoutingMode.InternalSanOnly ? 0f : 1.0f);

@@ -330,8 +330,8 @@ namespace ModularServerRack.UI
                     : $"{unit.SpanU}U · {posStr}";
                 float posBadgeW = MsrImGuiWidgets.MeasureBadgeWidth(posBadge);
 
-                bool showNetSecBtn = unit.Kind == MsrUnitKind.Network1U && (unit.FirewallCount > 0 || snap.HasFirewall);
-                const string secBtnLbl = "Firewall & SDN ->##NetUnitJumpSec";
+                bool showNetSecBtn = unit.Kind == MsrUnitKind.Network1U;
+                const string secBtnLbl = "Network & SDN ->##NetUnitJumpSec";
                 float secBtnW = showNetSecBtn ? MsrImGuiWidgets.MeasureButtonWidth(secBtnLbl) : 0f;
 
                 float locBtnW = canRenameUnit ? MsrLocateButton.MeasureUnitButtonWidth(unit) : 0f;
@@ -384,7 +384,11 @@ namespace ModularServerRack.UI
                     if (showNetSecBtn)
                     {
                         if (MsrImGuiWidgets.Button(secBtnLbl, MsrImGuiStyle.TonePrimary))
-                            ctx.OpenSiteSecurity(snap != null ? snap.ScopeId : 0L);
+                        {
+                            ctx.OpenSiteNetwork(
+                                snap != null ? snap.ScopeId : 0L,
+                                unit.FirewallCount > 0 ? MsrSiteNetworkSubTab.FirewallAndSecurity : MsrSiteNetworkSubTab.VlansAndTraffic);
+                        }
                         drewRight = true;
                     }
                     if (canRenameUnit)
@@ -581,12 +585,42 @@ namespace ModularServerRack.UI
             }
             else
             {
+                int pinnedOnHost = 0;
+                if (hs.HostedVms != null)
+                {
+                    for (int vi = 0; vi < hs.HostedVms.Count; vi++)
+                    {
+                        if (hs.HostedVms[vi].VmId > 0 && hs.HostedVms[vi].IsHostPinned)
+                            pinnedOnHost++;
+                    }
+                }
+
+                string secTitle = pinnedOnHost > 0
+                    ? $"HOSTED VMs ON THIS SERVER ({hs.VmCount} · {pinnedOnHost} PINNED)"
+                    : $"HOSTED VMs ON THIS SERVER ({hs.VmCount})";
                 MsrImGuiWidgets.SectionHeader(
-                    $"HOSTED VMs ON THIS SERVER ({hs.VmCount})",
-                    "Click Workload to jump to Contract or Research",
+                    secTitle,
+                    "Click 'PIN x' / 'Pin' or 'Move' per VM · Click Workload to jump",
                     MsrImGuiStyle.AccentCyan);
                 ImGui.Spacing();
-                MsrVmTableView.DrawHostServerVmView(ctx, "##UnitHostedVmsTbl", hs.HostedVms, _hostVmViewState);
+
+                MsrVmTableView.DrawHostServerVmView(
+                    ctx,
+                    "##UnitHostedVmsTbl",
+                    hs.HostedVms,
+                    _hostVmViewState,
+                    drawToolbarExtra: pinnedOnHost > 0 && !ctx.ViewOnly ? (Action)(() =>
+                    {
+                        string unpinLbl = $"Unpin All ({pinnedOnHost})##UnitUnpinAll";
+                        MsrImGuiWidgets.AlignRight(MsrImGuiWidgets.MeasureButtonWidth(unpinLbl) + 4f, minGap: 8f);
+                        if (ctx.ControlButton(unpinLbl, MsrImGuiStyle.TonePrimary))
+                        {
+                            ctx.Motherboard.SendUnpinHostVms(parentRack?.RackRef, unit.ReferenceId);
+                            ctx.RequestRefresh();
+                        }
+                        if (ImGui.IsItemHovered())
+                            MsrImGuiWidgets.SetHoverHint($"Clears the PIN lock on all {pinnedOnHost} pinned VM(s) on this server (kept running here, auto-placement re-enabled).", MsrHintTone.Info, "UNPIN");
+                    }) : null);
             }
         }
 
@@ -618,15 +652,22 @@ namespace ModularServerRack.UI
 
                     if (state == MsrHostMaintenanceState.Active)
                     {
+                        int custVms = Math.Max(unit.HostedLiveCustVms, MsrHypervisorEngine.GetHostedLiveCustVms(unit.ReferenceId));
+                        bool showMigBtn = !ctx.ViewOnly && custVms > 0;
+                        string migLbl = "Migrate VMs...##HostMigOff";
                         string btnLbl = "Enter Maintenance Mode##HostMaintEnter";
+                        float sp = ImGui.GetStyle().ItemSpacing.x;
+                        float migW = showMigBtn ? MsrImGuiWidgets.MeasureButtonWidth(migLbl) + sp : 0f;
                         float btnW = MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f;
+                        float rightW = migW + btnW;
+
                         MsrImGuiWidgets.Badge(badgeTxt, cardAccent);
                         ImGui.SameLine();
 
                         MsrGroupSnapshot grp = MsrConsoleContext.FindGroup(snap, unit.GroupName);
                         string note = (grp != null && grp.OnlineActiveComputeHosts >= 2)
-                            ? "2+ active peers in cluster — Draining will live-vMotion VMs with ZERO downtime (3.0 s)."
-                            : unit.HostedLiveCustVms > 0
+                            ? "2+ active peers in cluster — Migrate VMs live without Maintenance, or Drain for hardware pull."
+                            : custVms > 0
                                 ? "Single Compute host — Draining will gracefully park VMs onto SAN with ZERO crash penalty."
                                 : liveVmCount > 0
                                     ? "Only preemptible R&D workers hosted — safe for instant Maintenance Mode."
@@ -634,10 +675,18 @@ namespace ModularServerRack.UI
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.TextSecondary,
                             note,
-                            Mathf.Max(90f, availW - MsrImGuiWidgets.MeasureBadgeWidth(badgeTxt) - btnW - 22f));
+                            Mathf.Max(90f, availW - MsrImGuiWidgets.MeasureBadgeWidth(badgeTxt) - rightW - 22f));
 
                         ImGui.SameLine();
-                        MsrImGuiWidgets.AlignRight(btnW + padR, minGap: 8f);
+                        MsrImGuiWidgets.AlignRight(rightW + padR, minGap: 8f);
+                        if (showMigBtn)
+                        {
+                            if (MsrImGuiWidgets.Button(migLbl, MsrImGuiStyle.TonePrimary))
+                                ctx.HostMigratePopup.Open(snap, parentRack, unit);
+                            if (ImGui.IsItemHovered())
+                                MsrImGuiWidgets.SetHoverHint("Live-migrate Customer VMs off this host onto peer hosts while keeping this host Online & Active.", MsrHintTone.Info, "MIGRATE");
+                            ImGui.SameLine();
+                        }
                         if (ctx.ControlButton(btnLbl, MsrImGuiStyle.ToneOrange))
                         {
                             ctx.Motherboard.SendSetHostMaintenance(anchorRack, unit.ReferenceId, enter: true);

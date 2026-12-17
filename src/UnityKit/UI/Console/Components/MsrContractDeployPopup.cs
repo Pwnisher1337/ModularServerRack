@@ -8,18 +8,14 @@ namespace ModularServerRack.UI
     /// <summary>
     /// Centered floating modal popup (<see cref="IMsrPopupWindow"/>) hosting the 3-step Contract Onboarding
     /// &amp; Provisioning Workbench (<see cref="MsrDeploymentMatrixView"/>) — matching the pattern of
-    /// <see cref="MsrHardwareAssignPopup"/> so Available Offers stays a calm, scannable Deal Sheet.
+    /// <see cref="MsrHardwareAssignPopup"/> so Available Offers stays a clean, neutral Client RFP board.
     /// </summary>
     internal sealed class MsrContractDeployPopup : IMsrPopupWindow
     {
         private readonly MsrDeploymentMatrixView _matrix = new MsrDeploymentMatrixView();
         private bool _isOpen;
         private int _offerId;
-        private string _offerTitle = "Onboard Contract";
-        private long _fallbackScopeId;
-        private string _fallbackCluster = string.Empty;
-        private int _fallbackVlanId = 1;
-        private bool _fallbackAutoIso;
+        private string _offerTitle = "Onboard Client";
         private Action<string> _onDeployed;
         private MsrTimedBanner _feedback;
 
@@ -47,27 +43,37 @@ namespace ModularServerRack.UI
             return true;
         }
 
-        public void Open(
-            MsrContractOffer offer,
-            long preferredScopeId,
-            string preferredCluster,
-            int preferredVlanId,
-            bool preferredAutoIso,
-            Action<string> onDeployed = null)
+        /// <summary>
+        /// Opens the onboarding modal starting cleanly BLANK (no pre-selected Cluster, VLAN, or host placement).
+        /// </summary>
+        public void Open(MsrContractOffer offer, Action<string> onDeployed = null)
         {
             if (offer == null) return;
             _offerId = offer.OfferId;
             _offerTitle = offer.Title ?? "Contract";
-            _fallbackScopeId = preferredScopeId;
-            _fallbackCluster = preferredCluster ?? string.Empty;
-            _fallbackVlanId = preferredVlanId <= 1 ? 1 : preferredVlanId;
-            _fallbackAutoIso = preferredAutoIso;
             _onDeployed = onDeployed;
             _feedback.Clear();
+            _matrix.ClearChoice(offer.OfferId);
+            _isOpen = true;
+        }
 
-            if (preferredScopeId != 0L && !string.IsNullOrEmpty(preferredCluster))
-                _matrix.SeedChoice(offer.OfferId, preferredScopeId, preferredCluster, _fallbackVlanId, preferredAutoIso);
-
+        /// <summary>
+        /// Preview / screenshot helper: opens the onboarding modal with a specific target cluster and Site VLAN pre-selected.
+        /// </summary>
+        internal void OpenSeeded(
+            MsrContractOffer offer,
+            long scopeId,
+            string clusterName,
+            int vlanId,
+            Action<string> onDeployed = null,
+            bool openNewVlan = false)
+        {
+            if (offer == null) return;
+            _offerId = offer.OfferId;
+            _offerTitle = offer.Title ?? "Contract";
+            _onDeployed = onDeployed;
+            _feedback.Clear();
+            _matrix.SeedChoice(offer.OfferId, scopeId, clusterName, vlanId, openNewVlan);
             _isOpen = true;
         }
 
@@ -85,14 +91,14 @@ namespace ModularServerRack.UI
             float sw = MsrUiRuntime.ScreenWidth;
             float sh = MsrUiRuntime.ScreenHeight;
             float w = Mathf.Clamp(1140f, 740f, sw * 0.90f);
-            float h = Mathf.Clamp(690f, 460f, sh * 0.88f);
+            float h = Mathf.Clamp(700f, 460f, sh * 0.88f);
 
             ImGui.SetNextWindowSize(new Vector2(w, h), ImGuiCond.Appearing);
             ImGui.SetNextWindowPos(new Vector2((sw - w) * 0.5f, (sh - h) * 0.5f), ImGuiCond.Appearing);
             ImGui.SetNextWindowSizeConstraints(new Vector2(680f, 420f), new Vector2(sw * 0.95f, sh * 0.92f));
 
             bool keepOpen = _isOpen;
-            string title = $"Onboard & Deploy Contract — {_offerTitle}###MsrContractDeployPopup";
+            string title = $"Onboard Client — {_offerTitle}###MsrContractDeployPopup";
             bool expanded = ImGui.Begin(title, ref keepOpen, ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoCollapse);
             try
             {
@@ -111,10 +117,6 @@ namespace ModularServerRack.UI
                     bool shouldClose = _matrix.DrawOnboardingWorkbench(
                         ctx,
                         offer,
-                        _fallbackScopeId,
-                        _fallbackCluster,
-                        _fallbackVlanId,
-                        _fallbackAutoIso,
                         ref _feedback,
                         out bool deployedNow);
 

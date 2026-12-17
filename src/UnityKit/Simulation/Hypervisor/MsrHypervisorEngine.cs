@@ -411,6 +411,15 @@ namespace ModularServerRack.Simulation
         public static bool SetClusterRole(long scopeId, string clusterName, MsrClusterRole role, out string feedback) =>
             MsrHypervisorContext.SetClusterRole(scopeId, clusterName, role, out feedback);
 
+        internal static MsrSiteNetworkConfig FindSiteNetworkConfig(long scopeId) =>
+            MsrHypervisorContext.FindSiteNetworkConfig(scopeId);
+
+        internal static MsrSiteNetworkConfig GetOrCreateSiteNetworkConfig(long scopeId) =>
+            MsrHypervisorContext.GetOrCreateSiteNetworkConfig(scopeId);
+
+        internal static MsrVlanConfig GetSiteVlan(long scopeId, int vlanId) =>
+            MsrHypervisorContext.GetSiteVlan(scopeId, vlanId);
+
         internal static MsrVeClusterConfig FindClusterConfig(long scopeId, string clusterName) =>
             MsrHypervisorContext.FindClusterConfig(scopeId, clusterName);
 
@@ -548,6 +557,10 @@ namespace ModularServerRack.Simulation
             MsrNetworkSnapshot snap, MsrContractOffer offer, string groupName, int vlanId, bool autoCreateIsolatedVlan, out string reason) =>
             MsrGroupAdmissionService.CanAcceptOffer(snap, offer, groupName, vlanId, autoCreateIsolatedVlan, out reason);
 
+        internal static bool CanAcceptOfferStructural(
+            MsrNetworkSnapshot snap, MsrContractOffer offer, string groupName, int vlanId, out string reason) =>
+            MsrGroupAdmissionService.CanAcceptOfferStructural(snap, offer, groupName, vlanId, out reason);
+
         internal static bool CanMigrateContractTo(MsrNetworkSnapshot snap, MsrActiveContract contract, string destGroup, out string reason) =>
             MsrGroupAdmissionService.CanMigrateContractTo(snap, contract, destGroup, out reason);
 
@@ -604,6 +617,33 @@ namespace ModularServerRack.Simulation
 
         internal static bool SetVmHostPin(int contractId, int vmId, long targetHostRefId, bool pinned, out string feedback) =>
             MsrContractCommandService.SetVmHostPin(contractId, vmId, targetHostRefId, pinned, out feedback);
+
+        internal static int UnpinHostVms(long hostRefId, out string feedback) =>
+            MsrContractCommandService.UnpinHostVms(hostRefId, out feedback);
+
+        internal static void SimulateMigrateHostVmsPreview(
+            MsrNetworkSnapshot snap,
+            long sourceHostRefId,
+            long targetHostRefId,
+            bool includePinned,
+            out int movableCount,
+            out int fittingCount,
+            out int pinnedSkippedCount,
+            out int blockedNoRoomCount) =>
+            MsrContractCommandService.SimulateMigrateHostVmsPreview(
+                snap, sourceHostRefId, targetHostRefId, includePinned,
+                out movableCount, out fittingCount, out pinnedSkippedCount, out blockedNoRoomCount);
+
+        internal static int MigrateHostVms(
+            MsrNetworkSnapshot snap,
+            long sourceHostRefId,
+            long targetHostRefId,
+            bool includePinned,
+            bool pinOnTarget,
+            out int skippedCount,
+            out string feedback) =>
+            MsrContractCommandService.MigrateHostVms(
+                snap, sourceHostRefId, targetHostRefId, includePinned, pinOnTarget, out skippedCount, out feedback);
 
         internal static bool CancelContract(int contractId, out string feedback, bool forceImmediate = false) =>
             MsrContractCommandService.CancelContract(contractId, out feedback, forceImmediate);

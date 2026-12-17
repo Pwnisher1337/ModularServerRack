@@ -87,6 +87,8 @@ namespace ModularServerRack.UI
         private const int CmdUpgradeResearchFunding  = 1039;
         private const int CmdSetLabWanCap            = 1040;
         private const int CmdSetHostAffinity         = 1041;
+        private const int CmdMigrateHostVms          = 1042;
+        private const int CmdUnpinHostVms            = 1043;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -371,7 +373,7 @@ namespace ModularServerRack.UI
             return 0L;
         }
 
-        private static int CountContractsOnVlan(long scopeId, string cluster, int vlanId)
+        private static int CountContractsOnSiteVlan(long scopeId, int vlanId)
         {
             int cleanVlan = vlanId <= 1 ? 1 : vlanId;
             int count = 0;
@@ -382,12 +384,10 @@ namespace ModularServerRack.UI
                 if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
                 long cScope = ResolveContractScopeId(c);
                 bool onSrc = (cScope == scopeId || (cScope == 0L && scopeId == 0L)) &&
-                             string.Equals(c.GroupName, cluster, StringComparison.OrdinalIgnoreCase) &&
                              (c.VlanId <= 1 ? 1 : c.VlanId) == cleanVlan;
                 long dstScope = c.MigratingToScopeId != 0L ? c.MigratingToScopeId : cScope;
                 bool onDst = c.Phase == MsrContractPhase.Migrating &&
                              dstScope == scopeId &&
-                             string.Equals(c.MigratingToGroup, cluster, StringComparison.OrdinalIgnoreCase) &&
                              (c.MigratingToVlanId <= 1 ? 1 : c.MigratingToVlanId) == cleanVlan;
                 if (onSrc || onDst) count++;
             }
@@ -588,9 +588,8 @@ namespace ModularServerRack.UI
             UseComputer(CmdUnlinkSiteTunnel, ReferenceId, anchorId, 0, sendToAll: true, text: $"{fwARefId}|{fwBRefId}");
         }
 
-        internal void SendUpsertClusterVlan(
+        internal void SendUpsertSiteVlan(
             MsrRack12U anchorRack,
-            string clusterName,
             int vlanId,
             string vlanName,
             MsrVlanRoutingMode routing,
@@ -598,23 +597,19 @@ namespace ModularServerRack.UI
             int wanQosPct)
         {
             if (!CanControl(out _)) return;
-            string cleanCluster = MsrServerGroups.SanitizeGroupName(clusterName);
-            if (string.IsNullOrEmpty(cleanCluster)) return;
             int cleanVlan = MsrVlanConfig.ClampVlanId(vlanId);
             string cleanName = MsrVlanConfig.SanitizeVlanName(vlanName, cleanVlan == 1);
             int cleanQos = MsrVlanConfig.ClampWanQosPct(wanQosPct);
             long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
-            string payload = $"{cleanCluster}|{cleanName}|{(int)routing}|{(int)tenancy}|{cleanQos}";
+            string payload = $"SITE|{cleanName}|{(int)routing}|{(int)tenancy}|{cleanQos}";
             UseComputer(CmdUpsertClusterVlan, ReferenceId, anchorId, cleanVlan, sendToAll: true, text: payload);
         }
 
-        internal void SendDeleteClusterVlan(MsrRack12U anchorRack, string clusterName, int vlanId)
+        internal void SendDeleteSiteVlan(MsrRack12U anchorRack, int vlanId)
         {
             if (!CanControl(out _) || vlanId <= 1) return;
-            string cleanCluster = MsrServerGroups.SanitizeGroupName(clusterName);
-            if (string.IsNullOrEmpty(cleanCluster)) return;
             long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
-            UseComputer(CmdUpsertClusterVlan, ReferenceId, anchorId, -vlanId, sendToAll: true, text: cleanCluster);
+            UseComputer(CmdUpsertClusterVlan, ReferenceId, anchorId, -vlanId, sendToAll: true, text: "SITE");
         }
 
         internal void SendSetHostMaintenance(MsrRack12U anchorRack, long hostUnitRefId, bool enter)
@@ -630,6 +625,28 @@ namespace ModularServerRack.UI
             if (!CanControl(out _) || hostUnitRefId == 0L) return;
             long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
             UseComputer(CmdSetHostAffinity, ReferenceId, anchorId, (int)role, sendToAll: true,
+                text: hostUnitRefId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        internal void SendMigrateHostVms(
+            MsrRack12U anchorRack,
+            long sourceHostRefId,
+            long targetHostRefId,
+            bool includePinned,
+            bool pinOnTarget)
+        {
+            if (!CanControl(out _) || sourceHostRefId == 0L) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            int flags = (includePinned ? 1 : 0) | (pinOnTarget ? 2 : 0);
+            string payload = $"{sourceHostRefId.ToString(System.Globalization.CultureInfo.InvariantCulture)}|{targetHostRefId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            UseComputer(CmdMigrateHostVms, ReferenceId, anchorId, flags, sendToAll: true, text: payload);
+        }
+
+        internal void SendUnpinHostVms(MsrRack12U anchorRack, long hostUnitRefId)
+        {
+            if (!CanControl(out _) || hostUnitRefId == 0L) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            UseComputer(CmdUnpinHostVms, ReferenceId, anchorId, 0, sendToAll: true,
                 text: hostUnitRefId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
@@ -1456,11 +1473,10 @@ namespace ModularServerRack.UI
                         if (referenceInt < 0)
                         {
                             int delVlanId = -referenceInt;
-                            string cluster = MsrServerGroups.SanitizeGroupName(text);
-                            MsrVeClusterConfig cfg = MsrHypervisorEngine.FindClusterConfig(scopeId, cluster);
-                            if (cfg != null && delVlanId > 1 && CountContractsOnVlan(scopeId, cluster, delVlanId) == 0)
+                            MsrSiteNetworkConfig siteCfg = MsrHypervisorEngine.FindSiteNetworkConfig(scopeId);
+                            if (siteCfg != null && delVlanId > 1 && CountContractsOnSiteVlan(scopeId, delVlanId) == 0)
                             {
-                                if (cfg.RemoveVlan(delVlanId))
+                                if (siteCfg.RemoveVlan(delVlanId))
                                 {
                                     MsrHypervisorContext.StateRevision++;
                                     MsrHypervisorEngine.RequestImmediateNetworkSync();
@@ -1472,30 +1488,26 @@ namespace ModularServerRack.UI
                             string[] parts = text.Split('|');
                             if (parts.Length >= 5)
                             {
-                                string cluster = MsrServerGroups.SanitizeGroupName(parts[0]);
-                                if (!string.IsNullOrEmpty(cluster))
+                                int.TryParse(parts[2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int rawRoute);
+                                int.TryParse(parts[3], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int rawTenancy);
+                                int.TryParse(parts[4], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int qosPct);
+                                MsrVlanRoutingMode routing = (rawRoute >= (int)MsrVlanRoutingMode.PublicWan && rawRoute <= (int)MsrVlanRoutingMode.InternalSanOnly)
+                                    ? (MsrVlanRoutingMode)rawRoute
+                                    : MsrVlanRoutingMode.PublicWan;
+                                MsrVlanTenancyMode tenancy = (rawTenancy >= (int)MsrVlanTenancyMode.SharedMultiTenant && rawTenancy <= (int)MsrVlanTenancyMode.SingleClientIsolated)
+                                    ? (MsrVlanTenancyMode)rawTenancy
+                                    : MsrVlanTenancyMode.SharedMultiTenant;
+                                int cleanVlan = MsrVlanConfig.ClampVlanId(referenceInt);
+                                if (tenancy == MsrVlanTenancyMode.SingleClientIsolated &&
+                                    CountContractsOnSiteVlan(scopeId, cleanVlan) > 1)
                                 {
-                                    int.TryParse(parts[2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int rawRoute);
-                                    int.TryParse(parts[3], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int rawTenancy);
-                                    int.TryParse(parts[4], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int qosPct);
-                                    MsrVlanRoutingMode routing = (rawRoute >= (int)MsrVlanRoutingMode.PublicWan && rawRoute <= (int)MsrVlanRoutingMode.InternalSanOnly)
-                                        ? (MsrVlanRoutingMode)rawRoute
-                                        : MsrVlanRoutingMode.PublicWan;
-                                    MsrVlanTenancyMode tenancy = (rawTenancy >= (int)MsrVlanTenancyMode.SharedMultiTenant && rawTenancy <= (int)MsrVlanTenancyMode.SingleClientIsolated)
-                                        ? (MsrVlanTenancyMode)rawTenancy
-                                        : MsrVlanTenancyMode.SharedMultiTenant;
-                                    int cleanVlan = MsrVlanConfig.ClampVlanId(referenceInt);
-                                    if (tenancy == MsrVlanTenancyMode.SingleClientIsolated &&
-                                        CountContractsOnVlan(scopeId, cluster, cleanVlan) > 1)
-                                    {
-                                        return;
-                                    }
-                                    MsrVeClusterConfig cfg = MsrHypervisorEngine.GetOrCreateClusterConfig(scopeId, cluster);
-                                    if (cfg != null && cfg.UpsertVlan(cleanVlan, parts[1], routing, tenancy, qosPct) != null)
-                                    {
-                                        MsrHypervisorContext.StateRevision++;
-                                        MsrHypervisorEngine.RequestImmediateNetworkSync();
-                                    }
+                                    return;
+                                }
+                                MsrSiteNetworkConfig siteCfg = MsrHypervisorEngine.GetOrCreateSiteNetworkConfig(scopeId);
+                                if (siteCfg != null && siteCfg.UpsertVlan(cleanVlan, parts[1], routing, tenancy, qosPct) != null)
+                                {
+                                    MsrHypervisorContext.StateRevision++;
+                                    MsrHypervisorEngine.RequestImmediateNetworkSync();
                                 }
                             }
                         }
@@ -1530,6 +1542,45 @@ namespace ModularServerRack.UI
                         if (ownerRack == null || !IsAuthorizedTargetRack(ownerRack)) return;
                         var affRole = (MsrHostAffinityRole)Mathf.Clamp(referenceInt, 0, 3);
                         MsrHypervisorEngine.SetHostAffinityRole(affHostRefId, affRole);
+                        MsrHypervisorEngine.RequestImmediateNetworkSync();
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdMigrateHostVms:
+                {
+                    if (GameManager.RunSimulation && !string.IsNullOrEmpty(text))
+                    {
+                        SplitTwo(text, out string srcStr, out string dstStr);
+                        if (long.TryParse(srcStr, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long srcHostId))
+                        {
+                            long dstHostId = 0L;
+                            if (!string.IsNullOrEmpty(dstStr))
+                                long.TryParse(dstStr, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out dstHostId);
+
+                            FindUnitOrBladeRackByRefId(srcHostId, out _, out MsrRack12U ownerRack);
+                            if (ownerRack == null || !IsAuthorizedTargetRack(ownerRack)) return;
+
+                            MsrNetworkSnapshot snap = CaptureSnapshotForCommand(ownerRack);
+                            bool includePinned = (referenceInt & 1) != 0;
+                            bool pinOnTarget = (referenceInt & 2) != 0;
+                            MsrHypervisorEngine.MigrateHostVms(snap, srcHostId, dstHostId, includePinned, pinOnTarget, out _, out _);
+                            MsrHypervisorEngine.RequestImmediateNetworkSync();
+                        }
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdUnpinHostVms:
+                {
+                    if (GameManager.RunSimulation && !string.IsNullOrEmpty(text) &&
+                        long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long unpinHostId))
+                    {
+                        FindUnitOrBladeRackByRefId(unpinHostId, out _, out MsrRack12U ownerRack);
+                        if (ownerRack == null || !IsAuthorizedTargetRack(ownerRack)) return;
+                        MsrHypervisorEngine.UnpinHostVms(unpinHostId, out _);
                         MsrHypervisorEngine.RequestImmediateNetworkSync();
                     }
                     RefreshMonitorNow(force: true);

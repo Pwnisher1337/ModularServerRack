@@ -248,17 +248,19 @@ namespace ModularServerRack.UI
 
             if (!siteExpanded) return;
 
-            // Site infrastructure rows (clean muted metadata, no loud pill clutter)
+            // Site Network & SDN (Unified LAN, WAN, Firewall, Site VLANs & Tunnels)
             bool fwSel = ctx.MsrVeSelection.Kind == MsrVeNodeKind.SiteFirewallAndTunnels &&
                          ctx.MsrVeSelection.SiteScopeId == siteSnap.ScopeId;
-            bool fwFault = siteSnap.SdnDiagnostics.HasBridgedFault;
-            string fwRight = fwFault ? "BRIDGED!"
-                           : (isLocalSite && ctx.LinkedSites.Count > 0) ? $"{ctx.LinkedSites.Count} Tunnel{(ctx.LinkedSites.Count == 1 ? string.Empty : "s")}"
-                           : siteSnap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? "Air-Gap L2"
-                           : siteSnap.HasPin ? "PIN Active"
-                           : "Open";
+            bool fwFault = siteSnap.SdnDiagnostics.HasBridgedFault || siteSnap.LanCapacityShortfall || siteSnap.TotalLanMaxServers == 0;
+            MsrSiteNetworkConfig siteNetCfg = MsrHypervisorEngine.FindSiteNetworkConfig(siteSnap.ScopeId);
+            int siteVlanCnt = siteNetCfg != null && siteNetCfg.Vlans.Count > 0 ? siteNetCfg.Vlans.Count : 1;
+            string fwRight = siteSnap.SdnDiagnostics.HasBridgedFault ? "BRIDGED!"
+                           : siteSnap.TotalLanMaxServers == 0 ? "NO LAN!"
+                           : siteSnap.LanCapacityShortfall ? "LAN FULL!"
+                           : (isLocalSite && ctx.LinkedSites.Count > 0) ? $"{siteVlanCnt}V · {ctx.LinkedSites.Count}T"
+                           : $"{siteVlanCnt} VLAN{(siteVlanCnt == 1 ? "" : "s")} · {MsrHardwareSpecs.FormatBandwidthGbps(siteSnap.TotalWanBandwidthGbps)}";
             Vector4 fwCol = fwFault ? MsrImGuiStyle.StatusErr
-                          : siteSnap.HasPin ? MsrImGuiStyle.StatusOk
+                          : siteSnap.HasPin ? MsrImGuiStyle.AccentCyan
                           : MsrImGuiStyle.StatusWarn;
 
             if (!_issuesOnly || fwFault)
@@ -271,13 +273,17 @@ namespace ModularServerRack.UI
                         isExpanded: false,
                         selected: fwSel,
                         dotColor: fwCol,
-                        label: "Firewall & SDN",
+                        label: "Network & SDN",
                         rightText: fwRight,
                         rightColor: fwFault ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextMuted,
                         useBorderedPill: fwFault,
                         out _))
                 {
-                    ctx.OpenSiteSecurity(siteSnap.ScopeId, focusTunnels: false);
+                    ctx.OpenSiteNetwork(
+                        siteSnap.ScopeId,
+                        siteSnap.SdnDiagnostics.HasBridgedFault
+                            ? MsrSiteNetworkSubTab.FirewallAndSecurity
+                            : MsrSiteNetworkSubTab.VlansAndTraffic);
                 }
             }
 
@@ -381,8 +387,6 @@ namespace ModularServerRack.UI
 
                 if (!clstExpanded) continue;
 
-                MsrVeClusterConfig cfg = MsrHypervisorEngine.FindClusterConfig(siteSnap.ScopeId, grp.GroupName);
-                int vlanCnt = cfg != null ? cfg.Vlans.Count : 1;
                 int contractCnt = alloc.ActiveContractCount + alloc.IncomingMigrationCount;
 
                 // Leaf: Compute Nodes
@@ -431,24 +435,6 @@ namespace ModularServerRack.UI
                         out _))
                 {
                     ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterStorage, siteSnap.ScopeId);
-                }
-
-                // Leaf: VLANs & SDN
-                if (DrawNavRow(
-                        $"ve_vlans_{siteSnap.ScopeId}_{grp.GroupName}",
-                        style: TreeRowStyle.Leaf,
-                        indent: 1,
-                        hasChildren: false,
-                        isExpanded: false,
-                        selected: isClusterSelected && ctx.MsrVeSelection.Kind == MsrVeNodeKind.ClusterVlans,
-                        dotColor: MsrImGuiStyle.AccentCyan,
-                        label: "VLANs & SDN",
-                        rightText: vlanCnt == 1 ? "1 VLAN" : $"{vlanCnt} VLANs",
-                        rightColor: MsrImGuiStyle.TextSecondary,
-                        useBorderedPill: false,
-                        out _))
-                {
-                    ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterVlans, siteSnap.ScopeId);
                 }
 
                 // Leaf: Workloads

@@ -24,6 +24,13 @@ namespace ModularServerRack.UI
         SiteUnassigned = 8
     }
 
+    internal enum MsrSiteNetworkSubTab
+    {
+        VlansAndTraffic = 0,
+        FirewallAndSecurity = 1,
+        MultiSiteTunnels = 2
+    }
+
     internal enum MsrMonitoringSubTab
     {
         HealthAndTriage = 0,

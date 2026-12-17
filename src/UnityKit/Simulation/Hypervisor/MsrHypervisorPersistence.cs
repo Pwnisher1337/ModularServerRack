@@ -264,12 +264,18 @@ namespace ModularServerRack.Simulation
                     (int)cfg.HaPolicy,
                     (int)cfg.DrsMode,
                     (int)cfg.Role));
-                for (int vi = 0; vi < cfg.Vlans.Count; vi++)
+            }
+
+            foreach (var kv in MsrHypervisorContext.SiteNetworkConfigs)
+            {
+                MsrSiteNetworkConfig siteCfg = kv.Value;
+                if (siteCfg == null) continue;
+                for (int vi = 0; vi < siteCfg.Vlans.Count; vi++)
                 {
-                    MsrVlanConfig vlan = cfg.Vlans[vi];
+                    MsrVlanConfig vlan = siteCfg.Vlans[vi];
                     if (vlan == null) continue;
-                    sb.AppendLine(string.Format(inv, "VLAN|{0}|{1}|{2}|{3}|{4}|{5}",
-                        Esc(kv.Key), vlan.VlanId, Esc(vlan.Name), (int)vlan.RoutingMode, (int)vlan.TenancyMode, vlan.WanQosCapPct));
+                    sb.AppendLine(string.Format(inv, "SVLAN|{0}|{1}|{2}|{3}|{4}|{5}",
+                        kv.Key, vlan.VlanId, Esc(vlan.Name), (int)vlan.RoutingMode, (int)vlan.TenancyMode, vlan.WanQosCapPct));
                 }
             }
 
@@ -876,18 +882,37 @@ namespace ModularServerRack.Simulation
                         }
                         break;
 
-                    case "VLAN":
-                        if (p.Length >= 7 && MsrHypervisorContext.TryParseScopedGroupKey(Unesc(p[1]), out long vlanScope, out string vlanCluster))
+                    case "SVLAN":
+                        if (p.Length >= 7)
                         {
-                            MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(vlanScope, vlanCluster, allowAutoDrsDefault: false);
-                            if (cfg != null)
+                            long vlanScope = ParseLong(p[1]);
+                            MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(vlanScope);
+                            if (siteCfg != null)
                             {
                                 int vlanId = MsrVlanConfig.ClampVlanId(ParseInt(p[2], 1));
                                 string vlanName = Unesc(p[3]);
                                 var route = (MsrVlanRoutingMode)Mathf.Clamp(ParseInt(p[4]), 0, 3);
                                 var tenancy = (MsrVlanTenancyMode)Mathf.Clamp(ParseInt(p[5]), 0, 1);
                                 int qos = MsrVlanConfig.ClampWanQosPct(ParseInt(p[6], 100));
-                                cfg.UpsertVlan(vlanId, vlanName, route, tenancy, qos);
+                                siteCfg.UpsertVlan(vlanId, vlanName, route, tenancy, qos);
+                            }
+                        }
+                        break;
+
+                    case "VLAN":
+                        // Legacy per-cluster VLAN format -> seamlessly migrate into site-wide SiteNetworkConfigs
+                        if (p.Length >= 7 && MsrHypervisorContext.TryParseScopedGroupKey(Unesc(p[1]), out long legacyVlanScope, out _))
+                        {
+                            MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(legacyVlanScope);
+                            if (siteCfg != null)
+                            {
+                                int vlanId = MsrVlanConfig.ClampVlanId(ParseInt(p[2], 1));
+                                string vlanName = Unesc(p[3]);
+                                var route = (MsrVlanRoutingMode)Mathf.Clamp(ParseInt(p[4]), 0, 3);
+                                var tenancy = (MsrVlanTenancyMode)Mathf.Clamp(ParseInt(p[5]), 0, 1);
+                                int qos = MsrVlanConfig.ClampWanQosPct(ParseInt(p[6], 100));
+                                if (vlanId == 1 || siteCfg.FindVlan(vlanId) == null)
+                                    siteCfg.UpsertVlan(vlanId, vlanName, route, tenancy, qos);
                             }
                         }
                         break;
@@ -1223,18 +1248,18 @@ namespace ModularServerRack.Simulation
                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
                 if (!c.IsDedicatedGroup && !c.RequiresBlackBoxL2)
                     continue;
-                MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(c.AnchorRackRefId, c.GroupName, allowAutoDrsDefault: false);
-                if (cfg == null) continue;
-                if (cfg.Vlans.Count >= MsrVeClusterConfig.MaxVlansPerCluster)
+                MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(c.AnchorRackRefId);
+                if (siteCfg == null) continue;
+                if (siteCfg.Vlans.Count >= MsrSiteNetworkConfig.MaxVlansPerSite)
                 {
                     c.VlanId = 1;
                     continue;
                 }
-                int vid = cfg.SuggestNextVlanId();
+                int vid = siteCfg.SuggestNextVlanId();
                 MsrVlanRoutingMode route = c.RequiresBlackBoxL2
                     ? MsrVlanRoutingMode.AirGapEnclave
                     : (c.RequiresPinFirewall ? MsrVlanRoutingMode.FirewallPin : MsrVlanRoutingMode.PublicWan);
-                cfg.UpsertVlan(vid, c.ClientName, route, MsrVlanTenancyMode.SingleClientIsolated, 100);
+                siteCfg.UpsertVlan(vid, c.ClientName, route, MsrVlanTenancyMode.SingleClientIsolated, 100);
                 c.VlanId = vid;
             }
         }

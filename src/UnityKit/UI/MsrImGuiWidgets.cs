@@ -316,6 +316,37 @@ namespace ModularServerRack.UI
             ImGui.Dummy(size);
         }
 
+        public static float MeasureChipButtonWidth(string text)
+        {
+            return Mathf.Ceil(ImGui.CalcTextSize(text ?? string.Empty).x + 12f);
+        }
+
+        /// <summary>
+        /// Compact interactive pill button matching <see cref="Badge"/> height so it fits cleanly
+        /// inside dense table rows without increasing row height or clipping text.
+        /// </summary>
+        public static bool ChipButton(string id, string text, Vector4 fg, bool disabled = false)
+        {
+            Vector2 pad = new Vector2(6f, 2f);
+            Vector2 txtSize = ImGui.CalcTextSize(text ?? string.Empty);
+            Vector2 size = new Vector2(Mathf.Ceil(txtSize.x + pad.x * 2f), Mathf.Ceil(txtSize.y + pad.y * 2f));
+            Vector2 pos = ImGui.GetCursorScreenPos();
+
+            bool clicked = ImGui.InvisibleButton(id, size) && !disabled;
+            bool hovered = !disabled && ImGui.IsItemHovered();
+            bool active = !disabled && ImGui.IsItemActive();
+
+            Vector4 col = disabled ? MsrImGuiStyle.TextMuted : fg;
+            float bgAlpha = disabled ? 0.08f : active ? 0.44f : hovered ? 0.30f : 0.18f;
+            float brdAlpha = disabled ? 0.30f : hovered ? 0.95f : 0.72f;
+
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+            dl.AddRectFilled(pos, pos + size, MsrImGuiStyle.WithAlpha(col, bgAlpha), 4f);
+            dl.AddRect(pos, pos + size, MsrImGuiStyle.WithAlpha(col, brdAlpha), 4f, 1f);
+            dl.AddText(pos + pad, MsrImGuiStyle.ToU32(col), text ?? string.Empty);
+            return clicked;
+        }
+
         // =====================================================================
         // 3. SECTION HEADER & AUTO-HEIGHT INFO CALLOUT BOX
         // =====================================================================
@@ -644,14 +675,19 @@ namespace ModularServerRack.UI
             dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 4f);
             dl.AddRect(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), 4f, 1f);
 
-            // Colored fill
+            // Colored fill (controlled alpha so overlaid light text stays high-contrast on bright hues,
+            // paired with a crisp 2px full-brightness bottom accent rail)
             float fillW = Mathf.Round((w - 2f) * clamped);
             if (fillW >= 3f)
             {
                 dl.AddRectFilled(
                     pos + new Vector2(1f, 1f),
                     new Vector2(pos.x + 1f + fillW, max.y - 1f),
-                    MsrImGuiStyle.WithAlpha(fillColor, 0.78f), 3f);
+                    MsrImGuiStyle.WithAlpha(fillColor, 0.44f), 3f);
+                dl.AddRectFilled(
+                    new Vector2(pos.x + 1f, max.y - 3f),
+                    new Vector2(pos.x + 1f + fillW, max.y - 1f),
+                    MsrImGuiStyle.WithAlpha(fillColor, 0.92f), 1.5f);
             }
 
             // Centered crisp label with subtle dark drop-shadow, guaranteed clamped inside bar bounds
@@ -662,7 +698,7 @@ namespace ModularServerRack.UI
                 Vector2 txtPos = new Vector2(
                     pos.x + Mathf.Max(6f, Mathf.Floor((w - ts.x) * 0.5f)),
                     pos.y + Mathf.Floor((h - ts.y) * 0.5f));
-                dl.AddText(txtPos + new Vector2(1f, 1f), MsrImGuiStyle.ToU32(new Vector4(0f, 0f, 0f, 0.85f)), fitted);
+                dl.AddText(txtPos + new Vector2(1f, 1f), MsrImGuiStyle.ToU32(new Vector4(0f, 0f, 0f, 0.92f)), fitted);
                 dl.AddText(txtPos, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), fitted);
             }
 
@@ -991,6 +1027,8 @@ namespace ModularServerRack.UI
         /// Auto-sizing framed card with left accent stripe for headers and panels.
         /// Uses ImDrawList ChannelsSplit(2); never nest InfoBox or another FramedCard inside drawBody.
         /// </summary>
+        private static int _framedCardDepth;
+
         public static void FramedCard(
             string id,
             Vector4 bgCol,
@@ -1007,14 +1045,19 @@ namespace ModularServerRack.UI
 
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
             Vector2 outerStart = ImGui.GetCursorScreenPos();
+            bool isNested = _framedCardDepth > 0;
             bool splitOpen = false;
             bool groupOpen = false;
 
+            _framedCardDepth++;
             try
             {
-                dl.ChannelsSplit(2);
-                splitOpen = true;
-                dl.ChannelsSetCurrent(1);
+                if (!isNested)
+                {
+                    dl.ChannelsSplit(2);
+                    splitOpen = true;
+                    dl.ChannelsSetCurrent(1);
+                }
 
                 ImGui.SetCursorScreenPos(outerStart + new Vector2(padL, padY));
                 ImGui.BeginGroup();
@@ -1026,8 +1069,11 @@ namespace ModularServerRack.UI
                 Vector2 contentMax = ImGui.GetItemRectMax();
                 Vector2 outerMax = new Vector2(outerStart.x + totalW, Mathf.Max(outerStart.y + 38f, contentMax.y + padY));
 
-                dl.ChannelsSetCurrent(0);
-                dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.ToU32(bgCol), 6f);
+                if (!isNested)
+                {
+                    dl.ChannelsSetCurrent(0);
+                    dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.ToU32(bgCol), 6f);
+                }
                 dl.AddRect(outerStart, outerMax, MsrImGuiStyle.ToU32(borderCol), 6f, 1f);
                 if (stripeWidth > 0.5f)
                 {
@@ -1036,8 +1082,11 @@ namespace ModularServerRack.UI
                         new Vector2(outerStart.x + 1f + stripeWidth, outerMax.y - 5f),
                         MsrImGuiStyle.ToU32(stripeCol), 2f);
                 }
-                dl.ChannelsMerge();
-                splitOpen = false;
+                if (splitOpen)
+                {
+                    dl.ChannelsMerge();
+                    splitOpen = false;
+                }
 
                 ImGui.SetCursorScreenPos(new Vector2(outerStart.x, outerMax.y));
                 ImGui.Dummy(Vector2.zero);
@@ -1046,6 +1095,7 @@ namespace ModularServerRack.UI
             {
                 if (groupOpen) ImGui.EndGroup();
                 if (splitOpen) dl.ChannelsMerge();
+                _framedCardDepth = Math.Max(0, _framedCardDepth - 1);
                 ImGui.PopID();
             }
         }

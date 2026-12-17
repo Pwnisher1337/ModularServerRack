@@ -370,6 +370,31 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
+                    FileName = "02c_Hardware_ComputeHost.png",
+                    Configure = (c, s) =>
+                    {
+                        c.SwitchTab(MsrConsoleTabId.Hardware);
+                        long bestRack = 0L, bestUnit = 0L;
+                        int bestScore = -1;
+                        for (int r = 0; r < s.PrimarySnapshot.Racks.Count; r++)
+                        {
+                            MsrRackSnapshot rk = s.PrimarySnapshot.Racks[r];
+                            for (int u = 0; u < rk.Units.Count; u++)
+                            {
+                                MsrUnitSnapshot un = rk.Units[u];
+                                if (un.IsCompute)
+                                {
+                                    int cv = Math.Max(un.HostedLiveCustVms, MsrHypervisorEngine.GetHostedLiveCustVms(un.ReferenceId));
+                                    if (cv > bestScore) { bestScore = cv; bestRack = rk.ReferenceId; bestUnit = un.ReferenceId; }
+                                }
+                            }
+                        }
+                        if (bestRack != 0L)
+                            c.InspectRack(bestRack, bestUnit);
+                    }
+                },
+                new CaptureShot
+                {
                     FileName = "03_MsrVe_Datacenter.png",
                     Configure = (c, s) =>
                     {
@@ -388,6 +413,7 @@ namespace ModularServerRack.UiPreview
                     FileName = "04_MsrVe_Cluster.png",
                     Configure = (c, s) =>
                     {
+                        c.HostMigratePopup.Close();
                         if (!string.IsNullOrEmpty(firstCluster))
                             c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterNodes, s.PrimarySnapshot.ScopeId);
                         else
@@ -396,13 +422,53 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
-                    FileName = "04b_MsrVe_HardwareAssign.png",
-                    Configure = (c, s) => c.OpenCluster(string.Empty, MsrVeNodeKind.SiteUnassigned, s.PrimarySnapshot.ScopeId)
+                    FileName = "04c_MsrVe_HostMigratePopup.png",
+                    Configure = (c, s) =>
+                    {
+                        if (!string.IsNullOrEmpty(firstCluster))
+                        {
+                            c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterNodes, s.PrimarySnapshot.ScopeId);
+                            MsrGroupSnapshot grp = MsrConsoleContext.FindGroup(s.PrimarySnapshot, firstCluster);
+                            if (grp != null)
+                            {
+                                MsrGroupMemberSnapshot best = default;
+                                int bestCust = -1;
+                                for (int i = 0; i < grp.Members.Count; i++)
+                                {
+                                    MsrGroupMemberSnapshot m = grp.Members[i];
+                                    if (m.Unit == null || !m.Unit.IsCompute) continue;
+                                    int cv = Math.Max(m.Unit.HostedLiveCustVms, MsrHypervisorEngine.GetHostedLiveCustVms(m.Unit.ReferenceId));
+                                    if (cv > bestCust) { bestCust = cv; best = m; }
+                                }
+                                if (best.Unit != null)
+                                    c.HostMigratePopup.Open(s.PrimarySnapshot, best.Rack, best.Unit);
+                            }
+                        }
+                    }
                 },
                 new CaptureShot
                 {
-                    FileName = "05_MsrVe_Security.png",
-                    Configure = (c, s) => c.OpenSiteSecurity(s.PrimarySnapshot.ScopeId, focusTunnels: false)
+                    FileName = "04b_MsrVe_HardwareAssign.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HostMigratePopup.Close();
+                        c.OpenCluster(string.Empty, MsrVeNodeKind.SiteUnassigned, s.PrimarySnapshot.ScopeId);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "05_MsrVe_NetworkVlans.png",
+                    Configure = (c, s) => c.OpenSiteNetwork(s.PrimarySnapshot.ScopeId, MsrSiteNetworkSubTab.VlansAndTraffic)
+                },
+                new CaptureShot
+                {
+                    FileName = "05b_MsrVe_Firewall.png",
+                    Configure = (c, s) => c.OpenSiteNetwork(s.PrimarySnapshot.ScopeId, MsrSiteNetworkSubTab.FirewallAndSecurity)
+                },
+                new CaptureShot
+                {
+                    FileName = "05c_MsrVe_Tunnels.png",
+                    Configure = (c, s) => c.OpenSiteNetwork(s.PrimarySnapshot.ScopeId, MsrSiteNetworkSubTab.MultiSiteTunnels)
                 },
                 new CaptureShot
                 {
@@ -431,7 +497,19 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
-                    FileName = "10b_Contracts_DeployPopup.png",
+                    FileName = "10b_Contracts_DeployBlank.png",
+                    Configure = (c, s) =>
+                    {
+                        c.OpenContracts(MsrContractsSubTab.Offers);
+                        MsrHypervisorEngine.EnsureOffersPopulated();
+                        var offers = MsrHypervisorEngine.AvailableOffers;
+                        if (offers.Count > 0)
+                            c.ContractDeployPopup.Open(offers[0]);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "10c_Contracts_DeploySelected.png",
                     Configure = (c, s) =>
                     {
                         c.OpenContracts(MsrContractsSubTab.Offers);
@@ -439,32 +517,30 @@ namespace ModularServerRack.UiPreview
                         var offers = MsrHypervisorEngine.AvailableOffers;
                         if (offers.Count > 0)
                         {
-                            // Prefer the first offer that fits a cluster if available, otherwise offers[0]
                             MsrContractOffer pick = offers[0];
                             string pickCluster = firstCluster;
-                            int pickVlan = 1;
-                            bool pickAutoIso = false;
-                            for (int oi = 0; oi < offers.Count; oi++)
+                            for (int g = 0; g < s.PrimarySnapshot.Groups.Count; g++)
                             {
-                                MsrContractOffer cand = offers[oi];
-                                if (cand == null) continue;
-                                for (int g = 0; g < s.PrimarySnapshot.Groups.Count; g++)
+                                if (s.PrimarySnapshot.Groups[g].Role != MsrClusterRole.ResearchLab)
                                 {
-                                    string gn = s.PrimarySnapshot.Groups[g].GroupName;
-                                    MsrDeploymentMatrixView.FindBestVlanForCluster(s.PrimarySnapshot, cand, gn, out int bv, out bool bIso);
-                                    if (MsrHypervisorEngine.CanAcceptOffer(s.PrimarySnapshot, cand, gn, bv, bIso, out _))
-                                    {
-                                        pick = cand;
-                                        pickCluster = gn;
-                                        pickVlan = bv;
-                                        pickAutoIso = bIso;
-                                        oi = offers.Count;
-                                        break;
-                                    }
+                                    pickCluster = s.PrimarySnapshot.Groups[g].GroupName;
+                                    break;
                                 }
                             }
-                            c.ContractDeployPopup.Open(pick, s.PrimarySnapshot.ScopeId, pickCluster, pickVlan, pickAutoIso);
+                            c.ContractDeployPopup.OpenSeeded(pick, s.PrimarySnapshot.ScopeId, pickCluster, 1);
                         }
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "10d_Contracts_DeployNewVlan.png",
+                    Configure = (c, s) =>
+                    {
+                        c.OpenContracts(MsrContractsSubTab.Offers);
+                        MsrHypervisorEngine.EnsureOffersPopulated();
+                        var offers = MsrHypervisorEngine.AvailableOffers;
+                        if (offers.Count > 0)
+                            c.ContractDeployPopup.OpenSeeded(offers[0], s.PrimarySnapshot.ScopeId, string.Empty, 0, openNewVlan: true);
                     }
                 },
                 new CaptureShot
@@ -497,8 +573,10 @@ namespace ModularServerRack.UiPreview
                 if (filterTokens != null && !MatchesFilter(shot.FileName, filterTokens))
                     continue;
 
+                ctx.Snapshot = scenario.PrimarySnapshot;
                 ctx.HardwareAssignPopup.Close();
                 ctx.ContractDeployPopup.Close();
+                ctx.HostMigratePopup.Close();
                 shot.Configure(ctx, scenario);
 
                 // Warm up 4 frames so ImGui auto-sized tables, clippers, and child heights settle cleanly

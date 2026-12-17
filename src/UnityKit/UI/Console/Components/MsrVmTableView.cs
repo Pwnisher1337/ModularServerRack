@@ -80,25 +80,26 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.TextEllipsis(nameColor, raw, Mathf.Max(48f, ImGui.GetContentRegionAvail().x), $"{raw} ({clsFull})");
         }
 
-        public static void DrawHostServerCell(MsrConsoleContext ctx, MsrVmInstance vm, string emptyText, MsrActiveContract ownerContract = null)
+        public static void DrawHostServerCell(
+            MsrConsoleContext ctx,
+            MsrVmInstance vm,
+            string emptyText,
+            MsrActiveContract ownerContract = null,
+            bool isRdWorker = false)
         {
-            bool canPinUi = vm != null && vm.VmId > 0 && ctx != null && ctx.Motherboard != null;
+            bool canPinUi = !isRdWorker && vm != null && vm.VmId > 0 && ctx != null && !ctx.ViewOnly &&
+                            (ctx.Motherboard != null || MsrUiRuntime.IsPreviewMode);
             if (vm == null || vm.HostComputeRefId == 0L)
             {
                 if (canPinUi)
                 {
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.AccentCyan, "[Assign Host]", Mathf.Max(48f, ImGui.GetContentRegionAvail().x));
-                    if (ImGui.IsItemHovered())
+                    if (MsrImGuiWidgets.ChipButton("##vmAssignBtn", "Assign...", MsrImGuiStyle.AccentCyan) ||
+                        (ImGui.IsItemHovered() && ImGui.IsItemClicked(ImGuiMouseButton.Right)))
                     {
-                        Vector2 min = ImGui.GetItemRectMin();
-                        Vector2 max = ImGui.GetItemRectMax();
-                        ImGui.GetWindowDrawList().AddLine(
-                            new Vector2(min.x, max.y),
-                            new Vector2(max.x, max.y),
-                            MsrImGuiStyle.WithAlpha(MsrImGuiStyle.AccentCyan, 0.85f), 1f);
-                        if (ImGui.IsItemClicked(ImGuiMouseButton.Left) || ImGui.IsItemClicked(ImGuiMouseButton.Right))
-                            ImGui.OpenPopup("##vmHostPinPopup");
+                        ImGui.OpenPopup("##vmHostPinPopup");
                     }
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint("Assign this unplaced VM to a Compute Host in its cluster.", MsrHintTone.Info, "ASSIGN");
                     DrawVmHostPinPopup(ctx, vm, ownerContract);
                 }
                 else
@@ -108,20 +109,41 @@ namespace ModularServerRack.UI
                 return;
             }
 
+            MsrActiveContract resolvedOwner = ownerContract;
+            float moveReserve = canPinUi ? (MsrImGuiWidgets.MeasureChipButtonWidth("Move") + 6f) : 0f;
+
             if (vm.IsHostPinned)
             {
-                MsrImGuiWidgets.Badge("PIN", MsrImGuiStyle.AccentCyan);
-                if (ImGui.IsItemHovered())
+                if (canPinUi)
                 {
-                    MsrImGuiWidgets.SetHoverHint("Host-pinned: excluded from automatic rebalance · Right-click host link to move or unpin.", MsrHintTone.Info, "PIN");
-                    if (canPinUi && ImGui.IsItemClicked(ImGuiMouseButton.Right))
-                        ImGui.OpenPopup("##vmHostPinPopup");
+                    if (MsrImGuiWidgets.ChipButton("##vmUnpinChip", "PIN x", MsrImGuiStyle.AccentCyan))
+                    {
+                        MsrActiveContract owner = resolvedOwner ?? ResolveOwnerContract(ctx, vm);
+                        if (owner != null && !ctx.GuardPreviewMutation($"Unpin VM {vm.Name}"))
+                        {
+                            ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, 0L, pinned: false);
+                            ctx.RequestRefresh();
+                        }
+                    }
+                    if (ImGui.IsItemHovered())
+                    {
+                        MsrImGuiWidgets.SetHoverHint("Pinned to host — click 'PIN x' to unpin immediately, or click 'Move' to migrate to another host.", MsrHintTone.Info, "UNPIN");
+                        if (ImGui.IsItemClicked(ImGuiMouseButton.Right))
+                            ImGui.OpenPopup("##vmHostPinPopup");
+                    }
+                }
+                else
+                {
+                    MsrImGuiWidgets.Badge("PIN", MsrImGuiStyle.AccentCyan);
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint("Host-pinned: excluded from automatic rebalance & Auto-DRS.", MsrHintTone.Info, "PIN");
                 }
                 ImGui.SameLine(0f, 4f);
             }
 
             string hostStr = $"{vm.HostComputeName} ({vm.HostRackName})";
-            string fitted = MsrImGuiWidgets.TruncateToWidth(hostStr, Mathf.Max(48f, ImGui.GetContentRegionAvail().x));
+            float textBudget = Mathf.Max(36f, ImGui.GetContentRegionAvail().x - moveReserve);
+            string fitted = MsrImGuiWidgets.TruncateToWidth(hostStr, textBudget);
             bool interactive = ctx != null;
 
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.UnitCompute, fitted);
@@ -133,8 +155,11 @@ namespace ModularServerRack.UI
                     new Vector2(min.x, max.y),
                     new Vector2(max.x, max.y),
                     MsrImGuiStyle.WithAlpha(MsrImGuiStyle.UnitCompute, 0.85f), 1f);
-                if (fitted != hostStr)
-                    MsrImGuiWidgets.SetHoverHint(hostStr, MsrHintTone.Info, "HOST");
+                MsrImGuiWidgets.SetHoverHint(
+                    canPinUi
+                        ? $"{hostStr} · Click to inspect host in Hardware · Click 'Move' to migrate or pin"
+                        : $"{hostStr} · Click to inspect host in Hardware",
+                    MsrHintTone.Info, "HOST");
                 if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
                     ctx.InspectHostByRefId(vm.HostComputeRefId);
                 if (canPinUi && ImGui.IsItemClicked(ImGuiMouseButton.Right))
@@ -146,26 +171,150 @@ namespace ModularServerRack.UI
             }
 
             if (canPinUi)
-                DrawVmHostPinPopup(ctx, vm, ownerContract);
+            {
+                ImGui.SameLine(0f, 4f);
+                MsrImGuiWidgets.AlignRight(MsrImGuiWidgets.MeasureChipButtonWidth("Move"), minGap: 2f);
+                if (MsrImGuiWidgets.ChipButton("##vmMoveChip", "Move", MsrImGuiStyle.TextSecondary))
+                    ImGui.OpenPopup("##vmHostPinPopup");
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint("Live-migrate this VM to another Compute Host or pin/unpin it.", MsrHintTone.Info, "MOVE");
+
+                DrawVmHostPinPopup(ctx, vm, resolvedOwner);
+            }
+        }
+
+        private static void DrawInlineHostVmActionCell(MsrConsoleContext ctx, MsrVmInstance vm, MsrActiveContract ownerContract)
+        {
+            if (vm == null || vm.VmId < 0)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "R&D Auto");
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint("Preemptible R&D worker — managed automatically by the R&D Lab scheduler.", MsrHintTone.Info, "R&D");
+                return;
+            }
+
+            bool canPinUi = ctx != null && !ctx.ViewOnly && (ctx.Motherboard != null || MsrUiRuntime.IsPreviewMode);
+            if (!canPinUi)
+            {
+                if (vm.IsHostPinned)
+                    MsrImGuiWidgets.Badge("PIN", MsrImGuiStyle.AccentCyan);
+                else
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Auto");
+                return;
+            }
+
+            if (vm.IsHostPinned)
+            {
+                if (MsrImGuiWidgets.ChipButton("##hvmUnpin", "PIN x", MsrImGuiStyle.AccentCyan))
+                {
+                    MsrActiveContract owner = ownerContract ?? ResolveOwnerContract(ctx, vm);
+                    if (owner != null && !ctx.GuardPreviewMutation($"Unpin VM {vm.Name}"))
+                    {
+                        ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, 0L, pinned: false);
+                        ctx.RequestRefresh();
+                    }
+                }
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint("Pinned to this host — click 'PIN x' to unpin immediately.", MsrHintTone.Info, "UNPIN");
+            }
+            else
+            {
+                if (MsrImGuiWidgets.ChipButton("##hvmPin", "Pin", MsrImGuiStyle.TextSecondary))
+                {
+                    MsrActiveContract owner = ownerContract ?? ResolveOwnerContract(ctx, vm);
+                    if (owner != null && vm.HostComputeRefId != 0L && !ctx.GuardPreviewMutation($"Pin VM {vm.Name}"))
+                    {
+                        ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, vm.HostComputeRefId, pinned: true);
+                        ctx.RequestRefresh();
+                    }
+                }
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint("Pin this VM to the current host (excluded from Auto-DRS & Rebalance).", MsrHintTone.Info, "PIN");
+            }
+
+            ImGui.SameLine(0f, 4f);
+            if (MsrImGuiWidgets.ChipButton("##hvmMove", "Move", MsrImGuiStyle.AccentOrange))
+                ImGui.OpenPopup("##vmHostPinPopup");
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint("Live-migrate this VM to another Compute Host in the cluster (without Maintenance Mode).", MsrHintTone.Info, "MOVE");
+
+            DrawVmHostPinPopup(ctx, vm, ownerContract);
+        }
+
+        private static MsrActiveContract ResolveOwnerContract(MsrConsoleContext ctx, MsrVmInstance vm)
+        {
+            if (ctx == null || vm == null || vm.VmId <= 0) return null;
+            if (ctx.Snapshot != null)
+            {
+                MsrActiveContract found = FindOwnerContract(MsrHypervisorEngine.GetContractsForSnapshot(ctx.Snapshot), vm);
+                if (found != null) return found;
+            }
+            for (int i = 0; i < ctx.LinkedSites.Count; i++)
+            {
+                MsrLinkedSiteSnapshot ls = ctx.LinkedSites[i];
+                if (ls == null || !ls.IsUp || ls.Snapshot == null) continue;
+                MsrActiveContract found = FindOwnerContract(MsrHypervisorEngine.GetContractsForSnapshot(ls.Snapshot), vm);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static void ResolveSiteAndGroupForContract(
+            MsrConsoleContext ctx,
+            MsrActiveContract owner,
+            out MsrNetworkSnapshot siteSnap,
+            out MsrGroupSnapshot grp)
+        {
+            siteSnap = ctx?.Snapshot;
+            grp = null;
+            if (ctx == null || owner == null) return;
+
+            if (ctx.Snapshot != null &&
+                (owner.AnchorRackRefId == 0L || MsrConsoleContext.FindRack(ctx.Snapshot, owner.AnchorRackRefId) != null))
+            {
+                MsrGroupSnapshot localGrp = MsrConsoleContext.FindGroup(ctx.Snapshot, owner.GroupName);
+                if (localGrp != null)
+                {
+                    siteSnap = ctx.Snapshot;
+                    grp = localGrp;
+                    return;
+                }
+            }
+
+            for (int i = 0; i < ctx.LinkedSites.Count; i++)
+            {
+                MsrLinkedSiteSnapshot ls = ctx.LinkedSites[i];
+                if (ls == null || !ls.IsUp || ls.Snapshot == null) continue;
+                if (owner.AnchorRackRefId != 0L && MsrConsoleContext.FindRack(ls.Snapshot, owner.AnchorRackRefId) == null)
+                    continue;
+                MsrGroupSnapshot remoteGrp = MsrConsoleContext.FindGroup(ls.Snapshot, owner.GroupName);
+                if (remoteGrp != null)
+                {
+                    siteSnap = ls.Snapshot;
+                    grp = remoteGrp;
+                    return;
+                }
+            }
+
+            if (ctx.Snapshot != null)
+                grp = MsrConsoleContext.FindGroup(ctx.Snapshot, owner.GroupName);
         }
 
         private static void DrawVmHostPinPopup(MsrConsoleContext ctx, MsrVmInstance vm, MsrActiveContract ownerContract)
         {
-            ImGui.SetNextWindowSizeConstraints(new Vector2(460f, 0f), new Vector2(720f, 440f));
+            ImGui.SetNextWindowSizeConstraints(new Vector2(490f, 0f), new Vector2(740f, 460f));
             if (!ImGui.BeginPopup("##vmHostPinPopup")) return;
 
-            MsrActiveContract owner = ownerContract ?? (ctx.Snapshot != null
-                ? FindOwnerContract(MsrHypervisorEngine.GetContractsForSnapshot(ctx.Snapshot), vm)
-                : null);
+            MsrActiveContract owner = ownerContract ?? ResolveOwnerContract(ctx, vm);
 
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "VM HOST PLACEMENT & PINNING");
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "VM LIVE MIGRATION & HOST PINNING");
             string gpuPart = vm.GpuCores > 0 ? $" · {vm.GpuCores} vGPU ({vm.GpuVramGb}G)" : string.Empty;
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary,
                 $"{vm.Name}  —  {vm.CpuCores} vCPU · {MsrHardwareSpecs.FormatCapacityGb(vm.RamGb)}{gpuPart}");
 
             if (vm.HostComputeRefId != 0L)
             {
-                string modeLabel = vm.IsHostPinned ? "Pinned to" : "Auto-placed on";
+                string modeLabel = vm.IsHostPinned ? "Pinned to" : "Running (unpinned) on";
                 MsrImGuiWidgets.TextColored(vm.IsHostPinned ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextSecondary,
                     $"{modeLabel}: {vm.HostComputeName} ({vm.HostRackName})");
             }
@@ -195,7 +344,7 @@ namespace ModularServerRack.UI
                 }
                 else
                 {
-                    if (ctx.ControlButton("Unpin (Allow Auto-Rebalance)##unpin_cur", MsrImGuiStyle.ToneDark))
+                    if (ctx.ControlButton("Unpin (Allow Auto-Placement)##unpin_cur", MsrImGuiStyle.ToneOrange))
                     {
                         ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, 0L, pinned: false);
                         ctx.RequestRefresh();
@@ -223,17 +372,17 @@ namespace ModularServerRack.UI
             ImGui.Separator();
             ImGui.Spacing();
 
-            MsrGroupSnapshot grp = ctx.FindGroup(owner.GroupName);
+            ResolveSiteAndGroupForContract(ctx, owner, out MsrNetworkSnapshot siteSnap, out MsrGroupSnapshot grp);
             if (grp == null)
             {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"Group '{owner.GroupName}' not found on this network.");
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"Cluster '{owner.GroupName}' not found on this network.");
                 ImGui.EndPopup();
                 return;
             }
 
             int ovc = MsrHypervisorEngine.GetGroupOvercommitRatio(
-                MsrHypervisorEngine.GetNetworkScopeId(ctx.Snapshot), grp.GroupName);
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"Group '{grp.GroupName}' Compute Hosts ({ovc}:1 vCPU/vGPU cap):");
+                MsrHypervisorEngine.GetNetworkScopeId(siteSnap), grp.GroupName);
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"Cluster '{grp.GroupName}' Compute Hosts ({ovc}:1 vCPU/vGPU cap):");
             ImGui.Spacing();
 
             int shown = 0;
@@ -244,7 +393,8 @@ namespace ModularServerRack.UI
                 if (u == null || !u.IsCompute) continue;
                 shown++;
 
-                bool rackActive = member.Rack != null && member.Rack.IsOnline && !member.Rack.IsHalted;
+                bool rackOnline = member.Rack != null && member.Rack.IsOnline && !member.Rack.IsHalted;
+                bool hostReady = rackOnline && !u.IsDraining && !u.IsInMaintenance;
                 bool isCurrent = u.ReferenceId == vm.HostComputeRefId;
                 MsrHostVmStats hs = MsrConsoleFormatters.GetHostVmStats(u.ReferenceId);
                 int freeVcpu = Math.Max(0, u.Specs.CpuCores * ovc - hs.AllocVcpu);
@@ -255,8 +405,13 @@ namespace ModularServerRack.UI
                                   (vm.GpuCores <= 0 || (freeVgpu >= vm.GpuCores && freeVram >= vm.GpuVramGb)));
 
                 ImGui.PushID(m);
-                string statusTag = !rackActive ? "[OFFLINE] " : (isCurrent ? "[CURRENT] " : string.Empty);
-                Vector4 hdrCol = !rackActive ? MsrImGuiStyle.StatusErr : (isCurrent ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.UnitCompute);
+                string statusTag = !rackOnline ? "[OFFLINE] "
+                                 : u.IsDraining ? "[DRAINING] "
+                                 : u.IsInMaintenance ? "[MAINT] "
+                                 : (isCurrent ? "[CURRENT] " : string.Empty);
+                Vector4 hdrCol = !rackOnline ? MsrImGuiStyle.StatusErr
+                               : (u.IsDraining || u.IsInMaintenance) ? MsrImGuiStyle.StatusWarn
+                               : (isCurrent ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.UnitCompute);
                 string rackName = member.Rack != null ? member.Rack.DisplayName : "Unknown Rack";
                 MsrImGuiWidgets.TextColored(hdrCol, $"{statusTag}{u.DisplayName} ({rackName})");
 
@@ -266,38 +421,45 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
                     $"  {u.Specs.AvgCpuClockGhz:F2} GHz · {u.HostCpuDelayMs:F0} ms delay · Free: {freeVcpu}v / {MsrHardwareSpecs.FormatCapacityGb(freeRam)}{gpuHead}");
 
-                if (rackActive && canFitSelf)
+                if (hostReady && canFitSelf)
                 {
-                    if (!isCurrent || !vm.IsHostPinned)
+                    if (!isCurrent)
                     {
-                        string pinLbl = vm.HostComputeRefId == 0L ? "Assign & Pin##ap" : "Move & Pin##mp";
-                        if (ctx.ControlButton(pinLbl, MsrImGuiStyle.TonePrimary))
+                        string moveLbl = vm.HostComputeRefId == 0L ? "Assign Here##aa" : "Move Here##mr";
+                        if (ctx.ControlButton(moveLbl, MsrImGuiStyle.TonePrimary))
                         {
-                            ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, u.ReferenceId, pinned: true);
+                            ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, u.ReferenceId, pinned: false);
+                            ctx.RequestRefresh();
                             ImGui.CloseCurrentPopup();
                         }
                         ImGui.SameLine(0f, 6f);
                     }
-                    if (!isCurrent)
+                    if (!isCurrent || !vm.IsHostPinned)
                     {
-                        string autoLbl = vm.HostComputeRefId == 0L ? "Assign & Auto##aa" : "Move & Repack##mr";
-                        if (ctx.ControlButton(autoLbl, MsrImGuiStyle.ToneDark))
+                        string pinLbl = isCurrent ? "Pin Here##ap"
+                                      : (vm.HostComputeRefId == 0L ? "Assign & Pin##ap" : "Move & Pin##mp");
+                        if (ctx.ControlButton(pinLbl, MsrImGuiStyle.ToneDark))
                         {
-                            ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, u.ReferenceId, pinned: false);
+                            ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, u.ReferenceId, pinned: true);
+                            ctx.RequestRefresh();
                             ImGui.CloseCurrentPopup();
                         }
                     }
                 }
-                else if (rackActive)
+                else if (hostReady)
                 {
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, "  Insufficient free vCPU/RAM/vGPU headroom for this VM");
+                }
+                else if (u.IsDraining || u.IsInMaintenance)
+                {
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, "  Host in Maintenance / Draining — exit Maintenance first");
                 }
                 ImGui.Spacing();
                 ImGui.PopID();
             }
 
             if (shown == 0)
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No Compute hosts in this Server Group.");
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No Compute hosts in this Cluster.");
 
             ImGui.EndPopup();
         }
@@ -311,7 +473,8 @@ namespace ModularServerRack.UI
             MsrConsoleContext ctx,
             string tableId,
             List<MsrVmInstance> hostedVms,
-            MsrVmViewState state = null)
+            MsrVmViewState state = null,
+            Action drawToolbarExtra = null)
         {
             if (hostedVms == null || hostedVms.Count == 0) return;
 
@@ -351,13 +514,22 @@ namespace ModularServerRack.UI
             }
 
             int workloadGroups = contractOrder.Count + (rdVms.Count > 0 ? 1 : 0) + (unknownVms.Count > 0 ? 1 : 0);
-            if (state != null && workloadGroups >= 2)
+            bool showModeToggle = state != null && workloadGroups >= 2;
+            if (showModeToggle || drawToolbarExtra != null)
             {
-                if (MsrImGuiWidgets.Button($"Flat ({hostedVms.Count})##hvmf_{tableId}", !state.GroupedByContract ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
-                    state.GroupedByContract = false;
-                ImGui.SameLine();
-                if (MsrImGuiWidgets.Button($"By Contract ({workloadGroups})##hvmc_{tableId}", state.GroupedByContract ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
-                    state.GroupedByContract = true;
+                if (showModeToggle)
+                {
+                    if (MsrImGuiWidgets.Button($"Flat ({hostedVms.Count})##hvmf_{tableId}", !state.GroupedByContract ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                        state.GroupedByContract = false;
+                    ImGui.SameLine();
+                    if (MsrImGuiWidgets.Button($"By Contract ({workloadGroups})##hvmc_{tableId}", state.GroupedByContract ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                        state.GroupedByContract = true;
+                }
+                if (drawToolbarExtra != null)
+                {
+                    if (showModeToggle) ImGui.SameLine();
+                    drawToolbarExtra();
+                }
                 ImGui.Spacing();
             }
 
@@ -394,7 +566,7 @@ namespace ModularServerRack.UI
 
                     if (expanded)
                     {
-                        DrawHostCompactVmRows($"{tableId}_hct_{c.ContractId}", vms, c);
+                        DrawHostCompactVmRows(ctx, $"{tableId}_hct_{c.ContractId}", vms, c);
                         ImGui.Spacing();
                     }
                 }
@@ -418,28 +590,31 @@ namespace ModularServerRack.UI
                     else state.CollapsedBuckets.Remove(rdKey);
                     if (expanded)
                     {
-                        DrawHostCompactVmRows($"{tableId}_hrdt", rdVms);
+                        DrawHostCompactVmRows(ctx, $"{tableId}_hrdt", rdVms);
                         ImGui.Spacing();
                     }
                 }
 
                 if (unknownVms.Count > 0)
-                    DrawHostCompactVmRows($"{tableId}_hunk", unknownVms);
+                    DrawHostCompactVmRows(ctx, $"{tableId}_hunk", unknownVms);
                 return;
             }
 
-            // Crisp uniform-height 5-column flat table (virtualized via MsrListClipper above 20 rows)
+            // Crisp uniform-height 6-column flat table (virtualized via MsrListClipper above 20 rows)
             float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 12f);
             ImGuiTableFlags vmFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
                                       ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable(tableId, 5, vmFlags))
+            if (ImGui.BeginTable(tableId, 6, vmFlags))
             {
-                float stW = Mathf.Max(104f, MsrImGuiWidgets.MeasureBadgeWidth("DOWNLOADING") + ImGui.GetStyle().CellPadding.x * 2f);
+                float padX = ImGui.GetStyle().CellPadding.x;
+                float stW = Mathf.Max(104f, MsrImGuiWidgets.MeasureBadgeWidth("DOWNLOADING") + padX * 2f);
+                float plW = Mathf.Max(104f, MsrImGuiWidgets.MeasureChipButtonWidth("PIN x") + MsrImGuiWidgets.MeasureChipButtonWidth("Move") + padX * 2f + 10f);
                 ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stW);
-                ImGui.TableSetupColumn("VM Name", ImGuiTableColumnFlags.WidthStretch, 0.95f);
-                ImGui.TableSetupColumn("Workload", ImGuiTableColumnFlags.WidthStretch, 1.05f);
-                ImGui.TableSetupColumn("Allocated", ImGuiTableColumnFlags.WidthStretch, 1.35f);
-                ImGui.TableSetupColumn("Live Activity", ImGuiTableColumnFlags.WidthStretch, 0.95f);
+                ImGui.TableSetupColumn("VM Name", ImGuiTableColumnFlags.WidthStretch, 0.90f);
+                ImGui.TableSetupColumn("Workload", ImGuiTableColumnFlags.WidthStretch, 0.95f);
+                ImGui.TableSetupColumn("Allocated", ImGuiTableColumnFlags.WidthStretch, 1.20f);
+                ImGui.TableSetupColumn("Live Activity", ImGuiTableColumnFlags.WidthStretch, 0.85f);
+                ImGui.TableSetupColumn("Placement", ImGuiTableColumnFlags.WidthFixed, plW);
                 ImGui.TableHeadersRow();
 
                 if (hostedVms.Count > ClipperThreshold)
@@ -469,7 +644,8 @@ namespace ModularServerRack.UI
             float rH)
         {
             (string vst, Vector4 vcol) = MsrConsoleFormatters.GetVmStatusBadge(vm.Status);
-            ImGui.PushID(vm.VmId);
+            MsrActiveContract owner = vm.VmId > 0 ? FindOwnerContract(netContracts, vm) : null;
+            ImGui.PushID(ComputeStableVmRowId(vm, owner, vm.VmId < 0));
             ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
             ImGui.TableSetColumnIndex(0);
             MsrImGuiWidgets.Badge(vst, vcol);
@@ -509,7 +685,6 @@ namespace ModularServerRack.UI
             }
             else
             {
-                MsrActiveContract owner = FindOwnerContract(netContracts, vm);
                 if (owner != null)
                     DrawClickableContractTitle(ctx, owner);
                 else
@@ -522,24 +697,29 @@ namespace ModularServerRack.UI
             if (ImGui.IsItemHovered())
                 MsrImGuiWidgets.SetHoverHint(MsrConsoleFormatters.FormatVmDevicesSingleLine(vm), MsrHintTone.Metric, "VM");
             ImGui.TableSetColumnIndex(4);
-            DrawVmActivityCell(vm, ownerContract: null, muted: true);
+            DrawVmActivityCell(vm, owner, muted: true);
+            ImGui.TableSetColumnIndex(5);
+            DrawInlineHostVmActionCell(ctx, vm, owner);
             ImGui.PopID();
         }
 
-        private static void DrawHostCompactVmRows(string tableId, List<MsrVmInstance> vms, MsrActiveContract ownerContract = null)
+        private static void DrawHostCompactVmRows(MsrConsoleContext ctx, string tableId, List<MsrVmInstance> vms, MsrActiveContract ownerContract = null)
         {
             if (vms == null || vms.Count == 0) return;
 
             float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 12f);
             ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable(tableId, 4, flags))
+            if (ImGui.BeginTable(tableId, 5, flags))
             {
-                float stW = Mathf.Max(104f, MsrImGuiWidgets.MeasureBadgeWidth("DOWNLOADING") + ImGui.GetStyle().CellPadding.x * 2f);
+                float padX = ImGui.GetStyle().CellPadding.x;
+                float stW = Mathf.Max(104f, MsrImGuiWidgets.MeasureBadgeWidth("DOWNLOADING") + padX * 2f);
+                float plW = Mathf.Max(104f, MsrImGuiWidgets.MeasureChipButtonWidth("PIN x") + MsrImGuiWidgets.MeasureChipButtonWidth("Move") + padX * 2f + 10f);
                 ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stW);
-                ImGui.TableSetupColumn("VM Name", ImGuiTableColumnFlags.WidthStretch, 1.0f);
-                ImGui.TableSetupColumn("Allocated", ImGuiTableColumnFlags.WidthStretch, 1.45f);
-                ImGui.TableSetupColumn("Live Activity", ImGuiTableColumnFlags.WidthStretch, 1.0f);
+                ImGui.TableSetupColumn("VM Name", ImGuiTableColumnFlags.WidthStretch, 0.95f);
+                ImGui.TableSetupColumn("Allocated", ImGuiTableColumnFlags.WidthStretch, 1.35f);
+                ImGui.TableSetupColumn("Live Activity", ImGuiTableColumnFlags.WidthStretch, 0.95f);
+                ImGui.TableSetupColumn("Placement", ImGuiTableColumnFlags.WidthFixed, plW);
                 ImGui.TableHeadersRow();
 
                 if (vms.Count > ClipperThreshold)
@@ -549,23 +729,23 @@ namespace ModularServerRack.UI
                         while (clipper.Step())
                         {
                             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                                DrawHostCompactVmRow(vms[i], rH, ownerContract);
+                                DrawHostCompactVmRow(ctx, vms[i], rH, ownerContract);
                         }
                     }
                 }
                 else
                 {
                     for (int i = 0; i < vms.Count; i++)
-                        DrawHostCompactVmRow(vms[i], rH, ownerContract);
+                        DrawHostCompactVmRow(ctx, vms[i], rH, ownerContract);
                 }
                 ImGui.EndTable();
             }
         }
 
-        private static void DrawHostCompactVmRow(MsrVmInstance vm, float rH, MsrActiveContract ownerContract = null)
+        private static void DrawHostCompactVmRow(MsrConsoleContext ctx, MsrVmInstance vm, float rH, MsrActiveContract ownerContract = null)
         {
             (string vst, Vector4 vcol) = MsrConsoleFormatters.GetVmStatusBadge(vm.Status);
-            ImGui.PushID(vm.VmId);
+            ImGui.PushID(ComputeStableVmRowId(vm, ownerContract, vm.VmId < 0));
             ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
             ImGui.TableSetColumnIndex(0);
             MsrImGuiWidgets.Badge(vst, vcol);
@@ -579,6 +759,8 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.SetHoverHint(MsrConsoleFormatters.FormatVmDevicesSingleLine(vm), MsrHintTone.Metric, "VM");
             ImGui.TableSetColumnIndex(3);
             DrawVmActivityCell(vm, ownerContract, muted: true);
+            ImGui.TableSetColumnIndex(4);
+            DrawInlineHostVmActionCell(ctx, vm, ownerContract);
             ImGui.PopID();
         }
 
@@ -632,7 +814,12 @@ namespace ModularServerRack.UI
         /// 6-column VM table rendered outside InfoBox when a Contract card is expanded.
         /// Exposes all 5 virtual devices (Compute/RAM/GPU + vDisk/vNIC live readouts).
         /// </summary>
-        public static void DrawContractVmTable(MsrConsoleContext ctx, string tableId, List<MsrVmInstance> vms, MsrActiveContract ownerContract = null)
+        public static void DrawContractVmTable(
+            MsrConsoleContext ctx,
+            string tableId,
+            List<MsrVmInstance> vms,
+            MsrActiveContract ownerContract = null,
+            bool isRdWorker = false)
         {
             if (vms == null || vms.Count == 0) return;
 
@@ -658,30 +845,30 @@ namespace ModularServerRack.UI
                         while (clipper.Step())
                         {
                             for (int v = clipper.DisplayStart; v < clipper.DisplayEnd; v++)
-                                DrawContractVmRow(ctx, vms[v], rH, ownerContract);
+                                DrawContractVmRow(ctx, vms[v], rH, ownerContract, isRdWorker);
                         }
                     }
                 }
                 else
                 {
                     for (int v = 0; v < vms.Count; v++)
-                        DrawContractVmRow(ctx, vms[v], rH, ownerContract);
+                        DrawContractVmRow(ctx, vms[v], rH, ownerContract, isRdWorker);
                 }
                 ImGui.EndTable();
             }
         }
 
-        private static void DrawContractVmRow(MsrConsoleContext ctx, MsrVmInstance vm, float rH, MsrActiveContract ownerContract)
+        private static void DrawContractVmRow(MsrConsoleContext ctx, MsrVmInstance vm, float rH, MsrActiveContract ownerContract, bool isRdWorker)
         {
             (string vst, Vector4 vcol) = MsrConsoleFormatters.GetVmStatusBadge(vm.Status);
-            ImGui.PushID(vm.VmId);
+            ImGui.PushID(ComputeStableVmRowId(vm, ownerContract, isRdWorker || vm.VmId < 0));
             ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
             ImGui.TableSetColumnIndex(0);
             MsrImGuiWidgets.Badge(vst, vcol);
             ImGui.TableSetColumnIndex(1);
-            DrawVmNameWithClassBadge(vm, MsrImGuiStyle.TextPrimary);
+            DrawVmNameWithClassBadge(vm, isRdWorker ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextPrimary);
             ImGui.TableSetColumnIndex(2);
-            DrawHostServerCell(ctx, vm, "— pending placement —", ownerContract);
+            DrawHostServerCell(ctx, vm, "— pending placement —", ownerContract, isRdWorker);
             ImGui.TableSetColumnIndex(3);
             MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, MsrConsoleFormatters.FormatVmComputeAndMemory(vm));
             if (ImGui.IsItemHovered())
@@ -880,7 +1067,7 @@ namespace ModularServerRack.UI
                     var rdVmList = new List<MsrVmInstance>(entries.Count);
                     for (int j = 0; j < entries.Count; j++)
                         rdVmList.Add(entries[j].Vm);
-                    DrawContractVmTable(ctx, $"{tableId}_rdtbl_{r}", rdVmList);
+                    DrawContractVmTable(ctx, $"{tableId}_rdtbl_{r}", rdVmList, ownerContract: null, isRdWorker: true);
                     ImGui.Spacing();
                 }
             }
@@ -987,7 +1174,7 @@ namespace ModularServerRack.UI
             }
 
             ImGui.TableSetColumnIndex(3);
-            DrawHostServerCell(ctx, vm, "— unplaced —", row.OwnerContract);
+            DrawHostServerCell(ctx, vm, "— unplaced —", row.OwnerContract, isRdWorker: row.IsRdWorker);
 
             ImGui.TableSetColumnIndex(4);
             MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, MsrConsoleFormatters.FormatVmFootprint(vm));
@@ -1176,7 +1363,7 @@ namespace ModularServerRack.UI
                 dl.AddText(pos + new Vector2(12f, 7f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary),
                     MsrImGuiWidgets.TruncateToWidth("VM TELEMETRY INSPECTOR  —  Hover any VM row above to inspect all 5 virtual devices & scheduling physics", w - 24f));
                 dl.AddText(pos + new Vector2(12f, 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
-                    MsrImGuiWidgets.TruncateToWidth("Left-click Host/Cluster/Contract links to jump  ·  Right-click Host cell to Pin or Move a VM", w - 24f));
+                    MsrImGuiWidgets.TruncateToWidth("Click 'PIN x' to unpin · Click 'Move' (or right-click Host) to migrate or pin · Click Host/Cluster/Contract to jump", w - 24f));
                 ImGui.Dummy(new Vector2(w, stripH));
                 return;
             }

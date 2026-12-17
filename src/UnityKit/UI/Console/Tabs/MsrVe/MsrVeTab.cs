@@ -19,17 +19,15 @@ namespace ModularServerRack.UI
         private readonly MsrVeClusterSummaryView _clusterSummaryView = new MsrVeClusterSummaryView();
         private readonly MsrVeNodesView _nodesView = new MsrVeNodesView();
         private readonly MsrVeStorageView _storageView = new MsrVeStorageView();
-        private readonly MsrVeVlansView _vlansView = new MsrVeVlansView();
         private readonly MsrHardwareAssignView _siteAssignView = new MsrHardwareAssignView();
         private readonly MsrVmViewState _workloadVmViewState = new MsrVmViewState();
         private readonly List<MsrActiveContract> _clusterContracts = new List<MsrActiveContract>();
 
-        // Inline cross-site / cross-cluster migration selector state inside ClusterWorkloads
+        // Inline cross-site / cross-cluster / VLAN re-tag selector state inside ClusterWorkloads
         private int _migContractId;
         private long _migDestScopeId;
         private string _migDestCluster = string.Empty;
         private int _migDestVlanId = 1;
-        private bool _migAutoCreateIso;
 
         private MsrTimedBanner _feedback;
 
@@ -82,9 +80,9 @@ namespace ModularServerRack.UI
         public void OnComputerChanged(MsrConsoleContext ctx)
         {
             _explorerView.Reset();
+            _datacenterView.ClearConfirmations();
             _siteSecurityView.Reset(ctx);
             _clusterSummaryView.Reset();
-            _vlansView.Reset();
             _siteAssignView.Reset();
             _workloadVmViewState.Reset();
             _migContractId = 0;
@@ -98,14 +96,15 @@ namespace ModularServerRack.UI
 
         public void OnViewOnlyEnforced(MsrConsoleContext ctx)
         {
+            _datacenterView.ClearConfirmations();
             _siteSecurityView.ClearConfirmations();
             _clusterSummaryView.OnViewOnlyEnforced();
-            _vlansView.ResetEditState();
             _siteAssignView.ClearConfirmations();
         }
 
         public bool TryHandleEscape(MsrConsoleContext ctx)
         {
+            if (_datacenterView.TryHandleEscape()) return true;
             if (_siteAssignView.TryHandleEscape()) return true;
             if (_siteSecurityView.TryHandleEscape()) return true;
             if (_clusterSummaryView.TryHandleEscape()) return true;
@@ -119,6 +118,7 @@ namespace ModularServerRack.UI
 
         public void OnClose(MsrConsoleContext ctx)
         {
+            _datacenterView.ClearConfirmations();
             _siteSecurityView.ClearConfirmations();
             _clusterSummaryView.OnViewOnlyEnforced();
         }
@@ -162,15 +162,17 @@ namespace ModularServerRack.UI
             MsrVeTreeSelection sel = ctx.MsrVeSelection;
             if (sel.Kind == MsrVeNodeKind.DatacenterRoot)
             {
-                _datacenterView.Draw(ctx);
+                _datacenterView.Draw(ctx, ref _feedback);
                 return;
             }
 
             MsrNetworkSnapshot targetSnap = ctx.GetSiteSnapshot(sel.SiteScopeId, allowPaused: true) ?? ctx.Snapshot;
             MsrRack12U anchorRack = ctx.GetAnchorRackForSnapshot(targetSnap);
 
-            if (sel.Kind == MsrVeNodeKind.SiteRoot || sel.Kind == MsrVeNodeKind.SiteFirewallAndTunnels)
+            if (sel.Kind == MsrVeNodeKind.SiteRoot || sel.Kind == MsrVeNodeKind.SiteFirewallAndTunnels || sel.Kind == MsrVeNodeKind.ClusterVlans)
             {
+                if (sel.Kind == MsrVeNodeKind.ClusterVlans)
+                    ctx.SiteNetworkSubTab = MsrSiteNetworkSubTab.VlansAndTraffic;
                 _siteSecurityView.Draw(ctx, targetSnap, anchorRack, ref _feedback);
                 return;
             }
@@ -209,9 +211,6 @@ namespace ModularServerRack.UI
                 case MsrVeNodeKind.ClusterStorage:
                     _storageView.Draw(ctx, targetSnap, selGrp, ref _feedback);
                     break;
-                case MsrVeNodeKind.ClusterVlans:
-                    _vlansView.Draw(ctx, targetSnap, anchorRack, selGrp, ref _feedback);
-                    break;
                 case MsrVeNodeKind.ClusterWorkloads:
                     DrawClusterWorkloadsSection(ctx, targetSnap, anchorRack, selGrp);
                     break;
@@ -229,8 +228,6 @@ namespace ModularServerRack.UI
         {
             long scopeId = snap.ScopeId;
             MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName);
-            MsrVeClusterConfig cfg = MsrHypervisorEngine.FindClusterConfig(scopeId, grp.GroupName);
-            int vlanCnt = cfg != null ? cfg.Vlans.Count : 1;
             int vmCnt = alloc.TotalVmCount + alloc.RdVmCount;
 
             string[] labels =
@@ -238,7 +235,6 @@ namespace ModularServerRack.UI
                 $"Summary##msrs_{grp.GroupName}",
                 $"Nodes ({grp.OnlineActiveComputeHosts}/{grp.TotalRegisteredComputeHosts})##msrn_{grp.GroupName}",
                 $"Storage ({grp.OnlineStorageCount})##msrst_{grp.GroupName}",
-                $"VLANs ({vlanCnt})##msrvl_{grp.GroupName}",
                 vmCnt > 0 ? $"Workloads ({alloc.ActiveContractCount} · {vmCnt} VM)##msrwk_{grp.GroupName}" : $"Workloads ({alloc.ActiveContractCount})##msrwk_{grp.GroupName}"
             };
             MsrVeNodeKind[] kinds =
@@ -246,7 +242,6 @@ namespace ModularServerRack.UI
                 MsrVeNodeKind.ClusterRoot,
                 MsrVeNodeKind.ClusterNodes,
                 MsrVeNodeKind.ClusterStorage,
-                MsrVeNodeKind.ClusterVlans,
                 MsrVeNodeKind.ClusterWorkloads
             };
 
@@ -397,7 +392,7 @@ namespace ModularServerRack.UI
             int totalGroupVms = grpAlloc.TotalVmCount + groupRdVmCount;
             string vmHint = groupRdVmCount > 0
                 ? $"{grpAlloc.RunningVmCount}/{grpAlloc.TotalVmCount} contract VMs + {groupRdVmCount} R&D VMs (yield automatically)"
-                : $"{grpAlloc.RunningVmCount}/{grpAlloc.TotalVmCount} contract VMs online · Right-click host for Move & Pin";
+                : $"{grpAlloc.RunningVmCount}/{grpAlloc.TotalVmCount} contract VMs online · Click 'PIN x' to unpin or 'Move' to migrate";
             MsrImGuiWidgets.BadgedSectionHeader(
                 $"LIVE VMs IN '{grp.GroupName}' ({totalGroupVms})",
                 vmHint,
@@ -535,7 +530,6 @@ namespace ModularServerRack.UI
                                 _migDestScopeId = snap.ScopeId;
                                 _migDestCluster = grp.GroupName;
                                 _migDestVlanId = c.VlanId;
-                                _migAutoCreateIso = c.IsDedicatedGroup || c.RequiresBlackBoxL2;
                             }
                         }
                     }
@@ -614,50 +608,53 @@ namespace ModularServerRack.UI
                     }
 
                     ImGui.SameLine();
-                    MsrVeClusterConfig dstCfg = !string.IsNullOrEmpty(_migDestCluster)
-                        ? MsrHypervisorEngine.FindClusterConfig(dstSnap.ScopeId, _migDestCluster)
-                        : null;
-                    string vlanPrev = _migAutoCreateIso ? "[+ Auto-Create Isolated VLAN]" : $"VLAN {_migDestVlanId}";
-                    if (MsrImGuiWidgets.BeginAutoCombo("##VeMigVlanCombo", vlanPrev, minWidth: 185f))
+                    MsrSiteNetworkConfig dstSiteCfg = MsrHypervisorEngine.FindSiteNetworkConfig(dstSnap.ScopeId);
+                    MsrVlanConfig selVlanCfg = dstSiteCfg != null ? dstSiteCfg.GetVlan(_migDestVlanId) : MsrVlanConfig.CreateDefault();
+                    string vlanPrev = $"VLAN {selVlanCfg.VlanId} — {selVlanCfg.Name}";
+                    if (MsrImGuiWidgets.BeginAutoCombo("##VeMigVlanCombo", vlanPrev, minWidth: 205f))
                     {
-                        if (ImGui.Selectable("[+ Auto-Create Isolated VLAN]##migvl_auto", _migAutoCreateIso))
-                            _migAutoCreateIso = true;
-                        if (dstCfg != null)
+                        if (dstSiteCfg != null && dstSiteCfg.Vlans.Count > 0)
                         {
-                            for (int v = 0; v < dstCfg.Vlans.Count; v++)
+                            for (int v = 0; v < dstSiteCfg.Vlans.Count; v++)
                             {
-                                MsrVlanConfig vc = dstCfg.Vlans[v];
-                                if (ImGui.Selectable($"VLAN {vc.VlanId} — {vc.Name}##migvl_{vc.VlanId}", !_migAutoCreateIso && _migDestVlanId == vc.VlanId))
-                                {
-                                    _migAutoCreateIso = false;
+                                MsrVlanConfig vc = dstSiteCfg.Vlans[v];
+                                string tag = vc.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated ? "Iso" : "Shared";
+                                if (ImGui.Selectable($"VLAN {vc.VlanId} — {vc.Name} [{MsrVeVlansView.FormatRoutingCompact(vc.RoutingMode)} · {tag}]##migvl_{vc.VlanId}", _migDestVlanId == vc.VlanId))
                                     _migDestVlanId = vc.VlanId;
-                                }
                             }
                         }
-                        else if (ImGui.Selectable("VLAN 1 — Default##migvl_1", !_migAutoCreateIso && _migDestVlanId == 1))
+                        else if (ImGui.Selectable("VLAN 1 — Default [Public · Shared]##migvl_1", _migDestVlanId == 1))
                         {
-                            _migAutoCreateIso = false;
                             _migDestVlanId = 1;
                         }
                         ImGui.EndCombo();
                     }
 
+                    bool isSameClusterVlanRetag = dstSnap.ScopeId == srcSnap.ScopeId &&
+                                                  string.Equals(_migDestCluster, c.GroupName, StringComparison.OrdinalIgnoreCase) &&
+                                                  MsrVlanConfig.ClampVlanId(_migDestVlanId) != MsrVlanConfig.ClampVlanId(c.VlanId);
                     string reason = string.Empty;
                     bool canMig = !string.IsNullOrEmpty(_migDestCluster) &&
-                                  MsrHypervisorEngine.CanMigrateContractTo(srcSnap, dstSnap, c, _migDestCluster, _migDestVlanId, _migAutoCreateIso, out reason);
+                                  MsrHypervisorEngine.CanMigrateContractTo(srcSnap, dstSnap, c, _migDestCluster, _migDestVlanId, autoCreateIsolatedVlan: false, out reason);
                     ImGui.Spacing();
                     MsrImGuiWidgets.TextColored(canMig ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn,
                         canMig
-                            ? (dstSnap.ScopeId != srcSnap.ScopeId
-                                ? $"Tunnel bottleneck estimate: {MsrHardwareSpecs.FormatBandwidthGbps(Mathf.Min(srcSnap.TotalWanBandwidthGbps, dstSnap.TotalWanBandwidthGbps))} WAN link -> ready"
-                                : "Intra-site LAN/SAN vMotion ready")
+                            ? (isSameClusterVlanRetag
+                                ? $"Instant virtual switch re-tag -> VLAN {_migDestVlanId} (zero SAN copy)"
+                                : dstSnap.ScopeId != srcSnap.ScopeId
+                                    ? $"Tunnel bottleneck estimate: {MsrHardwareSpecs.FormatBandwidthGbps(Mathf.Min(srcSnap.TotalWanBandwidthGbps, dstSnap.TotalWanBandwidthGbps))} WAN link -> ready"
+                                    : "Intra-site LAN/SAN vMotion ready")
                             : reason);
 
                     ImGui.Spacing();
-                    if (ctx.ControlButton("Start Migration##VeStartMigBtn", MsrImGuiStyle.ToneOrange, disabled: !canMig))
+                    if (ctx.ControlButton(isSameClusterVlanRetag ? "Apply VLAN Re-Tag##VeStartMigBtn" : "Start Migration##VeStartMigBtn", MsrImGuiStyle.ToneOrange, disabled: !canMig))
                     {
-                        ctx.Motherboard.SendMigrateContract(srcAnchorRack, c.ContractId, dstSnap.ScopeId, _migDestCluster, _migDestVlanId, _migAutoCreateIso);
-                        _feedback.Show($"Started live migration for '{c.Title}' -> '{_migDestCluster}' (VLAN {(_migAutoCreateIso ? "Auto" : _migDestVlanId.ToString())}).", 4.5f, MsrImGuiStyle.AccentCyan);
+                        ctx.Motherboard.SendMigrateContract(srcAnchorRack, c.ContractId, dstSnap.ScopeId, _migDestCluster, _migDestVlanId, autoCreateIsolatedVlan: false);
+                        _feedback.Show(
+                            isSameClusterVlanRetag
+                                ? $"Re-tagged '{c.Title}' to Site VLAN {_migDestVlanId}."
+                                : $"Started live migration for '{c.Title}' -> '{_migDestCluster}' (VLAN {_migDestVlanId}).",
+                            4.5f, MsrImGuiStyle.AccentCyan);
                         _migContractId = 0;
                         ctx.RequestRefresh();
                     }

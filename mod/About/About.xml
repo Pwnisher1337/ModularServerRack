@@ -3,7 +3,7 @@
   <Name>Modular Server Rack</Name>
   <Author>Pwnisher1337</Author>
   <ModID>ModularServerRack</ModID>
-  <Version>0.5.0</Version>
+  <Version>0.6.0</Version>
   <WorkshopHandle>3855871126</WorkshopHandle>
   <ModSide>Both</ModSide>
   <Description>[h1]Modular Server Rack — Early Alpha[/h1]
@@ -43,7 +43,8 @@ All tiered parts follow [b]T1 Black → T2 Gray → T3 Copper → T4 Gold[/b] un
 [h2]Core Gameplay[/h2]
 [list]
 [*][b]Real Engineering &amp; Physics:[/b] Pressurized sealed rooms, per-component Power = Heat, physical CPU/GPU clock scaling &amp; host scheduling delay, 4 workload archetypes, and 3D spatial acoustics.
-[*][b]MSR-VE, Monitoring &amp; Global Market:[/b] Manage VLANs, 3-node Quorum HA, Maintenance Mode, and encrypted multi-site WAN tunnels; triage faults with live heatmaps &amp; 6-chart telemetry; and host fixed-term SLAs &amp; Batch campaigns tied to Solar-System market waves.
+[*][b]MSR-VE, Site-Wide VLANs &amp; Global Market:[/b] Design Site-wide 802.1Q VLANs &amp; WAN QoS traffic lanes in [b]Network &amp; SDN[/b], run 3-node Quorum HA, Host Role Affinity, Maintenance Mode, and encrypted multi-site WAN tunnels; inspect neutral Client RFPs and onboard at your own risk (with live breach ETAs &amp; instant VLAN re-tagging) across fixed-term SLAs &amp; Batch campaigns.
+[*][b]Living R&amp;D Labs &amp; 17-Node Tech Tree:[/b] Dedicate clusters to [b]R&amp;D Lab[/b] fleets that scale out across racks without starving commercial WAN, invest Seed Grants for faster throughput &amp; Clean Certification rebates, unlock Hardware &amp; Firmware ROI across 4 tracks, and preview upcoming Post-T4 Endgame Specialization paths.
 [*][b]Solo or Multiplayer:[/b] Tuned for ambitious multi-rack builds with full Multiplayer &amp; world-save sync. Adjust R&amp;D speed, payouts, and rack audio live in [b]StationeersLaunchPad Mod Config[/b].
 [/list]
 
@@ -52,8 +53,8 @@ All tiered parts follow [b]T1 Black → T2 Gray → T3 Copper → T4 Gold[/b] un
 [*][b]Pressurize &amp; Wire a Rack:[/b] Place a [b]12U Server Rack[/b] in an enclosed room (80+ kPa ideal), wire Power &amp; Data, and flip power ON.
 [*][b]Assemble &amp; Rack Hardware:[/b] Build a Compute Server on the [b]Server Assembly Workbench[/b] and add a [b]2U Storage Server[/b] + [b]1U Modular Network Chassis[/b].
 [*][b]Connect the Console:[/b] Put a [b]Rack Control Motherboard[/b] into a wired Computer or Laptop and follow the Overview Commissioning Checklist (or aim a Tablet with a [b]Server Diagnostic Cartridge[/b]).
-[*][b]Cluster &amp; Host:[/b] Group your servers in [b]MSR-VE[/b], accept green [b]READY[/b] contracts, watch live health in [b]Monitoring[/b], and cash out to a Credit Card.
-[*][b]Research Upgrades:[/b] Enable [b]R&amp;D[/b] on a cluster to unlock Auto-DRS, Blades, and Tier 2–4 parts live in your Printer.
+[*][b]Cluster, Segment &amp; Host:[/b] Pool hardware in [b]MSR-VE[/b], design Site VLANs &amp; WAN QoS in [b]Network &amp; SDN[/b], onboard Client RFPs in [b]Contracts[/b], triage faults in [b]Monitoring[/b], and cash out to a Credit Card.
+[*][b]Run Living R&amp;D Labs:[/b] Convert an idle cluster to [b]R&amp;D Lab[/b] in [b]Research[/b] to spin up living lab fleets and unlock Auto-DRS, Blades, Firmware upgrades, and Tier 2–4 parts live in your Printer.
 [/olist]
 
 [h2]Required Mods[/h2]
@@ -75,8 +76,8 @@ Turn a sealed wing of your base into a working off-world datacenter. Build 1U/2U
 <b><color=#66D9FF>Highlights</color></b>
 • <b>Modular Hardware:</b> Assemble 1U/2U Compute, Storage, Network, and Tier 2–3 4U Compute Blades across T1–T4 tiers on ESD workbenches.
 • <b>Real Physics & Acoustics:</b> Pressurized room cooling (Power = Heat), CPU/GPU clock scaling, spatial 3D rack sound, and IC10 thermal & SLA pins.
-• <b>MSR-VE & Fixed-Term Economy:</b> Run clusters with VLANs, 3-node HA, Maintenance Mode, and multi-site tunnels across fixed-term SLAs, Batch campaigns, and Global Market cycles.
-• <b>Live Monitoring & Diagnostics:</b> Triage faults in the 6-tab Console, unlock T2–T4 hardware via 4-phase R&D, and inspect racks on the floor with a Laptop or Server Diagnostic Cartridge.
+• <b>MSR-VE, Site VLANs &amp; Fixed-Term Economy:</b> Run clusters with Site-wide VLANs &amp; WAN QoS shaping, Host Affinity, 3-node HA, Maintenance Mode, and multi-site tunnels across neutral Client RFPs, fixed-term SLAs, Batch campaigns, and Global Market cycles.
+• <b>Living R&amp;D Labs &amp; Monitoring:</b> Dedicate R&amp;D Lab clusters on the 4-track, 17-node Tech Tree (with Seed Grants &amp; upcoming Endgame Specialization previews), triage faults in the 6-tab Console, and inspect racks on the floor with a Laptop or Server Diagnostic Cartridge.
 • <b>Multiplayer Ready:</b> Persistent world saves and full Multiplayer sync, with live R&D, payout, and audio tuning in <b>StationeersLaunchPad Mod Config</b>.
 
 <b><color=#66D9FF>Required Mods</color></b>

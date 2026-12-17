@@ -165,21 +165,14 @@ namespace ModularServerRack.Simulation
     }
 
     /// <summary>
-    /// Authoritative cluster configuration stored per (ScopeId, ClusterName), unifying overcommit,
-    /// placement policy, SAN thin provisioning, 3-node HA policy, Auto-DRS mode, and VLANs.
+    /// Authoritative site-wide network &amp; VLAN configuration stored per Data Cable Network <c>ScopeId</c>.
+    /// VLANs live on the Site's switch/WAN fabric and can be used by any Cluster on that Site.
     /// </summary>
-    public sealed class MsrVeClusterConfig
+    public sealed class MsrSiteNetworkConfig
     {
-        public const int MaxVlansPerCluster = 8;
+        public const int MaxVlansPerSite = 16;
 
-        public int OvercommitRatio = 2;
-        public MsrPlacementPolicy PlacementPolicy = MsrPlacementPolicy.Balanced;
-        public float SanThinRatio = 1.0f;
-        public MsrClusterHaPolicy HaPolicy = MsrClusterHaPolicy.AutoQuorum;
-        public MsrClusterDrsMode DrsMode = MsrClusterDrsMode.Manual;
-        public MsrClusterRole Role = MsrClusterRole.Production;
-        public float DrsCooldownRemainingSec;
-        public readonly List<MsrVlanConfig> Vlans = new List<MsrVlanConfig>(MaxVlansPerCluster)
+        public readonly List<MsrVlanConfig> Vlans = new List<MsrVlanConfig>(MaxVlansPerSite)
         {
             MsrVlanConfig.CreateDefault()
         };
@@ -231,7 +224,7 @@ namespace ModularServerRack.Simulation
             MsrVlanConfig existing = FindVlan(cleanId);
             if (existing == null)
             {
-                if (Vlans.Count >= MaxVlansPerCluster)
+                if (Vlans.Count >= MaxVlansPerSite)
                     return null;
                 existing = new MsrVlanConfig { VlanId = cleanId };
                 Vlans.Add(existing);
@@ -257,6 +250,21 @@ namespace ModularServerRack.Simulation
             }
             return false;
         }
+    }
+
+    /// <summary>
+    /// Authoritative cluster configuration stored per (ScopeId, ClusterName), unifying overcommit,
+    /// placement policy, SAN thin provisioning, 3-node HA policy, Auto-DRS mode, and Cluster Role.
+    /// </summary>
+    public sealed class MsrVeClusterConfig
+    {
+        public int OvercommitRatio = 2;
+        public MsrPlacementPolicy PlacementPolicy = MsrPlacementPolicy.Balanced;
+        public float SanThinRatio = 1.0f;
+        public MsrClusterHaPolicy HaPolicy = MsrClusterHaPolicy.AutoQuorum;
+        public MsrClusterDrsMode DrsMode = MsrClusterDrsMode.Manual;
+        public MsrClusterRole Role = MsrClusterRole.Production;
+        public float DrsCooldownRemainingSec;
     }
 
     public sealed class MsrHostMaintenanceRecord

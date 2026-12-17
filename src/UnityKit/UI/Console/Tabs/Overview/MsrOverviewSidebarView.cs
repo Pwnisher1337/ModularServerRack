@@ -244,7 +244,10 @@ namespace ModularServerRack.UI
             Vector4 rightCol;
             if (isCritical)
             {
-                rightText = $"SLA {c.SlaHealth:F0}%!";
+                float breachEta = MsrWorkloadSlaEvaluator.EstimateSecondsToBreach(c);
+                rightText = !float.IsInfinity(breachEta) && breachEta > 0.5f
+                    ? $"SLA {c.SlaHealth:F0}% · {MsrConsoleFormatters.FormatTimeShort(breachEta)}"
+                    : $"SLA {c.SlaHealth:F0}%!";
                 rightCol = MsrImGuiStyle.StatusErr;
             }
             else if (c.PendingOrder != null)

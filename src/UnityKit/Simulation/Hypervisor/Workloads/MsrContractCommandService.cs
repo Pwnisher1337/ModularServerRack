@@ -111,7 +111,7 @@ namespace ModularServerRack.Simulation
             }
 
             string cleanGroup = MsrServerGroups.SanitizeGroupName(groupName);
-            if (!MsrGroupAdmissionService.CanAcceptOffer(snap, offer, cleanGroup, vlanId, autoCreateIsolatedVlan, out string reason))
+            if (!MsrGroupAdmissionService.CanAcceptOfferStructural(snap, offer, cleanGroup, vlanId, out string reason))
             {
                 feedback = reason;
                 return false;
@@ -121,12 +121,12 @@ namespace ModularServerRack.Simulation
             int boundVlanId = MsrVlanConfig.ClampVlanId(vlanId);
             if (autoCreateIsolatedVlan)
             {
-                MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(scopeId, cleanGroup);
-                int newVid = cfg.SuggestNextVlanId();
+                MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(scopeId);
+                int newVid = siteCfg.SuggestNextVlanId();
                 MsrVlanRoutingMode route = offer.RequiresBlackBoxL2
                     ? MsrVlanRoutingMode.AirGapEnclave
                     : (offer.RequiresPinFirewall ? MsrVlanRoutingMode.FirewallPin : MsrVlanRoutingMode.PublicWan);
-                if (cfg.UpsertVlan(newVid, offer.ClientName, route, MsrVlanTenancyMode.SingleClientIsolated, 100) != null)
+                if (siteCfg.UpsertVlan(newVid, offer.ClientName, route, MsrVlanTenancyMode.SingleClientIsolated, 100) != null)
                     boundVlanId = newVid;
             }
 
@@ -286,13 +286,23 @@ namespace ModularServerRack.Simulation
             int targetVlan = MsrVlanConfig.ClampVlanId(destVlanId);
             if (autoCreateIsolatedVlan)
             {
-                MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(dstScope, cleanDest);
-                int newVid = cfg.SuggestNextVlanId();
+                MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(dstScope);
+                int newVid = siteCfg.SuggestNextVlanId();
                 MsrVlanRoutingMode route = c.RequiresBlackBoxL2
                     ? MsrVlanRoutingMode.AirGapEnclave
                     : (c.RequiresPinFirewall ? MsrVlanRoutingMode.FirewallPin : MsrVlanRoutingMode.PublicWan);
-                if (cfg.UpsertVlan(newVid, c.ClientName, route, MsrVlanTenancyMode.SingleClientIsolated, 100) != null)
+                if (siteCfg.UpsertVlan(newVid, c.ClientName, route, MsrVlanTenancyMode.SingleClientIsolated, 100) != null)
                     targetVlan = newVid;
+            }
+
+            // Same-cluster VLAN re-tag happens immediately on the virtual switch (no SAN disk copy needed!)
+            if (!crossSite && string.Equals(c.GroupName, cleanDest, StringComparison.OrdinalIgnoreCase))
+            {
+                c.VlanId = targetVlan;
+                c.HealthNote = $"Re-tagged to Site VLAN {targetVlan}";
+                MsrHypervisorContext.StateRevision++;
+                feedback = $"Re-tagged '{c.Title}' onto VLAN {targetVlan}.";
+                return true;
             }
 
             c.Phase = MsrContractPhase.Migrating;
@@ -706,15 +716,26 @@ namespace ModularServerRack.Simulation
             if (!pinned && targetHostRefId == 0L)
             {
                 targetVm.IsHostPinned = false;
+                if (targetVm.Status == MsrVmStatus.Offline)
+                {
+                    targetVm.HostComputeRefId = 0L;
+                    targetVm.HostComputeName = string.Empty;
+                    targetVm.HostRackName = string.Empty;
+                    targetVm.IsMaintenanceParked = false;
+                    targetVm.StatusNote = "Unpinned — scheduling onto healthy host...";
+                }
                 feedback = $"Unpinned {targetVm.Name} (auto-placement enabled).";
             }
             else if (targetHostRefId != 0L)
             {
                 targetVm.HostComputeRefId = targetHostRefId;
                 targetVm.IsHostPinned = pinned;
+                targetVm.IsMaintenanceParked = false;
+                if (targetVm.Status == MsrVmStatus.Offline)
+                    targetVm.StatusNote = "Migrating to target host...";
                 feedback = pinned
                     ? $"Pinned {targetVm.Name} to host #{targetHostRefId}."
-                    : $"Assigned {targetVm.Name} to host #{targetHostRefId}.";
+                    : $"Live-migrated {targetVm.Name} to host #{targetHostRefId} (unpinned).";
             }
             else
             {
@@ -726,6 +747,333 @@ namespace ModularServerRack.Simulation
             MsrHypervisorContext.StateRevision++;
             MsrHypervisorContext.RequestImmediateNetworkSync();
             return true;
+        }
+
+        /// <summary>
+        /// Clears <see cref="MsrVmInstance.IsHostPinned"/> on all pinned Customer VMs currently bound to
+        /// <paramref name="hostRefId"/>. Any offline pinned VM also clears its stale host reference so the
+        /// scheduler immediately recovers it onto an active peer host.
+        /// </summary>
+        public static int UnpinHostVms(long hostRefId, out string feedback)
+        {
+            if (hostRefId == 0L)
+            {
+                feedback = "Invalid host.";
+                return 0;
+            }
+
+            int unpinned = 0;
+            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                for (int vi = 0; vi < c.Vms.Count; vi++)
+                {
+                    MsrVmInstance vm = c.Vms[vi];
+                    if (vm.HostComputeRefId == hostRefId && vm.IsHostPinned)
+                    {
+                        vm.IsHostPinned = false;
+                        if (vm.Status == MsrVmStatus.Offline)
+                        {
+                            vm.HostComputeRefId = 0L;
+                            vm.HostComputeName = string.Empty;
+                            vm.HostRackName = string.Empty;
+                            vm.IsMaintenanceParked = false;
+                            vm.StatusNote = "Unpinned — scheduling onto healthy host...";
+                        }
+                        unpinned++;
+                    }
+                }
+            }
+
+            if (unpinned > 0)
+            {
+                MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
+                MsrHypervisorContext.StateRevision++;
+                MsrHypervisorContext.RequestImmediateNetworkSync();
+                feedback = $"Unpinned {unpinned} VM(s) on host.";
+            }
+            else
+            {
+                feedback = "No pinned VMs on this host.";
+            }
+            return unpinned;
+        }
+
+        private struct HostMigratePeer
+        {
+            public long HostRefId;
+            public int FreeCpu;
+            public int FreeRam;
+            public int FreeGpu;
+            public int FreeVram;
+            public bool HasGpuHardware;
+            public float AvgCpuClockGhz;
+            public float HostDelayMs;
+            public MsrHostAffinityRole AffinityRole;
+        }
+
+        private struct HostMigrateCandidate
+        {
+            public MsrVmInstance Vm;
+            public MsrActiveContract Contract;
+            public float Weight;
+        }
+
+        /// <summary>
+        /// Pure read-only dry-run showing how many Customer VMs on <paramref name="sourceHostRefId"/>
+        /// can live-migrate right now onto peer Active hosts in the same cluster (or onto a specific
+        /// <paramref name="targetHostRefId"/> when non-zero) without entering Maintenance Mode.
+        /// </summary>
+        public static void SimulateMigrateHostVmsPreview(
+            MsrNetworkSnapshot snap,
+            long sourceHostRefId,
+            long targetHostRefId,
+            bool includePinned,
+            out int movableCount,
+            out int fittingCount,
+            out int pinnedSkippedCount,
+            out int blockedNoRoomCount)
+        {
+            movableCount = 0;
+            fittingCount = 0;
+            pinnedSkippedCount = 0;
+            blockedNoRoomCount = 0;
+            if (snap == null || sourceHostRefId == 0L) return;
+
+            ExecuteOrSimulateHostVmMigration(
+                snap, sourceHostRefId, targetHostRefId, includePinned, pinOnTarget: false, commit: false,
+                out movableCount, out fittingCount, out pinnedSkippedCount, out blockedNoRoomCount, out _);
+        }
+
+        /// <summary>
+        /// Live-migrates Customer VMs off <paramref name="sourceHostRefId"/> onto healthy Active peer hosts
+        /// in the same cluster (auto-distributing when <paramref name="targetHostRefId"/> is 0, or targeting
+        /// a specific peer host when non-zero) WITHOUT locking the source host into Maintenance Mode.
+        /// Any VM that cannot fit onto peers remains running safely on the source host (zero downtime).
+        /// </summary>
+        public static int MigrateHostVms(
+            MsrNetworkSnapshot snap,
+            long sourceHostRefId,
+            long targetHostRefId,
+            bool includePinned,
+            bool pinOnTarget,
+            out int skippedCount,
+            out string feedback)
+        {
+            skippedCount = 0;
+            if (snap == null || sourceHostRefId == 0L)
+            {
+                feedback = "Invalid source host.";
+                return 0;
+            }
+
+            ExecuteOrSimulateHostVmMigration(
+                snap, sourceHostRefId, targetHostRefId, includePinned, pinOnTarget, commit: true,
+                out _, out int migrated, out int pinnedSkipped, out int blockedNoRoom, out feedback);
+            skippedCount = pinnedSkipped + blockedNoRoom;
+            return migrated;
+        }
+
+        private static void ExecuteOrSimulateHostVmMigration(
+            MsrNetworkSnapshot snap,
+            long sourceHostRefId,
+            long targetHostRefId,
+            bool includePinned,
+            bool pinOnTarget,
+            bool commit,
+            out int movableCount,
+            out int fittingCount,
+            out int pinnedSkippedCount,
+            out int blockedNoRoomCount,
+            out string feedback)
+        {
+            movableCount = 0;
+            fittingCount = 0;
+            pinnedSkippedCount = 0;
+            blockedNoRoomCount = 0;
+            feedback = string.Empty;
+
+            // Locate source compute unit and its owning cluster
+            MsrGroupSnapshot srcGroup = null;
+            string srcHostName = $"Host #{sourceHostRefId}";
+            for (int gi = 0; gi < snap.Groups.Count && srcGroup == null; gi++)
+            {
+                MsrGroupSnapshot g = snap.Groups[gi];
+                for (int mi = 0; mi < g.Members.Count; mi++)
+                {
+                    MsrUnitSnapshot u = g.Members[mi].Unit;
+                    if (u != null && u.IsCompute && u.ReferenceId == sourceHostRefId)
+                    {
+                        srcGroup = g;
+                        srcHostName = u.DisplayName;
+                        break;
+                    }
+                }
+            }
+
+            if (srcGroup == null)
+            {
+                feedback = "Source host is not assigned to a cluster.";
+                return;
+            }
+
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            int ovc = MsrHypervisorContext.GetGroupOvercommitRatio(scopeId, srcGroup.GroupName);
+
+            // Collect eligible healthy Active peer compute hosts in the same cluster
+            var peers = new List<HostMigratePeer>(8);
+            var peerIndexByRef = new Dictionary<long, int>(8);
+            for (int mi = 0; mi < srcGroup.Members.Count; mi++)
+            {
+                MsrGroupMemberSnapshot m = srcGroup.Members[mi];
+                MsrUnitSnapshot u = m.Unit;
+                if (u == null || !u.IsCompute || u.ReferenceId == sourceHostRefId) continue;
+                if (targetHostRefId != 0L && u.ReferenceId != targetHostRefId) continue;
+                bool active = m.Rack != null && m.Rack.IsOnline && !m.Rack.IsHalted && !u.IsDraining && !u.IsInMaintenance;
+                if (!active) continue;
+
+                peerIndexByRef[u.ReferenceId] = peers.Count;
+                peers.Add(new HostMigratePeer
+                {
+                    HostRefId = u.ReferenceId,
+                    FreeCpu = u.Specs.CpuCores * ovc,
+                    FreeRam = u.Specs.RamGb,
+                    FreeGpu = u.Specs.GpuCores * ovc,
+                    FreeVram = u.Specs.GpuVramGb,
+                    HasGpuHardware = u.Specs.GpuCores > 0,
+                    AvgCpuClockGhz = u.Specs.AvgCpuClockGhz,
+                    HostDelayMs = Math.Max(u.HostCpuDelayMs, u.HostGpuDelayMs),
+                    AffinityRole = u.AffinityRole
+                });
+            }
+
+            // Deduct existing live VM reservations on each peer AND collect source host VMs
+            var candidates = new List<HostMigrateCandidate>(16);
+            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                for (int vi = 0; vi < c.Vms.Count; vi++)
+                {
+                    MsrVmInstance vm = c.Vms[vi];
+                    if (vm.Status == MsrVmStatus.ShuttingDown || vm.IsDownloadingExpansion || vm.IsMaintenanceParked)
+                        continue;
+
+                    if (vm.HostComputeRefId == sourceHostRefId)
+                    {
+                        if (vm.IsHostPinned && !includePinned)
+                        {
+                            pinnedSkippedCount++;
+                            continue;
+                        }
+                        movableCount++;
+                        float w = vm.GpuCores * 1000f + vm.GpuVramGb * 25f + vm.RamGb * 4f + vm.CpuCores;
+                        candidates.Add(new HostMigrateCandidate { Vm = vm, Contract = c, Weight = w });
+                    }
+                    else if (vm.HostComputeRefId != 0L && peerIndexByRef.TryGetValue(vm.HostComputeRefId, out int pIdx))
+                    {
+                        HostMigratePeer p = peers[pIdx];
+                        p.FreeCpu -= vm.CpuCores;
+                        p.FreeRam -= vm.RamGb;
+                        p.FreeGpu -= vm.GpuCores;
+                        p.FreeVram -= vm.GpuVramGb;
+                        peers[pIdx] = p;
+                    }
+                }
+            }
+
+            if (movableCount == 0)
+            {
+                feedback = pinnedSkippedCount > 0
+                    ? $"No unpinned VMs on '{srcHostName}' ({pinnedSkippedCount} pinned VM(s) excluded)."
+                    : $"No active Customer VMs hosted on '{srcHostName}'.";
+                return;
+            }
+
+            if (peers.Count == 0)
+            {
+                blockedNoRoomCount = movableCount;
+                feedback = targetHostRefId != 0L
+                    ? "Target peer host is offline, draining, or in Maintenance Mode."
+                    : $"No other active Compute peer hosts available in '{srcGroup.GroupName}'.";
+                return;
+            }
+
+            // Largest-first packing so heavy GPU/RAM VMs claim fitting peers first
+            candidates.Sort((a, b) => b.Weight.CompareTo(a.Weight));
+
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                HostMigrateCandidate cand = candidates[i];
+                MsrVmInstance vm = cand.Vm;
+                MsrHostAffinityRole vmRole = MsrHostAffinityHelper.ClassifyVmAffinity(
+                    MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores),
+                    cand.Contract != null ? cand.Contract.Archetype : MsrWorkloadArchetype.InteractiveBurst);
+
+                int bestPeerIdx = -1;
+                float bestScore = float.NegativeInfinity;
+                for (int p = 0; p < peers.Count; p++)
+                {
+                    HostMigratePeer peer = peers[p];
+                    if (peer.FreeCpu < vm.CpuCores || peer.FreeRam < vm.RamGb ||
+                        peer.FreeGpu < vm.GpuCores || peer.FreeVram < vm.GpuVramGb)
+                        continue;
+
+                    float gpuPenalty = (vm.GpuCores == 0 && peer.HasGpuHardware) ? -500f : 0f;
+                    float affBonus = MsrHostAffinityHelper.ComputeAffinityScoreDelta(peer.AffinityRole, vmRole) * 8f;
+                    float sc = peer.FreeRam * 2f + peer.FreeCpu + affBonus + gpuPenalty - peer.HostDelayMs * 4f + peer.AvgCpuClockGhz * 6f;
+                    if (sc > bestScore)
+                    {
+                        bestScore = sc;
+                        bestPeerIdx = p;
+                    }
+                }
+
+                if (bestPeerIdx >= 0)
+                {
+                    HostMigratePeer chosen = peers[bestPeerIdx];
+                    chosen.FreeCpu -= vm.CpuCores;
+                    chosen.FreeRam -= vm.RamGb;
+                    chosen.FreeGpu -= vm.GpuCores;
+                    chosen.FreeVram -= vm.GpuVramGb;
+                    peers[bestPeerIdx] = chosen;
+                    fittingCount++;
+
+                    if (commit)
+                    {
+                        vm.HostComputeRefId = chosen.HostRefId;
+                        vm.IsHostPinned = pinOnTarget;
+                        vm.IsMaintenanceParked = false;
+                        if (vm.Status == MsrVmStatus.Offline)
+                            vm.Status = MsrVmStatus.Running;
+                        vm.StatusNote = pinOnTarget ? "Live-migrated & pinned" : "Live-migrated off host";
+                    }
+                }
+                else
+                {
+                    blockedNoRoomCount++;
+                }
+            }
+
+            if (commit && fittingCount > 0)
+            {
+                MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
+                MsrHypervisorContext.StateRevision++;
+                MsrHypervisorContext.RequestImmediateNetworkSync();
+            }
+
+            if (fittingCount > 0 && blockedNoRoomCount == 0)
+            {
+                feedback = $"Live-migrated {fittingCount} VM(s) off '{srcHostName}'" +
+                           (pinnedSkippedCount > 0 ? $" ({pinnedSkippedCount} pinned kept)" : string.Empty) + ".";
+            }
+            else if (fittingCount > 0)
+            {
+                feedback = $"Live-migrated {fittingCount}/{movableCount} VM(s) off '{srcHostName}' ({blockedNoRoomCount} stayed: peers lack 1:1 RAM/VRAM or vCPU).";
+            }
+            else
+            {
+                feedback = $"Could not migrate VMs off '{srcHostName}' — peer host(s) lack free 1:1 RAM/VRAM or vCPU headroom.";
+            }
         }
 
         public static bool ResolveContractRenewal(int contractId, bool renew, out string feedback)

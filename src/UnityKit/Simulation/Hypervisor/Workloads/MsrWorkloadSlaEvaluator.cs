@@ -11,6 +11,27 @@ namespace ModularServerRack.Simulation
     /// </summary>
     internal static class MsrWorkloadSlaEvaluator
     {
+        // Stationeers-paced SLA timing: immediate 0 Cr/hr suspension on severe fault, with realistic
+        // 9–16 minute physical repair windows to print parts, swap on workbench, or fix room cooling.
+        public const float StandardSevereDropPerSec = 0.10f; // 100% -> 80% in 3m 20s, -> 0% breach in 16m 40s
+        public const float StrictSevereDropPerSec   = 0.18f; // 100% -> 80% in 1m 51s, -> 0% breach in  9m 15s
+        public const float MildDropPerSec           = 0.08f; // Gently settles toward 85% floor
+        public const float HealthyRecoveryPerSec    = 0.50f; // +30% SLA/min once fixed
+
+        public static float GetSevereDropRatePerSec(MsrActiveContract c)
+        {
+            if (c == null) return StandardSevereDropPerSec;
+            bool isHighStrict = c.StrictZeroThrottle || c.RequiresBlackBoxL2 || c.Tier >= 3;
+            return isHighStrict ? StrictSevereDropPerSec : StandardSevereDropPerSec;
+        }
+
+        public static float EstimateSecondsToBreach(MsrActiveContract c)
+        {
+            if (c == null || c.Mode != MsrWorkloadMode.SlaContinuous) return 0f;
+            float rate = GetSevereDropRatePerSec(c);
+            return rate > 0.001f ? (c.SlaHealth / rate) : 0f;
+        }
+
         private sealed class ContractPrepState
         {
             public MsrActiveContract Contract;
@@ -70,6 +91,7 @@ namespace ModularServerRack.Simulation
             public bool WanTierOk;
             public bool WanBwOk;
             public bool VlanInternalBlocked;
+            public bool VlanIsolationViolation;
             public bool VlanQosThrottled;
             public int VlanQosCapPct = 100;
             public int MaintenanceParkedVms;
@@ -99,6 +121,7 @@ namespace ModularServerRack.Simulation
                 WanTierOk = false;
                 WanBwOk = false;
                 VlanInternalBlocked = false;
+                VlanIsolationViolation = false;
                 VlanQosThrottled = false;
                 VlanQosCapPct = 100;
                 MaintenanceParkedVms = 0;
@@ -151,7 +174,8 @@ namespace ModularServerRack.Simulation
         private static readonly Stack<PlacedContractEval> _contractEvalPool = new Stack<PlacedContractEval>(64);
         private static readonly Stack<PlacedVmEval> _vmEvalPool = new Stack<PlacedVmEval>(256);
         private static readonly Stack<List<MsrVmInstance>> _vmScratchListPool = new Stack<List<MsrVmInstance>>(64);
-        private static readonly Dictionary<MsrVlanGroupKey, float> _vlanDemandWanScratch = new Dictionary<MsrVlanGroupKey, float>(32);
+        private static readonly Dictionary<int, float> _vlanDemandWanScratch = new Dictionary<int, float>(16);
+        private static readonly Dictionary<int, int> _vlanContractCountScratch = new Dictionary<int, int>(16);
         private static readonly List<long> _maintKeysScratch = new List<long>(32);
         private static readonly List<MsrVmInstance> _maintVmsScratch = new List<MsrVmInstance>(32);
         private static readonly Dictionary<long, (int freeCpu, int freeRam, int freeGpu, int freeVram)> _maintPeerCapScratch =
@@ -294,25 +318,40 @@ namespace ModularServerRack.Simulation
             }
 
             float remainingWanGbps = net.TotalWanBandwidthGbps;
-            float totalCommittedRunningWanGbps = 0f;
+            float totalEffectiveRunningWanGbps = 0f;
             _vlanDemandWanScratch.Clear();
+            _vlanContractCountScratch.Clear();
             for (int ci = 0; ci < contracts.Count; ci++)
             {
                 MsrActiveContract tc = contracts[ci];
-                if (tc.Phase != MsrContractPhase.Downloading && tc.Phase != MsrContractPhase.Uploading)
+                int vId = MsrVlanConfig.ClampVlanId(tc.VlanId);
+                if (tc.Phase != MsrContractPhase.Terminating || tc.IsInOffboardNotice)
+                    _vlanContractCountScratch[vId] = (_vlanContractCountScratch.TryGetValue(vId, out int vc) ? vc : 0) + 1;
+
+                if (tc.Phase != MsrContractPhase.Downloading && tc.Phase != MsrContractPhase.Uploading && tc.TotalWanGbps > 0.01f)
                 {
-                    totalCommittedRunningWanGbps += tc.TotalWanGbps;
-                    if (tc.TotalWanGbps > 0.01f)
-                    {
-                        var vKey = new MsrVlanGroupKey(tc.GroupName, tc.VlanId);
-                        _vlanDemandWanScratch[vKey] = (_vlanDemandWanScratch.TryGetValue(vKey, out float vd) ? vd : 0f) + tc.TotalWanGbps;
-                    }
+                    _vlanDemandWanScratch[vId] = (_vlanDemandWanScratch.TryGetValue(vId, out float vd) ? vd : 0f) + tc.TotalWanGbps;
                 }
             }
+
+            // Compute effective site WAN demand AFTER per-VLAN QoS ceilings so a capped bulk VLAN
+            // cannot saturate the Site's WAN pipe and starve priority/uncapped VLANs.
+            foreach (var vkv in _vlanDemandWanScratch)
+            {
+                MsrVlanConfig vCfg = MsrHypervisorContext.GetSiteVlan(net.ScopeId, vkv.Key);
+                if (vCfg != null && vCfg.RoutingMode == MsrVlanRoutingMode.InternalSanOnly)
+                    continue;
+                int capPct = vCfg != null ? vCfg.WanQosCapPct : 100;
+                float effVlanDemand = capPct < 100
+                    ? Math.Min(vkv.Value, net.TotalWanBandwidthGbps * (capPct * 0.01f))
+                    : vkv.Value;
+                totalEffectiveRunningWanGbps += effVlanDemand;
+            }
+
             float wanAvailScale = net.TotalWanBandwidthGbps <= 0.001f
                 ? 0f
-                : (totalCommittedRunningWanGbps > net.TotalWanBandwidthGbps
-                    ? Mathf.Clamp01(net.TotalWanBandwidthGbps / totalCommittedRunningWanGbps)
+                : (totalEffectiveRunningWanGbps > net.TotalWanBandwidthGbps
+                    ? Mathf.Clamp01(net.TotalWanBandwidthGbps / totalEffectiveRunningWanGbps)
                     : 1f);
 
             // Pass 1A: Evaluate contract network/SAN gates, advance draining Shutdown VMs, and collect
@@ -375,12 +414,8 @@ namespace ModularServerRack.Simulation
                 bool wanTierOk = c.MinWanTier <= 0 || net.BestWanTier >= c.MinWanTier;
                 bool pinOk = !c.RequiresPinFirewall || (net.PrimaryFirewall != null && net.PrimaryFirewall.HasPin && net.PrimaryFirewallOnline);
                 bool blackBoxOk = !c.RequiresBlackBoxL2 || net.SecurityLevel == MsrSecurityLevel.HardenedBlackBox;
-                bool wanBwOk = c.TotalWanGbps <= 0.01f || remainingWanGbps >= c.TotalWanGbps - 0.05f;
-                if (c.TotalWanGbps > 0.01f)
-                    remainingWanGbps = Math.Max(0f, remainingWanGbps - c.TotalWanGbps);
-
-                MsrVeClusterConfig clusterCfg = MsrHypervisorContext.FindClusterConfig(net.ScopeId, c.GroupName);
-                MsrVlanConfig vlanCfg = clusterCfg != null ? clusterCfg.GetVlan(c.VlanId) : null;
+                int cVlanId = MsrVlanConfig.ClampVlanId(c.VlanId);
+                MsrVlanConfig vlanCfg = MsrHypervisorContext.GetSiteVlan(net.ScopeId, cVlanId);
                 bool vlanInternalBlocked = vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.InternalSanOnly && c.TotalWanGbps > 0.01f;
                 if (vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.FirewallPin &&
                     !(net.PrimaryFirewall != null && net.PrimaryFirewall.HasPin && net.PrimaryFirewallOnline))
@@ -389,25 +424,31 @@ namespace ModularServerRack.Simulation
                     net.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
                     blackBoxOk = false;
 
+                int contractsOnVlan = _vlanContractCountScratch.TryGetValue(cVlanId, out int cvc) ? cvc : 1;
+                bool vlanIsolationViolation =
+                    ((c.IsDedicatedGroup || c.RequiresBlackBoxL2) && (vlanCfg == null || vlanCfg.TenancyMode != MsrVlanTenancyMode.SingleClientIsolated)) ||
+                    (vlanCfg != null && vlanCfg.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated && contractsOnVlan > 1);
+
                 bool vlanQosThrottled = false;
                 int vlanQosCapPct = vlanCfg != null ? vlanCfg.WanQosCapPct : 100;
                 float contractWanScale = vlanInternalBlocked ? 0f : wanAvailScale;
-                if (vlanInternalBlocked)
-                {
-                    wanBwOk = false;
-                }
-                else if (vlanQosCapPct < 100 && c.TotalWanGbps > 0.01f)
+                float effectiveContractWanDraw = vlanInternalBlocked ? 0f : c.TotalWanGbps;
+                if (!vlanInternalBlocked && vlanQosCapPct < 100 && c.TotalWanGbps > 0.01f)
                 {
                     float vlanCeiling = net.TotalWanBandwidthGbps * (vlanQosCapPct * 0.01f);
-                    var vKey = new MsrVlanGroupKey(c.GroupName, c.VlanId);
-                    float vlanDemand = _vlanDemandWanScratch.TryGetValue(vKey, out float vd) ? vd : c.TotalWanGbps;
+                    float vlanDemand = _vlanDemandWanScratch.TryGetValue(cVlanId, out float vd) ? vd : c.TotalWanGbps;
                     if (vlanDemand > vlanCeiling * 1.02f)
                     {
                         vlanQosThrottled = true;
                         float vlanScale = vlanCeiling > 0.001f ? Mathf.Clamp01(vlanCeiling / vlanDemand) : 0f;
                         contractWanScale = Math.Min(contractWanScale, vlanScale);
+                        effectiveContractWanDraw = c.TotalWanGbps * vlanScale;
                     }
                 }
+
+                bool wanBwOk = c.TotalWanGbps <= 0.01f || (!vlanInternalBlocked && remainingWanGbps >= effectiveContractWanDraw - 0.05f);
+                if (effectiveContractWanDraw > 0.01f)
+                    remainingWanGbps = Math.Max(0f, remainingWanGbps - effectiveContractWanDraw);
 
                 float grpPhysTb = net.StorageTbByGroup.TryGetValue(c.GroupName, out float gpt) ? gpt : 0f;
                 bool storageOk = c.TotalStorageTb <= 0.01f || grpPhysTb > 0.01f;
@@ -447,6 +488,7 @@ namespace ModularServerRack.Simulation
                 eval.WanTierOk = wanTierOk;
                 eval.WanBwOk = wanBwOk;
                 eval.VlanInternalBlocked = vlanInternalBlocked;
+                eval.VlanIsolationViolation = vlanIsolationViolation;
                 eval.VlanQosThrottled = vlanQosThrottled;
                 eval.VlanQosCapPct = vlanQosCapPct;
                 eval.BridgedAirGapBroken = !blackBoxOk && net.IsBridgedAirGapBroken;
@@ -616,7 +658,8 @@ namespace ModularServerRack.Simulation
                             int onlineActive = net.OnlineActiveComputeByGroup.TryGetValue(c.GroupName, out int oa) ? oa : 0;
                             int plannedMaint = net.PlannedMaintComputeByGroup.TryGetValue(c.GroupName, out int pm) ? pm : 0;
                             int quorumNeeded = (totalHosts / 2) + 1;
-                            MsrClusterHaPolicy haPol = clusterCfg != null ? clusterCfg.HaPolicy : MsrClusterHaPolicy.AutoQuorum;
+                            MsrVeClusterConfig haClusterCfg = MsrHypervisorContext.FindClusterConfig(net.ScopeId, c.GroupName);
+                            MsrClusterHaPolicy haPol = haClusterCfg != null ? haClusterCfg.HaPolicy : MsrClusterHaPolicy.AutoQuorum;
                             bool haQuorumOk = totalHosts >= 3 && haPol == MsrClusterHaPolicy.AutoQuorum &&
                                               (onlineActive + plannedMaint) >= quorumNeeded && onlineActive >= 2;
 
@@ -1146,7 +1189,7 @@ namespace ModularServerRack.Simulation
 
                     if (vm.IsCpuClockCapped || vm.IsGpuClockCapped) anyClockCappedVm = true;
 
-                    int netSev = (!eval.LanOk || !eval.WanTierOk || !eval.WanBwOk || eval.VlanInternalBlocked || eval.SanFull || (isHighStrict && (vmThermThrottled || eval.PartialLanOversubscribed)))
+                    int netSev = (!eval.LanOk || !eval.WanTierOk || !eval.WanBwOk || eval.VlanInternalBlocked || eval.VlanIsolationViolation || eval.SanFull || (isHighStrict && (vmThermThrottled || eval.PartialLanOversubscribed)))
                         ? 2
                         : ((eval.PartialLanOversubscribed || eval.VlanQosThrottled || (archetype != MsrWorkloadArchetype.LatencyCritical && ve.HostPerf < 0.995f)) ? 1 : 0);
                     int vmSev = Math.Max(ah.Severity, netSev);
@@ -1166,6 +1209,7 @@ namespace ModularServerRack.Simulation
                         vm.Status = MsrVmStatus.Degraded;
                         string clkTag = (vm.IsCpuClockCapped || vm.IsGpuClockCapped) ? "CLOCK CAP" : string.Empty;
                         vm.StatusNote = eval.SanFull ? (vm.CompactionBurstRemainingSec > 0f ? "SAN FULL — compacting vDisk" : "SAN FULL — writes stalled")
+                                      : eval.VlanIsolationViolation ? $"VLAN {c.VlanId} Isolation Breach!"
                                       : eval.VlanInternalBlocked ? $"VLAN {c.VlanId} Internal/SAN-Only"
                                       : eval.NoLanSwitches ? "No LAN Switch installed"
                                       : !eval.WanTierOk ? $"Needs T{c.MinWanTier}+ WAN"
@@ -1263,6 +1307,7 @@ namespace ModularServerRack.Simulation
                                 dedicatedFloorBreached ||
                                 eval.SanFull ||
                                 eval.NoLanSwitches ||
+                                eval.VlanIsolationViolation ||
                                 wanBad ||
                                 eval.WorstThermalPerf < 0.65f ||
                                 worstArchetypeSeverity >= 2 ||
@@ -1311,7 +1356,9 @@ namespace ModularServerRack.Simulation
                 }
                 else if (degradedVms > 0)
                 {
-                    string reason = eval.VlanInternalBlocked
+                    string reason = eval.VlanIsolationViolation
+                        ? $"VLAN COMPLIANCE FAULT: VLAN {c.VlanId} is not an exclusive Isolated VLAN (migrate to Isolated VLAN)"
+                        : eval.VlanInternalBlocked
                         ? $"SEVERE FAULT: VLAN {c.VlanId} is Internal/SAN-Only (no WAN route)"
                         : eval.NoLanSwitches
                         ? "SEVERE FAULT: No LAN Switch installed on network!"
@@ -1350,7 +1397,7 @@ namespace ModularServerRack.Simulation
                 }
                 else if (!isSevere && !isMild)
                 {
-                    float previewHealth = Math.Min(100f, c.SlaHealth + dt * 0.35f);
+                    float previewHealth = Math.Min(100f, c.SlaHealth + dt * HealthyRecoveryPerSec);
                     if (inNotice)
                         c.HealthNote = previewHealth < MsrHypervisorEngine.SlaPayoutMinHealth
                             ? $"Notice period — recovering SLA ({previewHealth:F0}% < {MsrHypervisorEngine.SlaPayoutMinHealth:F0}% for 0 Cr exit)"
@@ -1379,7 +1426,7 @@ namespace ModularServerRack.Simulation
                     }
                     else if (isSevere)
                     {
-                        float dropRate = isHighStrict ? 0.45f : 0.25f;
+                        float dropRate = isHighStrict ? StrictSevereDropPerSec : StandardSevereDropPerSec;
                         c.SlaHealth = Math.Max(0f, c.SlaHealth - dt * dropRate);
                         if (c.SlaHealth <= 0.01f)
                             MsrContractBillingService.FailContract(c, "SLA breached (0% health)", toRemove);
@@ -1388,13 +1435,13 @@ namespace ModularServerRack.Simulation
                     {
                         // Standard SLA mild trouble: bi-directionally converges toward 85% floor (never drains below 85%!)
                         if (c.SlaHealth > 85f)
-                            c.SlaHealth = Math.Max(85f, c.SlaHealth - dt * 0.12f);
+                            c.SlaHealth = Math.Max(85f, c.SlaHealth - dt * MildDropPerSec);
                         else if (c.SlaHealth < 85f)
-                            c.SlaHealth = Math.Min(85f, c.SlaHealth + dt * 0.22f);
+                            c.SlaHealth = Math.Min(85f, c.SlaHealth + dt * 0.30f);
                     }
                     else
                     {
-                        c.SlaHealth = Math.Min(100f, c.SlaHealth + dt * 0.35f);
+                        c.SlaHealth = Math.Min(100f, c.SlaHealth + dt * HealthyRecoveryPerSec);
                     }
                 }
 
@@ -2031,7 +2078,7 @@ namespace ModularServerRack.Simulation
                 return;
             }
 
-            float dropRate = (c.StrictZeroThrottle || c.RequiresBlackBoxL2) ? 0.45f : 0.25f;
+            float dropRate = GetSevereDropRatePerSec(c);
             c.SlaHealth = Math.Max(0f, c.SlaHealth - dt * dropRate);
             if (c.SlaHealth <= 0.01f)
                 MsrContractBillingService.FailContract(c, "SLA breached (0% health)", toRemove);

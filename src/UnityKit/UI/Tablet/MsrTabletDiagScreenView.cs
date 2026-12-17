@@ -1218,7 +1218,7 @@ namespace ModularServerRack.UI
                 {
                     SetCompactRow(ref _workloadRows[0], true, MsrUiTheme.TextMuted,
                         "No Active Transfers or Tunnels",
-                        "WAN links idle; configure Multi-Site Tunnels in MSR-VE -> Firewall & SDN",
+                        "WAN links idle; configure Multi-Site Tunnels in MSR-VE -> Network & SDN",
                         $"Cap {wanGbps:F0} Gbps", MsrUiTheme.TextMuted);
                     row = 1;
                 }

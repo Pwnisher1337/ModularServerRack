@@ -356,9 +356,9 @@ namespace ModularServerRack.UI
                     snapshot.SecurityLevel == MsrSecurityLevel.HardenedBlackBox
                         ? $"Air-gapped PIN-locked enclave ('{snapshot.SecurityNetworkId}') — qualifies for Black Box Defense!"
                         : snapshot.IsBridgedAirGapBroken
-                            ? $"Air-gap broken by bridged wireless/unsecured Firewall (Primary '{snapshot.SecurityNetworkId}' — check MSR-VE -> Firewall & SDN)"
+                            ? $"Air-gap broken by bridged wireless/unsecured Firewall (Primary '{snapshot.SecurityNetworkId}' — check MSR-VE -> Network & SDN)"
                             : snapshot.HasFirewall
-                                ? $"ID '{snapshot.SecurityNetworkId}' · PIN {(snapshot.HasPin ? "ON" : "OFF")} · Wireless {(snapshot.WirelessEnabled ? "ON" : "OFF")} (configure in MSR-VE -> Firewall & SDN)"
+                                ? $"ID '{snapshot.SecurityNetworkId}' · PIN {(snapshot.HasPin ? "ON" : "OFF")} · Wireless {(snapshot.WirelessEnabled ? "ON" : "OFF")} (configure in MSR-VE -> Network & SDN)"
                                 : "No Firewall Module installed",
                     snapshot.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
                         : snapshot.IsBridgedAirGapBroken ? MsrImGuiStyle.StatusWarn

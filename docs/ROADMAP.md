@@ -1,6 +1,6 @@
 # Modular Server Rack — Master Feature Roadmap & Vision
 
-> **Note:** This is the consolidated, living roadmap for **Modular Server Rack** (`v0.5.0` Early Alpha). Items are grouped into logical milestones rather than fixed dates — order, balance, and details may evolve based on development and community feedback.
+> **Note:** This is the consolidated, living roadmap for **Modular Server Rack** (`v0.6.0` Early Alpha). Items are grouped into logical milestones rather than fixed dates — order, balance, and details may evolve based on development and community feedback.
 
 ---
 
@@ -15,7 +15,8 @@ Keep 100% of the mod's deep datacenter engineering while making minute-one setup
   3. Mount a 2U Storage Server (`SSD`) and 1U Network Chassis (`LAN + WAN`)
   4. Create your first Hypervisor Cluster / Group & assign servers *(with a 1-click **"Auto-Create Starter Cluster"** shortcut)*
   5. Accept your first Tier 1 Contract (or enable R&D)
-- [x] **Plain-Language "What's Missing?" Guidance:** When 0 offers are ready in **Offers**, display a single clear hardware callout (e.g. *"Install a LAN Switch & WAN Uplink in a 1U Network Chassis"*) instead of a wall of red `LOCKED` cards.
+- [x] **Neutral Client RFP Board & "Sign at Your Own Risk" Onboarding:** **Available Offers** presents clean, ungraded Client RFPs while clicking **`Onboard Client...`** launches a centered 3-step modal (`MsrContractDeployPopup`) with blank Cluster/VLAN/Host pickers, an inline **`+ New VLAN`** designer, neutral side-by-side telemetry, opt-in **`Auto-Fill (DRS)`**, and structural-only admission — letting operators plan and own their engineering decisions without handholding spoilers.
+- [x] **Zero Floating Tooltips & Popout Workflows:** Replaced floating cursor tooltips across the Console with a docked Bottom Hint Bar, fixed chart scrub headers, docked Host/VM inspector strips, and centered **Hardware & Pools** / **Contract Onboarding** popouts.
 - [x] **Progressive Disclosure & 4-Stage Ladder:** Hide endgame tabs (`Platforms`) and advanced policy knobs until earned so progression flows naturally: **Closet Setup** (`1` rack) → **Pressurized Server Room** (cooling loop, Firewall + PIN, T2 R&D) → **Enterprise Datacenter** (multi-rack HA, VLANs, Global Market, T3–T4) → **Frontier Megaproject** (`4U` Blade halls & self-hosted Endgame Platforms).
 
 ### Streamlined Console Tab Flow (`6` Core Tabs + `1` Endgame Unlock)
@@ -23,12 +24,12 @@ Consolidate the top tab bar incrementally across milestones (`C → D → E → 
 
 | # | Tab | Replaces / Absorbs | Role |
 |---|---|---|---|
-| **1** | **`Overview`** | *(Kept + Onboarding)* | First-Boot Commissioning Checklist, global KPIs, active alerts banner, Credit Card cashout, and live sparklines. |
-| **2** | **`Hardware`** | `Racks & Servers` | **Physical Steel:** 12U Rack Elevation (`1U`/`2U`/`4U` Blades), schematics, rack temp/pressure/power, **Locate** beacons, Maintenance Mode & hardware wear. |
-| **3** | **`MSR-VE`** | `Groups` + `Security` | **Virtual Infrastructure & SDN:** Left Explorer Tree (`Datacenter → Site → Cluster → Nodes / VMs / Storage / VLANs`) + right Inspector for HA Quorum, Placement/DRS, SAN Pools, VLANs, and Firewall Security & Multi-Site Tunnels in one place. |
-| **4** | **`Monitoring`** | `Workloads` + Telemetry | **Live Health & Triage:** `Health & Triage` *(Active Bottlenecks Feed + Host Heatmap Grid)* · `All VMs` *(virtualized table with Delay/Clock-Cap filters)* · `Telemetry` *(graphs & popouts)*. |
-| **5** | **`Contracts`** | `Contracts` + Global Market | **External Business:** `Active` *(Fixed-Term SLAs, Renewals, High-Stakes Batch, Change Orders)* · `Offers` *(Deployment Matrix)* · `Market & Rep` *(Global Market curves, Reputation yield, History)*. |
-| **6** | **`Research`** | *(Kept)* | `Tech Tree` *(unlocking Tier 2 Auto-DRS, Blades, T2–T4, and Endgame hardware)* · `R&D Clusters`. |
+| **1** | **`Overview`** | *(Redesigned)* | First-Boot Commissioning Checklist, global KPIs, live **`MSR-VE`** cluster cards, active alerts banner, Credit Card cashout, and 60s telemetry + contracts/R&D pulse. |
+| **2** | **`Hardware`** | `Racks & Servers` | **Physical Steel:** 12U Rack Elevation (`1U`/`2U`/`4U` Blades), schematics, rack temp/pressure/power, **Locate** beacons, batch Hardware Assign popout, and Maintenance Mode. |
+| **3** | **`MSR-VE`** | `Groups` + `Security` | **Virtual Infrastructure & SDN:** Left Explorer Tree (`Datacenter → Site → Network & SDN / Hardware & Pools / Clusters → Nodes / Storage / Workloads`) + unified Site **`Network & SDN`** hub (LAN fabric, stacked WAN pipe, Site-wide VLANs, Firewall Security & full-width Multi-Site Tunnels). |
+| **4** | **`Monitoring`** | `Workloads` + Telemetry | **Live Health & Triage:** `Health & Triage` *(Active Bottlenecks Feed incl. VLAN/Security compliance + Host Heatmap Grid)* · `All VMs` *(virtualized table with Delay/Clock-Cap filters)* · `Telemetry` *(graphs & popouts)*. |
+| **5** | **`Contracts`** | `Contracts` + Global Market | **External Business:** `Active` *(Fixed-Term SLAs with breach ETAs, Renewals, instant VLAN Re-Tag, High-Stakes Batch, Change Orders)* · `Offers` *(Neutral Client RFPs + Onboarding Popout)* · `Market & Rep` *(Global Market curves, Reputation yield, History)*. |
+| **6** | **`Research`** | *(Living Labs)* | **`Tech Tree`** *(4-track, 17-node visual graph with Seed Grants, Clean Certification, Firmware ROI & Post-T4 Endgame Specialization previews)* · **`R&D Lab Clusters`** *(dedicated `Production` vs `R&D Lab` role isolation & Zero-Rob Lab WAN Cap)*. |
 | **7** | **`Platforms`** *(T4+ Unlock)* | *(Endgame Unlock)* | **Self-Hosted Endgame Ventures:** Operate your own late-game platforms across 4 specialized paths. |
 
 ### Live Telemetry & Health Triage *(Completed — Endgame AI Curves in Milestone G)*
@@ -78,10 +79,10 @@ Evolve abstract "Server Groups" into **`MSR-VE`** *(Modular Server Rack Virtual 
 
 ### Explicit Hypervisor & VLAN Setup
 - [x] **Configure `MSR-VE` Clusters:** Explicitly bind **Compute Hosts** (`1U`/`2U`/`4U` Blades), **Storage Pools (SAN)**, **Network Interfaces** (LAN, WAN, Firewall), and **VLANs / SDN Networks**.
-- [x] **Meaningful VLANs (Zero Busywork):** Every cluster auto-creates a starter **`VLAN 1 — Default`** (zero minute-one friction), while custom VLANs expose **3 tactical levers**:
+- [x] **Site-Wide VLANs & Real WAN QoS Shaping (`Network & SDN`):** Every Site auto-creates **`VLAN 1 — Default`** (zero minute-one friction) and supports up to `16` Site-wide 802.1Q VLANs shared across all clusters on the site, exposing **3 tactical levers** + a live stacked WAN pipe visualizer:
   1. **Security / Routing Mode:** `Public WAN`, `Firewall PIN`, `Air-Gap Enclave`, or `Internal / SAN-Only`.
-  2. **Tenancy Policy:** `Shared Multi-Tenant` vs. **`Single-Client Isolated`** (required by strict Enterprise/Defense clients).
-  3. **WAN QoS Cap (`%`):** Cap bulk/batch VLANs (e.g., max `40%` WAN) so huge dataset transfers never starve a Latency-Critical Trading VLAN sharing the same WAN module.
+  2. **Tenancy Policy:** `Shared Multi-Tenant` vs. **`Single-Client Isolated`** (required by strict Enterprise/Defense clients; live violations trigger compliance faults & Monitoring triage, rescuable via instant same-cluster VLAN re-tagging).
+  3. **Site-Wide WAN QoS Cap (`%`):** Enforced before site WAN saturation so capping bulk/batch VLANs (e.g., max `40%` WAN) actively protects priority SLA VLANs sharing the same WAN Uplinks.
 - [x] **Bridged / Crossed Data Cable Diagnostics:** Surface explicit SDN routing & Firewall conflict diagnostics whenever separate Data Cable networks are bridged together (extending weakest-link air-gap enforcement).
 - [x] **Firewall-to-Firewall Multi-Site Tunnels & Cross-Network Migration:**
   - Pair independent Stationeers Data Cable networks (e.g., separate Contracts, Black-Box, AI, Crypto, Archival, and Blade wings) into **one `MSR-VE` Console** via authorized Firewall `Network ID + PIN` tokens (reusing the existing token/epoch auth system — zero cable-bridge port trees or loops, while keeping each wing's IC10 logic bus, LAN, SAN, and Firewalls strictly isolated).
@@ -99,7 +100,7 @@ Evolve abstract "Server Groups" into **`MSR-VE`** *(Modular Server Rack Virtual 
   - **Fair In-World Warnings & Zero False Positives:** Aiming a Wrench or Screwdriver at a host with active VMs shows a clear warning (`⚠ X LIVE VMs — Drain in Maintenance Mode first!`). Powered by authoritative hardware-removal hooks + the `~2 s` power/thermal debounce so save loads never false-trigger.
 
 ### Deliberate Provisioning, Manual → R&D Auto-DRS & Explorer UI
-- [x] **Single Deployment Matrix + Early Manual Placement:** On contract accept, pick Target Cluster, Storage Pool, VLAN, HA Policy, and Host assignments in one clean matrix (auto-suggested defaults accepted in 1 click or overridden per-VM). Early T1–T2 play uses **Manual Host Placement** so players learn noisy-neighbor latency and `DAY`+`NIGHT` pairing hands-on.
+- [x] **Single Onboarding Matrix, Manual Placement & Direct Live VM Migration:** On contract accept, pick Target Cluster, Site VLAN (with inline `+ New VLAN`), and Compute Host assignments in one clean blank-start modal (`Auto-Fill (DRS)` optional once unlocked). Early T1–T2 play uses **Manual Host Placement** so players learn noisy-neighbor latency and `DAY`+`NIGHT` pairing hands-on, backed by visible 1-click **`PIN x`** unpin chips, per-VM **`Move`** controls, and a non-Maintenance **`Migrate VMs Off Host`** modal (`Auto-Migrate to Peers`, targeted peer migration, and `Unpin All on Host`).
 - [x] **Early Tier 2 R&D `Auto-DRS` Unlock:** Research automated latency-aware `MSR-VE` DRS right around 3–4 hosts so 20+ rack datacenters stay fun to manage, while keeping optional per-VM **Host Pinning** permanently.
 - [x] **`MSR-VE` Hierarchical Explorer Tree UI:** Left sidebar (`Datacenter → Site (Network) → Cluster → Nodes → VMs / Storage / VLANs`) with crisp single-line rows, `[Issues Only]` filter, and focused right-hand inspectors.
 
@@ -183,5 +184,6 @@ Core platform updates are designed to layer cleanly onto the existing `Simulatio
 3. **Milestone C — `Monitoring` Tab & Live Health Triage *(Completed)*:** Evolve `Workloads` → **`Monitoring`** built directly on live `Delay ms`, `Clock-Cap`, GPU Cores × Clock, and the 4 archetypes (Active Bottlenecks Feed with 1-click Locate, Host Heatmap Grid `Temp · Load · Delay ms`, and `Delay / Clock-Cap` filters on virtualized `All VMs`).
 4. **Milestone D — `MSR-VE` Clusters, VLANs, Multi-Site Tunnels, 3-Node HA & Final `6`-Tab Layout *(Completed)*:** `ServerGroup` → `MsrVeCluster` migration (`VLAN 1`), Security/Tenancy/QoS VLANs, Bridged-Network diagnostics, Firewall-to-Firewall Multi-Site Tunnels & Cross-Network Migration (including Hardened `L2 ↔ L2` Black-Box migration), Graceful Maintenance Mode vs. Wrench/Screwdriver Live-Pull hooks, 3-Node Quorum HA failover, merging `Groups` + `Security` → **`MSR-VE`** (plus `Racks & Servers` → **`Hardware`**), Explorer Tree UI, Single Deployment Matrix, and Manual Early → Tier 2 R&D `Auto-DRS` (appended cleanly to research node IDs).
 5. **Milestone E — Fixed-Term Contracts, Calendar Cycles & Global Market *(Completed)*:** Bind `3–50 Day` capped contracts and Dedicated Leases directly onto `MsrVeCluster` + `Single-Client Isolated` VLANs (activating the `ContractTermSeconds` seam, removing Unlimited terms), Renewals/Early-Break Penalties, Day/Week/Month calendar waves, Reputation yield, Global Market rate lock-in, **`Market & Rep`** sub-tab inside `Contracts`, and Global Market telemetry curves.
-6. **Milestone F — Physical Engineering & Diagnostics *(In Progress — Diagnostic Tablet Cartridge Done)*:** Server Diagnostic Tablet Cartridge (surfacing Cluster, VMs, and live `HostDelayMs` handheld), Comms Dish / Satellite Tracking, and toggleable Hardware Wear & SAN Backup Snapshots.
-7. **Milestone G — Endgame `Platforms` *(Planned)*:** Unlock Tab 7 **`Platforms`** + the 4 self-hosted endgame ventures, their 8 signature Stationeers hardware devices, and AI Training Loss / inference demand telemetry curves.
+6. **Milestone E+ (`v0.6.0`) — Living R&D Labs, Site-Wide SDN & Sign-at-Your-Own-Risk Onboarding *(Completed)*:** Dedicated `Production` vs `R&D Lab` Cluster Roles (`V7` saves), 4-Track/17-Node Tech Tree with Permanent Firmware ROI (`Auto-DRS`, `SAN Deduplication`, `Low-Jitter Kernel + 2nd Lab`, `Optical Tunnel Compression`), Seed Grants & Clean Certification rebates, Zero-Rob Lab WAN Cap, Host Role Affinity & coupled pod scaling, Site-wide VLANs (`SVLAN|`) + unified **`MSR-VE -> Network & SDN`** hub with stacked WAN pipe, neutral Client RFPs + blank **Contract Onboarding Popout** with inline `+ New VLAN`, instant VLAN re-tagging, Stationeers-paced SLA recovery (`9–16 min` + breach ETAs), Overview & zero-tooltip Console polish, offline `tools/UiPreview`, and interactive Post-T4 Endgame Specialization previews in `Research`.
+7. **Milestone F — Physical Engineering & Diagnostics *(In Progress — Diagnostic Tablet Cartridge Done)*:** Server Diagnostic Tablet Cartridge (surfacing Cluster, VMs, and live `HostDelayMs` handheld), Comms Dish / Satellite Tracking, and toggleable Hardware Wear & SAN Backup Snapshots.
+8. **Milestone G — Endgame `Platforms` *(Planned — Preview Live in Research Tab)*:** Unlock Tab 7 **`Platforms`** + the 4 self-hosted endgame ventures, their 8 signature Stationeers hardware devices, and AI Training Loss / inference demand telemetry curves.

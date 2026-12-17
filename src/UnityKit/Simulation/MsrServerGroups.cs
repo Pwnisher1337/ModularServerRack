@@ -129,17 +129,17 @@ namespace ModularServerRack.Simulation
             bool hasOnlineFirewall = securityLevel >= MsrSecurityLevel.EncryptedPerimeter;
             bool finHwOk = cpuCores >= 16 && bestWanTier >= 2 && hasLan && hasOnlineFirewall;
             string finFwMissing = hasOnlineFirewall
-                ? "MSR-VE -> Firewall & SDN: enable PIN on Firewall"
-                : "Firewall Module (then enable PIN in MSR-VE -> Firewall & SDN)";
+                ? "MSR-VE -> Network & SDN: enable PIN on Firewall"
+                : "Firewall Module (then enable PIN in MSR-VE -> Network & SDN)";
 
             bool bbHwOk = hasBaseCompute && storageTb >= 8f && hasLan && hasWan && hasOnlineFirewall;
             string bbFwMissing = !hasOnlineFirewall
-                ? "Firewall Module (then set PIN ON + Wireless OFF in MSR-VE -> Firewall & SDN)"
+                ? "Firewall Module (then set PIN ON + Wireless OFF in MSR-VE -> Network & SDN)"
                 : isBridgedAirGapBroken
-                    ? "MSR-VE -> Firewall & SDN: harden bridged wireless/open Firewall"
+                    ? "MSR-VE -> Network & SDN: harden bridged wireless/open Firewall"
                     : hasOnlinePinFirewall
-                        ? "MSR-VE -> Firewall & SDN: turn Wireless OFF on Firewall"
-                        : "MSR-VE -> Firewall & SDN: enable PIN + turn Wireless OFF on Firewall";
+                        ? "MSR-VE -> Network & SDN: turn Wireless OFF on Firewall"
+                        : "MSR-VE -> Network & SDN: enable PIN + turn Wireless OFF on Firewall";
 
             var list = new List<MsrHostingPathReadiness>(8)
             {

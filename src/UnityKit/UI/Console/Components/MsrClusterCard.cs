@@ -27,10 +27,9 @@ namespace ModularServerRack.UI
 
             MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName);
             MsrActiveContract dedLease = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, grp.GroupName);
-            MsrVeClusterConfig cfg = MsrHypervisorEngine.FindClusterConfig(snap.ScopeId, grp.GroupName);
             bool isLab = grp.Role == MsrClusterRole.ResearchLab;
             bool floorBreached = dedLease != null && dedLease.IsDedicatedFloorBreached;
-            int vlanCount = cfg != null ? Math.Max(1, cfg.Vlans.Count) : 1;
+            string drsTag = grp.DrsMode == MsrClusterDrsMode.AutoLatencyAware ? "Auto-DRS" : "Manual";
 
             bool hasCritical = grp.IsSplitQuorumFault || grp.HasOverheatMember || floorBreached ||
                                alloc.IsSanFull || alloc.HasCpuContention || alloc.HasGpuContention;
@@ -159,13 +158,13 @@ namespace ModularServerRack.UI
             {
                 footLeft = $"{grp.SplitQuorumOfflineVms} VM(s) held offline — Quorum lost ({grp.OnlineActiveComputeHosts}/{grp.QuorumNeeded})";
                 footLeftCol = MsrImGuiStyle.StatusErr;
-                footRight = $"{vlanCount} VLAN";
+                footRight = drsTag;
             }
             else if (alloc.ActiveContractCount > 0)
             {
                 footLeft = $"{alloc.ActiveContractCount} Contract{(alloc.ActiveContractCount == 1 ? "" : "s")} · {alloc.RunningVmCount}/{alloc.TotalVmCount} VMs";
                 if (alloc.RunningVmCount < alloc.TotalVmCount) footLeftCol = MsrImGuiStyle.StatusWarn;
-                footRight = vlanCount > 1 ? $"{vlanCount} VLANs" : $"{grp.OnlineCpuCores} pCPU";
+                footRight = grp.OnlineGpuCores > 0 ? $"{grp.OnlineCpuCores}c · {grp.OnlineGpuCores}g" : $"{grp.OnlineCpuCores} pCPU";
             }
             else if (grp.MemberCount == 0)
             {
@@ -176,7 +175,7 @@ namespace ModularServerRack.UI
             else
             {
                 footLeft = $"Idle · {grp.OnlineComputeCount}C / {grp.OnlineStorageCount}S · {MsrHardwareSpecs.FormatCapacityGb(grp.OnlineRamGb)}";
-                footRight = $"{vlanCount} VLAN{(vlanCount == 1 ? "" : "s")}";
+                footRight = drsTag;
             }
 
             float rightTxtW = string.IsNullOrEmpty(footRight) ? 0f : ImGui.CalcTextSize(footRight).x;

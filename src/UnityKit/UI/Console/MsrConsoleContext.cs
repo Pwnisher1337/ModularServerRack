@@ -40,6 +40,7 @@ namespace ModularServerRack.UI
         public MsrTelemetryPopupWindow TelemetryPopup { get; }
         public MsrHardwareAssignPopup HardwareAssignPopup { get; } = new MsrHardwareAssignPopup();
         public MsrContractDeployPopup ContractDeployPopup { get; } = new MsrContractDeployPopup();
+        public MsrHostMigratePopup HostMigratePopup { get; } = new MsrHostMigratePopup();
 
         public MsrRackControlMotherboard Motherboard { get; internal set; }
         public MsrNetworkSnapshot Snapshot { get; internal set; }
@@ -53,6 +54,7 @@ namespace ModularServerRack.UI
         public long SelectedRackId { get; set; }
         public long SelectedUnitId { get; set; }
         public MsrVeTreeSelection MsrVeSelection;
+        public MsrSiteNetworkSubTab SiteNetworkSubTab { get; set; } = MsrSiteNetworkSubTab.VlansAndTraffic;
         public bool FocusSiteTunnels { get; set; }
         public string SelectedGroupName { get; set; } = string.Empty;
         public bool HasExplicitGroupSelection { get; set; }
@@ -213,6 +215,11 @@ namespace ModularServerRack.UI
             long siteScopeId = 0L)
         {
             long scope = siteScopeId != 0L ? siteScopeId : (Snapshot != null ? Snapshot.ScopeId : 0L);
+            if (section == MsrVeNodeKind.ClusterVlans)
+            {
+                OpenSiteNetwork(scope, MsrSiteNetworkSubTab.VlansAndTraffic);
+                return;
+            }
             string clean = clusterName ?? string.Empty;
             if (string.IsNullOrEmpty(clean))
             {
@@ -246,7 +253,7 @@ namespace ModularServerRack.UI
             ActiveTab = MsrConsoleTabId.MsrVe;
         }
 
-        public void OpenSiteSecurity(long siteScopeId = 0L, bool focusTunnels = false)
+        public void OpenSiteNetwork(long siteScopeId = 0L, MsrSiteNetworkSubTab subTab = MsrSiteNetworkSubTab.VlansAndTraffic)
         {
             long scope = siteScopeId != 0L ? siteScopeId : (Snapshot != null ? Snapshot.ScopeId : 0L);
             MsrVeSelection = new MsrVeTreeSelection
@@ -255,8 +262,16 @@ namespace ModularServerRack.UI
                 SiteScopeId = scope,
                 ClusterName = string.Empty
             };
-            FocusSiteTunnels = focusTunnels;
+            SiteNetworkSubTab = subTab;
+            FocusSiteTunnels = subTab == MsrSiteNetworkSubTab.MultiSiteTunnels;
             ActiveTab = MsrConsoleTabId.MsrVe;
+        }
+
+        public void OpenSiteSecurity(long siteScopeId = 0L, bool focusTunnels = false)
+        {
+            OpenSiteNetwork(
+                siteScopeId,
+                focusTunnels ? MsrSiteNetworkSubTab.MultiSiteTunnels : MsrSiteNetworkSubTab.FirewallAndSecurity);
         }
 
         public void OpenGroup(string groupName)
@@ -576,6 +591,7 @@ namespace ModularServerRack.UI
             SelectedRackId = 0L;
             SelectedUnitId = 0L;
             MsrVeSelection = default;
+            SiteNetworkSubTab = MsrSiteNetworkSubTab.VlansAndTraffic;
             FocusSiteTunnels = false;
             SelectedGroupName = string.Empty;
             HasExplicitGroupSelection = false;
@@ -590,6 +606,7 @@ namespace ModularServerRack.UI
             TelemetryPopup?.Close();
             HardwareAssignPopup?.Close();
             ContractDeployPopup?.Reset();
+            HostMigratePopup?.Close();
             _pendingGroupName = null;
             _pendingGroupFallbackOldName = null;
             _pendingGroupExpireTime = 0f;

@@ -185,23 +185,23 @@ namespace ModularServerRack.UiPreview
             const long localScopeId = 1001L;
             const long remoteScopeId = 2001L;
 
-            // Configure Cluster Policies before FinalizePreviewSnapshot so Quorum / DRS / Role sync
+            // Configure Site-Wide VLANs & Cluster Policies before FinalizePreviewSnapshot
+            MsrSiteNetworkConfig localNetCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(localScopeId);
+            localNetCfg.UpsertVlan(10, "Fin-Pin-Enclave", MsrVlanRoutingMode.FirewallPin, MsrVlanTenancyMode.SingleClientIsolated, 60);
+            localNetCfg.UpsertVlan(20, "Batch-Bulk", MsrVlanRoutingMode.PublicWan, MsrVlanTenancyMode.SharedMultiTenant, 40);
+            localNetCfg.UpsertVlan(100, "Enclave-Iso", MsrVlanRoutingMode.AirGapEnclave, MsrVlanTenancyMode.SingleClientIsolated, 100);
+
+            MsrSiteNetworkConfig remoteNetCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(remoteScopeId);
+            remoteNetCfg.UpsertVlan(20, "Cold-Archive", MsrVlanRoutingMode.FirewallPin, MsrVlanTenancyMode.SharedMultiTenant, 90);
+
             ConfigureCluster(localScopeId, "COM-NOGPU", ovc: 2, thin: 1.5f,
-                MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.AutoLatencyAware, MsrClusterRole.Production,
-                cfg =>
-                {
-                    cfg.UpsertVlan(10, "Fin-Pin-Enclave", MsrVlanRoutingMode.FirewallPin, MsrVlanTenancyMode.SingleClientIsolated, 80);
-                });
+                MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.AutoLatencyAware, MsrClusterRole.Production);
             ConfigureCluster(localScopeId, "msr-01", ovc: 2, thin: 1.0f,
                 MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.Manual, MsrClusterRole.Production);
             ConfigureCluster(localScopeId, "Research-Lab", ovc: 2, thin: 1.0f,
                 MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.AutoLatencyAware, MsrClusterRole.ResearchLab);
             ConfigureCluster(remoteScopeId, "VAULT-ENCLAVE", ovc: 1, thin: 1.0f,
-                MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.AutoLatencyAware, MsrClusterRole.Production,
-                cfg =>
-                {
-                    cfg.UpsertVlan(20, "Cold-Archive", MsrVlanRoutingMode.FirewallPin, MsrVlanTenancyMode.SharedMultiTenant, 90);
-                });
+                MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.AutoLatencyAware, MsrClusterRole.Production);
 
             // Build Local Site Snapshot
             var localSnap = new MsrNetworkSnapshot
@@ -356,7 +356,7 @@ namespace ModularServerRack.UiPreview
             AddBatchContract(
                 id: 3, client: "Tycho AeroDynamics", title: "Habitat Hull CFD Sweep", prefix: "tych-cfd",
                 path: MsrHostingPathKind.ScientificSims, tier: 2, size: MsrContractSize.Low,
-                groupName: "COM-NOGPU", anchorRackId: rackA1.ReferenceId, vlanId: 1,
+                groupName: "COM-NOGPU", anchorRackId: rackA1.ReferenceId, vlanId: 20,
                 totalUnits: 1200f, progressUnits: 768f, deadlineRemSec: 860f, initialDeadlineSec: 1800f,
                 rewardCr: 4850,
                 new[]
@@ -1369,6 +1369,7 @@ namespace ModularServerRack.UiPreview
             MsrUnitSnapshot host, MsrRackSnapshot rack, float rpPerSec, float delayMs)
         {
             var vm = MakeVm(name, cpu, ram, gpu, vram, 4.0f, 1.5f, 0.2f, host, rack, 0.78f, delayMs, note: $"R&D Lab ({node.ShortLabel})");
+            vm.VmId = -Math.Abs(vm.VmId);
             MsrHypervisorContext.RegisterRdVm(new MsrHypervisorEngine.MsrRdVmEntry
             {
                 Vm = vm,

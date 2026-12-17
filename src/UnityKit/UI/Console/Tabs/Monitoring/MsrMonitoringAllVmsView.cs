@@ -353,9 +353,9 @@ namespace ModularServerRack.UI
                 MsrVmTableView.DrawClickableContractTitle(ctx, row.OwnerContract);
             }
 
-            // Col 3: Physical Host (PIN badge, inspect host on left-click, Move & Pin + Locate popup on right-click)
+            // Col 3: Physical Host (PIN x unpin chip, inspect host on left-click, Move chip + right-click popup)
             ImGui.TableSetColumnIndex(3);
-            MsrVmTableView.DrawHostServerCell(ctx, vm, "— unplaced —", row.OwnerContract);
+            MsrVmTableView.DrawHostServerCell(ctx, vm, "— unplaced —", row.OwnerContract, isRdWorker: row.IsRdWorker);
 
             // Col 4: Compute & RAM
             ImGui.TableSetColumnIndex(4);

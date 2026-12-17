@@ -2,7 +2,7 @@
 
 ![Modular Server Rack Hero Preview](docs/images/hero_preview.png)
 
-**Early Alpha (`v0.5.0`)** — A datacenter engineering & cloud-hosting mod for **Stationeers**.
+**Early Alpha (`v0.6.0`)** — A datacenter engineering & cloud-hosting mod for **Stationeers**.
 
 Design, assemble, cool, wire, and operate full-scale off-world datacenters inside Stationeers. Start with a single Server Assembly Workbench and a starter rack, then scale into glowing aisles of 12U cabinets serving off-world clients across 8 hosting specialties — from cold-storage archival vaults to power-hungry AI inference and training clusters.
 
@@ -46,18 +46,20 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
   - **Unified CPU & GPU Clock Physics:** Strict `1:1` **ECC RAM** & **GPU VRAM** ceilings paired with shareable **CPU & GPU Cores × Clock** (`GPU T1–T4: 8 @ 1.5 GHz / 12 GB` -> `64 @ 3.8 GHz / 96 GB`), single-core clock scaling/capping, closed-form **Host Scheduling Delay** (`HostCpuDelayMs`, `HostGpuDelayMs`) + `GroupSanIoDelayMs`, per-VM **Host Pinning**, and **4 workload archetypes** (`Latency-Critical`, `Interactive`, `Throughput Batch`, `Storage Archival`).
   - **5 Living Virtual Devices per VM:** `vCPU`, `vRAM` (with Min. Guest OS floor), `vGPU` (`Light / Medium / Heavy`), growing/compacting `vDisk` (+ contract shared SAN), and `vNIC` traffic modulated by Stationeers' **day/night clock** (`DAY` / `NIGHT` / `24/7` profiles) and weekly/monthly calendar waves.
   - **High-Stakes Batch Campaigns:** WAN-calibrated deadlines with full pre-accept ETA breakdown, sustained `95–100%` thermal heat soak, `20%` SAN checkpoints vs. `STRICT NO-INT` rules, and `+20%` Express early-completion bonuses.
-- **`MSR-VE` Clusters, VLANs, 3-Node Quorum HA & Multi-Site WAN Tunnels:**
-  - Configure **`MSR-VE` Clusters** with starter policies (`2:1 Balanced`, `1:1 Thick`) and expandable Advanced Policies: CPU overcommit (`1:1`–`6:1`), **Balanced / Consolidated / Latency-Aware Auto-DRS**, strict single-host RAM/VRAM bin-packing, and **SAN Thin Provisioning (`1:1 Thick` – `3:1 Thin`)** with `SAN HIGH` alerts and `SAN FULL` exhaustion penalties.
-  - **Per-Cluster VLANs:** Configure routing mode (`PublicWan`, `FirewallPin`, `AirGapEnclave`, `InternalSanOnly`), tenancy isolation (`SharedMultiTenant` vs. `SingleClientIsolated`), and per-VLAN WAN QoS bandwidth caps.
+- **`MSR-VE` Clusters, Site-Wide VLANs, 3-Node Quorum HA & Multi-Site WAN Tunnels:**
+  - Configure **`MSR-VE` Clusters** (`Production` vs. `R&D Lab` roles) with starter policies (`2:1 Balanced`, `1:1 Thick`) and expandable Advanced Policies: CPU overcommit (`1:1`–`6:1`), **Balanced / Consolidated / Latency-Aware Auto-DRS**, per-host **Role Affinity** (`Any`, `Control & Latency`, `Data & DB`, `Compute & Batch`), strict single-host RAM/VRAM bin-packing, and **SAN Thin Provisioning (`1:1 Thick` – `3:1 Thin`)** with `SAN HIGH` alerts and `SAN FULL` exhaustion penalties.
+  - **Site-Wide VLANs & Unified `Network & SDN` Hub:** Configure up to `16` Site-wide 802.1Q VLANs shared across all clusters on a site with routing mode (`PublicWan`, `FirewallPin`, `AirGapEnclave`, `InternalSanOnly`), tenancy isolation (`SharedMultiTenant` vs. `SingleClientIsolated`), real site-wide **WAN QoS bandwidth shaping**, a live **Stacked Site WAN Pipe by VLAN** visualizer, and instant same-cluster **VLAN re-tagging** (zero SAN copy).
   - **3-Node Quorum HA & Maintenance Mode:** Automatic `AutoQuorum` failover on 3+ host clusters, Graceful **Host Maintenance Mode** (`Active` / `Draining` / `InMaintenance` with amber chassis LEDs), and live-pull warnings/penalties against reckless Wrench/Screwdriver pulls.
   - **Encrypted Multi-Site WAN Tunnels:** Link separate Data Cable datacenter wings via Firewall `Network ID + PIN` (`L1↔L1` and `L2↔L2` hardening with automatic `AuthEpoch` revocation) and live-migrate workloads across sites.
-- **Fixed-Term Contracts, Solar-System Calendar & Global Market:**
+- **Neutral Client RFPs, "Sign at Your Own Risk" Onboarding & Global Market:**
   - **116 contracts across 48 off-world clients** spanning 8 specialties, **4 Contract Sizes** (`Low`, `Medium`, `High`, plus exclusive **Dedicated Group** private-cloud leases with live minimum hardware floors), a **Solar-System Calendar** (`20`-min Contract Days with coupled weekly & `28`-day monthly load waves), and a `12`-event **Global Market** with continuous Reputation **Standing Yield (`1.00×–1.20×`)**.
-  - **Fixed-Term Leases & Renewals:** `3–50 Day` fixed-term contracts (`25–50d` Dedicated Leases) locking market rates at signing, `+5%` clean-statement dividends (`Daily/Weekly/Monthly` at `>= 95%` uptime), `+15%` term maturity bonuses, zero-downtime renewal offers, prorated early-break buyouts, and Hybrid Metered SLA billing (`20% Reserved + 80% Live Usage`, three-tier SLA fault severity, Account Debt, and notice-period offboarding).
-- **4-Phase R&D Tech Tree:**
-  - Start at Tier 1 and put your own compute, SAN storage, and WAN uplink capacity to work across the **10-node Tech Tree** — unlocking Tier 2–4 hardware live in the Electronics Printer (Tier 3–4 requiring the Tier 2 Printer upgrade) plus the Tier 2 **`MSR-VE Auto-DRS & Latency Scheduler`** software upgrade.
+  - **Sign at Your Own Risk Onboarding:** Available Offers present clean, ungraded Client RFPs; clicking **`Onboard Client...`** opens a centered 3-step modal with blank Target Cluster/VLAN/Host pickers, an inline **`+ New VLAN`** designer, neutral side-by-side raw telemetry, and opt-in **`Auto-Fill (DRS)`** — blocking only structural impossibilities so engineering mistakes play out live.
+  - **Fixed-Term Leases, Fairer SLA Recovery & Renewals:** `3–50 Day` fixed-term contracts (`25–50d` Dedicated Leases) locking market rates at signing, `+5%` clean-statement dividends (`Daily/Weekly/Monthly` at `>= 95%` uptime), `+15%` term maturity bonuses, zero-downtime renewal offers, prorated early-break buyouts, Hybrid Metered SLA billing (`20% Reserved + 80% Live Usage`), and Stationeers-paced severe SLA breach windows (`9–16 min` with instant `0 Cr/hr` pause, live `Breach ~Xm Ys` ETAs, and `+30%/min` recovery).
+- **Living R&D Labs & 4-Track, 17-Node Tech Tree:**
+  - Dedicate clusters to **`R&D Lab`** fleets (`<= 96` coupled pod VMs/project) that scale out across racks with a strict Zero-Rob **`Lab WAN Cap`** (`10%–75%`), optional upfront **Seed Grant Funding Tiers** (`1.0×` / `1.6×` / `2.4×`), and `>= 75%` low-delay **Clean Certification** rebates.
+  - Progress horizontally across **4 tracks (17 nodes)** — **Silicon**, **Chassis & Blades**, **SAN & Carrier Fabric**, and **MSR-VE Firmware** (`Auto-DRS`, `SAN Deduplication`, `Low-Jitter Kernel + 2nd Lab Slot`, `Optical Tunnel Compression`) — plus an interactive preview of the **4 upcoming Post-T4 Endgame Specialization Paths** right inside the Research tab.
 - **Control Room, Monitoring, Floor Troubleshooting & Diagnostics:**
-  - Streamlined **6-tab modular ImGui Datacenter Console** (`Overview` with 5-Step Commissioning Checklist & `"What's Missing?"` guidance, `Hardware`, `MSR-VE` Explorer Tree, `Monitoring` with Bottleneck Detector / Host Heatmap / virtualized `All VMs` / Telemetry, `Contracts` with Deployment Matrix & Market Trends, and `Research`) plus Fullscreen toggle and detachable **Telemetry Monitor** (6 category-filtered charts) & **Perf Diagnostics** windows.
+  - Streamlined **6-tab modular ImGui Datacenter Console** with **zero floating cursor tooltips** (replaced by a fixed Bottom Hint Bar, fixed chart scrub headers, and docked Host/VM inspector strips): MSR-VE-first **`Overview`** (with 5-Step Commissioning Checklist & live telemetry), **`Hardware`** (with batch **`Hardware & Pools`** popout), **`MSR-VE`** (Explorer Tree + unified **`Network & SDN`**), **`Monitoring`** (Bottleneck Detector incl. VLAN/Security compliance triage, Host Heatmap, virtualized `All VMs`, Telemetry), **`Contracts`** (Active + Neutral RFPs + Onboarding Popout + Market & Rep), and **`Research`** (4-Track Tech Tree + Federated R&D Lab Clusters).
   - Access via wired Desktop Computers, handheld **Laptops** (direct crash-cart tap or 35 m wireless Firewall access with PIN security & weakest-link bridged SDN diagnostics), blinking **UID Locate** beacons, or the **Server Diagnostic Tablet Cartridge** (`4.5 s` aim-to-inspect hold across `12U` Racks, `1U/2U` Compute, individual `4U` Blades `B1–B8`, Storage, and Network units, with scroll-wheel 3-page view and Standby Locate rangefinder).
 
 ---
@@ -138,16 +140,20 @@ dotnet run -c Release --project tools/MeshPreview/MeshPreview.csproj -- --audio-
 
 # Run offline Compute Physics / Living VM / Market & Metered Billing stress benchmark (5 to 150 racks, ms/tick & alloc/tick)
 dotnet run -c Release --project tools/SimBench/SimBench.csproj
+
+# Launch the offline Dear ImGui Console UI simulator (or capture automated screenshots via --capture)
+dotnet run -c Release --project tools/UiPreview/UiPreview.csproj
 ```
 
 ### Repository Structure
 
 - `src/ProcMeshKit/` — Pure-C# procedural mesh builder, industrial primitives, and DSP rack audio synthesizer
 - `src/Models/` — Procedural 3D models for 12U racks, server & blade workbenches, 1U/2U compute servers, 4U blade enclosures & S1/G1/H2 blades, storage/network chassis, diagnostic tablet cartridge (`DiagnosticCartridgeModel`), kits, and Tier 1–4 hardware components
-- `src/UnityKit/` — BepInEx plugin, Harmony patches, prefab factory, modular `Simulation/Hypervisor/` engine (`MSR-VE` clusters/VLANs/tunnels/HA, compute physics, calendar & Global Market), 4-pillar spatial audio pool, `MsrPerfProfiler`, `MsrAudioDebugOverlay`, `UI/Tablet/` diagnostic view, and 6-tab `UI/Console/` ImGui console
+- `src/UnityKit/` — BepInEx plugin, Harmony patches, prefab factory, modular `Simulation/Hypervisor/` engine (`MSR-VE` clusters, Site-wide VLANs/tunnels/HA, Living R&D Labs, compute physics, calendar & Global Market), 4-pillar spatial audio pool, `MsrPerfProfiler`, `MsrAudioDebugOverlay`, `UI/Tablet/` diagnostic view, and 6-tab `UI/Console/` ImGui console
 - `mod/` — Mod metadata (`About/About.xml`), Electronics Printer recipes (`GameData/electronics.xml`), and localization (`GameData/Language/english.xml`)
 - `tools/MeshPreview/` — Standalone mesh validator (46 GLBs), assembly fit & coplanar overlap checker, software renderer, and WAV preview generator
 - `tools/SimBench/` — Standalone offline simulation stress benchmark (latency & GC allocations from 5 to 150 racks)
+- `tools/UiPreview/` — Standalone offline Dear ImGui Datacenter Console simulator & multi-resolution screenshot capture runner
 - `docs/` — Architecture & hardware specifications ([HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md)) and [planned feature roadmap](docs/ROADMAP.md)
 
 ---
