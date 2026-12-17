@@ -249,6 +249,15 @@ namespace ModularServerRack.UI
     [HarmonyPatch(typeof(InventoryManager), "UseItemOnSelf")]
     internal static class LaptopPrimaryUseOpenConsolePatch
     {
+        [HarmonyPrepare]
+        private static bool Prepare()
+        {
+            if (AccessTools.Method(typeof(InventoryManager), "UseItemOnSelf") != null)
+                return true;
+            Debug.LogWarning("[ModularServerRack] InventoryManager.UseItemOnSelf not found in this Stationeers build — skipping wireless laptop open-in-air patch.");
+            return false;
+        }
+
         [HarmonyPrefix]
         private static bool Prefix(Item item)
         {

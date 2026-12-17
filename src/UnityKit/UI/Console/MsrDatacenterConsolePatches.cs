@@ -13,6 +13,7 @@ namespace ModularServerRack.UI
     internal static class DatacenterConsoleImGuiDrawPatch
     {
         [HarmonyPostfix]
+        [HarmonyWrapSafe]
         private static void Postfix()
         {
             MsrAudioDebugOverlay.DrawIfEnabled();
@@ -30,6 +31,7 @@ namespace ModularServerRack.UI
     {
         [HarmonyPatch(nameof(InventoryManager.CancelKeyActionsTypingState))]
         [HarmonyPrefix]
+        [HarmonyPriority(Priority.High)]
         private static bool CancelTypingPrefix()
         {
             if (MsrDatacenterConsole.IsCapturingInput || MsrDatacenterConsole.ClosedRecently)
@@ -42,6 +44,7 @@ namespace ModularServerRack.UI
 
         [HarmonyPatch(nameof(InventoryManager.CancelKeyActions))]
         [HarmonyPrefix]
+        [HarmonyPriority(Priority.High)]
         private static bool CancelGamePrefix()
         {
             if (MsrDatacenterConsole.IsCapturingInput || MsrDatacenterConsole.ClosedRecently)
@@ -51,15 +54,28 @@ namespace ModularServerRack.UI
             }
             return true;
         }
+    }
 
-        /// <summary>
-        /// Blocks InventoryManager.RunGameState() hotkeys while the Datacenter Console is focused or
-        /// an ImGui text box is active (prevents '-' from opening the Creative Spawn Menu, Enter from
-        /// opening Chat, F2 from hiding the HUD, etc.).
-        /// </summary>
-        [HarmonyPatch("RunGameState")]
+    /// <summary>
+    /// Blocks InventoryManager.RunGameState() hotkeys while the Datacenter Console is focused or
+    /// an ImGui text box is active (prevents '-' from opening the Creative Spawn Menu, Enter from
+    /// opening Chat, F2 from hiding the HUD, etc.).
+    /// </summary>
+    [HarmonyPatch(typeof(InventoryManager), "RunGameState")]
+    internal static class DatacenterConsoleBlockRunGameStatePatch
+    {
+        [HarmonyPrepare]
+        private static bool Prepare()
+        {
+            if (AccessTools.Method(typeof(InventoryManager), "RunGameState") != null)
+                return true;
+            Debug.LogWarning("[ModularServerRack] InventoryManager.RunGameState not found in this Stationeers build — skipping hotkey guard patch.");
+            return false;
+        }
+
         [HarmonyPrefix]
-        private static bool BlockRunGameStateHotkeysPrefix()
+        [HarmonyPriority(Priority.High)]
+        private static bool Prefix()
         {
             return !MsrDatacenterConsole.ShouldBlockGameHotkeys;
         }
@@ -72,6 +88,7 @@ namespace ModularServerRack.UI
     internal static class DatacenterConsoleBlockStationpediaPatch
     {
         [HarmonyPrefix]
+        [HarmonyPriority(Priority.High)]
         private static bool Prefix()
         {
             return !MsrDatacenterConsole.ShouldBlockGameHotkeys;
@@ -96,6 +113,7 @@ namespace ModularServerRack.UI
 
         [HarmonyPatch(nameof(KeyManager.GetButtonDown))]
         [HarmonyPrefix]
+        [HarmonyPriority(Priority.High)]
         private static bool GetButtonDownPrefix(KeyCode key, ref bool __result)
         {
             if (ShouldSwallow(key))
@@ -108,6 +126,7 @@ namespace ModularServerRack.UI
 
         [HarmonyPatch(nameof(KeyManager.GetButtonUp))]
         [HarmonyPrefix]
+        [HarmonyPriority(Priority.High)]
         private static bool GetButtonUpPrefix(KeyCode key, ref bool __result)
         {
             if (ShouldSwallow(key))
@@ -120,6 +139,7 @@ namespace ModularServerRack.UI
 
         [HarmonyPatch(nameof(KeyManager.GetButton))]
         [HarmonyPrefix]
+        [HarmonyPriority(Priority.High)]
         private static bool GetButtonPrefix(KeyCode key, ref bool __result)
         {
             if (ShouldSwallow(key))

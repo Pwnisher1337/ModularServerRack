@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.6.1] — 2026-12-17
+
+### Added
+- **HarmonyX Patch Audit & Mod Conflict Detector (`MsrPerfPopupWindow`, `ModularServerRackPlugin`):**
+  - Added a collapsible **`HARMONYX PATCH AUDIT & MOD CONFLICT DETECTOR`** section inside the Perf Diagnostics popup (`Harmony.GetPatchInfo(...)`) displaying registered patch classes, patched target methods, hook counts, and `EXCLUSIVE` / `SHARED` mod overlap status with a `Rescan Patches` button.
+
+### Changed
+- **HarmonyX `v2.9.0` Patch Consolidation & Resilience Hardening (`MsrPlacementBoardPatches`, `ModularServerRackPlugin`, `MsrDatacenterConsolePatches`, `MsrPrefabFactory.Core`, `MsrHypervisorPatches`, `MsrServerUnits`, `MsrLaptopBridge`):**
+  - Consolidated the 4 duplicate `[HarmonyPatch(typeof(PlacementBoard))]` classes (`RackRailBoard`, `WorkbenchMountBoard`, `BladeWorkbenchMountBoard`, `BladeEnclosureBoard`) into a single deterministic `MsrPlacementBoardPatches` class (`18` hooks → `7` hooks, `22` patch classes → `20`) with `bool __runOriginal` postfix guards.
+  - Switched plugin patch discovery to HarmonyX's `AccessTools.GetTypesFromAssembly(...)` so optional soft-dependency load issues cannot break patch registration.
+  - Applied `[HarmonyWrapSafe]` to non-critical hot postfixes (`FindCursorBoard`, `Thing.DisplayName` getter, `GameManager.Update`, `ImGuiManager.Draw`, `Recycler.GetSafeMixture`), switched `Thing.DisplayName` to type-safe `MethodType.Getter`, prioritized console ESC/hotkey guards with `[HarmonyPriority(Priority.High)]`, and added `[HarmonyPrepare]` guards for private-name vanilla targets (`InventoryManager.RunGameState`, `Recycler.GetSafeMixture`, `InventoryManager.UseItemOnSelf`).
+
+### Fixed
+- **Site VLAN Deletion `ArgumentOutOfRangeException` (`MsrVeVlansView`):**
+  - Deferred `SendDeleteSiteVlan(...)` until after `DrawVlansTable` finishes iterating the live `siteCfg.Vlans` list (with an explicit bounds guard), fixing a crash when clicking **`Del`** on a Site VLAN in singleplayer/host sessions.
+
+---
+
 ## [0.6.0] — 2026-12-17
 
 ### Added

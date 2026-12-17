@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
 using ImGuiNET;
 using UnityEngine;
 
@@ -6,11 +10,23 @@ namespace ModularServerRack.UI
     /// <summary>
     /// Detachable floating Performance Diagnostics monitor (gated behind <see cref="MsrConfig.EnablePerfDiagnostics"/>).
     /// Displays live rolling ms plots, per-phase hypervisor / audio / atmo / UI timings (Avg, P95, Max),
-    /// managed GC allocation pressure, and one-click BepInEx log dumps.
+    /// managed GC allocation pressure, HarmonyX cross-mod patch audit, and one-click BepInEx log dumps.
     /// </summary>
     internal sealed class MsrPerfPopupWindow : IMsrPopupWindow
     {
+        private struct HarmonyAuditRow
+        {
+            public string TargetName;
+            public string OurHooks;
+            public string OtherOwners;
+            public bool HasForeignOverlap;
+        }
+
         private bool _isOpen;
+        private bool _auditCollapsed = true;
+        private bool _auditScanned;
+        private int _auditOverlapCount;
+        private readonly List<HarmonyAuditRow> _auditRows = new List<HarmonyAuditRow>(32);
         private MsrTimedBanner _feedback;
 
         public string WindowId => "MsrPerfDiagnosticsPopup";
@@ -212,9 +228,154 @@ namespace ModularServerRack.UI
                             MsrImGuiStyle.TextSecondary,
                             $"Managed Heap: {MsrPerfProfiler.TotalManagedMb:F1} MB  ·  GC Deltas: Gen0={MsrPerfProfiler.Gen0Delta} · Gen1={MsrPerfProfiler.Gen1Delta} · Gen2={MsrPerfProfiler.Gen2Delta}  ·  {autoStr}");
                     });
+
+                ImGui.Spacing();
+                DrawHarmonyPatchAuditSection();
             }
 
             ImGui.End();
+        }
+
+        private void RefreshHarmonyAudit()
+        {
+            _auditRows.Clear();
+            _auditOverlapCount = 0;
+            _auditScanned = true;
+
+            Harmony harmony = ModularServerRackPlugin.HarmonyInstance;
+            if (harmony == null) return;
+
+            var foreignSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var foreignList = new List<string>(4);
+
+            foreach (MethodBase orig in harmony.GetPatchedMethods())
+            {
+                if (orig == null) continue;
+                Patches info = Harmony.GetPatchInfo(orig);
+                if (info == null) continue;
+
+                int ourPre = 0, ourPost = 0, ourOther = 0;
+                foreignSet.Clear();
+                foreignList.Clear();
+
+                void Tally(IReadOnlyList<Patch> list, int kind)
+                {
+                    if (list == null) return;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        Patch p = list[i];
+                        if (p == null) continue;
+                        if (string.Equals(p.owner, ModularServerRackPlugin.PluginGuid, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (kind == 0) ourPre++;
+                            else if (kind == 1) ourPost++;
+                            else ourOther++;
+                        }
+                        else if (!string.IsNullOrEmpty(p.owner) && foreignSet.Add(p.owner))
+                        {
+                            foreignList.Add(p.owner);
+                        }
+                    }
+                }
+
+                Tally(info.Prefixes, 0);
+                Tally(info.Postfixes, 1);
+                Tally(info.Transpilers, 2);
+                Tally(info.Finalizers, 2);
+                Tally(info.ILManipulators, 2);
+
+                string decl = orig.DeclaringType != null ? orig.DeclaringType.Name : "?";
+                string hooks = ourOther > 0
+                    ? $"{ourPre} Pre / {ourPost} Post / {ourOther} Adv"
+                    : $"{ourPre} Pre / {ourPost} Post";
+                bool hasOverlap = foreignList.Count > 0;
+                if (hasOverlap) _auditOverlapCount++;
+
+                _auditRows.Add(new HarmonyAuditRow
+                {
+                    TargetName = $"{decl}.{orig.Name}",
+                    OurHooks = hooks,
+                    OtherOwners = hasOverlap ? string.Join(", ", foreignList) : "—",
+                    HasForeignOverlap = hasOverlap
+                });
+            }
+
+            _auditRows.Sort((a, b) =>
+            {
+                int ov = b.HasForeignOverlap.CompareTo(a.HasForeignOverlap);
+                return ov != 0 ? ov : string.Compare(a.TargetName, b.TargetName, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        private void DrawHarmonyPatchAuditSection()
+        {
+            if (!_auditScanned)
+                RefreshHarmonyAudit();
+
+            Harmony harmony = ModularServerRackPlugin.HarmonyInstance;
+            string summary = harmony == null
+                ? "Offline Preview (no live HarmonyX runtime)"
+                : $"{ModularServerRackPlugin.PatchClassesOk} classes · {_auditRows.Count} methods · {(_auditOverlapCount > 0 ? $"{_auditOverlapCount} shared with other mods" : "0 mod overlaps")}";
+            Vector4 hdrAccent = ModularServerRackPlugin.PatchClassesFailed > 0 ? MsrImGuiStyle.StatusErr
+                              : _auditOverlapCount > 0 ? MsrImGuiStyle.StatusWarn
+                              : MsrImGuiStyle.AccentCyan;
+
+            bool expanded = MsrImGuiWidgets.CollapsibleGroupHeader(
+                "PerfHarmonyAuditHdr",
+                "HARMONYX PATCH AUDIT & MOD CONFLICT DETECTOR",
+                summary,
+                hdrAccent,
+                ref _auditCollapsed,
+                highlightWhenCollapsed: ModularServerRackPlugin.PatchClassesFailed > 0 || _auditOverlapCount > 0);
+
+            if (!expanded) return;
+
+            ImGui.Spacing();
+            if (harmony == null)
+            {
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "HarmonyX runtime audit is active in-game (not attached in offline UiPreview).");
+                return;
+            }
+
+            if (MsrImGuiWidgets.Button("Rescan Patches##PerfHarmRescan", MsrImGuiStyle.ToneDark))
+                RefreshHarmonyAudit();
+            ImGui.SameLine();
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted,
+                $"Registered: {ModularServerRackPlugin.PatchClassesOk} ok / {ModularServerRackPlugin.PatchClassesFailed} failed · Shared methods are normal if compatible");
+            ImGui.Spacing();
+
+            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                                    ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+            if (ImGui.BeginTable("##PerfHarmonyTbl", 4, flags))
+            {
+                float hookW = Mathf.Max(96f, ImGui.CalcTextSize("9 Pre / 9 Post").x + 12f);
+                float stW = Mathf.Max(80f, MsrImGuiWidgets.MeasureBadgeWidth("EXCLUSIVE") + 4f);
+                ImGui.TableSetupColumn("Patched Target", ImGuiTableColumnFlags.WidthStretch, 1.35f);
+                ImGui.TableSetupColumn("Our Hooks", ImGuiTableColumnFlags.WidthFixed, hookW);
+                ImGui.TableSetupColumn("Other Mods on Same Method", ImGuiTableColumnFlags.WidthStretch, 1.25f);
+                ImGui.TableSetupColumn("State", ImGuiTableColumnFlags.WidthFixed, stW);
+                ImGui.TableHeadersRow();
+
+                float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 8f);
+                for (int i = 0; i < _auditRows.Count; i++)
+                {
+                    HarmonyAuditRow row = _auditRows[i];
+                    ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
+
+                    ImGui.TableSetColumnIndex(0);
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, row.TargetName);
+
+                    ImGui.TableSetColumnIndex(1);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, row.OurHooks);
+
+                    ImGui.TableSetColumnIndex(2);
+                    MsrImGuiWidgets.TextEllipsis(row.HasForeignOverlap ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextMuted, row.OtherOwners);
+
+                    ImGui.TableSetColumnIndex(3);
+                    MsrImGuiWidgets.Badge(row.HasForeignOverlap ? "SHARED" : "EXCLUSIVE", row.HasForeignOverlap ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk);
+                }
+                ImGui.EndTable();
+            }
         }
 
         private static Vector4 GetBudgetColor(MsrPerfSection sec, float ms)

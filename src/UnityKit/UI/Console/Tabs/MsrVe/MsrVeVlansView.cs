@@ -515,10 +515,20 @@ namespace ModularServerRack.UI
 
                 int count = vlans != null && vlans.Count > 0 ? vlans.Count : 1;
                 float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 10f);
+                int pendingDeleteVlanId = 0;
 
                 for (int i = 0; i < count; i++)
                 {
-                    MsrVlanConfig v = vlans != null && vlans.Count > 0 ? vlans[i] : MsrVlanConfig.CreateDefault();
+                    MsrVlanConfig v;
+                    if (vlans != null && vlans.Count > 0)
+                    {
+                        if (i >= vlans.Count) break;
+                        v = vlans[i];
+                    }
+                    else
+                    {
+                        v = MsrVlanConfig.CreateDefault();
+                    }
                     int conCount = CountContractsOnSiteVlan(siteContracts, v.VlanId, out float liveWanGbps, out string clusterNote);
                     float capGbps = v.RoutingMode == MsrVlanRoutingMode.InternalSanOnly
                         ? 0f
@@ -576,19 +586,24 @@ namespace ModularServerRack.UI
                     {
                         ImGui.SameLine();
                         if (ctx.ControlButton($"Del##vlDel_{v.VlanId}", MsrImGuiStyle.ToneDanger))
-                        {
-                            ctx.Motherboard.SendDeleteSiteVlan(anchorRack, v.VlanId);
-                            if (_selectedVlanId == v.VlanId) _selectedVlanId = 1;
-                            _loadedVlanId = 0;
-                            feedback.Show($"Deleted Site VLAN {v.VlanId}.", 3.5f);
-                            ctx.RequestRefresh();
-                        }
+                            pendingDeleteVlanId = v.VlanId;
                     }
 
                     ImGui.PopID();
                 }
 
                 ImGui.EndTable();
+
+                // Defer deletion until after iterating the live siteCfg.Vlans list so singleplayer/host
+                // synchronous removal never mutates the list mid-loop or shifts remaining row indices.
+                if (pendingDeleteVlanId > 1)
+                {
+                    ctx.Motherboard.SendDeleteSiteVlan(anchorRack, pendingDeleteVlanId);
+                    if (_selectedVlanId == pendingDeleteVlanId) _selectedVlanId = 1;
+                    _loadedVlanId = 0;
+                    feedback.Show($"Deleted Site VLAN {pendingDeleteVlanId}.", 3.5f);
+                    ctx.RequestRefresh();
+                }
             }
         }
 

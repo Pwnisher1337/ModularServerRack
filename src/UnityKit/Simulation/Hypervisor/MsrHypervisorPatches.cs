@@ -16,6 +16,7 @@ namespace ModularServerRack.Simulation
     internal static class HypervisorGameUpdatePatch
     {
         [HarmonyPostfix]
+        [HarmonyWrapSafe]
         private static void Postfix()
         {
             MsrHypervisorEngine.UpdateFrame(Time.deltaTime);

@@ -1135,7 +1135,17 @@ namespace ModularServerRack
     [HarmonyPatch(typeof(Recycler), "GetSafeMixture", new[] { typeof(DynamicThing) })]
     internal static class PortableServerRecyclerPatch
     {
+        [HarmonyPrepare]
+        private static bool Prepare()
+        {
+            if (AccessTools.Method(typeof(Recycler), "GetSafeMixture", new[] { typeof(DynamicThing) }) != null)
+                return true;
+            Debug.LogWarning("[ModularServerRack] Recycler.GetSafeMixture(DynamicThing) not found in this Stationeers build — skipping recycler refund patch.");
+            return false;
+        }
+
         [HarmonyPostfix]
+        [HarmonyWrapSafe]
         private static void Postfix(DynamicThing occupant, ref ReagentMixture __result)
         {
             if (!(occupant is MsrPortableComputeServer portable) || portable.InstalledComponentHashes == null)

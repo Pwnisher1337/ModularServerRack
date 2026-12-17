@@ -694,10 +694,11 @@ namespace ModularServerRack
         }
     }
 
-    [HarmonyPatch(typeof(Thing), "get_DisplayName")]
+    [HarmonyPatch(typeof(Thing), nameof(Thing.DisplayName), MethodType.Getter)]
     internal static class ThingDisplayNamePatch
     {
         [HarmonyPostfix]
+        [HarmonyWrapSafe]
         private static void Postfix(Thing __instance, ref string __result)
         {
             if (__instance == null || string.IsNullOrEmpty(__instance.PrefabName)) return;

@@ -1,6 +1,6 @@
 # Modular Server Rack — Master Feature Roadmap & Vision
 
-> **Note:** This is the consolidated, living roadmap for **Modular Server Rack** (`v0.6.0` Early Alpha). Items are grouped into logical milestones rather than fixed dates — order, balance, and details may evolve based on development and community feedback.
+> **Note:** This is the consolidated, living roadmap for **Modular Server Rack** (`v0.6.1` Early Alpha). Items are grouped into logical milestones rather than fixed dates — order, balance, and details may evolve based on development and community feedback.
 
 ---
 
