@@ -272,7 +272,7 @@ namespace ModularServerRack.UI
                 bool canMutate = row.IsTunnelUp && row.AnchorRack != null && (!isLab ? blockingContracts == 0 : true);
                 if (isLab)
                 {
-                    if (MsrImGuiWidgets.ControlButton($"-> Production##RdToProd_{snap.ScopeId}_{index}", MsrImGuiStyle.ToneDark, ctx.ViewOnly || !canMutate) && canMutate)
+                    if (ctx.ControlButton($"-> Production##RdToProd_{snap.ScopeId}_{index}", MsrImGuiStyle.ToneDark, !canMutate) && canMutate)
                     {
                         ctx.Motherboard.SendSetGroupRd(row.AnchorRack, grp.GroupName, false);
                         feedback.Show($"Switched '{grp.GroupName}' ({row.SiteLabel}) to Production Role.", 4f, MsrImGuiStyle.TextSecondary);
@@ -288,7 +288,7 @@ namespace ModularServerRack.UI
                 }
                 else
                 {
-                    if (MsrImGuiWidgets.ControlButton($"-> R&D Lab##RdToLab_{snap.ScopeId}_{index}", MsrImGuiStyle.ToneOk, ctx.ViewOnly || !canMutate) && canMutate)
+                    if (ctx.ControlButton($"-> R&D Lab##RdToLab_{snap.ScopeId}_{index}", MsrImGuiStyle.ToneOk, !canMutate) && canMutate)
                     {
                         ctx.Motherboard.SendSetGroupRd(row.AnchorRack, grp.GroupName, true);
                         feedback.Show($"Dedicated '{grp.GroupName}' ({row.SiteLabel}) as an R&D Lab cluster.", 4f, MsrImGuiStyle.AccentCyan);

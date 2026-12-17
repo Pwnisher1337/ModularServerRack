@@ -75,7 +75,7 @@ namespace ModularServerRack.UI
                 {
                     feedback.Show("Enter a cluster name (1-24 chars).", 4.0f, MsrImGuiStyle.StatusWarn);
                 }
-                else
+                else if (!ctx.GuardPreviewMutation($"+ Cluster '{clean}'"))
                 {
                     bool existed = MsrConsoleContext.FindGroup(localSnap, clean) != null;
                     ctx.Motherboard.SendDefineGroup(clean);

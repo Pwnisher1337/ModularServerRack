@@ -816,7 +816,7 @@ namespace ModularServerRack.UI
                     else if (canStart)
                     {
                         MsrResearchFundingTier sendTier = node.Phase == MsrResearchPhase.Idle ? _pendingFundingTier : node.FundingTier;
-                        int grantCost = (node.Phase == MsrResearchPhase.Idle && !WorldManager.IsCreative())
+                        int grantCost = (node.Phase == MsrResearchPhase.Idle && !MsrUiRuntime.IsCreative)
                             ? MsrResearchEngine.ComputeGrantCost(node, sendTier)
                             : 0;
                         bool canAfford = grantCost <= 0 || MsrHypervisorContext.AccountCredits >= grantCost;
@@ -826,7 +826,7 @@ namespace ModularServerRack.UI
                             : (grantCost > 0 ? $"Start Research (-{grantCost:N0} Cr)##rds_{(int)node.Id}" : $"Start Research##rds_{(int)node.Id}");
 
                         bool blockedStart = !minLabOk || !canAfford;
-                        if (MsrImGuiWidgets.ControlButton(btnLbl, MsrImGuiStyle.ToneOrange, ctx.ViewOnly || blockedStart) && !blockedStart)
+                        if (ctx.ControlButton(btnLbl, MsrImGuiStyle.ToneOrange, blockedStart) && !blockedStart)
                         {
                             _confirmCancel.Clear();
                             ctx.Motherboard.SendSelectResearch(node.Id, sendTier);
@@ -956,9 +956,9 @@ namespace ModularServerRack.UI
                 else if (tier > node.FundingTier)
                 {
                     int delta = Math.Max(0, tierCost - node.PaidGrantCredits);
-                    bool canAfford = WorldManager.IsCreative() || MsrHypervisorContext.AccountCredits >= delta;
+                    bool canAfford = MsrUiRuntime.IsCreative || MsrHypervisorContext.AccountCredits >= delta;
                     string upLbl = $"Upgrade {MsrResearchEngine.GetFundingTierShort(tier)} (+{delta:N0} Cr)##RdUp_{t}";
-                    if (MsrImGuiWidgets.ControlButton(upLbl, MsrImGuiStyle.TonePrimary, ctx.ViewOnly || !canAfford) && canAfford)
+                    if (ctx.ControlButton(upLbl, MsrImGuiStyle.TonePrimary, !canAfford) && canAfford)
                     {
                         ctx.Motherboard.SendUpgradeResearchFunding(node.Id, tier);
                         feedback.Show($"Upgraded '{node.Title}' to {MsrResearchEngine.GetFundingTierShort(tier)} (-{delta:N0} Cr).", 4f, MsrImGuiStyle.AccentCyan);

@@ -285,7 +285,7 @@ namespace ModularServerRack.UI
                 MsrImGuiStyle.ToU32(tile.OverallSeverity >= 3 ? heatCol : MsrImGuiStyle.TextSecondary),
                 MsrImGuiWidgets.TruncateToWidth(tile.MetricsLine, w - 16f));
 
-            if (hovered && Cursor.visible)
+            if (hovered && MsrUiRuntime.CursorVisible)
                 DrawTileTooltip(tile);
 
             if (clicked)

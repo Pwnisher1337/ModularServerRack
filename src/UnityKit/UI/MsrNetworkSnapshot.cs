@@ -297,11 +297,20 @@ namespace ModularServerRack.UI
         public MsrRack12U PrimaryFirewallRack;
         public bool PrimaryFirewallRackOnline;
 
-        public bool HasFirewall => PrimaryFirewall != null;
-        public string SecurityNetworkId => PrimaryFirewall != null ? PrimaryFirewall.MgmtNetworkId : string.Empty;
-        public bool HasPin => PrimaryFirewall != null && PrimaryFirewall.HasPin;
-        public bool WirelessEnabled => PrimaryFirewall != null && PrimaryFirewall.WirelessEnabled;
-        public bool HideNetworkId => PrimaryFirewall != null && PrimaryFirewall.HideNetworkId;
+        // Optional offline UI preview overrides (always null in-game)
+        internal bool? PreviewHasFirewall;
+        internal string PreviewSecurityNetworkId;
+        internal bool? PreviewHasPin;
+        internal bool? PreviewWirelessEnabled;
+        internal bool? PreviewHideNetworkId;
+
+        public bool HasFirewall => PreviewHasFirewall ?? (PrimaryFirewall != null);
+        public string SecurityNetworkId => !string.IsNullOrEmpty(PreviewSecurityNetworkId)
+            ? PreviewSecurityNetworkId
+            : (PrimaryFirewall != null ? PrimaryFirewall.MgmtNetworkId : string.Empty);
+        public bool HasPin => PreviewHasPin ?? (PrimaryFirewall != null && PrimaryFirewall.HasPin);
+        public bool WirelessEnabled => PreviewWirelessEnabled ?? (PrimaryFirewall != null && PrimaryFirewall.WirelessEnabled);
+        public bool HideNetworkId => PreviewHideNetworkId ?? (PrimaryFirewall != null && PrimaryFirewall.HideNetworkId);
 
         /// <summary>
         /// Deterministic hash of all visible racks, power states, mounted units, installed parts, and Firewall config.
@@ -318,6 +327,173 @@ namespace ModularServerRack.UI
             };
             snap.ComputeFingerprint();
             return snap;
+        }
+
+        /// <summary>
+        /// Offline UI Preview helper: rolls up all synthetic <see cref="MsrRackSnapshot"/> entries into
+        /// network-wide capacity totals, cluster/quorum summaries, and state fingerprint without touching Unity.
+        /// </summary>
+        internal static void FinalizePreviewSnapshot(MsrNetworkSnapshot snap, IEnumerable<string> extraDefinedGroups = null)
+        {
+            if (snap == null) return;
+            snap.Racks.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
+
+            snap.OnlineRacks = 0;
+            snap.StandbyRacks = 0;
+            snap.UnpoweredRacks = 0;
+            snap.UsedU = 0;
+            snap.TotalWatts = 0f;
+            snap.TotalIdleWatts = 0f;
+            snap.TotalPeakWatts = 0f;
+            snap.MaxRackTempC = 0f;
+            snap.WarmRacks = 0;
+            snap.ThrottlingRacks = 0;
+            snap.ThermalShutdownRacks = 0;
+            snap.EnvFaultRacks = 0;
+            snap.ComputeServers = 0;
+            snap.BladeEnclosures = 0;
+            snap.StorageServers = 0;
+            snap.NetworkChassis = 0;
+            snap.BlankingPlates = 0;
+            snap.ManagedLanPorts = 0;
+            snap.TotalCpus = 0;
+            snap.TotalRams = 0;
+            snap.TotalGpus = 0;
+            snap.TotalSsds = 0;
+            snap.TotalLanModules = 0;
+            snap.TotalWanModules = 0;
+            snap.TotalFirewallModules = 0;
+            snap.TotalCpuCores = 0;
+            snap.TotalCpuMhz = 0f;
+            snap.MaxCpuClockGhz = 0f;
+            snap.TotalRamGb = 0;
+            snap.TotalGpuCores = 0;
+            snap.TotalGpuMhz = 0f;
+            snap.MaxGpuClockGhz = 0f;
+            snap.TotalGpuVramGb = 0;
+            snap.TotalStorageTb = 0f;
+            snap.TotalStorageThroughputGbps = 0f;
+            snap.TotalLanMaxServers = 0;
+            snap.TotalLanFabricGbps = 0f;
+            snap.TotalWanBandwidthGbps = 0f;
+            snap.TotalWanUplinks = 0;
+            snap.BestWanTier = 0;
+            snap.BestWanLatencyMs = 0;
+            Array.Clear(snap.HardwareByTier, 0, snap.HardwareByTier.Length);
+
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                MsrRackSnapshot rs = snap.Racks[r];
+                if (rs.IsOnline) snap.OnlineRacks++;
+                else if (rs.HasPowerFault) snap.UnpoweredRacks++;
+                else snap.StandbyRacks++;
+
+                snap.UsedU += rs.UsedU;
+                snap.TotalWatts += rs.Watts;
+
+                for (int u = 0; u < rs.Units.Count; u++)
+                {
+                    MsrUnitSnapshot us = rs.Units[u];
+                    switch (us.Kind)
+                    {
+                        case MsrUnitKind.Compute2U:
+                        case MsrUnitKind.Compute1U:
+                            snap.ComputeServers++;
+                            snap.ManagedLanPorts++;
+                            break;
+                        case MsrUnitKind.BladeChassis4U:
+                            snap.BladeEnclosures++;
+                            snap.ManagedLanPorts += us.LanPortDemand;
+                            if (us.Blades != null)
+                            {
+                                for (int b = 0; b < us.Blades.Length; b++)
+                                {
+                                    MsrUnitSnapshot bl = us.Blades[b];
+                                    if (bl == null) continue;
+                                    snap.ComputeServers++;
+                                    snap.TotalCpus += bl.CpuCount;
+                                    snap.TotalRams += bl.RamCount;
+                                    snap.TotalGpus += bl.GpuCount;
+                                    CountSlotsByTier(bl.Slots, snap.HardwareByTier);
+                                }
+                            }
+                            break;
+                        case MsrUnitKind.Storage2U:
+                            snap.StorageServers++;
+                            snap.ManagedLanPorts++;
+                            break;
+                        case MsrUnitKind.Network1U:
+                            snap.NetworkChassis++;
+                            break;
+                        case MsrUnitKind.Blanking1U:
+                            snap.BlankingPlates++;
+                            break;
+                    }
+
+                    snap.TotalCpus += us.CpuCount;
+                    snap.TotalRams += us.RamCount;
+                    snap.TotalGpus += us.GpuCount;
+                    snap.TotalSsds += us.SsdCount;
+                    snap.TotalLanModules += us.LanCount;
+                    snap.TotalWanModules += us.WanCount;
+                    snap.TotalFirewallModules += us.FirewallCount;
+                    CountSlotsByTier(us.Slots, snap.HardwareByTier);
+                }
+
+                if (rs.IsOnline)
+                {
+                    snap.TotalIdleWatts += rs.IdleWatts;
+                    snap.TotalPeakWatts += rs.PeakWatts;
+
+                    if (rs.ChassisTempC > snap.MaxRackTempC || snap.OnlineRacks == 1)
+                        snap.MaxRackTempC = rs.ChassisTempC;
+                    if (rs.ThermalStatus == MsrThermalStatus.Warm) snap.WarmRacks++;
+                    else if (rs.ThermalStatus == MsrThermalStatus.Throttling) snap.ThrottlingRacks++;
+                    else if (rs.ThermalStatus == MsrThermalStatus.Shutdown) snap.ThermalShutdownRacks++;
+                    else if (rs.ThermalStatus == MsrThermalStatus.NoRoom || rs.ThermalStatus == MsrThermalStatus.LowPressure) snap.EnvFaultRacks++;
+
+                    if (!rs.IsHalted)
+                    {
+                        snap.TotalCpuCores += rs.Specs.CpuCores;
+                        snap.TotalCpuMhz += rs.Specs.CpuMhz;
+                        if (rs.Specs.MaxCpuClockGhz > snap.MaxCpuClockGhz) snap.MaxCpuClockGhz = rs.Specs.MaxCpuClockGhz;
+                        snap.TotalRamGb += rs.Specs.RamGb;
+                        snap.TotalGpuCores += rs.Specs.GpuCores;
+                        snap.TotalGpuMhz += rs.Specs.GpuMhz;
+                        if (rs.Specs.MaxGpuClockGhz > snap.MaxGpuClockGhz) snap.MaxGpuClockGhz = rs.Specs.MaxGpuClockGhz;
+                        snap.TotalGpuVramGb += rs.Specs.GpuVramGb;
+                        snap.TotalStorageTb += rs.Specs.StorageTb;
+                        snap.TotalStorageThroughputGbps += rs.Specs.StorageThroughputGbps;
+                        snap.TotalLanMaxServers += rs.Specs.LanMaxServers;
+                        snap.TotalLanFabricGbps += rs.Specs.LanFabricGbps;
+                        snap.TotalWanBandwidthGbps += rs.Specs.WanBandwidthGbps;
+                        snap.TotalWanUplinks += rs.Specs.WanMaxUplinks;
+                        if (rs.Specs.BestWanTier > snap.BestWanTier)
+                        {
+                            snap.BestWanTier = rs.Specs.BestWanTier;
+                            snap.BestWanLatencyMs = rs.Specs.BestWanLatencyMs;
+                        }
+                    }
+                }
+            }
+
+            if (snap.ScopeId == 0L)
+                snap.ScopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+
+            snap.UnassignedGroup.Members.Clear();
+            BuildServerGroupSnapshots(snap, extraDefinedGroups);
+            snap.ComputeFingerprint();
+        }
+
+        private static void CountSlotsByTier(List<MsrSlotSnapshot> slots, int[] byTier)
+        {
+            if (slots == null) return;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                int t = slots[i].InstalledTier;
+                if (t >= 1 && t <= 4)
+                    byTier[t - 1]++;
+            }
         }
 
         private static readonly List<long> _scratchRackIds = new List<long>(8);

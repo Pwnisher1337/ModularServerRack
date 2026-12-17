@@ -206,7 +206,7 @@ namespace ModularServerRack.UI
                             Vector2 pMin = new Vector2(px, pipY);
                             Vector2 pMax = new Vector2(px + cpuW, pipY + pipH);
                             MsrHardwareVisuals.DrawSlotPip(dl, pMin, pMax, ss, rackOnline);
-                            if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, pMin, pMax, 1f, 2f))
+                            if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, pMin, pMax, 1f, 2f))
                             {
                                 hoveredPreviewSlotIdx = idx;
                                 dl.AddRect(pMin, pMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -226,7 +226,7 @@ namespace ModularServerRack.UI
                             Vector2 pMin = new Vector2(px, pipY);
                             Vector2 pMax = new Vector2(px + ramW, pipY + pipH);
                             MsrHardwareVisuals.DrawSlotPip(dl, pMin, pMax, ss, rackOnline);
-                            if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, pMin, pMax, 1f, 2f))
+                            if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, pMin, pMax, 1f, 2f))
                             {
                                 hoveredPreviewSlotIdx = idx;
                                 dl.AddRect(pMin, pMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -246,7 +246,7 @@ namespace ModularServerRack.UI
                             Vector2 pMin = new Vector2(px, pipY);
                             Vector2 pMax = new Vector2(px + gpuW, pipY + pipH);
                             MsrHardwareVisuals.DrawSlotPip(dl, pMin, pMax, ss, rackOnline);
-                            if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, pMin, pMax, 1f, 2f))
+                            if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, pMin, pMax, 1f, 2f))
                             {
                                 hoveredPreviewSlotIdx = idx;
                                 dl.AddRect(pMin, pMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -293,7 +293,7 @@ namespace ModularServerRack.UI
                                 dl.AddCircleFilled(new Vector2((bMin.x + bMax.x) * 0.5f, bMax.y - 3f), 1.3f,
                                     MsrImGuiStyle.ToU32(driveLed), 8);
                             }
-                            if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, bMin, bMax, 1.5f, 2f))
+                            if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, bMin, bMax, 1.5f, 2f))
                             {
                                 hoveredPreviewSlotIdx = b;
                                 dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -430,7 +430,7 @@ namespace ModularServerRack.UI
                                 Vector2 mMin = new Vector2(mPx, mPy);
                                 Vector2 mMax = new Vector2(mPx + 4f, mPy + 8f);
                                 MsrHardwareVisuals.DrawSlotPip(dl, mMin, mMax, ss, rackOnline);
-                                if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, mMin, mMax, 1f, 2f))
+                                if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, mMin, mMax, 1f, 2f))
                                 {
                                     hoveredPreviewSlotIdx = b;
                                     dl.AddRect(mMin, mMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -498,7 +498,7 @@ namespace ModularServerRack.UI
                     Vector2 cMin = new Vector2(px, pipY);
                     Vector2 cMax = new Vector2(px + 9f, pipY + pipH);
                     MsrHardwareVisuals.DrawSlotPip(dl, cMin, cMax, cpuS, rackOnline);
-                    if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, cMin, cMax, 1.5f, 2f))
+                    if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, cMin, cMax, 1.5f, 2f))
                     {
                         hoveredPreviewSlotIdx = 0;
                         dl.AddRect(cMin, cMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -515,7 +515,7 @@ namespace ModularServerRack.UI
                         Vector2 rMin = new Vector2(px, pipY);
                         Vector2 rMax = new Vector2(px + 5f, pipY + pipH);
                         MsrHardwareVisuals.DrawSlotPip(dl, rMin, rMax, rs, rackOnline);
-                        if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, rMin, rMax, 1f, 2f))
+                        if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, rMin, rMax, 1f, 2f))
                         {
                             hoveredPreviewSlotIdx = idx;
                             dl.AddRect(rMin, rMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -577,7 +577,7 @@ namespace ModularServerRack.UI
                         Vector2 cMin = new Vector2(px, py);
                         Vector2 cMax = new Vector2(px + 9f, py + 10f);
                         MsrHardwareVisuals.DrawSlotPip(dl, cMin, cMax, cpuS, rackOnline);
-                        if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, cMin, cMax, 1.5f, 2f))
+                        if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, cMin, cMax, 1.5f, 2f))
                         {
                             hoveredPreviewSlotIdx = 0;
                             dl.AddRect(cMin, cMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -590,7 +590,7 @@ namespace ModularServerRack.UI
                             Vector2 rMin = new Vector2(px, py);
                             Vector2 rMax = new Vector2(px + 5f, py + 10f);
                             MsrHardwareVisuals.DrawSlotPip(dl, rMin, rMax, rs, rackOnline);
-                            if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, rMin, rMax, 1f, 2f))
+                            if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, rMin, rMax, 1f, 2f))
                             {
                                 hoveredPreviewSlotIdx = idx;
                                 dl.AddRect(rMin, rMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -655,7 +655,7 @@ namespace ModularServerRack.UI
                             dl.AddText(new Vector2(tx, ty), MsrImGuiStyle.ToU32(txtCol), fitted);
                         }
 
-                        if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, bMin, bMax, 1.5f, 1.5f))
+                        if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, bMin, bMax, 1.5f, 1.5f))
                         {
                             hoveredPreviewSlotIdx = b;
                             dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 2.5f, 1f);
@@ -690,7 +690,7 @@ namespace ModularServerRack.UI
                             Vector2 mMin = new Vector2(px, py);
                             Vector2 mMax = new Vector2(px + miniPillW, py + miniPillH);
                             MsrHardwareVisuals.DrawSlotPip(dl, mMin, mMax, ss, rackOnline, bayAccent);
-                            if (hovered && Cursor.visible && MsrHardwareVisuals.IsMouseInRect(mousePos, mMin, mMax, 1.5f, 2f))
+                            if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, mMin, mMax, 1.5f, 2f))
                             {
                                 hoveredPreviewSlotIdx = b;
                                 dl.AddRect(mMin, mMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 1.5f, 1f);
@@ -721,7 +721,7 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.TruncateToWidth(unit.DisplayName, titleBudget));
             }
 
-            bool previewHovered = hovered && Cursor.visible && hasPreviewRect &&
+            bool previewHovered = hovered && MsrUiRuntime.CursorVisible && hasPreviewRect &&
                                   (hoveredPreviewSlotIdx >= 0 || MsrHardwareVisuals.IsMouseInRect(mousePos, previewMin, previewMax, 3f, 3f));
             if (previewHovered)
                 MsrConsoleFormatters.DrawUnitHoverTooltip(unit, hoveredPreviewSlotIdx);
@@ -857,7 +857,7 @@ namespace ModularServerRack.UI
                         ctx.SelectedUnitId = blade.ReferenceId;
                         selUnit = blade;
                     }
-                    if (tHovered && Cursor.visible)
+                    if (tHovered && MsrUiRuntime.CursorVisible)
                         MsrConsoleFormatters.DrawUnitHoverTooltip(blade);
 
                     bool bSel = selUnit != null && selUnit.ReferenceId == blade.ReferenceId;

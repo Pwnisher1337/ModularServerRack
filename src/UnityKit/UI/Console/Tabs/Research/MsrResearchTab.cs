@@ -94,7 +94,7 @@ namespace ModularServerRack.UI
 
             // Recent Certification / Clean Rebate banner
             if (!string.IsNullOrEmpty(MsrResearchEngine.LastUnlockBanner) &&
-                Time.unscaledTime < MsrResearchEngine.LastUnlockBannerExpireTime)
+                MsrUiRuntime.UnscaledTime < MsrResearchEngine.LastUnlockBannerExpireTime)
             {
                 MsrImGuiWidgets.FramedCard(
                     "RdUnlockBanner",
@@ -211,7 +211,7 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Lab WAN Cap:");
             ImGui.SameLine();
             bool canDecWan = MsrResearchEngine.LabWanCapPct > MsrResearchEngine.MinLabWanCapPct;
-            if (MsrImGuiWidgets.ControlButton("-##RdWanDec", MsrImGuiStyle.ToneDark, ctx.ViewOnly || !canDecWan) && canDecWan)
+            if (ctx.ControlButton("-##RdWanDec", MsrImGuiStyle.ToneDark, !canDecWan) && canDecWan)
             {
                 int next = Math.Max(MsrResearchEngine.MinLabWanCapPct, MsrResearchEngine.LabWanCapPct - 5);
                 ctx.Motherboard.SendSetLabWanCap(next);
@@ -223,7 +223,7 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.ShowTooltip($"Strict Zero-Rob WAN: Labs use at most {MsrResearchEngine.LabWanCapPct}% of remaining excess WAN after all Contracts & Cross-Site Migrations (range 10%–75%).");
             ImGui.SameLine();
             bool canIncWan = MsrResearchEngine.LabWanCapPct < MsrResearchEngine.MaxLabWanCapPct;
-            if (MsrImGuiWidgets.ControlButton("+##RdWanInc", MsrImGuiStyle.ToneDark, ctx.ViewOnly || !canIncWan) && canIncWan)
+            if (ctx.ControlButton("+##RdWanInc", MsrImGuiStyle.ToneDark, !canIncWan) && canIncWan)
             {
                 int next = Math.Min(MsrResearchEngine.MaxLabWanCapPct, MsrResearchEngine.LabWanCapPct + 5);
                 ctx.Motherboard.SendSetLabWanCap(next);
@@ -236,7 +236,7 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.Badge($"PACING {speedMult:0.##}x", MsrImGuiStyle.AccentOrange);
             }
 
-            if (WorldManager.IsCreative())
+            if (MsrUiRuntime.IsCreative)
             {
                 bool allDone = unlockedCount >= totalNodes;
                 string crLbl = allDone ? "Creative: Reset to T1##RdCrReset" : "Creative: Unlock All Tech##RdCrUnlock";

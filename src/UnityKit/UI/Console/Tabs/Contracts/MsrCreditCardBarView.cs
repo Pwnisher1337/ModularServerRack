@@ -23,7 +23,7 @@ namespace ModularServerRack.UI
         public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback)
         {
             long availCredits = MsrHypervisorEngine.AccountCredits;
-            List<MsrCarriedCreditCard> cards = MsrCreditCardPayout.ScanCarriedCards(InventoryManager.ParentHuman);
+            List<MsrCarriedCreditCard> cards = MsrUiRuntime.GetCarriedCreditCards();
 
             if (availCredits < 0L)
             {

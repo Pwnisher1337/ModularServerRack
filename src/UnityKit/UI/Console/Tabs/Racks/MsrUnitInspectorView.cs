@@ -477,14 +477,14 @@ namespace ModularServerRack.UI
                     {
                         string gName = snap.Groups[g].GroupName;
                         bool isAll = string.Equals(encGrpState, gName, StringComparison.OrdinalIgnoreCase);
-                        if (ImGui.Selectable($"{gName}##ebg_{g}", isAll))
+                        if (ImGui.Selectable($"{gName}##ebg_{g}", isAll) && !ctx.GuardPreviewMutation($"Assign All Blades -> {gName}"))
                         {
                             ctx.Motherboard.SendSetUnitGroup(enclosure.TargetThing, gName);
                             ctx.RequestRefresh();
                         }
                     }
                     ImGui.Separator();
-                    if (ImGui.Selectable("(Unassign All Blades)##ebg_clear", encGrpState == "UNASSIGNED"))
+                    if (ImGui.Selectable("(Unassign All Blades)##ebg_clear", encGrpState == "UNASSIGNED") && !ctx.GuardPreviewMutation("Unassign All Blades"))
                     {
                         ctx.Motherboard.SendSetUnitGroup(enclosure.TargetThing, string.Empty);
                         ctx.RequestRefresh();

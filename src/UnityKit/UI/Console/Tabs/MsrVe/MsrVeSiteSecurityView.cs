@@ -349,7 +349,7 @@ namespace ModularServerRack.UI
                             {
                                 if (fwCand != null && !fwCand.IsBeingDestroyed &&
                                     string.Equals(fwCand.MgmtNetworkId, cleanStealth, StringComparison.OrdinalIgnoreCase) &&
-                                    fwCand.ReferenceId != localSnap.PrimaryFirewall.ReferenceId)
+                                    (localSnap.PrimaryFirewall == null || fwCand.ReferenceId != localSnap.PrimaryFirewall.ReferenceId))
                                 {
                                     targetFwId = fwCand.ReferenceId;
                                     break;
@@ -358,7 +358,7 @@ namespace ModularServerRack.UI
                         }
 
                         bool canSendPair = !ctx.ViewOnly && targetFwId != 0L && !string.IsNullOrEmpty(_pairPin);
-                        if (MsrImGuiWidgets.ControlButton("Establish Tunnel##VePairBtn", MsrImGuiStyle.ToneOrange, disabled: !canSendPair))
+                        if (ctx.ControlButton("Establish Tunnel##VePairBtn", MsrImGuiStyle.ToneOrange, disabled: !canSendPair))
                         {
                             MsrFirewallModuleItem remoteFw = MsrSiteTunnelService.FindActiveFirewall(targetFwId);
                             if (remoteFw != null && !remoteFw.VerifyPin(_pairPin))
@@ -501,6 +501,17 @@ namespace ModularServerRack.UI
             }
 
             MsrFirewallModuleItem fw = snap.PrimaryFirewall;
+            if (fw == null)
+            {
+                MsrImGuiWidgets.SectionHeader("ACTIVE FIREWALL POLICY", "Offline UI Preview (mock firewall state)", MsrImGuiStyle.AccentCyan);
+                MsrImGuiWidgets.KeyValueTable("##VePreviewSecSummary", 230f,
+                    new MsrKeyValueRow("Network ID", snap.SecurityNetworkId, MsrImGuiStyle.TextPrimary),
+                    new MsrKeyValueRow("PIN Protection", snap.HasPin ? "Enabled (Authenticated)" : "Disabled (Open Network)", snap.HasPin ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn),
+                    new MsrKeyValueRow("Wireless Mgmt (35 m)", snap.WirelessEnabled ? "Enabled" : "Disabled (Air-Gapped)", snap.WirelessEnabled ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted),
+                    new MsrKeyValueRow("Stealth Mode (Hide ID)", snap.HideNetworkId ? "Hidden from scans" : "Visible in scans", MsrImGuiStyle.TextSecondary),
+                    new MsrKeyValueRow("Security Tier", MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel), MsrImGuiStyle.AccentCyan));
+                return;
+            }
             if (_editFirewallId != fw.ReferenceId)
                 LoadBufferFromFirewall(fw);
 
@@ -979,13 +990,13 @@ namespace ModularServerRack.UI
 
             MsrImGuiWidgets.KpiStrip(
                 new MsrKpiItem("SECURITY LEVEL", levelVal, levelSub, levelCol),
-                new MsrKpiItem("ACCESS PIN", !snap.HasFirewall ? "NONE" : fw.HasPin ? "PIN LOCKED" : "OPEN",
-                    snap.HasFirewall ? $"Epoch #{fw.AuthEpoch}" : "Unprotected",
-                    !snap.HasFirewall ? MsrImGuiStyle.TextMuted : fw.HasPin ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan),
+                new MsrKpiItem("ACCESS PIN", !snap.HasFirewall ? "NONE" : snap.HasPin ? "PIN LOCKED" : "OPEN",
+                    snap.HasFirewall ? (fw != null ? $"Epoch #{fw.AuthEpoch}" : "Epoch #1") : "Unprotected",
+                    !snap.HasFirewall ? MsrImGuiStyle.TextMuted : snap.HasPin ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan),
                 new MsrKpiItem("WIRELESS MGMT",
-                    !snap.HasFirewall ? "UNAVAILABLE" : !fw.WirelessEnabled ? "AIR-GAPPED (OFF)" : fw.HideNetworkId ? "STEALTH (35m)" : "BROADCAST (35m)",
-                    !snap.HasFirewall ? "Need Firewall" : $"ID '{fw.MgmtNetworkId}'",
-                    !snap.HasFirewall ? MsrImGuiStyle.TextMuted : !fw.WirelessEnabled ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.AccentCyan),
+                    !snap.HasFirewall ? "UNAVAILABLE" : !snap.WirelessEnabled ? "AIR-GAPPED (OFF)" : snap.HideNetworkId ? "STEALTH (35m)" : "BROADCAST (35m)",
+                    !snap.HasFirewall ? "Need Firewall" : $"ID '{snap.SecurityNetworkId}'",
+                    !snap.HasFirewall ? MsrImGuiStyle.TextMuted : !snap.WirelessEnabled ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.AccentCyan),
                 new MsrKpiItem("WAN & FIREWALLS",
                     $"{MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalWanBandwidthGbps)} · {snap.TotalFirewallModules} FW",
                     summary.PrimaryFwRack != null ? summary.PrimaryFwRack.DisplayName : "No Primary FW",
@@ -1083,20 +1094,39 @@ namespace ModularServerRack.UI
                         {
                             hasEmpty = true;
                         }
-                        else if (slot.InstalledKind == MsrComponentKind.FirewallModule && slot.FirewallRef != null)
+                        else if (slot.InstalledKind == MsrComponentKind.FirewallModule)
                         {
-                            if (rack.IsOnline && !rack.IsHalted)
+                            if (slot.FirewallRef != null)
                             {
-                                s.OnlineFirewallCount++;
-                                if (!slot.FirewallRef.HasPin || slot.FirewallRef.WirelessEnabled)
-                                    s.UnhardenedOnlineFirewallCount++;
-                                if (slot.FirewallRef.WirelessEnabled)
-                                    s.WirelessOnlineFirewallCount++;
+                                if (rack.IsOnline && !rack.IsHalted)
+                                {
+                                    s.OnlineFirewallCount++;
+                                    if (!slot.FirewallRef.HasPin || slot.FirewallRef.WirelessEnabled)
+                                        s.UnhardenedOnlineFirewallCount++;
+                                    if (slot.FirewallRef.WirelessEnabled)
+                                        s.WirelessOnlineFirewallCount++;
+                                }
+                                if (primaryId != 0L && slot.FirewallRef.ReferenceId == primaryId)
+                                {
+                                    s.PrimaryFwRack = rack;
+                                    s.PrimaryFwUnit = unit;
+                                }
                             }
-                            if (primaryId != 0L && slot.FirewallRef.ReferenceId == primaryId)
+                            else if (snap.HasFirewall)
                             {
-                                s.PrimaryFwRack = rack;
-                                s.PrimaryFwUnit = unit;
+                                if (rack.IsOnline && !rack.IsHalted)
+                                {
+                                    s.OnlineFirewallCount++;
+                                    if (!snap.HasPin || snap.WirelessEnabled)
+                                        s.UnhardenedOnlineFirewallCount++;
+                                    if (snap.WirelessEnabled)
+                                        s.WirelessOnlineFirewallCount++;
+                                }
+                                if (s.PrimaryFwRack == null)
+                                {
+                                    s.PrimaryFwRack = rack;
+                                    s.PrimaryFwUnit = unit;
+                                }
                             }
                         }
                     }

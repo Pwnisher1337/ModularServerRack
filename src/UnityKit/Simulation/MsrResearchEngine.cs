@@ -719,6 +719,17 @@ namespace ModularServerRack.Simulation
             ResearchRevision++;
         }
 
+        internal static void SetPreviewActiveNodes(
+            MsrResearchNodeId hwNodeId,
+            MsrResearchNodeId swNodeId = MsrResearchNodeId.None,
+            int labWanCapPct = DefaultLabWanCapPct)
+        {
+            ActiveHwNodeId = hwNodeId;
+            ActiveSwNodeId = swNodeId;
+            LabWanCapPct = ((Mathf.Clamp(labWanCapPct, MinLabWanCapPct, MaxLabWanCapPct) + 2) / 5) * 5;
+            ResearchRevision++;
+        }
+
         public static int GetUnlockedBitmask()
         {
             int mask = 0;
@@ -738,7 +749,7 @@ namespace ModularServerRack.Simulation
                     LastUnlockBanner = Nodes[i].IsSoftwareNode
                         ? $"LAB VERIFIED: {Nodes[i].Title} activated across all MSR-VE clusters!"
                         : $"LAB VERIFIED: {Nodes[i].Title} unlocked in all Electronics Printers!";
-                    LastUnlockBannerExpireTime = Time.unscaledTime + 12f;
+                    LastUnlockBannerExpireTime = ModularServerRack.UI.MsrUiRuntime.UnscaledTime + 12f;
                     break;
                 }
             }
@@ -955,7 +966,18 @@ namespace ModularServerRack.Simulation
         public static bool CheckHasMinimalLabOnline(out string missingReason)
         {
             missingReason = string.Empty;
-            if (WorldManager.IsCreative()) return true;
+            if (ModularServerRack.UI.MsrUiRuntime.IsCreative) return true;
+
+            if (ModularServerRack.UI.MsrUiRuntime.IsPreviewMode)
+            {
+                foreach (var kv in GroupTelemetry)
+                {
+                    if (kv.Value.RdEnabled && kv.Value.PhysicalStorageTb > 0.01f && TotalWorldRdWanGBps > 0.001f)
+                        return true;
+                }
+                missingReason = "No R&D Lab cluster configured — switch an empty cluster to R&D Lab in Research -> Clusters or MSR-VE.";
+                return false;
+            }
 
             bool hasAnyLabCluster = false;
             foreach (var kv in MsrHypervisorContext.ClusterConfigs)
@@ -1110,7 +1132,7 @@ namespace ModularServerRack.Simulation
             }
 
             // Deduct Grant cost if starting from Idle (paid once per project)
-            bool creativeFree = WorldManager.IsCreative();
+            bool creativeFree = ModularServerRack.UI.MsrUiRuntime.IsCreative;
             int neededCost = 0;
             if (n.Phase == MsrResearchPhase.Idle && n.PaidGrantCredits <= 0)
             {
@@ -1195,7 +1217,7 @@ namespace ModularServerRack.Simulation
                 return false;
             }
 
-            int targetCost = WorldManager.IsCreative() ? 0 : ComputeGrantCost(n, newTier);
+            int targetCost = ModularServerRack.UI.MsrUiRuntime.IsCreative ? 0 : ComputeGrantCost(n, newTier);
             int deltaCost = Math.Max(0, targetCost - n.PaidGrantCredits);
             if (deltaCost > 0 && MsrHypervisorContext.AccountCredits < deltaCost)
             {
@@ -1280,7 +1302,7 @@ namespace ModularServerRack.Simulation
 
         public static void SetCreativeUnlockAll(bool unlockAll)
         {
-            if (!WorldManager.IsCreative()) return;
+            if (!ModularServerRack.UI.MsrUiRuntime.IsCreative) return;
             for (int i = 0; i < Nodes.Length; i++)
             {
                 MsrResearchNode n = Nodes[i];
@@ -1308,7 +1330,7 @@ namespace ModularServerRack.Simulation
             LastUnlockBanner = unlockAll
                 ? "Creative Mode: All Tier 2–4 hardware & Firmware upgrades unlocked!"
                 : "Creative Mode: Research reset to Tier 1 baseline.";
-            LastUnlockBannerExpireTime = Time.unscaledTime + 6f;
+            LastUnlockBannerExpireTime = ModularServerRack.UI.MsrUiRuntime.UnscaledTime + 6f;
             ResearchRevision++;
             RefreshAllElectronicsPrinters();
         }
@@ -1471,7 +1493,7 @@ namespace ModularServerRack.Simulation
                     LastUnlockBanner = (n.IsSoftwareNode
                         ? $"LAB VERIFIED: {n.Title} activated across all MSR-VE clusters!"
                         : $"LAB VERIFIED: {n.Title} unlocked in all Electronics Printers!") + roiSuffix;
-                    LastUnlockBannerExpireTime = Time.unscaledTime + 12f;
+                    LastUnlockBannerExpireTime = ModularServerRack.UI.MsrUiRuntime.UnscaledTime + 12f;
                     anyUnlockedNow = true;
                     Debug.Log($"[ModularServerRack] Research verified & unlocked: {n.Title}{roiSuffix}");
                 }

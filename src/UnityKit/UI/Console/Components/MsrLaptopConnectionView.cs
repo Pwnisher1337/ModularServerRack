@@ -38,8 +38,8 @@ namespace ModularServerRack.UI
         public void RefreshWirelessScan(MsrConsoleContext ctx, bool force)
         {
             if (ctx == null || ctx.Motherboard == null || !ctx.IsLaptop) return;
-            if (!force && Time.unscaledTime < _nextWirelessScanTime) return;
-            _nextWirelessScanTime = Time.unscaledTime + WirelessScanInterval;
+            if (!force && MsrUiRuntime.UnscaledTime < _nextWirelessScanTime) return;
+            _nextWirelessScanTime = MsrUiRuntime.UnscaledTime + WirelessScanInterval;
             _wirelessEndpoints = MsrLaptopBridge.DiscoverWirelessNetworks(ctx.Motherboard.GetHostWorldPosition());
         }
 

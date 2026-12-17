@@ -160,7 +160,7 @@ namespace ModularServerRack.UI
                                 out string rawNewName))
                         {
                             string cleanNew = MsrServerGroups.SanitizeGroupName(rawNewName);
-                            if (!string.IsNullOrEmpty(cleanNew))
+                            if (!string.IsNullOrEmpty(cleanNew) && !ctx.GuardPreviewMutation($"Rename Cluster -> {cleanNew}"))
                             {
                                 ctx.Motherboard.SendRenameGroup(anchorRack, grp.GroupName, cleanNew);
                                 if (string.Equals(ctx.MonitoringGroupFilter, grp.GroupName, StringComparison.OrdinalIgnoreCase))
@@ -445,9 +445,9 @@ namespace ModularServerRack.UI
                     string stOvcPrev = curOvc > 2 ? $"vCPU Cap: {curOvc}:1 (Advanced)" : $"vCPU Cap: {curOvc}:1";
                     if (!ctx.ViewOnly && MsrImGuiWidgets.BeginAutoCombo("##VeStOvcCombo", stOvcPrev, minWidth: 165f))
                     {
-                        if (ImGui.Selectable("1:1 Dedicated (Zero contention)##sov_1", curOvc == 1))
+                        if (ImGui.Selectable("1:1 Dedicated (Zero contention)##sov_1", curOvc == 1) && !ctx.GuardPreviewMutation("Set Overcommit 1:1"))
                             ctx.Motherboard.SendSetGroupOvercommit(anchorRack, grp.GroupName, 1);
-                        if (ImGui.Selectable("2:1 Conservative (Recommended)##sov_2", curOvc == 2))
+                        if (ImGui.Selectable("2:1 Conservative (Recommended)##sov_2", curOvc == 2) && !ctx.GuardPreviewMutation("Set Overcommit 2:1"))
                             ctx.Motherboard.SendSetGroupOvercommit(anchorRack, grp.GroupName, 2);
                         ImGui.EndCombo();
                     }
@@ -469,7 +469,7 @@ namespace ModularServerRack.UI
                             int[] ratios = { 1, 2, 4, 6 };
                             for (int ri = 0; ri < ratios.Length; ri++)
                             {
-                                if (ImGui.Selectable($"{ratios[ri]}:1 vCPU##aov_{ratios[ri]}", curOvc == ratios[ri]))
+                                if (ImGui.Selectable($"{ratios[ri]}:1 vCPU##aov_{ratios[ri]}", curOvc == ratios[ri]) && !ctx.GuardPreviewMutation($"Set Overcommit {ratios[ri]}:1"))
                                     ctx.Motherboard.SendSetGroupOvercommit(anchorRack, grp.GroupName, ratios[ri]);
                             }
                             ImGui.EndCombo();
@@ -477,9 +477,9 @@ namespace ModularServerRack.UI
                         ImGui.SameLine();
                         if (MsrImGuiWidgets.BeginAutoCombo("##VePolCombo", $"Packing: {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)}", minWidth: 195f))
                         {
-                            if (ImGui.Selectable("Balanced (Spread load evenly)##vpol_0", curPol == MsrPlacementPolicy.Balanced))
+                            if (ImGui.Selectable("Balanced (Spread load evenly)##vpol_0", curPol == MsrPlacementPolicy.Balanced) && !ctx.GuardPreviewMutation("Set Packing Balanced"))
                                 ctx.Motherboard.SendSetGroupPlacementPolicy(anchorRack, grp.GroupName, MsrPlacementPolicy.Balanced);
-                            if (ImGui.Selectable("Consolidated (Pack hosts up to ~80%)##vpol_1", curPol == MsrPlacementPolicy.Consolidated))
+                            if (ImGui.Selectable("Consolidated (Pack hosts up to ~80%)##vpol_1", curPol == MsrPlacementPolicy.Consolidated) && !ctx.GuardPreviewMutation("Set Packing Consolidated"))
                                 ctx.Motherboard.SendSetGroupPlacementPolicy(anchorRack, grp.GroupName, MsrPlacementPolicy.Consolidated);
                             ImGui.EndCombo();
                         }
@@ -489,7 +489,7 @@ namespace ModularServerRack.UI
                             float[] thinRatios = { 1.0f, 1.5f, 2.0f, 3.0f };
                             for (int ti = 0; ti < thinRatios.Length; ti++)
                             {
-                                if (ImGui.Selectable($"{MsrHypervisorEngine.FormatSanThinRatioShort(thinRatios[ti])}##vsan_{ti}", Mathf.Abs(curSanThin - thinRatios[ti]) < 0.1f))
+                                if (ImGui.Selectable($"{MsrHypervisorEngine.FormatSanThinRatioShort(thinRatios[ti])}##vsan_{ti}", Mathf.Abs(curSanThin - thinRatios[ti]) < 0.1f) && !ctx.GuardPreviewMutation("Set SAN Thin Ratio"))
                                     ctx.Motherboard.SendSetGroupSanThin(anchorRack, grp.GroupName, thinRatios[ti]);
                             }
                             ImGui.EndCombo();
@@ -543,13 +543,13 @@ namespace ModularServerRack.UI
 
                     bool canToProd = rdOn;
                     bool canToLab = !rdOn && !rdLocked;
-                    if (MsrImGuiWidgets.ControlButton("Production##VeRoleProd", !rdOn ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark, ctx.ViewOnly || !canToProd) && canToProd)
+                    if (ctx.ControlButton("Production##VeRoleProd", !rdOn ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark, !canToProd) && canToProd)
                     {
                         ctx.Motherboard.SendSetGroupRd(anchorRack, grp.GroupName, false);
                         localFeedback.Show($"Switched '{grp.GroupName}' to Production Role.", 4.0f, MsrImGuiStyle.TextSecondary);
                     }
                     ImGui.SameLine();
-                    if (MsrImGuiWidgets.ControlButton("R&D Lab##VeRoleLab", rdOn ? MsrImGuiStyle.ToneOk : (canToLab ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark), ctx.ViewOnly || !canToLab) && canToLab)
+                    if (ctx.ControlButton("R&D Lab##VeRoleLab", rdOn ? MsrImGuiStyle.ToneOk : (canToLab ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark), !canToLab) && canToLab)
                     {
                         ctx.Motherboard.SendSetGroupRd(anchorRack, grp.GroupName, true);
                         localFeedback.Show($"Dedicated '{grp.GroupName}' as an R&D Lab cluster.", 4.0f, MsrImGuiStyle.AccentCyan);
@@ -587,9 +587,12 @@ namespace ModularServerRack.UI
                                 },
                                 out string destGroup, excludeGroup: grp.GroupName, disableNonReady: true, minWidth: 230f))
                         {
-                            ctx.Motherboard.SendEvacuateGroup(anchorRack, grp.GroupName, destGroup);
-                            localFeedback.Show($"Started evacuating '{grp.GroupName}' -> '{destGroup}'.", 4.5f, MsrImGuiStyle.AccentOrange);
-                            ctx.RequestRefresh();
+                            if (!ctx.GuardPreviewMutation($"Evacuate {grp.GroupName} -> {destGroup}"))
+                            {
+                                ctx.Motherboard.SendEvacuateGroup(anchorRack, grp.GroupName, destGroup);
+                                localFeedback.Show($"Started evacuating '{grp.GroupName}' -> '{destGroup}'.", 4.5f, MsrImGuiStyle.AccentOrange);
+                                ctx.RequestRefresh();
+                            }
                         }
                         ImGui.SameLine();
                     }

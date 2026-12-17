@@ -274,7 +274,7 @@ namespace ModularServerRack
             get
             {
                 if (TargetRackRefId == 0L) return false;
-                if (Time.unscaledTime >= ExpireTime)
+                if (UI.MsrUiRuntime.UnscaledTime >= ExpireTime)
                 {
                     Stop();
                     return false;
@@ -283,10 +283,10 @@ namespace ModularServerRack
             }
         }
 
-        public static float RemainingSeconds => IsActive ? Mathf.Max(0f, ExpireTime - Time.unscaledTime) : 0f;
+        public static float RemainingSeconds => IsActive ? Mathf.Max(0f, ExpireTime - UI.MsrUiRuntime.UnscaledTime) : 0f;
 
         // Crisp 2.5 Hz UID pulse (200 ms ON / 200 ms OFF)
-        public static bool IsBlinkPhaseOn => ((int)(Time.unscaledTime * 5f) & 1) == 0;
+        public static bool IsBlinkPhaseOn => ((int)(UI.MsrUiRuntime.UnscaledTime * 5f) & 1) == 0;
 
         public static bool IsTargetRack(long rackRefId) => rackRefId != 0L && IsActive && TargetRackRefId == rackRefId;
         public static bool IsTargetUnit(long unitRefId) => unitRefId != 0L && IsActive && TargetUnitRefId == unitRefId;
@@ -297,7 +297,7 @@ namespace ModularServerRack
             TargetRackRefId = rackRefId;
             TargetUnitRefId = 0L;
             TargetLabel = string.IsNullOrWhiteSpace(rackName) ? "12U Server Rack" : rackName;
-            ExpireTime = Time.unscaledTime + DefaultDurationSeconds;
+            ExpireTime = UI.MsrUiRuntime.UnscaledTime + DefaultDurationSeconds;
         }
 
         public static void StartLocateUnit(long rackRefId, long unitRefId, string label)
@@ -306,7 +306,7 @@ namespace ModularServerRack
             TargetRackRefId = rackRefId;
             TargetUnitRefId = unitRefId;
             TargetLabel = string.IsNullOrWhiteSpace(label) ? "Server" : label;
-            ExpireTime = Time.unscaledTime + DefaultDurationSeconds;
+            ExpireTime = UI.MsrUiRuntime.UnscaledTime + DefaultDurationSeconds;
         }
 
         public static void Stop()

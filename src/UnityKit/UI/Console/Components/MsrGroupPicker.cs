@@ -31,14 +31,14 @@ namespace ModularServerRack.UI
                     {
                         string gName = snap.Groups[g].GroupName;
                         bool isAll = string.Equals(rackGrpState, gName, StringComparison.OrdinalIgnoreCase);
-                        if (ImGui.Selectable($"{gName}##rgrp_{g}", isAll))
+                        if (ImGui.Selectable($"{gName}##rgrp_{g}", isAll) && !ctx.GuardPreviewMutation($"Assign Rack -> {gName}"))
                         {
                             ctx.Motherboard.SendSetRackGroup(rack.RackRef, gName);
                             ctx.RequestRefresh();
                         }
                     }
                     ImGui.Separator();
-                    if (ImGui.Selectable("(Unassign All in Rack)##rgrp_clear", rackGrpState == "UNASSIGNED"))
+                    if (ImGui.Selectable("(Unassign All in Rack)##rgrp_clear", rackGrpState == "UNASSIGNED") && !ctx.GuardPreviewMutation("Unassign Rack"))
                     {
                         ctx.Motherboard.SendSetRackGroup(rack.RackRef, string.Empty);
                         ctx.RequestRefresh();
@@ -74,7 +74,7 @@ namespace ModularServerRack.UI
                 ImGui.SetNextItemWidth(comboOrBadgeW);
                 if (ImGui.BeginCombo("##UnitGroupCombo", comboPreview))
                 {
-                    if (ImGui.Selectable("(Unassigned)##ugrp_none", !hasGroup))
+                    if (ImGui.Selectable("(Unassigned)##ugrp_none", !hasGroup) && !ctx.GuardPreviewMutation("Unassign Unit"))
                     {
                         ctx.Motherboard.SendSetUnitGroup(unit.TargetThing, string.Empty);
                         ctx.RequestRefresh();
@@ -86,7 +86,7 @@ namespace ModularServerRack.UI
                         {
                             string gName = snap.Groups[g].GroupName;
                             bool isCur = string.Equals(unit.GroupName, gName, StringComparison.OrdinalIgnoreCase);
-                            if (ImGui.Selectable($"{gName}##ugrp_{g}", isCur))
+                            if (ImGui.Selectable($"{gName}##ugrp_{g}", isCur) && !ctx.GuardPreviewMutation($"Assign Unit -> {gName}"))
                             {
                                 ctx.Motherboard.SendSetUnitGroup(unit.TargetThing, gName);
                                 ctx.RequestRefresh();
@@ -132,7 +132,7 @@ namespace ModularServerRack.UI
                 for (int g = 0; g < snap.Groups.Count; g++)
                 {
                     string gName = snap.Groups[g].GroupName;
-                    if (ImGui.Selectable($"{gName}##ag_{g}", false))
+                    if (ImGui.Selectable($"{gName}##ag_{g}", false) && !ctx.GuardPreviewMutation($"Assign {unit.DisplayName} -> {gName}"))
                     {
                         ctx.Motherboard.SendSetUnitGroup(unit.TargetThing, gName);
                         ctx.RequestRefresh();

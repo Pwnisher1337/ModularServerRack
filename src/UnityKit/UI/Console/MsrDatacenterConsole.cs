@@ -26,7 +26,134 @@ namespace ModularServerRack.UI
         public static bool IsOpen => Instance._isOpen;
         public static bool IsCapturingInput => Instance._isOpen && !Instance._isResumed;
         public static bool ShouldBlockGameHotkeys => Instance._isOpen && (!Instance._isResumed || Instance._wantTextInput);
-        public static bool ClosedRecently => (Time.frameCount - Instance._lastClosedFrame) <= 2;
+        public static bool ClosedRecently => (MsrUiRuntime.FrameCount - Instance._lastClosedFrame) <= 2;
+
+        internal static MsrConsoleContext PreviewContext => Instance._ctx;
+
+        internal static void ResetPreviewTabs()
+        {
+            MsrDatacenterConsole inst = Instance;
+            inst._previewLastFingerprint = 0;
+            inst._previewLastSimRev = -1;
+            inst._ctx.SelectedHardwareScopeId = 0L;
+            inst._ctx.SelectedRackId = 0L;
+            inst._ctx.SelectedUnitId = 0L;
+            inst._ctx.SelectedContractId = 0;
+            inst._ctx.SelectedGroupName = string.Empty;
+            inst._ctx.HasExplicitGroupSelection = false;
+            inst._ctx.MsrVeSelection = default;
+            for (int i = 0; i < inst._tabs.Length; i++)
+                inst._tabs[i].OnComputerChanged(inst._ctx);
+        }
+
+        internal static void TogglePreviewPerfPopup() => Instance._perfPopup.Toggle();
+
+        internal static void DrawPreviewFrame(
+            MsrNetworkSnapshot snap,
+            List<MsrLinkedSiteSnapshot> linkedSites,
+            float topOffsetPx = 38f,
+            float padPx = 8f)
+        {
+            if (snap == null) return;
+            MsrDatacenterConsole inst = Instance;
+            inst._isOpen = true;
+            inst._isResumed = false;
+            inst._ctx.Motherboard = null;
+            inst._ctx.Snapshot = snap;
+            inst._ctx.ViewOnly = false;
+            inst._ctx.ViewOnlyReason = string.Empty;
+            inst._ctx.LinkedSites.Clear();
+            if (linkedSites != null)
+                inst._ctx.LinkedSites.AddRange(linkedSites);
+
+            if (inst._ctx.SelectedHardwareScopeId == 0L)
+                inst._ctx.SelectedHardwareScopeId = snap.ScopeId;
+            if (inst._ctx.MsrVeSelection.SiteScopeId == 0L)
+                inst._ctx.MsrVeSelection.SiteScopeId = snap.ScopeId;
+            inst._ctx.EnsureValidSelections();
+
+            int simRev = MsrHypervisorEngine.StateRevision ^ (MsrResearchEngine.ResearchRevision << 16);
+            if (inst._previewLastFingerprint != snap.StateFingerprint || inst._previewLastSimRev != simRev)
+            {
+                inst._previewLastFingerprint = snap.StateFingerprint;
+                inst._previewLastSimRev = simRev;
+                for (int i = 0; i < inst._tabs.Length; i++)
+                    inst._tabs[i].OnSnapshotRefreshed(inst._ctx);
+            }
+
+            using (MsrImGuiStyle.PushConsoleStyle())
+            {
+                float sw = MsrUiRuntime.ScreenWidth;
+                float sh = MsrUiRuntime.ScreenHeight;
+                float x = padPx;
+                float y = topOffsetPx + padPx;
+                float w = Mathf.Max(640f, sw - padPx * 2f);
+                float h = Mathf.Max(420f, sh - y - padPx);
+
+                ImGui.SetNextWindowPos(new Vector2(x, y), ImGuiCond.Always);
+                ImGui.SetNextWindowSize(new Vector2(w, h), ImGuiCond.Always);
+                ImGuiWindowFlags winFlags = ImGuiWindowFlags.NoSavedSettings |
+                                            ImGuiWindowFlags.NoMove |
+                                            ImGuiWindowFlags.NoResize |
+                                            ImGuiWindowFlags.NoCollapse;
+
+                string title = $"Datacenter Console  —  {snap.NetworkName}###MsrDatacenterConsoleV2";
+                bool keepOpen = true;
+                bool expanded = ImGui.Begin(title, ref keepOpen, winFlags);
+                try
+                {
+                    if (expanded)
+                    {
+                        inst.DrawTopToolbar(isLaptop: false, showTabs: true);
+                        ImGui.Separator();
+
+                        float footerReserve = MsrImGuiWidgets.LineHeight + 20f;
+                        float availH = Mathf.Max(160f, ImGui.GetContentRegionAvail().y - footerReserve);
+                        try
+                        {
+                            if (ImGui.BeginChild("##MainBody", new Vector2(0f, availH), false))
+                            {
+                                try
+                                {
+                                    inst.GetActiveTab()?.Draw(inst._ctx);
+                                }
+                                catch (Exception ex)
+                                {
+                                    MsrUiRuntime.LogException(ex);
+                                }
+                            }
+                        }
+                        finally
+                        {
+                            ImGui.EndChild();
+                        }
+
+                        ImGui.Separator();
+                        inst.DrawBottomStatusBar(isLaptop: false, locked: false, unlinked: false, outOfRange: false);
+                    }
+                }
+                finally
+                {
+                    ImGui.End();
+                }
+
+                for (int p = 0; p < inst._popupWindows.Count; p++)
+                {
+                    IMsrPopupWindow popup = inst._popupWindows[p];
+                    if (popup != null && popup.IsOpen)
+                    {
+                        try
+                        {
+                            popup.Draw(inst._ctx);
+                        }
+                        catch (Exception ex)
+                        {
+                            MsrUiRuntime.LogException(ex);
+                        }
+                    }
+                }
+            }
+        }
 
         public bool UnlockCursor => _isOpen && !_isResumed;
 
@@ -46,6 +173,8 @@ namespace ModularServerRack.UI
         private Vector2 _savedNormalSize;
         private bool _wantTextInput;
         private int _lastClosedFrame = -10;
+        private int _previewLastFingerprint;
+        private int _previewLastSimRev = -1;
         private MsrRackControlMotherboard _activeMotherboard;
         private float _nextSnapshotTime;
 
@@ -173,11 +302,12 @@ namespace ModularServerRack.UI
 
         private void CloseInternal()
         {
+            if (MsrUiRuntime.IsPreviewMode) return;
             if (!_isOpen) return;
             _isOpen = false;
             _isResumed = false;
             _wantTextInput = false;
-            _lastClosedFrame = Time.frameCount;
+            _lastClosedFrame = MsrUiRuntime.FrameCount;
             _activeMotherboard = null;
             _ctx.Motherboard = null;
             _ctx.TelemetryPopup?.Close();
@@ -196,6 +326,7 @@ namespace ModularServerRack.UI
 
         private void ApplyInputCapture(bool capture)
         {
+            if (MsrUiRuntime.IsPreviewMode) return;
             if (capture)
             {
                 if (CursorManager.Instance != null)
@@ -217,8 +348,8 @@ namespace ModularServerRack.UI
         private void RefreshSnapshot(bool force)
         {
             if (_activeMotherboard == null) return;
-            if (!force && Time.unscaledTime < _nextSnapshotTime) return;
-            _nextSnapshotTime = Time.unscaledTime + SnapshotRefreshInterval;
+            if (!force && MsrUiRuntime.UnscaledTime < _nextSnapshotTime) return;
+            _nextSnapshotTime = MsrUiRuntime.UnscaledTime + SnapshotRefreshInterval;
 
             long snapT0 = MsrPerfProfiler.Begin();
             _ctx.Snapshot = _activeMotherboard.CaptureSnapshot();
@@ -268,20 +399,20 @@ namespace ModularServerRack.UI
 
             using (MsrImGuiStyle.PushConsoleStyle())
             {
-                float maxW = Screen.width * 0.96f;
-                float maxH = Screen.height * 0.96f;
-                float initW = Mathf.Clamp(Screen.width * 0.88f, Mathf.Min(1380f, maxW), Mathf.Min(1680f, maxW));
-                float initH = Mathf.Clamp(Screen.height * 0.86f, Mathf.Min(820f, maxH), Mathf.Min(1040f, maxH));
+                float maxW = MsrUiRuntime.ScreenWidth * 0.96f;
+                float maxH = MsrUiRuntime.ScreenHeight * 0.96f;
+                float initW = Mathf.Clamp(MsrUiRuntime.ScreenWidth * 0.88f, Mathf.Min(1380f, maxW), Mathf.Min(1680f, maxW));
+                float initH = Mathf.Clamp(MsrUiRuntime.ScreenHeight * 0.86f, Mathf.Min(820f, maxH), Mathf.Min(1040f, maxH));
                 float minW = Mathf.Min(980f, maxW);
                 float minH = Mathf.Min(600f, maxH);
 
                 ImGuiWindowFlags winFlags = ImGuiWindowFlags.NoSavedSettings;
                 if (_isFullscreen)
                 {
-                    float padX = Mathf.Round(Screen.width * FullscreenPadFrac);
-                    float padY = Mathf.Round(Screen.height * FullscreenPadFrac);
-                    float fsW = Mathf.Max(minW, Screen.width - padX * 2f);
-                    float fsH = Mathf.Max(minH, Screen.height - padY * 2f);
+                    float padX = Mathf.Round(MsrUiRuntime.ScreenWidth * FullscreenPadFrac);
+                    float padY = Mathf.Round(MsrUiRuntime.ScreenHeight * FullscreenPadFrac);
+                    float fsW = Mathf.Max(minW, MsrUiRuntime.ScreenWidth - padX * 2f);
+                    float fsH = Mathf.Max(minH, MsrUiRuntime.ScreenHeight - padY * 2f);
                     ImGui.SetNextWindowPos(new Vector2(padX, padY), ImGuiCond.Always);
                     ImGui.SetNextWindowSize(new Vector2(fsW, fsH), ImGuiCond.Always);
                     winFlags |= ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoResize;
@@ -292,18 +423,18 @@ namespace ModularServerRack.UI
                     float restoreW = _hasSavedNormalRect ? Mathf.Clamp(_savedNormalSize.x, minW, maxW) : initW;
                     float restoreH = _hasSavedNormalRect ? Mathf.Clamp(_savedNormalSize.y, minH, maxH) : initH;
                     float restoreX = _hasSavedNormalRect
-                        ? Mathf.Clamp(_savedNormalPos.x, 0f, Mathf.Max(0f, Screen.width - restoreW))
-                        : (Screen.width - restoreW) * 0.5f;
+                        ? Mathf.Clamp(_savedNormalPos.x, 0f, Mathf.Max(0f, MsrUiRuntime.ScreenWidth - restoreW))
+                        : (MsrUiRuntime.ScreenWidth - restoreW) * 0.5f;
                     float restoreY = _hasSavedNormalRect
-                        ? Mathf.Clamp(_savedNormalPos.y, 0f, Mathf.Max(0f, Screen.height - restoreH))
-                        : (Screen.height - restoreH) * 0.5f;
+                        ? Mathf.Clamp(_savedNormalPos.y, 0f, Mathf.Max(0f, MsrUiRuntime.ScreenHeight - restoreH))
+                        : (MsrUiRuntime.ScreenHeight - restoreH) * 0.5f;
                     ImGui.SetNextWindowSize(new Vector2(restoreW, restoreH), ImGuiCond.Always);
                     ImGui.SetNextWindowPos(new Vector2(restoreX, restoreY), ImGuiCond.Always);
                 }
                 else
                 {
                     ImGui.SetNextWindowSize(new Vector2(initW, initH), ImGuiCond.FirstUseEver);
-                    ImGui.SetNextWindowPos(new Vector2((Screen.width - initW) * 0.5f, (Screen.height - initH) * 0.5f), ImGuiCond.FirstUseEver);
+                    ImGui.SetNextWindowPos(new Vector2((MsrUiRuntime.ScreenWidth - initW) * 0.5f, (MsrUiRuntime.ScreenHeight - initH) * 0.5f), ImGuiCond.FirstUseEver);
                 }
                 ImGui.SetNextWindowSizeConstraints(new Vector2(minW, minH), new Vector2(maxW, maxH));
 
@@ -370,7 +501,7 @@ namespace ModularServerRack.UI
                                         }
                                         catch (Exception ex)
                                         {
-                                            Debug.LogException(ex);
+                                            MsrUiRuntime.LogException(ex);
                                         }
                                     }
                                 }
@@ -409,7 +540,7 @@ namespace ModularServerRack.UI
                         }
                         catch (Exception ex)
                         {
-                            Debug.LogException(ex);
+                            MsrUiRuntime.LogException(ex);
                         }
                     }
                 }

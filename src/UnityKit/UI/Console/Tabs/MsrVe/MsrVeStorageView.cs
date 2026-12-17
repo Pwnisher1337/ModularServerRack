@@ -164,7 +164,8 @@ namespace ModularServerRack.UI
                         MsrGroupMemberSnapshot mem = snap.UnassignedGroup.Members[m];
                         if (mem.Unit.Kind != MsrUnitKind.Storage2U) continue;
                         string pos = MsrConsoleFormatters.FormatUnitURange(mem.Unit, "-");
-                        if (ImGui.Selectable($"{mem.Unit.DisplayName} ({mem.Rack.DisplayName} {pos}) · {MsrHardwareSpecs.FormatStorageTb(mem.Unit.Specs.StorageTb)}##veas_{mem.Unit.ReferenceId}", false))
+                        if (ImGui.Selectable($"{mem.Unit.DisplayName} ({mem.Rack.DisplayName} {pos}) · {MsrHardwareSpecs.FormatStorageTb(mem.Unit.Specs.StorageTb)}##veas_{mem.Unit.ReferenceId}", false) &&
+                            !ctx.GuardPreviewMutation($"Assign {mem.Unit.DisplayName} -> {grp.GroupName}"))
                         {
                             ctx.Motherboard.SendSetUnitGroup(mem.Unit.TargetThing, grp.GroupName);
                             feedback.Show($"Added '{mem.Unit.DisplayName}' to '{grp.GroupName}'.", 4.0f, MsrImGuiStyle.StatusOk);

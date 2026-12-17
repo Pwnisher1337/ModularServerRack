@@ -312,9 +312,9 @@ namespace ModularServerRack.UI
 
                     ImGui.Spacing();
                     bool invalidIso = _editTenancy == MsrVlanTenancyMode.SingleClientIsolated && activeContractsOnVlan > 1;
-                    if (MsrImGuiWidgets.ControlButton(dirty ? "Save VLAN Policy##EdVlSave" : "Apply VLAN Policy##EdVlSave",
+                    if (ctx.ControlButton(dirty ? "Save VLAN Policy##EdVlSave" : "Apply VLAN Policy##EdVlSave",
                             dirty ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.TonePrimary,
-                            disabled: ctx.ViewOnly || invalidIso))
+                            disabled: invalidIso))
                     {
                         ctx.Motherboard.SendUpsertClusterVlan(
                             anchorRack, grp.GroupName, vlan.VlanId, _editName, _editRouting, _editTenancy, _editQosPct);

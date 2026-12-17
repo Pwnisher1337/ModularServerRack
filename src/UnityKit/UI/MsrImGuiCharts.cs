@@ -305,7 +305,7 @@ namespace ModularServerRack.UI
             }
 
             // Mouse-X scrub crosshair & crash-safe tooltip
-            if (hovered && Cursor.visible && series != null && maxSamples >= 2)
+            if (hovered && MsrUiRuntime.CursorVisible && series != null && maxSamples >= 2)
             {
                 float mx = Mathf.Clamp(ImGui.GetIO().MousePos.x, pos.x + padL, pos.x + padL + plotW);
                 float t = (mx - (pos.x + padL)) / plotW;

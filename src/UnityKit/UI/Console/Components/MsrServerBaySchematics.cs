@@ -81,7 +81,7 @@ namespace ModularServerRack.UI
                 ImGui.PushID(cpuIdx);
                 ImGui.InvisibleButton("##CpuBay", new Vector2(cpuCardW, cpuH));
                 bool cpuHov = ImGui.IsItemHovered();
-                if (cpuHov && Cursor.visible)
+                if (cpuHov && MsrUiRuntime.CursorVisible)
                     MsrHardwareVisuals.DrawHardwareSlotTooltip(cpuSlot, unit.Kind);
                 ImGui.PopID();
 
@@ -125,7 +125,7 @@ namespace ModularServerRack.UI
                     ImGui.PushID(ramIdx);
                     ImGui.InvisibleButton("##RamBay", new Vector2(dimmW, dimmH));
                     bool ramHov = ImGui.IsItemHovered();
-                    if (ramHov && Cursor.visible)
+                    if (ramHov && MsrUiRuntime.CursorVisible)
                         MsrHardwareVisuals.DrawHardwareSlotTooltip(ramSlot, unit.Kind);
                     ImGui.PopID();
 
@@ -192,7 +192,7 @@ namespace ModularServerRack.UI
                 ImGui.PushID(gpuIdx);
                 ImGui.InvisibleButton("##GpuBay", new Vector2(gpuW, gpuH));
                 bool gpuHov = ImGui.IsItemHovered();
-                if (gpuHov && Cursor.visible)
+                if (gpuHov && MsrUiRuntime.CursorVisible)
                     MsrHardwareVisuals.DrawHardwareSlotTooltip(gpuSlot, unit.Kind);
                 ImGui.PopID();
 
@@ -265,7 +265,7 @@ namespace ModularServerRack.UI
                 ImGui.PushID(b);
                 ImGui.InvisibleButton("##SsdBay", new Vector2(cardW, cardH));
                 bool hovered = ImGui.IsItemHovered();
-                if (hovered && Cursor.visible)
+                if (hovered && MsrUiRuntime.CursorVisible)
                     MsrHardwareVisuals.DrawHardwareSlotTooltip(ss, MsrUnitKind.Storage2U);
                 ImGui.PopID();
 
@@ -349,7 +349,7 @@ namespace ModularServerRack.UI
                 ImGui.PushID(b);
                 bool bayClicked = ImGui.InvisibleButton("##NetBay", new Vector2(cardW, cardH));
                 bool hovered = ImGui.IsItemHovered();
-                if (hovered && Cursor.visible)
+                if (hovered && MsrUiRuntime.CursorVisible)
                     MsrHardwareVisuals.DrawHardwareSlotTooltip(ss, MsrUnitKind.Network1U);
                 ImGui.PopID();
 
@@ -483,7 +483,7 @@ namespace ModularServerRack.UI
                 {
                     if (clicked)
                         ctx.SelectedUnitId = blade.ReferenceId;
-                    if (hovered && Cursor.visible)
+                    if (hovered && MsrUiRuntime.CursorVisible)
                         MsrConsoleFormatters.DrawUnitHoverTooltip(blade);
 
                     Vector4 bCol = MsrImGuiStyle.GetBladeKindVec(blade.BladeKind);

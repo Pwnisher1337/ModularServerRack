@@ -99,7 +99,7 @@ namespace ModularServerRack.UI
         /// </summary>
         public static void ShowTooltip(string text)
         {
-            if (string.IsNullOrEmpty(text) || !Cursor.visible) return;
+            if (string.IsNullOrEmpty(text) || !MsrUiRuntime.CursorVisible) return;
             ImGui.BeginTooltip();
             ImGui.TextUnformatted(text);
             ImGui.EndTooltip();
@@ -550,7 +550,7 @@ namespace ModularServerRack.UI
                 }
             }
 
-            if (hovered && drawHoverTooltip != null && Cursor.visible)
+            if (hovered && drawHoverTooltip != null && MsrUiRuntime.CursorVisible)
                 drawHoverTooltip();
 
             ImGui.PopID();
@@ -968,7 +968,7 @@ namespace ModularServerRack.UI
             ImGui.SameLine();
             AlignRight(rightW, minGap: 8f);
             Badge(rightBadge, rightBadgeCol);
-            if (ImGui.IsItemHovered() && Cursor.visible && !string.IsNullOrEmpty(badgeTooltip))
+            if (ImGui.IsItemHovered() && MsrUiRuntime.CursorVisible && !string.IsNullOrEmpty(badgeTooltip))
                 ShowTooltip(badgeTooltip);
 
             ImGui.Separator();
@@ -1167,13 +1167,13 @@ namespace ModularServerRack.UI
         private Vector4 _color;
         private bool _hasColor;
 
-        public bool IsActive => !string.IsNullOrEmpty(_text) && Time.unscaledTime < _expireTime;
+        public bool IsActive => !string.IsNullOrEmpty(_text) && MsrUiRuntime.UnscaledTime < _expireTime;
         public string Text => IsActive ? _text : string.Empty;
 
         public void Show(string message, float durationSec = 4.5f, Vector4? color = null)
         {
             _text = message ?? string.Empty;
-            _expireTime = Time.unscaledTime + Mathf.Max(0.1f, durationSec);
+            _expireTime = MsrUiRuntime.UnscaledTime + Mathf.Max(0.1f, durationSec);
             _color = color ?? MsrImGuiStyle.AccentCyan;
             _hasColor = true;
         }
@@ -1303,7 +1303,7 @@ namespace ModularServerRack.UI
         private int _targetId;
         private float _expireTime;
 
-        public bool IsActive => _armed && Time.unscaledTime <= _expireTime;
+        public bool IsActive => _armed && MsrUiRuntime.UnscaledTime <= _expireTime;
 
         public bool IsPending(int targetId) => IsActive && _targetId == targetId;
 
@@ -1311,7 +1311,7 @@ namespace ModularServerRack.UI
         {
             _armed = true;
             _targetId = targetId;
-            _expireTime = Time.unscaledTime + Mathf.Max(0.5f, timeoutSec);
+            _expireTime = MsrUiRuntime.UnscaledTime + Mathf.Max(0.5f, timeoutSec);
         }
 
         public void Clear()
@@ -1323,7 +1323,7 @@ namespace ModularServerRack.UI
 
         public void TickExpiry()
         {
-            if (_armed && Time.unscaledTime > _expireTime)
+            if (_armed && MsrUiRuntime.UnscaledTime > _expireTime)
                 Clear();
         }
     }

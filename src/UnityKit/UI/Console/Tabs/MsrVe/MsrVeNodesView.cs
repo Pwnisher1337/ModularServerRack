@@ -113,7 +113,7 @@ namespace ModularServerRack.UI
                     ImGui.TableSetColumnIndex(1);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.UnitCompute,
                         $"{u.DisplayName} ({m.Rack.DisplayName} {MsrConsoleFormatters.FormatUnitURange(u, "-")} · {m.Rack.ChassisTempC:F0}°C)");
-                    if (ImGui.IsItemHovered() && Cursor.visible)
+                    if (ImGui.IsItemHovered() && MsrUiRuntime.CursorVisible)
                         MsrConsoleFormatters.DrawUnitHoverTooltip(u);
 
                     MsrRack12U hostAnchor = m.Rack?.RackRef ?? anchorRack;
@@ -139,7 +139,7 @@ namespace ModularServerRack.UI
                                 for (int r = 0; r <= 3; r++)
                                 {
                                     var opt = (MsrHostAffinityRole)r;
-                                    if (ImGui.Selectable(MsrHostAffinityHelper.FormatLabel(opt), opt == curAff))
+                                    if (ImGui.Selectable(MsrHostAffinityHelper.FormatLabel(opt), opt == curAff) && !ctx.GuardPreviewMutation($"Set Host Affinity -> {MsrHostAffinityHelper.FormatShort(opt)}"))
                                     {
                                         ctx.Motherboard.SendSetHostAffinity(hostAnchor, u.ReferenceId, opt);
                                         feedback.Show($"Host '{u.DisplayName}' role affinity set to {MsrHostAffinityHelper.FormatLabel(opt)}.", 3.5f, affCol);
@@ -246,7 +246,8 @@ namespace ModularServerRack.UI
                         MsrGroupMemberSnapshot mem = snap.UnassignedGroup.Members[m];
                         if (!mem.Unit.IsCompute) continue;
                         string pos = MsrConsoleFormatters.FormatUnitURange(mem.Unit, "-");
-                        if (ImGui.Selectable($"{mem.Unit.DisplayName} ({mem.Rack.DisplayName} {pos}) · {MsrConsoleFormatters.FormatMemberCompactSpecs(mem.Unit)}##veac_{mem.Unit.ReferenceId}", false))
+                        if (ImGui.Selectable($"{mem.Unit.DisplayName} ({mem.Rack.DisplayName} {pos}) · {MsrConsoleFormatters.FormatMemberCompactSpecs(mem.Unit)}##veac_{mem.Unit.ReferenceId}", false) &&
+                            !ctx.GuardPreviewMutation($"Assign {mem.Unit.DisplayName} -> {grp.GroupName}"))
                         {
                             ctx.Motherboard.SendSetUnitGroup(mem.Unit.TargetThing, grp.GroupName);
                             feedback.Show($"Added '{mem.Unit.DisplayName}' to '{grp.GroupName}'.", 4.0f, MsrImGuiStyle.StatusOk);

@@ -24,14 +24,14 @@ namespace ModularServerRack.UI
         {
             if (!_isOpen || !MsrPerfProfiler.Enabled) return;
 
-            float maxW = Screen.width * 0.85f;
-            float maxH = Screen.height * 0.88f;
-            float initW = Mathf.Clamp(Screen.width * 0.44f, 640f, Mathf.Min(820f, maxW));
-            float initH = Mathf.Clamp(Screen.height * 0.64f, 520f, Mathf.Min(720f, maxH));
+            float maxW = MsrUiRuntime.ScreenWidth * 0.85f;
+            float maxH = MsrUiRuntime.ScreenHeight * 0.88f;
+            float initW = Mathf.Clamp(MsrUiRuntime.ScreenWidth * 0.44f, 640f, Mathf.Min(820f, maxW));
+            float initH = Mathf.Clamp(MsrUiRuntime.ScreenHeight * 0.64f, 520f, Mathf.Min(720f, maxH));
 
             ImGui.SetNextWindowSize(new Vector2(initW, initH), ImGuiCond.FirstUseEver);
             ImGui.SetNextWindowPos(
-                new Vector2(Mathf.Max(20f, Screen.width - initW - 28f), 64f),
+                new Vector2(Mathf.Max(20f, MsrUiRuntime.ScreenWidth - initW - 28f), 64f),
                 ImGuiCond.FirstUseEver);
             ImGui.SetNextWindowSizeConstraints(new Vector2(540f, 440f), new Vector2(maxW, maxH));
 

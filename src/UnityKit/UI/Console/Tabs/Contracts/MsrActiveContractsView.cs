@@ -1202,7 +1202,7 @@ namespace ModularServerRack.UI
             else if (c.CanScale && c.Phase != MsrContractPhase.Terminating)
             {
                 bool aa = c.AutoApproveScaling;
-                if (ImGui.Checkbox($"Auto-Approve Scaling##aa_{c.ContractId}", ref aa) && !ctx.ViewOnly)
+                if (ImGui.Checkbox($"Auto-Approve Scaling##aa_{c.ContractId}", ref aa) && !ctx.ViewOnly && !ctx.GuardPreviewMutation("Auto-Approve Scaling"))
                 {
                     ctx.Motherboard.SendSetAutoApprove(c.ContractId, aa);
                     feedback.Show(aa ? $"Auto-Approve enabled for '{c.Title}'." : $"Auto-Approve disabled for '{c.Title}'.", 5.0f);
@@ -1608,7 +1608,7 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, $"Blocked: {blockReason}");
 
             ImGui.Spacing();
-            if (MsrImGuiWidgets.ControlButton("Start Live Migration##MigGo", MsrImGuiStyle.ToneOrange, !ready))
+            if (ctx.ControlButton("Start Live Migration##MigGo", MsrImGuiStyle.ToneOrange, !ready))
             {
                 MsrRack12U anchor = ctx.GetAnchorRackForSnapshot(srcSnap);
                 ctx.Motherboard.SendMigrateContract(anchor, c.ContractId, dstSnap.ScopeId, dstCluster, _migDestVlanId, _migAutoIsoVlan);

@@ -515,7 +515,7 @@ namespace ModularServerRack.UI
 
         public static void DrawVmDevicesTooltip(MsrVmInstance vm)
         {
-            if (vm == null || !Cursor.visible) return;
+            if (vm == null || !MsrUiRuntime.CursorVisible) return;
             ImGui.BeginTooltip();
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, $"{vm.Name} — Virtual Hardware Telemetry");
             ImGui.Separator();
@@ -604,7 +604,7 @@ namespace ModularServerRack.UI
 
         public static void DrawRackHoverTooltip(MsrRackSnapshot rack)
         {
-            if (rack == null || !Cursor.visible) return;
+            if (rack == null || !MsrUiRuntime.CursorVisible) return;
             ImGui.BeginTooltip();
             (string stTxt, Vector4 stCol) = GetRackStatus(rack);
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, rack.DisplayName);
@@ -638,7 +638,7 @@ namespace ModularServerRack.UI
 
         public static void DrawUnitHoverTooltip(MsrUnitSnapshot unit, int highlightSlotIdx = -1)
         {
-            if (unit == null || !Cursor.visible) return;
+            if (unit == null || !MsrUiRuntime.CursorVisible) return;
             ImGui.BeginTooltip();
             Vector4 accent = unit.Kind == MsrUnitKind.BladeCompute
                 ? MsrImGuiStyle.GetBladeKindVec(unit.BladeKind)

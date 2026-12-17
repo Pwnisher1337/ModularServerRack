@@ -188,7 +188,7 @@ namespace ModularServerRack.UI
             {
                 if (!vm.IsHostPinned)
                 {
-                    if (MsrImGuiWidgets.Button("Pin to Current Host##pin_cur", MsrImGuiStyle.TonePrimary))
+                    if (ctx.ControlButton("Pin to Current Host##pin_cur", MsrImGuiStyle.TonePrimary))
                     {
                         ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, vm.HostComputeRefId, pinned: true);
                         ctx.RequestRefresh();
@@ -197,7 +197,7 @@ namespace ModularServerRack.UI
                 }
                 else
                 {
-                    if (MsrImGuiWidgets.Button("Unpin (Allow Auto-Rebalance)##unpin_cur", MsrImGuiStyle.ToneDark))
+                    if (ctx.ControlButton("Unpin (Allow Auto-Rebalance)##unpin_cur", MsrImGuiStyle.ToneDark))
                     {
                         ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, 0L, pinned: false);
                         ctx.RequestRefresh();
@@ -273,7 +273,7 @@ namespace ModularServerRack.UI
                     if (!isCurrent || !vm.IsHostPinned)
                     {
                         string pinLbl = vm.HostComputeRefId == 0L ? "Assign & Pin##ap" : "Move & Pin##mp";
-                        if (MsrImGuiWidgets.Button(pinLbl, MsrImGuiStyle.TonePrimary))
+                        if (ctx.ControlButton(pinLbl, MsrImGuiStyle.TonePrimary))
                         {
                             ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, u.ReferenceId, pinned: true);
                             ImGui.CloseCurrentPopup();
@@ -283,7 +283,7 @@ namespace ModularServerRack.UI
                     if (!isCurrent)
                     {
                         string autoLbl = vm.HostComputeRefId == 0L ? "Assign & Auto##aa" : "Move & Repack##mr";
-                        if (MsrImGuiWidgets.Button(autoLbl, MsrImGuiStyle.ToneDark))
+                        if (ctx.ControlButton(autoLbl, MsrImGuiStyle.ToneDark))
                         {
                             ctx.Motherboard.SendSetVmHostPin(owner.ContractId, vm.VmId, u.ReferenceId, pinned: false);
                             ImGui.CloseCurrentPopup();

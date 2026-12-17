@@ -412,7 +412,7 @@ namespace ModularServerRack.UI
 
         private static void DrawDelayAndClockTooltip(MsrConsoleContext ctx, MsrVmInstance vm, MsrActiveContract con)
         {
-            if (!Cursor.visible || vm == null || con == null) return;
+            if (!MsrUiRuntime.CursorVisible || vm == null || con == null) return;
             (_, _, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(con.Archetype);
 
             ImGui.BeginTooltip();

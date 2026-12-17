@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="$(MSBuildThisFileDirectory)..\..\Directory.Build.props.user"
+          Condition="Exists('$(MSBuildThisFileDirectory)..\..\Directory.Build.props.user')" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>9.0</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>UiPreview</AssemblyName>
+    <RootNamespace>ModularServerRack.UiPreview</RootNamespace>
+    <Optimize>true</Optimize>
+
+    <StationeersDir Condition="'$(StationeersDir)' == '' and '$(STATIONEERS_DIR)' != ''">$(STATIONEERS_DIR)</StationeersDir>
+    <StationeersDir Condition="'$(StationeersDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Stationeers</StationeersDir>
+    <ManagedDir>$(StationeersDir)\rocketstation_Data\Managed</ManagedDir>
+    <PluginsDir>$(StationeersDir)\rocketstation_Data\Plugins\x86_64</PluginsDir>
+    <BepInExCoreDir>$(StationeersDir)\BepInEx\core</BepInExCoreDir>
+    <LaunchPadDir>$(StationeersDir)\BepInEx\plugins\StationeersLaunchPad</LaunchPadDir>
+    <LibConstructDll Condition="'$(LibConstructDll)' == ''">$(StationeersDir)\..\..\workshop\content\544550\3751750326\LibConstruct.dll</LibConstructDll>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>StationeersDir</_Parameter1>
+      <_Parameter2>$(StationeersDir)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>LibConstructDll</_Parameter1>
+      <_Parameter2>$(LibConstructDll)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\UnityKit\ModularServerRack.csproj" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="RG.ImGui">
+      <HintPath>$(ManagedDir)\RG.ImGui.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(ManagedDir)\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx">
+      <HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

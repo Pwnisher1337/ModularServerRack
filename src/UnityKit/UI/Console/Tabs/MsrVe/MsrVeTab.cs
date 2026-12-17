@@ -306,9 +306,12 @@ namespace ModularServerRack.UI
                         disableNonReady: true,
                         minWidth: 220f))
                 {
-                    ctx.Motherboard.SendEvacuateGroup(anchorRack, grp.GroupName, destGroup);
-                    _feedback.Show($"Started evacuating '{grp.GroupName}' -> '{destGroup}'.", 4.5f, MsrImGuiStyle.AccentOrange);
-                    ctx.RequestRefresh();
+                    if (!ctx.GuardPreviewMutation($"Evacuate {grp.GroupName} -> {destGroup}"))
+                    {
+                        ctx.Motherboard.SendEvacuateGroup(anchorRack, grp.GroupName, destGroup);
+                        _feedback.Show($"Started evacuating '{grp.GroupName}' -> '{destGroup}'.", 4.5f, MsrImGuiStyle.AccentOrange);
+                        ctx.RequestRefresh();
+                    }
                 }
                 ImGui.SameLine();
             }
@@ -620,7 +623,7 @@ namespace ModularServerRack.UI
                             : reason);
 
                     ImGui.Spacing();
-                    if (MsrImGuiWidgets.ControlButton("Start Migration##VeStartMigBtn", MsrImGuiStyle.ToneOrange, disabled: ctx.ViewOnly || !canMig))
+                    if (ctx.ControlButton("Start Migration##VeStartMigBtn", MsrImGuiStyle.ToneOrange, disabled: !canMig))
                     {
                         ctx.Motherboard.SendMigrateContract(srcAnchorRack, c.ContractId, dstSnap.ScopeId, _migDestCluster, _migDestVlanId, _migAutoCreateIso);
                         _feedback.Show($"Started live migration for '{c.Title}' -> '{_migDestCluster}' (VLAN {(_migAutoCreateIso ? "Auto" : _migDestVlanId.ToString())}).", 4.5f, MsrImGuiStyle.AccentCyan);

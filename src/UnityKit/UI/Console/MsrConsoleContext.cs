@@ -121,7 +121,31 @@ namespace ModularServerRack.UI
 
         public bool ControlButton(string label, MsrButtonTone tone, float minWidth = 0f)
         {
-            return MsrImGuiWidgets.ControlButton(label, tone, ViewOnly, minWidth);
+            return ControlButton(label, tone, disabled: false, minWidth: minWidth);
+        }
+
+        public bool ControlButton(string label, MsrButtonTone tone, bool disabled, float minWidth = 0f)
+        {
+            bool clicked = MsrImGuiWidgets.ControlButton(label, tone, ViewOnly || disabled, minWidth);
+            if (clicked && MsrUiRuntime.IsPreviewMode && Motherboard == null)
+            {
+                MsrUiRuntime.OnPreviewControlAction?.Invoke(label);
+                return false;
+            }
+            return clicked;
+        }
+
+        /// <summary>
+        /// Guards non-button interactive mutations (combos, checkboxes, inline Enter submits, popup actions)
+        /// when running in offline UiPreview without a live Stationeers Motherboard.
+        /// Returns true if the mutation was intercepted and the caller should skip Motherboard.Send*.
+        /// </summary>
+        public bool GuardPreviewMutation(string actionLabel)
+        {
+            if (Motherboard != null) return false;
+            if (MsrUiRuntime.IsPreviewMode)
+                MsrUiRuntime.OnPreviewControlAction?.Invoke(actionLabel);
+            return true;
         }
 
         // =====================================================================
@@ -247,7 +271,7 @@ namespace ModularServerRack.UI
             HasExplicitGroupSelection = true;
             _pendingGroupName = SelectedGroupName;
             _pendingGroupFallbackOldName = previousGroupName;
-            _pendingGroupExpireTime = Time.unscaledTime + holdSec;
+            _pendingGroupExpireTime = MsrUiRuntime.UnscaledTime + holdSec;
         }
 
         public void OpenSecurity()
@@ -374,7 +398,7 @@ namespace ModularServerRack.UI
             if (grp != null) return grp;
 
             if (!string.IsNullOrEmpty(_pendingGroupName) &&
-                Time.unscaledTime < _pendingGroupExpireTime &&
+                MsrUiRuntime.UnscaledTime < _pendingGroupExpireTime &&
                 !string.IsNullOrEmpty(_pendingGroupFallbackOldName))
             {
                 return FindGroup(snap, _pendingGroupFallbackOldName);
@@ -403,7 +427,7 @@ namespace ModularServerRack.UI
             }
 
             if (!string.IsNullOrEmpty(_pendingGroupName) &&
-                (Time.unscaledTime >= _pendingGroupExpireTime || FindGroup(_pendingGroupName) != null))
+                (MsrUiRuntime.UnscaledTime >= _pendingGroupExpireTime || FindGroup(_pendingGroupName) != null))
             {
                 _pendingGroupName = null;
                 _pendingGroupFallbackOldName = null;
@@ -417,7 +441,7 @@ namespace ModularServerRack.UI
             else if (!string.IsNullOrEmpty(SelectedGroupName) && FindGroup(SelectedGroupName) == null)
             {
                 bool awaitingPending = !string.IsNullOrEmpty(_pendingGroupName) &&
-                                       Time.unscaledTime < _pendingGroupExpireTime &&
+                                       MsrUiRuntime.UnscaledTime < _pendingGroupExpireTime &&
                                        string.Equals(SelectedGroupName, _pendingGroupName, StringComparison.OrdinalIgnoreCase);
                 if (!awaitingPending)
                     SelectedGroupName = Snapshot.Groups.Count > 0 ? Snapshot.Groups[0].GroupName : string.Empty;
@@ -449,7 +473,7 @@ namespace ModularServerRack.UI
                 {
                     bool awaitingPending = selSite == Snapshot &&
                                            !string.IsNullOrEmpty(_pendingGroupName) &&
-                                           Time.unscaledTime < _pendingGroupExpireTime &&
+                                           MsrUiRuntime.UnscaledTime < _pendingGroupExpireTime &&
                                            string.Equals(MsrVeSelection.ClusterName, _pendingGroupName, StringComparison.OrdinalIgnoreCase);
                     if (!awaitingPending && FindGroup(selSite, MsrVeSelection.ClusterName) == null)
                     {
@@ -467,7 +491,7 @@ namespace ModularServerRack.UI
             if (!string.IsNullOrEmpty(MonitoringGroupFilter) && FindGroup(MonitoringGroupFilter) == null)
             {
                 bool awaitingPendingFilter = !string.IsNullOrEmpty(_pendingGroupName) &&
-                                             Time.unscaledTime < _pendingGroupExpireTime &&
+                                             MsrUiRuntime.UnscaledTime < _pendingGroupExpireTime &&
                                              string.Equals(MonitoringGroupFilter, _pendingGroupName, StringComparison.OrdinalIgnoreCase);
                 bool matchLinked = false;
                 if (!awaitingPendingFilter)

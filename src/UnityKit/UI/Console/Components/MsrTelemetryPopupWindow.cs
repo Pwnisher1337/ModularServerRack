@@ -35,14 +35,14 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap = ctx.Snapshot;
             MsrNetworkLiveSummary live = _sampler.Latest;
 
-            float maxW = Screen.width * 0.80f;
-            float maxH = Screen.height * 0.88f;
+            float maxW = MsrUiRuntime.ScreenWidth * 0.80f;
+            float maxH = MsrUiRuntime.ScreenHeight * 0.88f;
             float initW = Mathf.Clamp(680f, 460f, maxW);
             float initH = Mathf.Clamp(640f, 400f, maxH);
 
             ImGui.SetNextWindowSize(new Vector2(initW, initH), ImGuiCond.FirstUseEver);
             ImGui.SetNextWindowPos(
-                new Vector2(Mathf.Max(24f, Screen.width - initW - 40f), 64f),
+                new Vector2(Mathf.Max(24f, MsrUiRuntime.ScreenWidth - initW - 40f), 64f),
                 ImGuiCond.FirstUseEver);
             ImGui.SetNextWindowSizeConstraints(new Vector2(400f, 340f), new Vector2(maxW, maxH));
 

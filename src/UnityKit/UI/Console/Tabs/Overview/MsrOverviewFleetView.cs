@@ -120,7 +120,7 @@ namespace ModularServerRack.UI
 
                     ImGui.TableSetColumnIndex(1);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, rack.DisplayName);
-                    if (ImGui.IsItemHovered() && Cursor.visible)
+                    if (ImGui.IsItemHovered() && MsrUiRuntime.CursorVisible)
                         MsrConsoleFormatters.DrawRackHoverTooltip(rack);
 
                     ImGui.TableSetColumnIndex(2);
@@ -131,7 +131,7 @@ namespace ModularServerRack.UI
 
                     ImGui.TableSetColumnIndex(3);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, MsrConsoleFormatters.FormatRackServerSummary(rack));
-                    if (ImGui.IsItemHovered() && Cursor.visible)
+                    if (ImGui.IsItemHovered() && MsrUiRuntime.CursorVisible)
                         MsrConsoleFormatters.DrawRackHoverTooltip(rack);
 
                     ImGui.TableSetColumnIndex(4);

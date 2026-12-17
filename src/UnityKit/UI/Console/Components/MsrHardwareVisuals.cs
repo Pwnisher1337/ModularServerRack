@@ -163,7 +163,7 @@ namespace ModularServerRack.UI
 
         public static void DrawHardwareSlotTooltip(MsrSlotSnapshot ss, MsrUnitKind unitKind)
         {
-            if (ss == null || !Cursor.visible) return;
+            if (ss == null || !MsrUiRuntime.CursorVisible) return;
             ImGui.BeginTooltip();
             if (ss.IsOccupied)
             {
