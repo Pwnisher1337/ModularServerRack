@@ -699,7 +699,7 @@ namespace ModularServerRack.UI
             Vector4 footCol;
             if (isActive && node.Phase == MsrResearchPhase.Computing && node.LiveRpPerSec > 0.01f)
             {
-                footTxt = $"{node.CoreFleetRunning + node.SweepWorkerCount} VM · {node.LiveRpPerSec * MsrConfig.ResearchSpeedMultiplier:F0} RP/s";
+                footTxt = $"{node.CoreFleetRunning + node.SweepWorkerCount} VM · {node.LiveRpPerSec * MsrDifficultyProfile.EffectiveResearchSpeedMult:F0} RP/s";
                 footCol = MsrImGuiStyle.AccentCyan;
             }
             else if (node.Unlocked)
@@ -999,7 +999,7 @@ namespace ModularServerRack.UI
         {
             if (node == null) return;
 
-            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float speedMult = MsrDifficultyProfile.EffectiveResearchSpeedMult;
             float nodeRpPerSec = (node.LiveRpPerSec > 0.001f ? node.LiveRpPerSec : MsrResearchEngine.TotalWorldRpPerSec) * speedMult;
             float totalRdPoolTb = MsrResearchEngine.TotalWorldRdFreeStorageTb;
             Vector4 branchCol = MsrResearchProgressView.GetBranchAccent(node.Branch);
@@ -1377,7 +1377,7 @@ namespace ModularServerRack.UI
                     bool anySwContended = false;
                     bool anySwCapped = false;
                     bool allSwDraining = true;
-                    float spdMult = MsrConfig.ResearchSpeedMultiplier;
+                    float spdMult = MsrDifficultyProfile.EffectiveResearchSpeedMult;
 
                     for (int i = 0; i < sweepCount; i++)
                     {

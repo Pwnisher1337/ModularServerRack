@@ -1,0 +1,262 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MsrContractPack SchemaVersion="1" Author="ModularServerRack" PackId="builtin_story_arcs">
+
+  <!-- ===================== 1. ODA (Offworld Development Agency) ===================== -->
+  <StoryContract Id="story_oda_01" Faction="ODA" Stage="1" Path="CloudVms" Tier="1" Mode="SlaContinuous" Size="Low" TermDays="4" BonusRepXp="75"
+                 Title="Stationeer Program Beacon Sync" VmPrefix="oda" CoreRoles="gw,ing,tsdb,api" ScaleRoles="ing,api">
+    <Brief>Frida Stuppen's old ODA motto was 'let the cabling be as the nerve and the vessel.' The Offworld Development Agency needs a reliable outpost telemetry node to synchronize survival beacons across newly deployed Stationeer habitats.</Brief>
+    <CompletionNote>ODA logged your outpost as a Certified Colonial Relay — unlocking Stage 2 regional registry tenders.</CompletionNote>
+    <Shape CpuMul="0.95" StorageMul="1.15" WanMul="1.15" PayoutMul="1.20" />
+  </StoryContract>
+  <StoryContract Id="story_oda_02" Faction="ODA" Stage="2" PrereqId="story_oda_01" Path="CloudVms" Tier="2" Mode="SlaContinuous" Size="Medium" TermDays="7" BonusRepXp="140"
+                 Title="Offworld Charter Census Registry" VmPrefix="oda" CoreRoles="lb,auth,api,db,aud" ScaleRoles="api,db">
+    <Brief>With commercial colonies outgrowing Earth oversight, the ODA needs an independent colonial census and life-support compliance ledger free of corporate tampering by Sinotai or Recurso.</Brief>
+    <CompletionNote>ODA commended your clean audit ledger and nominated your datacenter for the Stage 3 Federation Core.</CompletionNote>
+    <Shape RamMul="1.20" StorageMul="1.35" PayoutMul="1.25" />
+    <Security RequirePin="true" />
+  </StoryContract>
+  <StoryContract Id="story_oda_03" Faction="ODA" Stage="3" PrereqId="story_oda_02" Path="CloudVms" Tier="3" Mode="SlaContinuous" Size="High" TermDays="10" BonusRepXp="260"
+                 Title="UN Solar Charter Federation Core" VmPrefix="oda" CoreRoles="lb,gw,auth,api,db,cache" ScaleRoles="api,wrk">
+    <Brief>The 4th Decannual Stationeer Solar Conference is ratifying orbital traffic and rescue protocols across every settled body. Host the authoritative UN-ODA federation backbone with zero throttling.</Brief>
+    <CompletionNote>ODA Story Arc Complete! Your datacenter is now enshrined in the Offworld Development Agency charter directory.</CompletionNote>
+    <Shape VmCountMul="1.15" WanMul="1.25" PayoutMul="1.35" />
+    <Security ExtraMinWanTier="2" RequirePin="true" RequireZeroThrottle="true" />
+  </StoryContract>
+
+  <!-- ===================== 2. XIGO ===================== -->
+  <StoryContract Id="story_xigo_01" Faction="Xigo" Stage="1" Path="CloudVms" Tier="1" Mode="SlaContinuous" Size="Low" TermDays="4" BonusRepXp="75"
+                 Title="Xigo Price-Index Edge Shard" VmPrefix="xigo" CoreRoles="lb,web,cache,db" ScaleRoles="web,cache">
+    <Brief>Before Xigo employed 1.5% of humanity, it started as a humble price-comparison site. Spin up a local market-index shard tracking offworld component pricing for Xigo's distribution algorithms.</Brief>
+    <CompletionNote>Xigo's automated procurement bot rated your latency top-decile — Stage 2 distribution mesh unlocked.</CompletionNote>
+    <Shape RamMul="1.20" PayoutMul="1.18" />
+  </StoryContract>
+  <StoryContract Id="story_xigo_02" Faction="Xigo" Stage="2" PrereqId="story_xigo_01" Path="CloudVms" Tier="2" Mode="SlaContinuous" Size="Medium" TermDays="7" BonusRepXp="150"
+                 Title="Pan-System Distribution Mesh" VmPrefix="xigo" CoreRoles="lb,api,erp,cache,db" ScaleRoles="api,sync">
+    <Brief>No analyst can draw where Xigo begins or ends — from OK-Zoomer microwaves to Freezy Boi coolers, every supply crate moves through their cloud. Host a regional logistics sync mesh through diurnal demand surges.</Brief>
+    <CompletionNote>Xigo Regional Ops cleared your cluster for their Stage 3 flagship dedicated commerce spine.</CompletionNote>
+    <Shape VmCountMul="1.15" MaxScaleMul="1.30" RamMul="1.25" PayoutMul="1.26" />
+  </StoryContract>
+  <StoryContract Id="story_xigo_03" Faction="Xigo" Stage="3" PrereqId="story_xigo_02" Path="FinancialTrading" Tier="4" Mode="SlaContinuous" Size="DedicatedGroup" TermDays="14" BonusRepXp="320"
+                 Title="Xigo Universal Commerce Spine" VmPrefix="xigo" CoreRoles="fix,mtch,ledg,cache,aud" ScaleRoles="mtch,clr">
+    <Brief>Xigo is leasing an entire exclusive cluster to settle simultaneous commodity, fabrication, and retail ledgers across Earth, Mars, and the Belt. Dedicated hardware floor, zero-throttle SLA.</Brief>
+    <CompletionNote>Xigo Story Arc Complete! The Xigo 'X' officially lists your facility as a Tier-1 System Backbone Partner.</CompletionNote>
+    <Shape CpuMul="1.15" RamMul="1.25" WanMul="1.25" PayoutMul="1.40" />
+    <Security ExtraMinWanTier="3" RequirePin="true" RequireZeroThrottle="true" />
+  </StoryContract>
+
+  <!-- ===================== 3. HIIRAGI COMMUNICATIONS ===================== -->
+  <StoryContract Id="story_hiiragi_01" Faction="Hiiragi" Stage="1" Path="MediaEntertainment" Tier="1" Mode="SlaContinuous" Size="Low" TermDays="4" BonusRepXp="80"
+                 Title="Offworld PCD Messaging Relay" VmPrefix="hiir" CoreRoles="ing,edge,rel,cache" ScaleRoles="edge,rel">
+    <Brief>If a Stationeer called home this week, it crossed Noboru Hiiragi's network. Deploy a regional Personal Communication Device (PCD) packet relay to trim light-lag jitter for nearby outposts.</Brief>
+    <CompletionNote>Hiiragi Telecom certified your uplink quality — Stage 2 trans-solar broadcast relay unlocked.</CompletionNote>
+    <Shape WanMul="1.15" PayoutMul="1.20" />
+  </StoryContract>
+  <StoryContract Id="story_hiiragi_02" Faction="Hiiragi" Stage="2" PrereqId="story_hiiragi_01" Path="MediaEntertainment" Tier="2" Mode="SlaContinuous" Size="Medium" TermDays="7" BonusRepXp="155"
+                 Title="Trans-Solar Sub-Brand Broadcast Hub" VmPrefix="hiir" CoreRoles="ing,mux,xcod,cdn,edge" ScaleRoles="xcod,edge">
+    <Brief>Hiiragi quietly owns dozens of regional colonial media brands. Transcode and route live news, voice streams, and orbital sports across your WAN pipe without dropping frames.</Brief>
+    <CompletionNote>Hiiragi Network Operations upgraded your peering tier — Stage 3 HoloNet Core unlocked.</CompletionNote>
+    <Shape AddGpuBaseCores="8" StorageMul="1.25" WanMul="1.25" PayoutMul="1.28" />
+    <Security ExtraMinWanTier="2" />
+  </StoryContract>
+  <StoryContract Id="story_hiiragi_03" Faction="Hiiragi" Stage="3" PrereqId="story_hiiragi_02" Path="MediaEntertainment" Tier="4" Mode="SlaContinuous" Size="High" TermDays="12" BonusRepXp="300"
+                 Title="Hiiragi System-Wide HoloNet Core" VmPrefix="hiir" CoreRoles="ing,mux,vr,cdn,edge" ScaleRoles="vr,edge">
+    <Brief>Noboru Hiiragi's flagship expansion merges terrestrial telecoms with live holographic presence across the inner Solar System. Maintain massive WAN egress with zero thermal throttling.</Brief>
+    <CompletionNote>Hiiragi Story Arc Complete! Your datacenter now serves as an anchor exchange on the trans-Solar PCD backbone.</CompletionNote>
+    <Shape VmCountMul="1.15" AddGpuBaseCores="16" WanMul="1.35" PayoutMul="1.40" />
+    <Security ExtraMinWanTier="3" RequireZeroThrottle="true" />
+  </StoryContract>
+
+  <!-- ===================== 4. SINOTAI ===================== -->
+  <StoryContract Id="story_sinotai_01" Faction="Sinotai" Stage="1" Path="CloudVms" Tier="1" Mode="SlaContinuous" Size="Low" TermDays="4" BonusRepXp="80"
+                 Title="Sinotai Solar &amp; Atmos Telemetry" VmPrefix="sino" CoreRoles="gw,scada,tsdb,alrt" ScaleRoles="scada,tsdb">
+    <Brief>A common joke offworld says it's impossible to breathe or generate a Watt without Sinotai. Host real-time network analyzer and solar-tracking telemetry for Sinotai's local colonial bureau.</Brief>
+    <CompletionNote>Sinotai's administrative office stamped your compliance dossier — Stage 2 Grid SCADA unlocked.</CompletionNote>
+    <Shape StorageMul="1.20" IoMul="1.15" PayoutMul="1.20" />
+  </StoryContract>
+  <StoryContract Id="story_sinotai_02" Faction="Sinotai" Stage="2" PrereqId="story_sinotai_01" Path="FinancialTrading" Tier="2" Mode="SlaContinuous" Size="Medium" TermDays="8" BonusRepXp="165"
+                 Title="Mars Gigawatt Grid &amp; Refinery Desk" VmPrefix="sino" CoreRoles="fix,scada,exec,ledg,risk" ScaleRoles="exec,risk">
+    <Brief>Having built the first gigawatt offworld grid and first space-borne fuel refinery, Sinotai balances regional energy futures and propellant allocation through tight low-latency clearing nodes.</Brief>
+    <CompletionNote>Sinotai Energy Bureau granted preferred-partner clearance — Stage 3 Manaus MOU Clearinghouse unlocked.</CompletionNote>
+    <Shape CpuMul="1.15" WanMul="1.20" PayoutMul="1.30" />
+    <Security RequirePin="true" RequireZeroThrottle="true" />
+  </StoryContract>
+  <StoryContract Id="story_sinotai_03" Faction="Sinotai" Stage="3" PrereqId="story_sinotai_02" Path="FinancialTrading" Tier="4" Mode="SlaContinuous" Size="DedicatedGroup" TermDays="14" BonusRepXp="330"
+                 Title="Manaus Elevator Sovereign Clearinghouse" VmPrefix="sino" CoreRoles="fix,clr,setl,ledg,aud" ScaleRoles="clr,setl">
+    <Brief>Sinotai's soft-power MOU with Recurso Espaciais channels massive orbital fuel and cargo tariffs up the Manaus Space Elevator. Dedicate an exclusive zero-throttle cluster to clear state-level treaties.</Brief>
+    <CompletionNote>Sinotai Story Arc Complete! Few spacefaring organizations operate without Sinotai — and now Sinotai operates through you.</CompletionNote>
+    <Shape CpuMul="1.20" RamMul="1.25" WanMul="1.30" PayoutMul="1.42" />
+    <Security ExtraMinWanTier="3" RequirePin="true" RequireZeroThrottle="true" />
+  </StoryContract>
+
+  <!-- ===================== 5. EXMIN ===================== -->
+  <StoryContract Id="story_exmin_01" Faction="ExMin" Stage="1" Path="ScientificSims" Tier="1" Mode="BatchJob" Size="Low" BonusRepXp="85"
+                 Title="Lorenz Spectrometer Calibration Batch" VmPrefix="exmn" CoreRoles="ctrl,assay,spec" ScaleRoles="assay">
+    <Brief>ExMin's Swiss-German engineering teams designed the Lorenz atmos analyzer and offworld drill rigs. Crunch raw spectral sweeps from a new prospecting belt to tune rare-earth detection models.</Brief>
+    <CompletionNote>ExMin Exploration verified your calibration curves — Stage 2 post-Sisyphus survey unlocked.</CompletionNote>
+    <Shape CpuMul="1.05" BatchDurationMul="0.90" PayoutMul="1.25" />
+  </StoryContract>
+  <StoryContract Id="story_exmin_02" Faction="ExMin" Stage="2" PrereqId="story_exmin_01" Path="ScientificSims" Tier="2" Mode="BatchJob" Size="Medium" BonusRepXp="160"
+                 Title="Post-Sisyphus Belt Prospecting Sim" VmPrefix="exmn" CoreRoles="sched,seis,assay,grid" ScaleRoles="seis,assay">
+    <Brief>Ever since the 2079 Sisyphus disaster banned asteroid shifting, ExMin must mine rare earths in situ while fending off Recurso. Process massive seismic fracture maps before rivals stake the claim.</Brief>
+    <CompletionNote>ExMin Zürich HQ beat Recurso to the claim — Stage 3 Deep-Core Survey unlocked.</CompletionNote>
+    <Shape StorageMul="1.50" IoMul="1.30" BatchDurationMul="1.15" PayoutMul="1.32" />
+  </StoryContract>
+  <StoryContract Id="story_exmin_03" Faction="ExMin" Stage="3" PrereqId="story_exmin_02" Path="ScientificSims" Tier="3" Mode="BatchJob" Size="High" BonusRepXp="280"
+                 Title="Deep-Core Rare-Earth Extraction Twin" VmPrefix="exmn" CoreRoles="ctrl,therm,fem,assay" ScaleRoles="therm,fem">
+    <Brief>Model high-pressure thermal-drill bores across an entire metallic planetoid for ExMin's flagship rare-earth extraction campaign feeding the Manaus Space Elevator.</Brief>
+    <CompletionNote>ExMin Story Arc Complete! Your datacenter is now ExMin's contracted offworld computational geology partner.</CompletionNote>
+    <Shape CpuMul="1.25" AddGpuBaseCores="16" StorageMul="1.50" BatchDurationMul="1.25" PayoutMul="1.42" />
+  </StoryContract>
+
+  <!-- ===================== 6. RECURSO ESPACIAIS ===================== -->
+  <StoryContract Id="story_recurso_01" Faction="RecursoEspaciais" Stage="1" Path="CloudVms" Tier="1" Mode="SlaContinuous" Size="Low" TermDays="4" BonusRepXp="75"
+                 Title="Manaus Elevator Ore Manifest Grid" VmPrefix="recr" CoreRoles="lb,cache,sync,db" ScaleRoles="cache,sync">
+    <Brief>Recurso Espaciais ships staggering tonnage of raw iron, copper, and cobalt up Brazil's Manaus Space Elevator. Keep their bulk ore manifests moving — they care about uptime, not paperwork.</Brief>
+    <CompletionNote>Recurso Logistics wired your fee promptly — Stage 2 bulk mineral exchange unlocked.</CompletionNote>
+    <Shape RamMul="1.25" StorageMul="1.20" PayoutMul="1.22" />
+  </StoryContract>
+  <StoryContract Id="story_recurso_02" Faction="RecursoEspaciais" Stage="2" PrereqId="story_recurso_01" Path="FinancialTrading" Tier="2" Mode="SlaContinuous" Size="Medium" TermDays="7" BonusRepXp="155"
+                 Title="Belt Bulk Commodity Arbitrage Desk" VmPrefix="recr" CoreRoles="feed,arb,exec,book" ScaleRoles="arb,exec">
+    <Brief>With ExMin cornering rare earths, Recurso dominates sheer mineral volume — and ODA tends to look the other way. Host their high-volume ore futures desk without losing market sync.</Brief>
+    <CompletionNote>Recurso Directors noted 'in space, we all live in glass houses' — Stage 3 Cold Escrow Vault unlocked.</CompletionNote>
+    <Shape WanMul="1.20" PayoutMul="1.30" />
+    <Security RequirePin="true" />
+  </StoryContract>
+  <StoryContract Id="story_recurso_03" Faction="RecursoEspaciais" Stage="3" PrereqId="story_recurso_02" Path="ColdStorage" Tier="3" Mode="SlaContinuous" Size="High" TermDays="10" BonusRepXp="275"
+                 Title="Glass-House Orbital Customs Vault" VmPrefix="recr" CoreRoles="kms,vault,arch,aud" ScaleRoles="vault,arch">
+    <Brief>Store petabytes of Manaus elevator tonnage logs, asteroid survey telemetry, and politically sensitive shipping manifests behind PIN-protected SAN storage. Zero questions asked.</Brief>
+    <CompletionNote>Recurso Espaciais Story Arc Complete! You've earned ironclad standing with the Manaus Elevator syndicate.</CompletionNote>
+    <Shape StorageMul="1.45" IoMul="1.35" PayoutMul="1.38" />
+    <Security RequirePin="true" />
+  </StoryContract>
+
+  <!-- ===================== 7. AGRIZERO ===================== -->
+  <StoryContract Id="story_agrizero_01" Faction="Agrizero" Stage="1" Path="CloudVms" Tier="1" Mode="SlaContinuous" Size="Low" TermDays="4" BonusRepXp="80"
+                 Title="Agrizero Hydroponics Telemetry Mesh" VmPrefix="agri" CoreRoles="gw,ing,tsdb,alrt" ScaleRoles="ing,tsdb">
+    <Brief>Agrizero's mission is feeding 1 million humans in space with self-contained bio-factories. Ingest real-time CO2, water, and photosynthesis telemetry from their regional hydroponic trays.</Brief>
+    <CompletionNote>Agrizero Botany Division confirmed zero crop loss — Stage 2 Belt Bio-Factory Genome Run unlocked.</CompletionNote>
+    <Shape StorageMul="1.25" IoMul="1.20" PayoutMul="1.22" />
+  </StoryContract>
+  <StoryContract Id="story_agrizero_02" Faction="Agrizero" Stage="2" PrereqId="story_agrizero_01" Path="ScientificSims" Tier="2" Mode="BatchJob" Size="Medium" BonusRepXp="165"
+                 Title="Belt Ice-Asteroid Bio-Factory Genomics" VmPrefix="agri" CoreRoles="ctrl,fold,bio,mesh" ScaleRoles="fold,bio">
+    <Brief>Out in the Asteroid Belt, ice is abundant but sunlight is scarce. Fold cold-tolerant, high-yield plant genomes to supply ODA, Sinotai, and ExMin stations through the Trader Network.</Brief>
+    <CompletionNote>Agrizero patented three new Belt cultivars — Stage 3 One-Million-Colonists Harvest Twin unlocked.</CompletionNote>
+    <Shape AddGpuBaseCores="10" RamMul="1.30" BatchDurationMul="1.15" PayoutMul="1.34" />
+  </StoryContract>
+  <StoryContract Id="story_agrizero_03" Faction="Agrizero" Stage="3" PrereqId="story_agrizero_02" Path="ScientificSims" Tier="3" Mode="SlaContinuous" Size="High" TermDays="10" BonusRepXp="285"
+                 Title="Million-Colonist Bio-Factory Digital Twin" VmPrefix="agri" CoreRoles="ctrl,clim,tsdb,bio,cfd" ScaleRoles="clim,cfd">
+    <Brief>Run a live planetary-scale closed-loop atmosphere and irrigation twin coordinating dozens of Agrizero orbital bio-factories simultaneously.</Brief>
+    <CompletionNote>Agrizero Story Arc Complete! Your servers help keep a million offworld colonists fed.</CompletionNote>
+    <Shape RamMul="1.30" StorageMul="1.60" WanMul="1.25" PayoutMul="1.38" />
+  </StoryContract>
+
+  <!-- ===================== 8. ASURA BIOMEDIA ===================== -->
+  <StoryContract Id="story_asura_01" Faction="AsuraBiomedia" Stage="1" Path="ColdStorage" Tier="1" Mode="SlaContinuous" Size="Low" TermDays="4" BonusRepXp="80"
+                 Title="Asura Colonial Clinic Records Vault" VmPrefix="asur" CoreRoles="idx,vault,repl" ScaleRoles="vault">
+    <Brief>Ashan Gurwaja built Asura Biomedia to integrate everything from pharmaceuticals to offworld hospital care. Host an encrypted regional patient and injector-batch archive on redundant SAN.</Brief>
+    <CompletionNote>Asura Compliance verified 100% checksum integrity — Stage 2 Pharma Bio-Bank unlocked.</CompletionNote>
+    <Shape StorageMul="1.15" PayoutMul="1.20" />
+  </StoryContract>
+  <StoryContract Id="story_asura_02" Faction="AsuraBiomedia" Stage="2" PrereqId="story_asura_01" Path="ColdStorage" Tier="2" Mode="SlaContinuous" Size="Medium" TermDays="8" BonusRepXp="165"
+                 Title="Mumbai Pharma Acquisition Bio-Bank" VmPrefix="asur" CoreRoles="idx,seq,mirr,aud" ScaleRoles="seq,mirr">
+    <Brief>Asura just swallowed three competing offworld biotech firms and needs rapid PIN-protected SAN ingestion for decades of pharmaceutical trials and cellular regeneration research.</Brief>
+    <CompletionNote>Asura Corporate smiled: 'We're in you.' Stage 3 Sovereign Cryo-Genetics Archive unlocked.</CompletionNote>
+    <Shape StorageMul="1.30" IoMul="1.30" PayoutMul="1.30" />
+    <Security RequirePin="true" />
+  </StoryContract>
+  <StoryContract Id="story_asura_03" Faction="AsuraBiomedia" Stage="3" PrereqId="story_asura_02" Path="ColdStorage" Tier="4" Mode="SlaContinuous" Size="High" TermDays="12" BonusRepXp="310"
+                 Title="Asura Sovereign Cryo-Genetics Repository" VmPrefix="asur" CoreRoles="kms,seq,vault,scrub,aud" ScaleRoles="vault,scrub">
+    <Brief>Host the primary offworld backup of Asura Biomedia's human genome and organ-regeneration database — strict zero-throttle integrity scrubbing and PIN-secured storage.</Brief>
+    <CompletionNote>Asura Biomedia Story Arc Complete! Your vaults safeguard the System's largest healthcare empire.</CompletionNote>
+    <Shape StorageMul="1.40" IoMul="1.40" PayoutMul="1.42" />
+    <Security RequirePin="true" RequireZeroThrottle="true" />
+  </StoryContract>
+
+  <!-- ===================== 9. TK SYSTEMS ===================== -->
+  <StoryContract Id="story_tk_01" Faction="TKSystems" Stage="1" Path="CadRendering" Tier="1" Mode="BatchJob" Size="Low" BonusRepXp="80"
+                 Title="Kigamboni Chute Kinetic Stress Sim" VmPrefix="tks" CoreRoles="disp,fea,rnd" ScaleRoles="fea">
+    <Brief>Tanzanian Kinetic Systems pivoted from brute-force weapons to high-speed goods conveyors ('what is a gun but a high-speed goods conveyor?'). Run kinetic impact FEA for their next chute line.</Brief>
+    <CompletionNote>TK Systems Dar es Salaam loved the telemetry — Stage 2 Sorter &amp; Silo Topology unlocked.</CompletionNote>
+    <Shape CpuMul="1.15" BatchDurationMul="0.90" PayoutMul="1.24" />
+  </StoryContract>
+  <StoryContract Id="story_tk_02" Faction="TKSystems" Stage="2" PrereqId="story_tk_01" Path="CadRendering" Tier="2" Mode="BatchJob" Size="Medium" BonusRepXp="160"
+                 Title="High-Speed Conveyor &amp; Sorter CAD Suite" VmPrefix="tks" CoreRoles="disp,cad,fea,mesh" ScaleRoles="cad,fea">
+    <Brief>Jointly engineered with CHAC under Afro-Sino trade accords, TK's next-gen high-velocity chute junctions need full multi-node CAD raytracing and thermal jam simulations.</Brief>
+    <CompletionNote>TK Systems approved production molds — Stage 3 Automated Freightway Render unlocked.</CompletionNote>
+    <Shape GpuMul="1.15" RamMul="1.25" BatchDurationMul="1.10" PayoutMul="1.30" />
+  </StoryContract>
+  <StoryContract Id="story_tk_03" Faction="TKSystems" Stage="3" PrereqId="story_tk_02" Path="CadRendering" Tier="3" Mode="BatchJob" Size="High" BonusRepXp="280"
+                 Title="Afro-Sino Orbital Freightway Digital Twin" VmPrefix="tks" CoreRoles="disp,rt,fea,den,tex" ScaleRoles="rt,fea">
+    <Brief>Simulate a kilometer-long zero-G automated chute and mass-driver cargo spine linking orbital docks to planetary silos at full photorealistic and kinetic fidelity.</Brief>
+    <CompletionNote>TK Systems Story Arc Complete! Your render farm powers the fastest cargo logistics in the Solar System.</CompletionNote>
+    <Shape CpuMul="1.20" GpuMul="1.30" StorageMul="1.50" BatchDurationMul="1.25" PayoutMul="1.40" />
+  </StoryContract>
+
+  <!-- ===================== 10. CHAC ===================== -->
+  <StoryContract Id="story_chac_01" Faction="CHAC" Stage="1" Path="CadRendering" Tier="1" Mode="BatchJob" Size="Low" BonusRepXp="80"
+                 Title="CHAC 3D-Print Modular Tolerance Run" VmPrefix="chac" CoreRoles="disp,cad,rnd" ScaleRoles="cad">
+    <Brief>Known as 'armorer to the Solar System,' CHAC builds pragmatic, 3D-printable hardware with maximum part reuse. Validate print tolerances across 40 interchangeable offworld assemblies.</Brief>
+    <CompletionNote>CHAC Production Foundry signed off on the meshes — Stage 2 Sinotai Fleet Fabrication unlocked.</CompletionNote>
+    <Shape GpuMul="0.95" BatchDurationMul="0.90" PayoutMul="1.22" />
+  </StoryContract>
+  <StoryContract Id="story_chac_02" Faction="CHAC" Stage="2" PrereqId="story_chac_01" Path="CadRendering" Tier="2" Mode="BatchJob" Size="Medium" BonusRepXp="160"
+                 Title="Sinotai Space-Force Kit CAD Batch" VmPrefix="chac" CoreRoles="disp,fea,rt,den" ScaleRoles="fea,rt">
+    <Brief>Founded in 2085 to arm Sinotai's space forces, CHAC is refreshing its entire modular offworld equipment catalog in partnership with TK Systems. Deliver verified stress &amp; thermal models.</Brief>
+    <CompletionNote>CHAC Quartermasters cleared your site for their Stage 3 secured manufacturing enclave.</CompletionNote>
+    <Shape CpuMul="1.20" GpuMul="1.15" BatchDurationMul="1.15" PayoutMul="1.30" />
+  </StoryContract>
+  <StoryContract Id="story_chac_03" Faction="CHAC" Stage="3" PrereqId="story_chac_02" Path="BlackBoxDefense" Tier="3" Mode="SlaContinuous" Size="High" TermDays="10" BonusRepXp="290"
+                 Title="Solar Armorer Fabrication Enclave" VmPrefix="chac" CoreRoles="hsm,cad,enc,vlt,aud" ScaleRoles="enc,vlt">
+    <Brief>Host CHAC's encrypted master blueprint repository and automated foundry distribution ledger inside a hardened L2 Black-Box enclave serving Sinotai orbital garrisons.</Brief>
+    <CompletionNote>CHAC Story Arc Complete! 'Nothing fancy — just never fails.' Your enclave carries the CHAC seal.</CompletionNote>
+    <Shape StorageMul="1.50" PayoutMul="1.38" />
+    <Security RequirePin="true" RequireBlackBox="true" />
+  </StoryContract>
+
+  <!-- ===================== 11. GEFABRIK (Gewehrfabrik GmbH) ===================== -->
+  <StoryContract Id="story_gefabrik_01" Faction="GeFabrik" Stage="1" Path="CadRendering" Tier="2" Mode="BatchJob" Size="Low" BonusRepXp="120"
+                 Title="GeFabrik 'Ganz' Tolerance Qualification" VmPrefix="gefb" CoreRoles="disp,fea,mesh" ScaleRoles="fea">
+    <Brief>Gewehrfabrik GmbH single-handedly salvaged German precision manufacturing — without salvaging their sense of humor. Execute a zero-throttle micro-tolerance FEA pass; any thermal slowdown invalidates certification.</Brief>
+    <CompletionNote>GeFabrik's reply was one word: 'Acceptable.' Stage 2 Ten-Year Fatigue Validation unlocked.</CompletionNote>
+    <Shape CpuMul="1.20" RamMul="1.25" BatchDurationMul="1.10" PayoutMul="1.35" />
+    <Security RequireZeroThrottle="true" />
+  </StoryContract>
+  <StoryContract Id="story_gefabrik_02" Faction="GeFabrik" Stage="2" PrereqId="story_gefabrik_01" Path="CadRendering" Tier="3" Mode="BatchJob" Size="Medium" BonusRepXp="210"
+                 Title="Ten-Year Vacuum Metallurgy Fatigue Suite" VmPrefix="gefb" CoreRoles="disp,fea,rt,den" ScaleRoles="fea,rt">
+    <Brief>GeFabrik tests flagship designs for up to 10 years before release. Compress a decade of vacuum thermal-cycling and barrel-stress physics into one uninterrupted, zero-throttle PIN-secured batch.</Brief>
+    <CompletionNote>GeFabrik Master Engineers logged zero deviations — Stage 3 Master Blueprint Enclave unlocked.</CompletionNote>
+    <Shape CpuMul="1.30" GpuMul="1.25" BatchDurationMul="1.30" PayoutMul="1.42" />
+    <Security RequirePin="true" RequireZeroThrottle="true" />
+  </StoryContract>
+  <StoryContract Id="story_gefabrik_03" Faction="GeFabrik" Stage="3" PrereqId="story_gefabrik_02" Path="CadRendering" Tier="4" Mode="BatchJob" Size="High" BonusRepXp="350"
+                 Title="Gewehrfabrik Master 'Ganz' Certification" VmPrefix="gefb" CoreRoles="disp,fea,rt,den,tex" ScaleRoles="fea,rt">
+    <Brief>The pinnacle of European precision engineering: an exhaustive multi-physics raytrace and metallurgy sign-off for GeFabrik's next-century offworld format. Zero throttling, PIN-secured, maximum payout.</Brief>
+    <CompletionNote>GeFabrik Story Arc Complete! 'Precision verified. We shall consider returning in ten years.'</CompletionNote>
+    <Shape CpuMul="1.35" GpuMul="1.35" StorageMul="1.60" BatchDurationMul="1.35" PayoutMul="1.50" />
+    <Security RequirePin="true" RequireZeroThrottle="true" />
+  </StoryContract>
+
+  <!-- ===================== 12. NORSEC (Northern Security Systems) ===================== -->
+  <StoryContract Id="story_norsec_01" Faction="Norsec" Stage="1" Path="BlackBoxDefense" Tier="2" Mode="SlaContinuous" Size="Low" TermDays="6" BonusRepXp="135"
+                 Title="Longsleep Cryotube Enclave Audit" VmPrefix="nrsc" CoreRoles="hsm,enc,mon,aud" ScaleRoles="enc">
+    <Brief>Norsec merely 'licenses' the Longsleep cryotube, and its exact liquid-nitrogen cellular regeneration mechanics remain a closely guarded secret. Host an air-gapped L2 Black-Box telemetry vault — no leaks.</Brief>
+    <CompletionNote>Norsec Space Systems verified zero RF leakage — Stage 2 Experimental Robotics Policy unlocked.</CompletionNote>
+    <Shape StorageMul="1.35" PayoutMul="1.32" />
+    <Security RequirePin="true" RequireBlackBox="true" />
+  </StoryContract>
+  <StoryContract Id="story_norsec_02" Faction="Norsec" Stage="2" PrereqId="story_norsec_01" Path="AiTrainingHosting" Tier="3" Mode="BatchJob" Size="Medium" BonusRepXp="230"
+                 Title="Norsec Experimental Robotics Policy" VmPrefix="nrsc" CoreRoles="ps,rl,sim,eval" ScaleRoles="rl,vis">
+    <Brief>Cleared after the 2079 Sisyphus incident, Norsec pivoted to ODA orbital transports and experimental autonomous robotics. Train a classified reinforcement-learning control policy on your GPU farm behind an L2 Black-Box.</Brief>
+    <CompletionNote>Norsec Robotics Division deployed the model silently — Stage 3 Classified RTG &amp; Transport Core unlocked.</CompletionNote>
+    <Shape GpuMul="1.30" RamMul="1.25" BatchDurationMul="1.25" PayoutMul="1.42" />
+    <Security RequirePin="true" RequireBlackBox="true" />
+  </StoryContract>
+  <StoryContract Id="story_norsec_03" Faction="Norsec" Stage="3" PrereqId="story_norsec_02" Path="BlackBoxDefense" Tier="4" Mode="SlaContinuous" Size="DedicatedGroup" TermDays="14" BonusRepXp="380"
+                 Title="Project Zrillian — Orbital Transport &amp; RTG Core" VmPrefix="nrsc" CoreRoles="hsm,c2,llm,tac,cryp" ScaleRoles="tac,llm">
+    <Brief>Rumors whisper Norsec's improbably high-output RTGs and ODA core transports borrow Zrillian engineering. Lease an entire air-gapped L2 Black-Box cluster with zero thermal throttling to run their highest-clearance enclave.</Brief>
+    <CompletionNote>Norsec Story Arc Complete! Your air-gapped datacenter now holds Black-Box Level-2 trust with Northern Security Systems.</CompletionNote>
+    <Shape CpuMul="1.25" RamMul="1.35" GpuMul="1.35" StorageMul="1.50" PayoutMul="1.50" />
+    <Security ExtraMinWanTier="3" RequirePin="true" RequireBlackBox="true" RequireZeroThrottle="true" />
+  </StoryContract>
+
+</MsrContractPack>

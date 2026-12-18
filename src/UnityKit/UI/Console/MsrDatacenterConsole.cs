@@ -740,7 +740,8 @@ namespace ModularServerRack.UI
                 tierTotalW += ImGui.CalcTextSize(tierStrs[t]).x;
                 if (t > 0) tierTotalW += gap;
             }
-            float rightBlockW = tierTotalW + resizeGripClearance;
+            float diffPillW = MsrImGuiWidgets.MeasureBadgeWidth(MsrDifficultyProfile.ShortTag) + gap;
+            float rightBlockW = diffPillW + tierTotalW + resizeGripClearance;
 
             string secTag;
             if (!snap.HasFirewall)
@@ -777,9 +778,10 @@ namespace ModularServerRack.UI
 
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(rightBlockW, minGap: 12f);
+            MsrFactionBadge.DrawDifficultyPill();
             for (int t = 0; t < 4; t++)
             {
-                if (t > 0) ImGui.SameLine(0f, gap);
+                ImGui.SameLine(0f, gap);
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.GetTierVec(t + 1), tierStrs[t]);
             }
         }

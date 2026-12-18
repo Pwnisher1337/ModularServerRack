@@ -341,7 +341,7 @@ namespace ModularServerRack.UI
         {
             float spotMkt = MsrGlobalMarketEngine.GetPathMarketMultiplier(o.Path);
             float repYield = MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(o.Path);
-            int dispPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrConfig.ContractPayoutMultiplier * spotMkt * repYield));
+            int dispPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrDifficultyProfile.EffectivePayoutMult * spotMkt * repYield));
             MsrTradingRouteDef clearanceRoute = o.IsClearanceTrial ? MsrTradingCatalog.FindRoute(o.ClearanceRouteId) : null;
             string payTxt = o.IsClearanceTrial
                 ? $"Reward: {(clearanceRoute != null ? clearanceRoute.RouteTitle : o.ClientName)} Trade Clearance"

@@ -260,9 +260,15 @@ namespace ModularServerRack.Simulation
     public sealed class MsrContractOffer
     {
         public int OfferId;
+        public string BlueprintId = string.Empty;
+        public MsrFactionId Faction = MsrFactionId.None;
         public string ClientName = string.Empty;
         public string Title = string.Empty;
         public string VmPrefix = "vm";
+        public string StoryBrief = string.Empty;
+        public string StoryChapterId = string.Empty;
+        public int StoryStage; // 0 = regular commercial contract; 1..N = faction story arc chapter
+        public bool IsStoryArc => !string.IsNullOrEmpty(StoryChapterId);
         public MsrHostingPathKind Path;
         public MsrWorkloadMode Mode;
         public int Tier = 1; // 1..4
@@ -322,6 +328,13 @@ namespace ModularServerRack.Simulation
         public string ClearanceRouteId = string.Empty;
         public bool IsClearanceTrial => !string.IsNullOrEmpty(ClearanceRouteId);
 
+        // Organic Rolling Tender Board bidding window (persisted across save/reload)
+        public float RemainingWindowSec;
+        public float TotalWindowSec;
+        public float AgeOnBoardSec;
+        public bool IsFreshTender => !IsClearanceTrial && AgeOnBoardSec >= 0f && AgeOnBoardSec <= 180f;
+        public bool IsExpiringSoon => !IsClearanceTrial && TotalWindowSec > 1f && RemainingWindowSec > 0f && RemainingWindowSec <= 300f;
+
         public float TermSeconds => TermDays * MsrCalendarAndMarketMath.ContractDaySeconds;
 
         public MsrWorkloadArchetype Archetype => MsrComputePhysics.ResolveWorkloadArchetype(Path, Mode, StrictZeroThrottle);
@@ -348,9 +361,14 @@ namespace ModularServerRack.Simulation
     public sealed class MsrActiveContract
     {
         public int ContractId;
+        public MsrFactionId Faction = MsrFactionId.None;
         public string ClientName = string.Empty;
         public string Title = string.Empty;
         public string VmPrefix = "vm";
+        public string StoryBrief = string.Empty;
+        public string StoryChapterId = string.Empty;
+        public int StoryStage;
+        public bool IsStoryArc => !string.IsNullOrEmpty(StoryChapterId);
         public MsrHostingPathKind Path;
         public MsrWorkloadMode Mode;
         public int Tier = 1;

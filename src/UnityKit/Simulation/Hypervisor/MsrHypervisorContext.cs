@@ -121,6 +121,7 @@ namespace ModularServerRack.Simulation
         public static readonly HashSet<int> ProcessedPayoutTxIds = new HashSet<int>();
         public static float TickAccumulator;
         public static float OfferRefreshTimer;
+        public static float NextTenderArrivalSec;
         public static float NetworkSyncAccumulator;
         public static float WorldLoadGraceRemainingSec;
         public static bool NetworkSyncImmediateRequested;
@@ -265,6 +266,7 @@ namespace ModularServerRack.Simulation
             ResetStateInternal(preservePrevLedsAndBeacon: false);
             MsrResearchEngine.ResetAll();
             MsrTradingEngine.ResetAll();
+            MsrStoryArcService.ResetWorldProgress();
             StateRevision++;
         }
 
@@ -324,6 +326,7 @@ namespace ModularServerRack.Simulation
             ProcessedPayoutTxIds.Clear();
             TickAccumulator = 0f;
             OfferRefreshTimer = 0f;
+            NextTenderArrivalSec = 0f;
             NetworkSyncAccumulator = 0f;
             WorldLoadGraceRemainingSec = 0f;
             NetworkSyncImmediateRequested = false;

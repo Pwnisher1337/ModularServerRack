@@ -254,7 +254,7 @@ namespace ModularServerRack.Simulation
                 if (cat.RequiresRefrigerated) anyRefrigItem = true;
                 totalUnits += ln.OrderedUnits;
                 totalStacks += cat.ComputeRequiredStacks(ln.OrderedUnits);
-                totalCostCr += ln.OrderedUnits * cat.PricePerUnitCr;
+                totalCostCr += ln.OrderedUnits * MsrTradingCatalog.GetEffectiveUnitPrice(cat);
             }
 
             if (totalUnits <= 0 || totalStacks <= 0)
@@ -424,7 +424,7 @@ namespace ModularServerRack.Simulation
                     DisplayName = cat.DisplayName,
                     OrderedUnits = src.OrderedUnits,
                     DeliveredUnits = 0,
-                    PricePerUnitCr = cat.PricePerUnitCr
+                    PricePerUnitCr = MsrTradingCatalog.GetEffectiveUnitPrice(cat)
                 });
             }
 
@@ -705,7 +705,7 @@ namespace ModularServerRack.Simulation
                     else
                     {
                         Debug.LogWarning($"[ModularServerRack] Trading failed to spawn prefab '{catItem.PrefabName}' — skipping & refunding {batchQty} unit(s).");
-                        int refundAmt = batchQty * catItem.PricePerUnitCr;
+                        int refundAmt = batchQty * nextLine.PricePerUnitCr;
                         MsrHypervisorContext.AccountCredits += refundAmt;
                         del.RefundedCr += refundAmt;
                         nextLine.DeliveredUnits += batchQty;

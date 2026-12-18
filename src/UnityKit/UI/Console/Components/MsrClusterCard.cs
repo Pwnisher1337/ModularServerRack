@@ -145,7 +145,7 @@ namespace ModularServerRack.UI
                         ? $"{proj} · {rdTel.RunningVmCount} Run, {rdTel.QueuedVmCount} Queued"
                         : $"{proj} · {rdTel.RunningVmCount} Lab VMs";
                     footLeftCol = MsrImGuiStyle.AccentCyan;
-                    footRight = $"{rdTel.RpPerSec * MsrConfig.ResearchSpeedMultiplier:F0} RP/s";
+                    footRight = $"{rdTel.RpPerSec * MsrDifficultyProfile.EffectiveResearchSpeedMult:F0} RP/s";
                     footRightCol = MsrImGuiStyle.AccentCyan;
                 }
                 else

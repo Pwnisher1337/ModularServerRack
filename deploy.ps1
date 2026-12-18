@@ -64,6 +64,13 @@ else {
 Copy-Item (Join-Path $RepoRoot "mod\GameData\electronics.xml") (Join-Path $Target "GameData\electronics.xml") -Force
 Copy-Item (Join-Path $RepoRoot "mod\GameData\Language\english.xml") (Join-Path $Target "GameData\Language\english.xml") -Force
 
+$ContractsSrc = Join-Path $RepoRoot "mod\Contracts"
+if (Test-Path $ContractsSrc) {
+    $ContractsDst = Join-Path $Target "Contracts"
+    New-Item -ItemType Directory -Force -Path $ContractsDst | Out-Null
+    Copy-Item (Join-Path $ContractsSrc "*.xml") $ContractsDst -Force
+}
+
 $ThumbSrc = Join-Path $RepoRoot "preview_out\renders\Workshop_HeroPreview.png"
 if (-not (Test-Path $ThumbSrc)) {
     $ThumbSrc = Join-Path $RepoRoot "docs\images\hero_preview.png"

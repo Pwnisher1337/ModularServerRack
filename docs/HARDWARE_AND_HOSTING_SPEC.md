@@ -1,6 +1,7 @@
 # Modular Server Rack (v2) — Hardware Specifications & Hosting Paths
 
-> **Status:** Live Specification (`v0.6.2`) — Matches `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrResearchEngine.cs`, `MsrComputePhysics.cs`, `MsrVeClusterModel.cs`, `MsrSiteTunnelService.cs`, `MsrGlobalMarketEngine.cs`, and `Simulation/Hypervisor/`
+> **Status:** Live Specification (`v0.7.0`) — Matches `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrResearchEngine.cs`, `MsrComputePhysics.cs`, `MsrVeClusterModel.cs`, `MsrSiteTunnelService.cs`, `MsrGlobalMarketEngine.cs`, `Simulation/Trading/`, `Simulation/Contracts/`, and `Simulation/Hypervisor/`
+> **New in `v0.7.0`:** **Deterministic Orbital Freight & Route Commissioning** ([Section 9](#9-deterministic-orbital-freight--route-commissioning-trading-tab)), **12 Official Stationeers Factions / 200 XML Contracts / 36 Story Arcs / Rolling Tender Board / Strict Dual-Gate `T1–T4` / Native World Difficulty Scaling** ([Section 7](#7-living-vms-compute-physics-fixed-term-contracts--global-market)), **3-Motherboard Multi-Screen NOC Wallboards** ([Section 3.9](#39-multi-screen-noc-wallboard-motherboards-computer--laptop--3-cards)), and **`3.0 s` Rack PSU Hold-Up** ([Section 4](#4-per-component-power-thermal-simulation-pilot-lamps--ic10-pins)).
 > **Power & Cooling Design Target:** Scaled explicitly for **20–50 Rack Stationeers datacenters** (and dedicated megabases up to **75 Racks**) so multi-row Heavy Cable (`100 kW`) power distribution and vanilla AC cooling loops are genuinely rewarding and achievable in survival Stationeers.
 
 ---
@@ -52,7 +53,7 @@ All tiered hardware follows one unified non-emissive industrial color code paire
 - **Tier 3 (Bronze / Copper):** Unlocked via **Tier 3 Server R&D** (`Invar, Constantan, Solder, Electrum, Silicon, Gold`)
 - **Tier 4 (Gold):** Unlocked via **Tier 4 Server R&D** (`Astroloy, Stellite, Waspaloy, Silicon, Gold`)
 
-*(Reputation `Rank 1 → Rank 4` unlocks harder, higher-paying **Contracts** across the 8 Hosting Paths — hardware Tiers are unlocked strictly through **Server R&D**!)*
+*(Hardware Tiers `T2–T4` are unlocked strictly through **Server R&D**, while **T2–T4 Contracts** use **Strict Dual-Gate Progression** requiring both `>= 1` unlocked Hardware R&D node of that tier AND Commercial Standing via Path Rank or completed contracts + total XP!)*
 
 ### 3.1 Server CPU (`ItemMsrCpuT1..T4` — 2 Sockets per 2U Compute Server)
 | Tier | Trim | Physical Cores (`pCPU`) | Base Clock | Total Clock / CPU | Idle Power | Full Load Power | Max per 2U Server (2×) |
@@ -211,6 +212,14 @@ To scale cleanly from a starter rack to **20–75 racks**, players organize **1U
 5. **Three-Tier SLA Fault Severity, Stationeers-Paced Breach Windows, Debt & Offboarding:**
    - **Nominal** recovers at **`+0.50%/s` (`+30%/min`)** toward `100%`; **Mild Trouble** on Standard SLAs converges `SlaHealth` (`0.08%/s`) toward an **`85%` floor** (paying partial metered `Cr/hr` whenever `SlaHealth >= 80%`); **Severe Faults** (`Offline` VMs, Dedicated Floor breaches, `SAN FULL`, zero LAN switches, WAN shortfall, Security/VLAN isolation violation, severe throttling/contention, or any throttling/contention on Strict/Black-Box) immediately pause pay (`0 Cr/hr`) and drain SLA at **`0.10%/s`** (~16m 40s Standard) or **`0.18%/s`** (~9m 15s Strict) with live `Breach ~Xm Ys` ETAs, giving players realistic time to print/swap parts or fix cooling before incurring breach fines (`SLA DEBT` payable from Credit Cards) and Reputation loss.
    - Ending an SLA contract before maturity serves a **Notice Period** (`T1: 5m`, `T2: 7m`, `T3: 9m`, `T4: 12m`) plus prorated early-break buyout (or zero penalty when letting maturity/renewal expire). Initial/expansion downloads transfer at `min(WAN GB/s, SAN Write GB/s)`.
+6. **12 Official Stationeers Factions, 200 XML Contracts & 36 Story Arc Chapters (`Simulation/Contracts/`):**
+   - All commercial contracts and 3-stage Story Arcs are authored in forward-compatible `SchemaVersion="1"` XML packs (`mod/Contracts/factions.xml`, `story_arcs.xml`, `contracts.xml` with embedded DLL fallback): **`164` commercial contracts** (including **`24` Stationeers-humor satire tenders**) + **`36` sequential 3-stage Faction Story Arc chapters** across all **12 official Stationeers Factions** (`ODA`, `Xigo`, `Hiiragi`, `Sinotai`, `ExMin`, `Recurso Espaciais`, `Agrizero`, `Asura Biomedia`, `TK Systems`, `CHAC`, `GeFabrik`, `Norsec`), persisted via `STORY|` records.
+   - Players and modders can extend or override contracts via `BepInEx/config/ModularServerRack/Contracts/*.xml` or sibling Workshop packs (`<Mod>/ModularServerRackContracts/*.xml`) and hot-reload live via **`Reload XML Packs`** (see [CUSTOM_CONTRACTS.md](CUSTOM_CONTRACTS.md)).
+7. **Organic Rolling Tender Board & Strict Dual-Gate `T1–T4` Progression (`MsrTenderBoardService`, `MsrContractTierGate`):**
+   - Replaces manual Refresh-button rerolling with `14–18` live tenders on staggered `20–55 min` bidding windows (`1` fresh tender arriving every `3–4 min`, or `60–95 s` catch-up when below `10`, persisted via `TBRD|`; manual reroll is Creative-only).
+   - Enforces **Strict Dual-Gate Tier Access** (`T1` always open; `T2`/`T3`/`T4` each require `>= 1` unlocked Hardware R&D node of that tier AND `Path Rank N` OR `3/8/15` completed contracts + `200/700/1,600` total XP; `Creative` unlocks `T1–T4`). Crossing into a new tier triggers an instant `<= 10 s` tender arrival nudge, and `T1` boards remain free of `High` / `DedicatedGroup` / `T2+` leaks.
+8. **Native Stationeers World Difficulty Scaling (`MsrDifficultyProfile`):**
+   - Reads `DifficultySetting.Current` (`Creative`, `Easy`, `Normal`, `Stationeer`) and composes multiplicatively with `MsrConfig` sliders across R&D speed (`10× / 1.75× / 1.0× / 0.67×`), payouts (`5× / 1.60× / 1.0× / 0.75×`), Batch & Qualification Trial duration (`0.20× / 0.75× / 1.0× / 1.45×`), SLA decay (`0.25× / 0.65× / 1.0× / 1.35×`), Reputation XP (`5× / 1.50× / 1.0× / 0.75×`), and Orbital Freight unit prices (`0.25× / 0.75× / 1.0× / 1.25×`).
 
 ---
 
@@ -252,4 +261,4 @@ Connects the Datacenter directly into Stationeers' native **Landing Pads (`Landi
 
 ## 10. Implementation Status
 
-All core Phase 2–3 systems plus Milestone A–E+, Living R&D Labs (`V7` saves), Site-Wide VLANs & `NET-XX` Non-Destructive Bridge Hold/Merge, Neutral RFP / Sign-at-Your-Own-Risk onboarding, Monitoring VLAN/Security Triage, `3.0 s` Rack PSU Hold-Up, the 3-Motherboard Multi-Screen Wallboard Suite, `ItemMsrDiagnosticCartridge`, Deterministic Orbital Freight & Route Commissioning (`Trading` tab), `MsrPerfProfiler`, `tools/SimBench`, and `tools/UiPreview` are **complete and live**. For remaining Milestone F–G features and Endgame Specialization plans, see [docs/ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](../CHANGELOG.md).
+All core Phase 2–3 systems plus Milestone A–E+, Living R&D Labs (`V7` saves), Site-Wide VLANs & `NET-XX` Non-Destructive Bridge Hold/Merge, Deterministic Orbital Freight & Route Commissioning (`Trading` tab), 200 XML Contracts / 12 Official Factions / 36 Story Arcs / Organic Rolling Tender Board / Strict Dual-Gate `T1–T4` / Native World Difficulty Scaling, Neutral RFP / Sign-at-Your-Own-Risk onboarding, Monitoring VLAN/Security Triage, `3.0 s` Rack PSU Hold-Up, the 3-Motherboard Multi-Screen Wallboard Suite, `ItemMsrDiagnosticCartridge`, `MsrPerfProfiler`, `tools/SimBench`, and `tools/UiPreview` are **complete and live**. For remaining Milestone F–G features and Endgame Specialization plans, see [docs/ROADMAP.md](ROADMAP.md), [docs/CUSTOM_CONTRACTS.md](CUSTOM_CONTRACTS.md), and [CHANGELOG.md](../CHANGELOG.md).

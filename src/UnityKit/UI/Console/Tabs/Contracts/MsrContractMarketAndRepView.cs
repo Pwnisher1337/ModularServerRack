@@ -41,6 +41,7 @@ namespace ModularServerRack.UI
         private readonly float[] _lockedSumByPath = new float[8];
         private int _lastSyncedHistRev = -1;
         private TrendGroup _trendGroup = TrendGroup.TopMovers;
+        private bool _showFactionsView;
 
         public MsrContractMarketAndRepView()
         {
@@ -105,7 +106,9 @@ namespace ModularServerRack.UI
         public void Draw(
             MsrConsoleContext ctx,
             List<MsrActiveContract> contracts,
-            Action<MsrHostingPathKind> onJumpToOffers = null)
+            ref MsrTimedBanner feedback,
+            Action<MsrHostingPathKind> onJumpToOffers = null,
+            Action<MsrFactionId> onJumpToFaction = null)
         {
             EnsureTrendsSynced();
 
@@ -122,6 +125,23 @@ namespace ModularServerRack.UI
                     _activeCountByPath[pIdx]++;
                     _lockedSumByPath[pIdx] += Math.Max(0.50f, c.LockedMarketRateMultiplier);
                 }
+            }
+
+            int doneCh = MsrStoryArcService.GetTotalCompletedChapters();
+            int totCh = MsrStoryArcService.GetTotalChapters();
+            if (MsrImGuiWidgets.Button("Solar Market & Sector Standing##MktSubMkt", !_showFactionsView ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                _showFactionsView = false;
+            ImGui.SameLine();
+            if (MsrImGuiWidgets.Button($"12 Factions & Story Arcs ({doneCh}/{totCh})##MktSubFac", _showFactionsView ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                _showFactionsView = true;
+            ImGui.Spacing();
+
+            if (_showFactionsView)
+            {
+                DrawFactionsStoryArcSection(ref feedback, onJumpToFaction);
+                ImGui.Spacing();
+                DrawContractHistoryTable();
+                return;
             }
 
             // =================================================================
@@ -398,6 +418,95 @@ namespace ModularServerRack.UI
                         onJumpToOffers?.Invoke(rep.Path);
                 }
                 ImGui.EndTable();
+            }
+        }
+
+        private static void DrawFactionsStoryArcSection(
+            ref MsrTimedBanner feedback,
+            Action<MsrFactionId> onJumpToFaction)
+        {
+            int doneTotal = MsrStoryArcService.GetTotalCompletedChapters();
+            int allTotal = MsrStoryArcService.GetTotalChapters();
+            MsrContractLoadReport rep = MsrContractXmlLoader.LastReport;
+
+            MsrImGuiWidgets.SectionHeader(
+                $"STATIONEERS FACTIONS & STORY ARCS ({doneTotal}/{allTotal} CHAPTERS)",
+                "Complete each faction's 3-stage lore contracts as they roll onto the Tender Board",
+                MsrFactionBadge.StoryGold);
+            ImGui.Spacing();
+
+            IReadOnlyList<MsrFactionDef> factions = MsrFactionCatalog.All;
+            ImGuiTableFlags tblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                                       ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+            if (ImGui.BeginTable("##FactionsStoryTable", 5, tblFlags))
+            {
+                ImGui.TableSetupColumn("Faction", ImGuiTableColumnFlags.WidthFixed, 175f);
+                ImGui.TableSetupColumn("Corporate Profile", ImGuiTableColumnFlags.WidthStretch, 1.35f);
+                ImGui.TableSetupColumn("Arc", ImGuiTableColumnFlags.WidthFixed, 86f);
+                ImGui.TableSetupColumn("Next Story Chapter", ImGuiTableColumnFlags.WidthStretch, 1.10f);
+                ImGui.TableSetupColumn("Tenders", ImGuiTableColumnFlags.WidthFixed, 92f);
+                ImGui.TableHeadersRow();
+
+                float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 12f);
+                for (int i = 0; i < factions.Count; i++)
+                {
+                    MsrFactionDef f = factions[i];
+                    int done = MsrStoryArcService.GetCompletedCount(f.Id);
+                    int tot = MsrStoryArcService.GetTotalCount(f.Id);
+                    MsrStoryArcChapterDef next = MsrStoryArcService.GetNextUnlockedChapter(f.Id);
+                    bool complete = tot > 0 && done >= tot;
+                    bool onBoard = next != null && MsrStoryArcService.IsChapterActiveOrOnBoard(next.Id);
+
+                    ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+
+                    ImGui.TableSetColumnIndex(0);
+                    MsrImGuiWidgets.Badge(f.ShortTag, f.AccentColor);
+                    ImGui.SameLine(0f, 6f);
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, f.DisplayName);
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint($"{f.DisplayName}: {f.LoreSummary}", MsrHintTone.Info, f.ShortTag);
+
+                    ImGui.TableSetColumnIndex(1);
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, f.Tagline);
+
+                    ImGui.TableSetColumnIndex(2);
+                    Vector4 arcCol = complete ? MsrImGuiStyle.StatusOk : (done > 0 ? MsrFactionBadge.StoryGold : MsrImGuiStyle.TextMuted);
+                    MsrImGuiWidgets.Badge(complete ? $"{done}/{tot} DONE" : $"{done}/{tot}", arcCol);
+
+                    ImGui.TableSetColumnIndex(3);
+                    if (complete)
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusOk, "Story Arc Complete!");
+                    else if (next != null)
+                        MsrImGuiWidgets.TextEllipsis(onBoard ? MsrFactionBadge.StoryGold : MsrImGuiStyle.TextPrimary,
+                            $"Ch {next.Stage} (T{next.Tier}): {next.Title}{(onBoard ? " [LIVE]" : string.Empty)}");
+                    else
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No chapters configured");
+
+                    ImGui.TableSetColumnIndex(4);
+                    if (onJumpToFaction != null && MsrImGuiWidgets.Button($"Tenders##FacJmp_{(int)f.Id}", MsrImGuiStyle.ToneDark))
+                        onJumpToFaction(f.Id);
+                }
+                ImGui.EndTable();
+            }
+
+            ImGui.Spacing();
+            string xmlSummary = $"XML Catalog: {rep.BuiltInContracts} commercial + {rep.StoryChapters} story" +
+                                (rep.CustomContracts > 0 || rep.CustomStoryChapters > 0
+                                    ? $" (+{rep.CustomContracts} custom / +{rep.CustomStoryChapters} custom story)"
+                                    : string.Empty) +
+                                $"  ·  Custom folder: BepInEx/config/ModularServerRack/Contracts/*.xml";
+            string reloadLbl = "Reload XML Packs##ReloadXmlBtn";
+            float reloadW = MsrImGuiWidgets.MeasureButtonWidth(reloadLbl) + 4f;
+            MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted, xmlSummary, Mathf.Max(140f, ImGui.GetContentRegionAvail().x - reloadW - 14f));
+            ImGui.SameLine();
+            MsrImGuiWidgets.AlignRight(reloadW, minGap: 8f);
+            if (MsrImGuiWidgets.Button(reloadLbl, MsrImGuiStyle.ToneDark))
+            {
+                MsrContractLoadReport r = MsrContractXmlLoader.ReloadAll();
+                feedback.Show(
+                    $"Reloaded XML contracts: {r.BuiltInContracts + r.CustomContracts} commercial, {r.StoryChapters + r.CustomStoryChapters} story ({r.Errors.Count} error(s)).",
+                    5.0f,
+                    r.Errors.Count > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk);
             }
         }
 

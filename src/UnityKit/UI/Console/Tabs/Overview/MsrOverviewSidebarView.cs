@@ -268,7 +268,7 @@ namespace ModularServerRack.UI
             else
             {
                 float effMult = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
-                int liveRate = MsrMeteredBilling.GetDisplayLiveSlaRateInt(c, MsrConfig.ContractPayoutMultiplier, effMult);
+                int liveRate = MsrMeteredBilling.GetDisplayLiveSlaRateInt(c, MsrDifficultyProfile.EffectivePayoutMult, effMult);
                 rightText = $"+{liveRate:N0}/hr";
                 rightCol = MsrImGuiStyle.AccentOrange;
             }
@@ -329,7 +329,7 @@ namespace ModularServerRack.UI
             int totalNodes = MsrResearchEngine.Nodes.Length;
             int unlocked = MsrResearchEngine.CountUnlockedNodes();
             int verifying = MsrResearchEngine.CountVerifyingNodes();
-            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float speedMult = MsrDifficultyProfile.EffectiveResearchSpeedMult;
             float worldRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * speedMult;
 
             float activeRpSum = 0f;

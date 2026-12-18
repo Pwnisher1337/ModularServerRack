@@ -537,11 +537,22 @@ namespace ModularServerRack.Simulation
         public static MsrContractOffer BuildClearanceTrialOffer(MsrTradingRouteDef route)
         {
             if (route == null) return null;
+            float diffBatchMul = MsrDifficultyProfile.BatchDurationMult;
+            float scaledWork = route.BatchWorkUnits > 0f
+                ? Math.Max(60f, (float)Math.Round(route.BatchWorkUnits * diffBatchMul))
+                : 0f;
+            float scaledDeadline = route.BatchDeadlineSec > 0f
+                ? Math.Max(120f, (float)Math.Round(route.BatchDeadlineSec * diffBatchMul))
+                : 0f;
+            MsrFactionId routeFaction = MsrFactionCatalog.ResolveFaction(MsrFactionId.None, route.FactionName, route.TrialPath);
+
             return new MsrContractOffer
             {
                 OfferId = route.ReservedOfferId,
+                Faction = routeFaction,
                 ClientName = route.FactionName,
                 Title = route.TrialTitle,
+                StoryBrief = route.LoreBrief,
                 Path = route.TrialPath,
                 Mode = route.TrialMode,
                 Tier = route.Tier,
@@ -567,14 +578,19 @@ namespace ModularServerRack.Simulation
                 InitialDownloadGb = route.InitialDownloadGb,
                 ExpansionVmDownloadGb = 0f,
                 UploadResultGb = route.UploadResultGb,
-                BatchComputeWorkUnits = route.BatchWorkUnits,
-                BatchDeadlineSeconds = route.BatchDeadlineSec,
+                BatchComputeWorkUnits = scaledWork,
+                BatchDeadlineSeconds = scaledDeadline,
                 BatchForbidInterruptions = route.RequiresBlackBoxL2,
                 PayoutPerCycle = 0,
                 ReputationReward = route.ReputationReward,
                 TermDays = route.SlaTermDays,
                 ClearanceRouteId = route.RouteId
             };
+        }
+
+        public static int GetEffectiveUnitPrice(MsrTradingCatalogItem item)
+        {
+            return item != null ? MsrDifficultyProfile.ScaleFreightUnitPrice(item.PricePerUnitCr) : 0;
         }
 
         public static MsrPadSizeTier ResolveRequiredPadSize(MsrTradingRouteDef route, int totalCargoStacks)

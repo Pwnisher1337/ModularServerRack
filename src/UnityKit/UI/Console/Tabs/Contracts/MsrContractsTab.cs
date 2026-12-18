@@ -103,7 +103,7 @@ namespace ModularServerRack.UI
             List<MsrActiveContract> netContracts = CollectScopedContracts(ctx);
 
             int totalVms = 0, runningVms = 0, pendingOrders = 0, pendingRenewals = 0, activeXfers = 0, slaIncomePerHour = 0, pausedSlaCount = 0;
-            float payMult = MsrConfig.ContractPayoutMultiplier;
+            float payMult = MsrDifficultyProfile.EffectivePayoutMult;
             for (int i = 0; i < netContracts.Count; i++)
             {
                 MsrActiveContract c = netContracts[i];
@@ -190,10 +190,14 @@ namespace ModularServerRack.UI
             if (MsrImGuiWidgets.Button(actLbl, ctx.ContractsSubTab == MsrContractsSubTab.Active ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
                 ctx.ContractsSubTab = MsrContractsSubTab.Active;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button($"Available Offers ({MsrHypervisorEngine.AvailableOffers.Count})", ctx.ContractsSubTab == MsrContractsSubTab.Offers ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+            if (MsrImGuiWidgets.Button($"Tender Board ({MsrHypervisorEngine.AvailableOffers.Count})", ctx.ContractsSubTab == MsrContractsSubTab.Offers ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
                 ctx.ContractsSubTab = MsrContractsSubTab.Offers;
             ImGui.SameLine();
-            string mktBtnLbl = hasBoom ? "Market & Rep (BOOM)" : "Market & Rep";
+            int storyDone = MsrStoryArcService.GetTotalCompletedChapters();
+            int storyTotal = MsrStoryArcService.GetTotalChapters();
+            string mktBtnLbl = hasBoom
+                ? $"Market & Factions (BOOM · {storyDone}/{storyTotal})"
+                : $"Market & Factions ({storyDone}/{storyTotal})";
             if (MsrImGuiWidgets.Button(mktBtnLbl, ctx.ContractsSubTab == MsrContractsSubTab.Reputation ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
                 ctx.ContractsSubTab = MsrContractsSubTab.Reputation;
 
@@ -223,11 +227,20 @@ namespace ModularServerRack.UI
             }
             else
             {
-                _marketRepView.Draw(ctx, netContracts, onJumpToOffers: path =>
-                {
-                    _offersView.SelectPathFilter(path);
-                    ctx.ContractsSubTab = MsrContractsSubTab.Offers;
-                });
+                _marketRepView.Draw(
+                    ctx,
+                    netContracts,
+                    ref _feedback,
+                    onJumpToOffers: path =>
+                    {
+                        _offersView.SelectPathFilter(path);
+                        ctx.ContractsSubTab = MsrContractsSubTab.Offers;
+                    },
+                    onJumpToFaction: faction =>
+                    {
+                        _offersView.SelectFactionFilter(faction);
+                        ctx.ContractsSubTab = MsrContractsSubTab.Offers;
+                    });
             }
         }
     }

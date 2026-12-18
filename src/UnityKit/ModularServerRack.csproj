@@ -13,7 +13,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DebugType>portable</DebugType>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>0.6.2</Version>
+    <Version>0.7.0</Version>
 
     <!-- Override via Directory.Build.props.user, STATIONEERS_DIR env var, or -p:StationeersDir=... -->
     <StationeersDir Condition="'$(StationeersDir)' == '' and '$(STATIONEERS_DIR)' != ''">$(STATIONEERS_DIR)</StationeersDir>
@@ -28,6 +28,7 @@
   <ItemGroup>
     <Compile Include="..\ProcMeshKit\*.cs" Link="ProcMeshKit\%(Filename)%(Extension)" />
     <Compile Include="..\Models\**\*.cs" Exclude="..\Models\bin\**;..\Models\obj\**" Link="Models\%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\mod\Contracts\*.xml" LogicalName="ModularServerRack.Contracts.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

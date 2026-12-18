@@ -73,17 +73,19 @@ namespace ModularServerRack.Simulation
             return string.Join(" · ", parts);
         }
 
-        public static MsrContractSize PickSharedSizeForRank(int rank, System.Random rng, bool preferCompact)
+        public static MsrContractSize PickSharedSizeForRank(int allowedTier, System.Random rng, bool preferCompact)
         {
             if (rng == null) rng = new System.Random();
             int roll = rng.Next(100);
-            if (preferCompact)
+            if (allowedTier <= 1)
             {
-                if (rank <= 1) return roll < 80 ? MsrContractSize.Low : MsrContractSize.Medium;
-                return roll < 55 ? MsrContractSize.Low : MsrContractSize.Medium;
+                // Strict T1 starter pacing: Low (75%) and Medium (25%) only — no High 16–28 VM swarms on Day 1
+                if (preferCompact) return roll < 85 ? MsrContractSize.Low : MsrContractSize.Medium;
+                return roll < 75 ? MsrContractSize.Low : MsrContractSize.Medium;
             }
-            if (rank <= 1) return roll < 65 ? MsrContractSize.Low : MsrContractSize.Medium;
-            if (rank == 2) return roll < 30 ? MsrContractSize.Low : (roll < 78 ? MsrContractSize.Medium : MsrContractSize.High);
+            if (preferCompact)
+                return roll < 55 ? MsrContractSize.Low : MsrContractSize.Medium;
+            if (allowedTier == 2) return roll < 32 ? MsrContractSize.Low : (roll < 78 ? MsrContractSize.Medium : MsrContractSize.High);
             return roll < 20 ? MsrContractSize.Low : (roll < 58 ? MsrContractSize.Medium : MsrContractSize.High);
         }
 
@@ -105,20 +107,20 @@ namespace ModularServerRack.Simulation
                 ? new HashSet<string>(activeTitles, StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. 16 Shared-Group offers (2 distinct offers per Hosting Path)
+            // 1. 16 Shared-Group offers (2 distinct offers per Hosting Path, strictly within Dual-Gate unlocked tier)
             for (int p = 0; p < 8; p++)
             {
                 var path = (MsrHostingPathKind)p;
-                int rank = GetRank(reps, path);
+                int allowedTier = MsrContractTierGate.GetMaxUnlockedTierForPath(path);
 
-                int tierA = PickTierForRank(rank, path, rng, preferEntry: false);
-                MsrContractSize sizeA = PickSharedSizeForRank(rank, rng, preferCompact: false);
+                int tierA = PickTierForRank(allowedTier, path, rng, preferEntry: false);
+                MsrContractSize sizeA = PickSharedSizeForRank(allowedTier, rng, preferCompact: false);
                 MsrContractOffer offerA = CreateOffer(path, tierA, nextOfferId++, rng, exclude, sizeA, preferLongTerm: false);
                 list.Add(offerA);
                 exclude.Add(offerA.Title);
 
-                int tierB = PickSecondaryTierForRank(rank, tierA, path, rng);
-                MsrContractSize sizeB = PickSharedSizeForRank(rank, rng, preferCompact: sizeA != MsrContractSize.Low);
+                int tierB = PickSecondaryTierForRank(allowedTier, tierA, path, rng);
+                MsrContractSize sizeB = PickSharedSizeForRank(allowedTier, rng, preferCompact: sizeA != MsrContractSize.Low);
                 MsrContractOffer offerB = CreateOffer(path, tierB, nextOfferId++, rng, exclude, sizeB, preferLongTerm: true);
                 if (offerA.Mode == MsrWorkloadMode.SlaContinuous &&
                     offerB.Mode == MsrWorkloadMode.SlaContinuous &&
@@ -133,55 +135,50 @@ namespace ModularServerRack.Simulation
                 exclude.Add(offerB.Title);
             }
 
-            // 2. 4 Dedicated Group Private Cloud leases (Tier 2-4, 25-50 Days) across 4 varied Hosting Paths
+            // 2. Up to 4 Dedicated Group Private Cloud leases (strictly gated on Tier 2+ unlocked!)
             var pathOrder = new List<int> { 0, 1, 2, 3, 4, 5, 6, 7 };
             for (int i = pathOrder.Count - 1; i > 0; i--)
             {
                 int j = rng.Next(i + 1);
                 int tmp = pathOrder[i]; pathOrder[i] = pathOrder[j]; pathOrder[j] = tmp;
             }
-            for (int d = 0; d < 4; d++)
+            int addedDedicated = 0;
+            for (int d = 0; d < pathOrder.Count && addedDedicated < 4; d++)
             {
                 var dPath = (MsrHostingPathKind)pathOrder[d];
-                int dRank = GetRank(reps, dPath);
-                int dTier = PickTierForRank(dRank, dPath, rng, preferEntry: false);
-                dTier = Mathf.Clamp(Math.Max(2, dTier), 2, 4);
+                int dAllowed = MsrContractTierGate.GetMaxUnlockedTierForPath(dPath);
+                if (dAllowed < 2) continue;
+                int dTier = PickTierForRank(dAllowed, dPath, rng, preferEntry: false);
+                dTier = Mathf.Clamp(Math.Max(2, dTier), 2, dAllowed);
                 MsrContractOffer dedOffer = CreateOffer(dPath, dTier, nextOfferId++, rng, exclude, MsrContractSize.DedicatedGroup, preferLongTerm: true);
                 list.Add(dedOffer);
                 exclude.Add(dedOffer.Title);
+                addedDedicated++;
             }
 
             return list;
         }
 
-        public static int PickTierForRank(int rank, MsrHostingPathKind path, System.Random rng, bool preferEntry)
+        public static int PickTierForRank(int maxAllowedTier, MsrHostingPathKind path, System.Random rng, bool preferEntry)
         {
-            // Financial, Media, AI, and Black Box naturally lean T2+ at baseline, while still offering entry T1/T2 tiers
-            int maxTier = Mathf.Clamp(rank, 1, 4);
+            // Strictly enforce the Dual-Gate ceiling (zero unplayable T2+ leaks at Tier 1!)
+            int maxTier = Mathf.Clamp(maxAllowedTier, 1, 4);
+            if (maxTier <= 1) return 1;
             if (preferEntry) return rng.Next(Mathf.Min(2, maxTier)) + 1;
-            if (maxTier == 1)
-                return (path == MsrHostingPathKind.AiTrainingHosting || path == MsrHostingPathKind.FinancialTrading || path == MsrHostingPathKind.BlackBoxDefense)
-                    ? (rng.Next(100) < 35 ? 2 : 1)
-                    : 1;
-            // Weight toward current rank or one tier below so starter rooms & large clusters both see good options
+
+            // Weight toward current unlocked tier and one tier below so both starter rooms & upgraded clusters have strong options
             int roll = rng.Next(100);
             if (roll < 55) return maxTier;
             if (roll < 85) return Math.Max(1, maxTier - 1);
             return Math.Max(1, maxTier - 2);
         }
 
-        private static int PickSecondaryTierForRank(int rank, int primaryTier, MsrHostingPathKind path, System.Random rng)
+        private static int PickSecondaryTierForRank(int maxAllowedTier, int primaryTier, MsrHostingPathKind path, System.Random rng)
         {
-            int maxTier = Mathf.Clamp(rank, 1, 4);
-            if (maxTier == 1)
-            {
-                // Always guarantee at least one true T1 starter option on every path at Rank 1;
-                // if Slot A was T1, occasionally tease a T2 stretch goal!
-                if (primaryTier > 1) return 1;
-                return rng.Next(100) < 25 ? 2 : 1;
-            }
+            int maxTier = Mathf.Clamp(maxAllowedTier, 1, 4);
+            if (maxTier <= 1) return 1;
 
-            // At Rank 2+, pair a complementary tier so each path shows both approachable & high-tier jobs
+            // At Tier 2+, pair a complementary tier so each path shows both approachable & high-tier jobs
             if (primaryTier == maxTier)
                 return Math.Max(1, maxTier - (rng.Next(100) < 70 ? 1 : 2));
             return maxTier;
@@ -208,20 +205,41 @@ namespace ModularServerRack.Simulation
             tier = size == MsrContractSize.DedicatedGroup ? Mathf.Clamp(Math.Max(2, tier), 2, 4) : Mathf.Clamp(tier, 1, 4);
 
             MsrContractBlueprint bp = MsrContractCatalog.PickBlueprint(path, tier, rng, excludeTitles);
-            string client = MsrContractCatalog.PickClientForPath(path, rng);
+            MsrFactionId faction = MsrFactionCatalog.ResolveFaction(bp.Faction, null, path);
+            return BuildOfferFromBlueprint(bp, faction, tier, offerId, rng, size, preferLongTerm, termDaysOverride: 0);
+        }
 
-            return BuildOfferFromBlueprint(bp, client, tier, offerId, rng, size, preferLongTerm);
+        public static MsrContractOffer CreateOfferFromBlueprint(
+            MsrContractBlueprint bp,
+            MsrFactionId factionOverride,
+            MsrContractSize size,
+            int offerId,
+            System.Random rng,
+            bool? preferLongTerm = null,
+            int termDaysOverride = 0)
+        {
+            if (rng == null) rng = new System.Random();
+            int tier = size == MsrContractSize.DedicatedGroup
+                ? Mathf.Clamp(Math.Max(2, bp.Tier), 2, 4)
+                : Mathf.Clamp(bp.Tier, 1, 4);
+            MsrFactionId faction = factionOverride != MsrFactionId.None
+                ? factionOverride
+                : MsrFactionCatalog.ResolveFaction(bp.Faction, null, bp.Path);
+            return BuildOfferFromBlueprint(bp, faction, tier, offerId, rng, size, preferLongTerm, termDaysOverride);
         }
 
         private static MsrContractOffer BuildOfferFromBlueprint(
             MsrContractBlueprint bp,
-            string client,
+            MsrFactionId faction,
             int tier,
             int offerId,
             System.Random rng,
             MsrContractSize size,
-            bool? preferLongTerm)
+            bool? preferLongTerm,
+            int termDaysOverride)
         {
+            MsrFactionDef factionDef = MsrFactionCatalog.Get(faction);
+            string client = factionDef.DisplayName;
             MsrHostingPathKind path = bp.Path;
             bool isDedicated = size == MsrContractSize.DedicatedGroup;
             // Dedicated Group leases are always long-term private-cloud SLA commitments
@@ -684,7 +702,8 @@ namespace ModularServerRack.Simulation
                 float minWork = tier == 1 ? 540f : (tier == 2 ? 1080f : (tier == 3 ? 2100f : 3300f));
                 float maxWork = tier == 1 ? 900f : (tier == 2 ? 1740f : (tier == 3 ? 3480f : 5400f));
                 float sizeWorkMul = size == MsrContractSize.High ? 1.25f : (size == MsrContractSize.Medium ? 1.12f : 1.0f);
-                workUnits = Mathf.Clamp(Mathf.Round(baseWorkUnits * bp.BatchDurationMul * sizeWorkMul), minWork, maxWork);
+                float baseCalibratedWork = Mathf.Clamp(Mathf.Round(baseWorkUnits * bp.BatchDurationMul * sizeWorkMul), minWork, maxWork);
+                workUnits = Mathf.Max(60f, Mathf.Round(baseCalibratedWork * MsrDifficultyProfile.BatchDurationMult));
 
                 float batchSizeDl = size == MsrContractSize.High ? 1.45f : (size == MsrContractSize.Medium ? 1.22f : 1.0f);
                 float minIngest = tier == 1 ? 18f : (tier == 2 ? 70f : (tier == 3 ? 260f : 850f));
@@ -707,11 +726,14 @@ namespace ModularServerRack.Simulation
                     (tier == 4 && rng.NextDouble() < 0.60));
 
                 float estStartIo = Math.Max(1.0f, startVms * vIo * 0.90f);
+                // Deadline tracks difficulty-scaled workUnits so margins remain fair, while base payout uses Normal baseline
                 MsrBatchDeadlineBreakdown bd = MsrComputePhysics.ComputeBatchDeadlineBreakdown(
                     tier, minWanTier, initDlGb, workUnits, uploadGb, estStartIo, deadlineMargin);
+                MsrBatchDeadlineBreakdown bdBase = MsrComputePhysics.ComputeBatchDeadlineBreakdown(
+                    tier, minWanTier, initDlGb, baseCalibratedWork, uploadGb, estStartIo, deadlineMargin);
                 deadline = bd.CalibratedDeadlineSec;
                 int finalPayoutBatch = Math.Max(25, Mathf.RoundToInt(
-                    equivHourlySla * bp.PayoutMul * sizePayoutMul * (bd.IdealTotalSec / 3600f) * 1.35f * (forbidInterruptions ? 1.15f : 1.0f)));
+                    equivHourlySla * bp.PayoutMul * sizePayoutMul * (bdBase.IdealTotalSec / 3600f) * 1.35f * (forbidInterruptions ? 1.15f : 1.0f)));
                 adjustedPayout = finalPayoutBatch;
             }
             else
@@ -726,7 +748,9 @@ namespace ModularServerRack.Simulation
             int finalRep = Math.Max(15, Mathf.RoundToInt(baseRep * (0.75f + 0.25f * bp.PayoutMul) * sizeRepMul));
             int termDays = isBatch
                 ? 0
-                : MsrCalendarAndMarketMath.RollTermDays(tier, isDedicated, preferLongTerm ?? (rng.Next(2) == 1), rng);
+                : (termDaysOverride > 0
+                    ? MsrCalendarAndMarketMath.ClampTermDays(termDaysOverride)
+                    : MsrCalendarAndMarketMath.RollTermDays(tier, isDedicated, preferLongTerm ?? (rng.Next(2) == 1), rng));
             MsrBillingCadence cadence = isBatch
                 ? MsrBillingCadence.Daily
                 : MsrCalendarAndMarketMath.ResolveBillingCadence(termDays);
@@ -734,9 +758,12 @@ namespace ModularServerRack.Simulation
             return new MsrContractOffer
             {
                 OfferId = offerId,
+                BlueprintId = bp.Id,
+                Faction = faction,
                 ClientName = client,
                 Title = finalTitle,
-                VmPrefix = fallbackPrefix,
+                VmPrefix = !string.IsNullOrWhiteSpace(factionDef.Slug) ? factionDef.Slug : fallbackPrefix,
+                StoryBrief = bp.StoryBrief,
                 Path = path,
                 Mode = mode,
                 Tier = tier,

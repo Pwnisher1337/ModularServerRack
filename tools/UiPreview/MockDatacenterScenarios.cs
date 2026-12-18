@@ -1593,34 +1593,42 @@ namespace ModularServerRack.UiPreview
 
         private static void SeedOffersAndHistory(bool includeHistory = true)
         {
-            var rng = new System.Random(1337);
-            int nextOffer = 100;
-            HashSet<string> excluded = MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: false);
-            List<MsrContractOffer> offers = MsrContractGenerator.GenerateOfferBoard(
-                MsrHypervisorContext.Reputations, ref nextOffer, rng, excluded);
+            MsrStoryArcService.ResetWorldProgress();
+            if (includeHistory)
+            {
+                MsrStoryArcService.ImportSerializedLine("story_oda_01");
+                MsrStoryArcService.ImportSerializedLine("story_exmin_01");
+            }
+
             MsrHypervisorContext.AvailableOffers.Clear();
-            MsrHypervisorContext.AvailableOffers.AddRange(offers);
-            MsrHypervisorContext.NextOfferId = nextOffer;
+            MsrHypervisorContext.NextOfferId = 100;
+            MsrTenderBoardService.EnsureBoardPopulated();
+            if (MsrHypervisorContext.AvailableOffers.Count >= 4)
+            {
+                MsrHypervisorContext.AvailableOffers[0].AgeOnBoardSec = 42f;
+                MsrHypervisorContext.AvailableOffers[3].RemainingWindowSec = 215f;
+            }
+            MsrHypervisorContext.NextTenderArrivalSec = 148f;
 
             MsrHypervisorContext.RecentHistory.Clear();
             if (includeHistory)
             {
                 MsrHypervisorContext.RecentHistory.Add(new MsrCompletedLogEntry
                 {
-                    ContractId = 98, Title = "Lunar Ore Assay Batch", ClientName = "Selenite Mining Co.",
-                    Path = MsrHostingPathKind.ScientificSims, Succeeded = true, TotalEarnedCredits = 3_420, RepDelta = +45,
-                    OutcomeNote = "Batch completed 18% ahead of deadline"
+                    ContractId = 98, Title = "Lorenz Spectrometer Calibration Batch", ClientName = "ExMin",
+                    Path = MsrHostingPathKind.ScientificSims, Succeeded = true, TotalEarnedCredits = 3_420, RepDelta = +85,
+                    OutcomeNote = "Batch completed (+3,420 Cr) — ExMin Exploration verified your calibration curves"
                 });
                 MsrHypervisorContext.RecentHistory.Add(new MsrCompletedLogEntry
                 {
-                    ContractId = 95, Title = "Station Comms Relay Mesh", ClientName = "BeltNet Telecom",
-                    Path = MsrHostingPathKind.CloudVms, Succeeded = true, TotalEarnedCredits = 8_940, RepDelta = +60,
-                    OutcomeNote = "14-day term completed at 99.8% average SLA"
+                    ContractId = 95, Title = "Stationeer Program Beacon Sync", ClientName = "ODA",
+                    Path = MsrHostingPathKind.CloudVms, Succeeded = true, TotalEarnedCredits = 8_940, RepDelta = +75,
+                    OutcomeNote = "MATURED: Term completed (4d) — ODA logged your outpost as a Certified Colonial Relay"
                 });
                 MsrHypervisorContext.RecentHistory.Add(new MsrCompletedLogEntry
                 {
-                    ContractId = 91, Title = "Mars CAD Structural Bake", ClientName = "Olympus Foundry",
-                    Path = MsrHostingPathKind.CadRendering, Succeeded = true, TotalEarnedCredits = 5_180, RepDelta = +55,
+                    ContractId = 91, Title = "Kigamboni Chute Kinetic Stress Sim", ClientName = "TK Systems",
+                    Path = MsrHostingPathKind.CadRendering, Succeeded = true, TotalEarnedCredits = 5_180, RepDelta = +80,
                     OutcomeNote = "Zero checkpoint rollbacks"
                 });
             }

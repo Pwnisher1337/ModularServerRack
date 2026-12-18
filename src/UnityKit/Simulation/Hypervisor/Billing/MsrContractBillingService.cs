@@ -67,7 +67,7 @@ namespace ModularServerRack.Simulation
                 // Live/Settled rate is Cr/hour; accrue smoothly every 60 s with fractional carry
                 float effMarket = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
                 float settledRateCrHr = MsrMeteredBilling.EvaluateSettledRateCrHr(
-                    c, avgUsageIndex, MsrConfig.ContractPayoutMultiplier, effMarket, avgSlaPayFactor);
+                    c, avgUsageIndex, MsrDifficultyProfile.EffectivePayoutMult, effMarket, avgSlaPayFactor);
                 double exactTickCr = settledRateCrHr / 60.0;
                 double totalWithCarry = exactTickCr + c.FractionalCreditRemainder;
                 int payout = (int)Math.Floor(totalWithCarry);
@@ -130,7 +130,7 @@ namespace ModularServerRack.Simulation
             float repYield = MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(c.Path);
             return MsrCalendarAndMarketMath.ComputeTermCompletionBonus(
                 c.CurrentPayoutPerCycle, c.TermDays, c.LockedMarketRateMultiplier,
-                repYield, MsrConfig.ContractPayoutMultiplier, c.SlaHealth);
+                repYield, MsrDifficultyProfile.EffectivePayoutMult, c.SlaHealth);
         }
 
         public static void CompleteMaturedTermOrRenew(MsrActiveContract c, List<MsrActiveContract> toRemove)
@@ -160,6 +160,12 @@ namespace ModularServerRack.Simulation
                 c.TotalEarnedCredits += completionBonusCr;
             }
             AwardReputation(c.Path, c.ReputationReward, countCompletion: true);
+            string storySuffix = string.Empty;
+            if (c.IsStoryArc && MsrStoryArcService.CompleteChapter(c.StoryChapterId, out MsrStoryArcChapterDef storyCh))
+            {
+                if (storyCh != null && !string.IsNullOrWhiteSpace(storyCh.CompletionNote))
+                    storySuffix = $" — {storyCh.CompletionNote}";
+            }
 
             if (c.RenewalState == MsrRenewalState.WillRenew && !c.EarlyBreakPenaltyApplied)
             {
@@ -173,7 +179,7 @@ namespace ModularServerRack.Simulation
                     c,
                     succeeded: true,
                     repDelta: c.ReputationReward,
-                    $"RENEWED: Term #{oldTermIdx} completed (+{completionBonusCr:N0} Cr bonus) — rolled {nextDays}d @ {nextMkt:F2}x");
+                    $"RENEWED: Term #{oldTermIdx} completed (+{completionBonusCr:N0} Cr bonus) — rolled {nextDays}d @ {nextMkt:F2}x{storySuffix}");
 
                 c.RenewalsCompleted++;
                 c.TermDays = nextDays;
@@ -198,7 +204,7 @@ namespace ModularServerRack.Simulation
                 c,
                 succeeded: true,
                 repDelta: c.ReputationReward,
-                $"MATURED: Term completed ({c.TermDays}d · +{completionBonusCr:N0} Cr completion bonus)");
+                $"MATURED: Term completed ({c.TermDays}d · +{completionBonusCr:N0} Cr completion bonus){storySuffix}");
             toRemove.Add(c);
             MsrHypervisorContext.StateRevision++;
             MsrHypervisorContext.RequestImmediateNetworkSync();
@@ -219,7 +225,7 @@ namespace ModularServerRack.Simulation
             MsrCalendarAndMarketMath.ComputeEarlyTerminationPenalty(
                 c.CurrentPayoutPerCycle, c.ReputationReward,
                 termSec, remSec,
-                c.LockedMarketRateMultiplier, MsrConfig.ContractPayoutMultiplier,
+                c.LockedMarketRateMultiplier, MsrDifficultyProfile.EffectivePayoutMult,
                 c.IsDedicatedGroup, c.StrictZeroThrottle, c.RequiresBlackBoxL2,
                 out buyoutCr, out repLoss);
         }
@@ -273,7 +279,7 @@ namespace ModularServerRack.Simulation
             }
 
             float effMarket = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
-            int basePayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * effMarket * MsrConfig.ContractPayoutMultiplier));
+            int basePayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * effMarket * MsrDifficultyProfile.EffectivePayoutMult));
             bool expressBonus = c.BatchInitialDeadlineSeconds > 1f &&
                                 c.BatchDeadlineRemainingSec >= c.BatchInitialDeadlineSeconds * 0.20f;
             int bonusCr = expressBonus ? Math.Max(1, Mathf.RoundToInt(basePayout * 0.20f)) : 0;
@@ -281,9 +287,15 @@ namespace ModularServerRack.Simulation
             MsrHypervisorContext.AccountCredits += totalPayout;
             c.TotalEarnedCredits += totalPayout;
             AwardReputation(c.Path, c.ReputationReward, countCompletion: true);
+            string storySuffix = string.Empty;
+            if (c.IsStoryArc && MsrStoryArcService.CompleteChapter(c.StoryChapterId, out MsrStoryArcChapterDef storyCh))
+            {
+                if (storyCh != null && !string.IsNullOrWhiteSpace(storyCh.CompletionNote))
+                    storySuffix = $" — {storyCh.CompletionNote}";
+            }
             string msg = expressBonus
-                ? $"Batch completed (+{basePayout:N0} Cr + {bonusCr:N0} Cr Express Bonus)"
-                : $"Batch completed (+{totalPayout:N0} Cr)";
+                ? $"Batch completed (+{basePayout:N0} Cr + {bonusCr:N0} Cr Express Bonus){storySuffix}"
+                : $"Batch completed (+{totalPayout:N0} Cr){storySuffix}";
             RecordHistory(c, succeeded: true, repDelta: c.ReputationReward, msg);
             toRemove.Add(c);
         }
@@ -298,7 +310,7 @@ namespace ModularServerRack.Simulation
             out int repLoss)
         {
             bool highStakes = strictZeroThrottle || requiresBlackBoxL2;
-            float mult = MsrConfig.ContractPayoutMultiplier;
+            float mult = MsrDifficultyProfile.EffectivePayoutMult;
             if (mode == MsrWorkloadMode.SlaContinuous)
             {
                 // Moderate SLA fine: 2 hrs of hourly rate (3 hrs for Strict Zero-Throttle or Black-Box)
@@ -399,18 +411,22 @@ namespace ModularServerRack.Simulation
         private static void DemoteOverRankOffersForPath(MsrHostingPathKind path, int newRank)
         {
             HashSet<string> excluded = MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: true);
+            int allowedTier = MsrContractTierGate.GetMaxUnlockedTierForPath(path);
             for (int i = 0; i < MsrHypervisorContext.AvailableOffers.Count; i++)
             {
                 MsrContractOffer o = MsrHypervisorContext.AvailableOffers[i];
-                if (o.Path == path && o.Tier > newRank)
+                if (!o.IsStoryArc && o.Path == path && o.Tier > allowedTier)
                 {
-                    int repTier = Math.Min(newRank, MsrContractGenerator.PickTierForRank(newRank, path, MsrHypervisorContext.Rng, preferEntry: true));
-                    MsrContractSize repSize = (o.IsDedicatedGroup && newRank >= 2)
+                    int repTier = Math.Min(allowedTier, MsrContractGenerator.PickTierForRank(allowedTier, path, MsrHypervisorContext.Rng, preferEntry: true));
+                    MsrContractSize repSize = (o.IsDedicatedGroup && allowedTier >= 2)
                         ? MsrContractSize.DedicatedGroup
-                        : MsrContractGenerator.PickSharedSizeForRank(newRank, MsrHypervisorContext.Rng, preferCompact: true);
-                    int finalRepTier = repSize == MsrContractSize.DedicatedGroup ? Mathf.Clamp(repTier, 2, 4) : Math.Max(1, repTier);
+                        : MsrContractGenerator.PickSharedSizeForRank(allowedTier, MsrHypervisorContext.Rng, preferCompact: true);
+                    int finalRepTier = repSize == MsrContractSize.DedicatedGroup ? Mathf.Clamp(repTier, 2, allowedTier) : Math.Max(1, repTier);
                     MsrContractOffer replacement = MsrContractGenerator.CreateOffer(
                         path, finalRepTier, MsrHypervisorContext.NextOfferId++, MsrHypervisorContext.Rng, excluded, repSize);
+                    float winSec = MsrTenderBoardService.RollWindowSeconds(replacement, MsrHypervisorContext.Rng);
+                    replacement.TotalWindowSec = winSec;
+                    replacement.RemainingWindowSec = winSec;
                     MsrHypervisorContext.AvailableOffers[i] = replacement;
                     excluded.Add(replacement.Title);
                 }
@@ -427,7 +443,8 @@ namespace ModularServerRack.Simulation
         {
             int idx = (int)path;
             if (idx < 0 || idx >= MsrHypervisorContext.Reputations.Length) return;
-            MsrHypervisorContext.Reputations[idx].Xp = Math.Min(MsrPathReputation.MaxXp, MsrHypervisorContext.Reputations[idx].Xp + Math.Max(0, xp));
+            int scaledXp = MsrDifficultyProfile.ScaleReputationXp(xp);
+            MsrHypervisorContext.Reputations[idx].Xp = Math.Min(MsrPathReputation.MaxXp, MsrHypervisorContext.Reputations[idx].Xp + Math.Max(0, scaledXp));
             if (countCompletion) MsrHypervisorContext.Reputations[idx].CompletedContracts++;
         }
 

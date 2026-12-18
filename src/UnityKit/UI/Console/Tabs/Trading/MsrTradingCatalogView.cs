@@ -344,7 +344,7 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted, it.Note);
 
                 ImGui.TableNextColumn();
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"{it.PricePerUnitCr:N0} Cr");
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"{MsrTradingCatalog.GetEffectiveUnitPrice(it):N0} Cr");
 
                 ImGui.TableNextColumn();
                 if (!commissioned)

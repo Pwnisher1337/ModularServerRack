@@ -1146,7 +1146,7 @@ namespace ModularServerRack.UI
                 if (activeRd[i].IsStorageStalled) m.AnyRdStalled = true;
                 m.TotalRdQueuedVms += activeRd[i].QueuedVms.Count;
             }
-            m.TotalRdRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * MsrConfig.ResearchSpeedMultiplier;
+            m.TotalRdRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * MsrDifficultyProfile.EffectiveResearchSpeedMult;
 
             return m;
         }
@@ -1345,7 +1345,7 @@ namespace ModularServerRack.UI
                 MsrGroupRdTelemetry tel = default;
                 bool hasTel = !string.IsNullOrEmpty(scopedKey) && MsrResearchEngine.GroupTelemetry.TryGetValue(scopedKey, out tel);
                 int labVms = hasTel ? tel.RunningVmCount : 0;
-                float rp = hasTel ? tel.RpPerSec * MsrConfig.ResearchSpeedMultiplier : 0f;
+                float rp = hasTel ? tel.RpPerSec * MsrDifficultyProfile.EffectiveResearchSpeedMult : 0f;
                 float avgDel = hasTel ? tel.AvgDelayMs : 0f;
                 bool hot = avgDel >= 18f;
 
@@ -1929,7 +1929,7 @@ namespace ModularServerRack.UI
 
         private static string FormatResearchEta(MsrResearchNode n)
         {
-            float speed = MsrConfig.ResearchSpeedMultiplier;
+            float speed = MsrDifficultyProfile.EffectiveResearchSpeedMult;
             switch (n.Phase)
             {
                 case MsrResearchPhase.Downloading:

@@ -17,64 +17,17 @@ namespace ModularServerRack.Simulation
     {
         public static void EnsureOffersPopulated()
         {
-            if (MsrHypervisorContext.AvailableOffers.Count == 0)
-            {
-                MsrHypervisorContext.AvailableOffers.AddRange(MsrContractGenerator.GenerateOfferBoard(
-                    MsrHypervisorContext.Reputations,
-                    ref MsrHypervisorContext.NextOfferId,
-                    MsrHypervisorContext.Rng,
-                    MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: false)));
-                MsrHypervisorContext.OfferRefreshTimer = MsrHypervisorEngine.OfferRefreshIntervalSec;
-                MsrHypervisorContext.StateRevision++;
-                return;
-            }
-
-            // Seamlessly top up Dedicated Group offers when loading a pre-Contract-Size save
-            bool hasDedicated = false;
-            for (int i = 0; i < MsrHypervisorContext.AvailableOffers.Count; i++)
-                if (MsrHypervisorContext.AvailableOffers[i].IsDedicatedGroup) { hasDedicated = true; break; }
-            if (!hasDedicated && GameManager.RunSimulation)
-            {
-                HashSet<string> excluded = MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: true);
-                var paths = new[] { MsrHostingPathKind.CloudVms, MsrHostingPathKind.AiTrainingHosting, MsrHostingPathKind.ColdStorage, MsrHostingPathKind.FinancialTrading };
-                for (int i = 0; i < paths.Length; i++)
-                {
-                    int rank = MsrHypervisorContext.GetReputationRank(paths[i]);
-                    int tier = MsrContractGenerator.PickTierForRank(rank, paths[i], MsrHypervisorContext.Rng, preferEntry: false);
-                    MsrContractOffer ded = MsrContractGenerator.CreateOffer(
-                        paths[i], tier, MsrHypervisorContext.NextOfferId++, MsrHypervisorContext.Rng, excluded, MsrContractSize.DedicatedGroup);
-                    MsrHypervisorContext.AvailableOffers.Add(ded);
-                    excluded.Add(ded.Title);
-                }
-                MsrHypervisorContext.StateRevision++;
-            }
+            MsrTenderBoardService.EnsureBoardPopulated();
         }
 
         public static void RefreshOffersNow()
         {
-            MsrHypervisorContext.AvailableOffers.Clear();
-            MsrHypervisorContext.AvailableOffers.AddRange(MsrContractGenerator.GenerateOfferBoard(
-                MsrHypervisorContext.Reputations,
-                ref MsrHypervisorContext.NextOfferId,
-                MsrHypervisorContext.Rng,
-                MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: false)));
-            MsrHypervisorContext.OfferRefreshTimer = MsrHypervisorEngine.OfferRefreshIntervalSec;
-            MsrHypervisorContext.StateRevision++;
+            MsrTenderBoardService.TryCreativeRerollBoard(0);
         }
 
         public static void RefreshOffersWithSeed(int seed)
         {
-            if (seed != 0 && seed == MsrHypervisorContext.LastOfferRefreshSeed) return;
-            MsrHypervisorContext.LastOfferRefreshSeed = seed;
-            var seededRng = new System.Random(seed != 0 ? seed : Environment.TickCount);
-            MsrHypervisorContext.AvailableOffers.Clear();
-            MsrHypervisorContext.AvailableOffers.AddRange(MsrContractGenerator.GenerateOfferBoard(
-                MsrHypervisorContext.Reputations,
-                ref MsrHypervisorContext.NextOfferId,
-                seededRng,
-                MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: false)));
-            MsrHypervisorContext.OfferRefreshTimer = MsrHypervisorEngine.OfferRefreshIntervalSec;
-            MsrHypervisorContext.StateRevision++;
+            MsrTenderBoardService.TryCreativeRerollBoard(seed);
         }
 
         public static bool AcceptOffer(MsrNetworkSnapshot snap, int offerId, string groupName, out string feedback)
@@ -178,9 +131,13 @@ namespace ModularServerRack.Simulation
             var active = new MsrActiveContract
             {
                 ContractId = contractId,
+                Faction = MsrFactionCatalog.ResolveFaction(offer.Faction, offer.ClientName, offer.Path),
                 ClientName = offer.ClientName,
                 Title = offer.Title,
                 VmPrefix = deployPrefix,
+                StoryBrief = offer.StoryBrief ?? string.Empty,
+                StoryChapterId = offer.StoryChapterId ?? string.Empty,
+                StoryStage = offer.StoryStage,
                 Path = offer.Path,
                 Mode = offer.Mode,
                 Tier = offer.Tier,
@@ -267,18 +224,12 @@ namespace ModularServerRack.Simulation
             {
                 MsrHypervisorContext.AvailableOffers.RemoveAt(offerIdx);
 
-                // Immediately replenish one fresh non-duplicate offer (preserving Dedicated vs Shared & bridge vs long-term slot!)
-                int rank = MsrHypervisorContext.GetReputationRank(offer.Path);
-                int nextTier = MsrContractGenerator.PickTierForRank(rank, offer.Path, MsrHypervisorContext.Rng, preferEntry: false);
-                MsrContractSize nextSize = offer.IsDedicatedGroup
-                    ? MsrContractSize.DedicatedGroup
-                    : MsrContractGenerator.PickSharedSizeForRank(rank, MsrHypervisorContext.Rng, preferCompact: false);
-                if (nextSize == MsrContractSize.DedicatedGroup)
-                    nextTier = Mathf.Clamp(Math.Max(2, nextTier), 2, 4);
-                bool preferLong = offer.IsDedicatedGroup || offer.TermDays >= 10;
-                MsrHypervisorContext.AvailableOffers.Add(MsrContractGenerator.CreateOffer(
-                    offer.Path, nextTier, MsrHypervisorContext.NextOfferId++, MsrHypervisorContext.Rng,
-                    MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: true), nextSize, preferLong));
+                // Organic Tender Board: no instant slot-machine pop-in; accelerate next arrival if below soft floor
+                if (MsrHypervisorContext.AvailableOffers.Count < MsrTenderBoardService.SoftMinTenders &&
+                    MsrHypervisorContext.NextTenderArrivalSec > 75f)
+                {
+                    MsrHypervisorContext.NextTenderArrivalSec = 75f;
+                }
             }
 
             MsrHypervisorContext.StateRevision++;

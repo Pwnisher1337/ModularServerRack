@@ -1,0 +1,725 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MsrContractPack SchemaVersion="1" Author="ModularServerRack" PackId="builtin_contracts">
+  <Contract Id="colony_erp_microservices" Faction="Xigo" Path="CloudVms" Tier="1" Mode="SlaContinuous" Title="Colony ERP Microservices" CoreRoles="api,erp,db,auth" ScaleRoles="erp,wrk">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Colony ERP Microservices across Earth, Mars, and Belt distribution hubs.</Brief>
+  </Contract>
+  <Contract Id="habitat_telemetry_api" Faction="ODA" Path="CloudVms" Tier="1" Mode="SlaContinuous" Title="Habitat Telemetry API" CoreRoles="gw,ing,tsdb,api" ScaleRoles="ing,api">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Habitat Telemetry API services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape CpuMul="0.90" StorageMul="1.25" IoMul="1.25" WanMul="1.35" PayoutMul="1.05" />
+  </Contract>
+  <Contract Id="airlock_access_directory" Faction="ODA" Path="CloudVms" Tier="1" Mode="SlaContinuous" Title="Airlock Access Directory" CoreRoles="lb,auth,dir,aud" ScaleRoles="auth,dir">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Airlock Access Directory services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape VmCountMul="1.30" CpuMul="0.75" RamMul="0.75" StorageMul="0.80" PayoutMul="1.08" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="orbital_fleet_portal" Faction="ODA" Path="CloudVms" Tier="2" Mode="SlaContinuous" Title="Orbital Fleet Portal" CoreRoles="lb,portal,nav,db" ScaleRoles="portal,sync">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Orbital Fleet Portal services to keep independent Stationeer habitats online and synchronized.</Brief>
+  </Contract>
+  <Contract Id="multi_tenant_web_cluster" Faction="Xigo" Path="CloudVms" Tier="2" Mode="SlaContinuous" Title="Multi-Tenant Web Cluster" CoreRoles="lb,web,db,cache" ScaleRoles="web,app">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Multi-Tenant Web Cluster across Earth, Mars, and Belt distribution hubs.</Brief>
+    <Shape VmCountMul="1.25" MaxScaleMul="1.40" CpuMul="0.88" PayoutMul="1.08" />
+  </Contract>
+  <Contract Id="hydroponics_sensor_mesh" Faction="Agrizero" Path="CloudVms" Tier="2" Mode="SlaContinuous" Title="Hydroponics Sensor Mesh" CoreRoles="gw,ing,tsdb,alrt" ScaleRoles="ing,tsdb">
+    <Brief>Agrizero is scaling closed-loop bio-factory telemetry and crop automation for Hydroponics Sensor Mesh, supplying food across ODA, Sinotai, and ExMin stations.</Brief>
+    <Shape StorageMul="1.55" IoMul="1.45" WanMul="1.25" PayoutMul="1.12" />
+  </Contract>
+  <Contract Id="cargo_manifest_redis_grid" Faction="RecursoEspaciais" Path="CloudVms" Tier="2" Mode="SlaContinuous" Title="Cargo Manifest Redis Grid" CoreRoles="lb,cache,sync,db" ScaleRoles="cache,sync">
+    <Brief>Recurso Espaciais needs dependable, no-questions-asked offworld capacity for Cargo Manifest Redis Grid to keep Manaus Space Elevator bulk freight moving smoothly.</Brief>
+    <Shape VmCountMul="0.80" RamMul="1.75" IoMul="1.30" PayoutMul="1.15" />
+  </Contract>
+  <Contract Id="inter_base_logistics_cloud" Faction="RecursoEspaciais" Path="CloudVms" Tier="3" Mode="SlaContinuous" Title="Inter-Base Logistics Cloud" CoreRoles="lb,api,erp,db,cache" ScaleRoles="api,wrk">
+    <Brief>Recurso Espaciais needs dependable, no-questions-asked offworld capacity for Inter-Base Logistics Cloud to keep Manaus Space Elevator bulk freight moving smoothly.</Brief>
+    <Shape VmCountMul="1.25" MaxScaleMul="1.35" WanMul="1.25" PayoutMul="1.14" />
+  </Contract>
+  <Contract Id="medical_records_cloud_mesh" Faction="AsuraBiomedia" Path="CloudVms" Tier="3" Mode="SlaContinuous" Title="Medical Records Cloud Mesh" CoreRoles="gw,auth,api,db" ScaleRoles="api,db">
+    <Brief>Asura Biomedia (&apos;We&apos;re in you&apos;) requires high-integrity offworld hosting for Medical Records Cloud Mesh backing its colony hospitals, pharmacies, and medical vaults.</Brief>
+    <Shape RamMul="1.40" StorageMul="1.50" IoMul="1.35" PayoutMul="1.24" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="colony_digital_twin_saas" Faction="Xigo" Path="CloudVms" Tier="3" Mode="SlaContinuous" Title="Colony Digital-Twin SaaS" CoreRoles="lb,api,sim,db" ScaleRoles="api,sim">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Colony Digital-Twin SaaS across Earth, Mars, and Belt distribution hubs.</Brief>
+    <Shape RamMul="1.25" AddGpuBaseCores="8" PayoutMul="1.30" />
+  </Contract>
+  <Contract Id="system_wide_federation_core" Faction="ODA" Path="CloudVms" Tier="4" Mode="SlaContinuous" Title="System-Wide Federation Core" CoreRoles="lb,gw,api,db,cache" ScaleRoles="api,wrk">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting System-Wide Federation Core services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape VmCountMul="1.30" MaxScaleMul="1.40" WanMul="1.35" PayoutMul="1.32" />
+    <Security ExtraMinWanTier="2" RequirePin="true" RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="planetary_grid_scada_cloud" Faction="Sinotai" Path="CloudVms" Tier="4" Mode="SlaContinuous" Title="Planetary Grid SCADA Cloud" CoreRoles="gw,scada,tsdb,alrt" ScaleRoles="scada,tsdb">
+    <Brief>Sinotai&apos;s corporate-state infrastructure bureau is contracting resilient offworld hosting for Planetary Grid SCADA Cloud across its colonial energy and clearing network.</Brief>
+    <Shape RamMul="1.45" IoMul="1.50" WanMul="1.25" PayoutMul="1.28" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="orbital_shipyard_cloud_erp" Faction="Norsec" Path="CloudVms" Tier="4" Mode="SlaContinuous" Title="Orbital Shipyard Cloud ERP" CoreRoles="lb,erp,db,cad" ScaleRoles="erp,db">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Orbital Shipyard Cloud ERP with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape CpuMul="1.35" RamMul="1.50" StorageMul="1.80" IoMul="1.40" PayoutMul="1.28" />
+  </Contract>
+  <Contract Id="atmospheric_diffusion_model" Faction="ODA" Path="ScientificSims" Tier="1" Mode="BatchJob" Title="Atmospheric Diffusion Model" CoreRoles="ctrl,cfd,mesh" ScaleRoles="cfd">
+    <Brief>Commissioned by the Offworld Development Agency under the Stationeer Program to process critical colonial Atmospheric Diffusion Model models for outer-rim outposts.</Brief>
+  </Contract>
+  <Contract Id="regolith_ore_assay_batch" Faction="ExMin" Path="ScientificSims" Tier="1" Mode="BatchJob" Title="Regolith Ore Assay Batch" CoreRoles="sched,assay,spec" ScaleRoles="assay">
+    <Brief>ExMin&apos;s Swiss-German prospecting teams need rapid computational analysis for Regolith Ore Assay Batch to outpace Recurso across the post-Sisyphus Asteroid Belt.</Brief>
+    <Shape CpuMul="0.85" StorageMul="0.85" BatchDurationMul="0.72" PayoutMul="0.84" />
+  </Contract>
+  <Contract Id="solar_flare_dosimetry_run" Faction="ODA" Path="ScientificSims" Tier="1" Mode="BatchJob" Title="Solar Flare Dosimetry Run" CoreRoles="ctrl,rad,calc" ScaleRoles="rad">
+    <Brief>Commissioned by the Offworld Development Agency under the Stationeer Program to process critical colonial Solar Flare Dosimetry Run models for outer-rim outposts.</Brief>
+    <Shape CpuMul="1.25" StorageMul="0.75" BatchDurationMul="1.10" PayoutMul="1.12" />
+  </Contract>
+  <Contract Id="ice_core_thermal_simulation" Faction="ExMin" Path="ScientificSims" Tier="2" Mode="BatchJob" Title="Ice-Core Thermal Simulation" CoreRoles="ctrl,therm,fem" ScaleRoles="therm">
+    <Brief>ExMin&apos;s Swiss-German prospecting teams need rapid computational analysis for Ice-Core Thermal Simulation to outpace Recurso across the post-Sisyphus Asteroid Belt.</Brief>
+  </Contract>
+  <Contract Id="subsurface_aquifer_mapping" Faction="Agrizero" Path="ScientificSims" Tier="2" Mode="BatchJob" Title="Subsurface Aquifer Mapping" CoreRoles="sched,seis,grid" ScaleRoles="seis">
+    <Brief>Agrizero&apos;s agricultural biotech labs submitted a computational batch for Subsurface Aquifer Mapping to improve yields across their Asteroid Belt vertical bio-factories.</Brief>
+    <Shape StorageMul="2.20" IoMul="1.50" BatchDurationMul="1.15" PayoutMul="1.20" />
+  </Contract>
+  <Contract Id="greenhouse_genome_folding" Faction="Agrizero" Path="ScientificSims" Tier="2" Mode="BatchJob" Title="Greenhouse Genome Folding" CoreRoles="ctrl,fold,bio" ScaleRoles="fold">
+    <Brief>Agrizero&apos;s agricultural biotech labs submitted a computational batch for Greenhouse Genome Folding to improve yields across their Asteroid Belt vertical bio-factories.</Brief>
+    <Shape RamMul="1.25" AddGpuBaseCores="8" PayoutMul="1.30" />
+  </Contract>
+  <Contract Id="mars_dust_storm_forecast" Faction="Agrizero" Path="ScientificSims" Tier="2" Mode="SlaContinuous" Title="Mars Dust-Storm Forecast" CoreRoles="gw,meteo,cfd,db" ScaleRoles="cfd">
+    <Brief>Agrizero is scaling closed-loop bio-factory telemetry and crop automation for Mars Dust-Storm Forecast, supplying food across ODA, Sinotai, and ExMin stations.</Brief>
+    <Shape MaxScaleMul="1.00" StorageMul="1.40" WanMul="1.40" PayoutMul="1.10" />
+  </Contract>
+  <Contract Id="orbital_mechanics_solver" Faction="Norsec" Path="ScientificSims" Tier="3" Mode="BatchJob" Title="Orbital Mechanics Solver" CoreRoles="ctrl,nbody,ephem" ScaleRoles="nbody">
+    <Brief>Norsec&apos;s Space Systems Division requires isolated offworld compute for Orbital Mechanics Solver — supporting ODA orbital transports, experimental robotics, and proprietary hardware.</Brief>
+    <Shape CpuMul="1.25" PayoutMul="1.15" />
+  </Contract>
+  <Contract Id="fusion_plasma_containment" Faction="Sinotai" Path="ScientificSims" Tier="3" Mode="BatchJob" Title="Fusion Plasma Containment" CoreRoles="ctrl,mhd,plasma" ScaleRoles="mhd">
+    <Brief>Sinotai&apos;s offworld industrial ministry dispatched a heavy engineering batch for Fusion Plasma Containment supporting its Martian power grids and orbital fuel refineries.</Brief>
+    <Shape CpuMul="1.15" AddGpuBaseCores="20" BatchDurationMul="1.25" PayoutMul="1.40" />
+  </Contract>
+  <Contract Id="terraforming_carbon_budget" Faction="Agrizero" Path="ScientificSims" Tier="3" Mode="BatchJob" Title="Terraforming Carbon Budget" CoreRoles="sched,clim,mesh,db" ScaleRoles="clim">
+    <Brief>Agrizero&apos;s agricultural biotech labs submitted a computational batch for Terraforming Carbon Budget to improve yields across their Asteroid Belt vertical bio-factories.</Brief>
+    <Shape StorageMul="2.50" IoMul="1.50" BatchDurationMul="1.35" PayoutMul="1.34" />
+  </Contract>
+  <Contract Id="europa_ocean_circulation" Faction="ExMin" Path="ScientificSims" Tier="4" Mode="BatchJob" Title="Europa Ocean Circulation" CoreRoles="ctrl,hydro,cfd,mesh" ScaleRoles="cfd">
+    <Brief>ExMin&apos;s Swiss-German prospecting teams need rapid computational analysis for Europa Ocean Circulation to outpace Recurso across the post-Sisyphus Asteroid Belt.</Brief>
+    <Shape VmCountMul="1.30" StorageMul="2.20" IoMul="1.50" BatchDurationMul="1.35" PayoutMul="1.40" />
+  </Contract>
+  <Contract Id="magnetosphere_shield_model" Faction="Sinotai" Path="ScientificSims" Tier="4" Mode="BatchJob" Title="Magnetosphere Shield Model" CoreRoles="ctrl,mag,plasma,fem" ScaleRoles="plasma">
+    <Brief>Sinotai&apos;s offworld industrial ministry dispatched a heavy engineering batch for Magnetosphere Shield Model supporting its Martian power grids and orbital fuel refineries.</Brief>
+    <Shape CpuMul="1.20" AddGpuBaseCores="36" BatchDurationMul="1.25" PayoutMul="1.46" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="live_terraforming_twin" Faction="Agrizero" Path="ScientificSims" Tier="4" Mode="SlaContinuous" Title="Live Terraforming Twin" CoreRoles="ctrl,clim,tsdb,cfd" ScaleRoles="cfd">
+    <Brief>Agrizero is scaling closed-loop bio-factory telemetry and crop automation for Live Terraforming Twin, supplying food across ODA, Sinotai, and ExMin stations.</Brief>
+    <Shape MaxScaleMul="1.20" RamMul="1.35" StorageMul="2.00" WanMul="1.40" PayoutMul="1.28" />
+  </Contract>
+  <Contract Id="colonial_census_vault" Faction="Sinotai" Path="ColdStorage" Tier="1" Mode="SlaContinuous" Title="Colonial Census Vault" CoreRoles="idx,vault,repl" ScaleRoles="vault">
+    <Brief>Sinotai&apos;s corporate-state infrastructure bureau is contracting resilient offworld hosting for Colonial Census Vault across its colonial energy and clearing network.</Brief>
+  </Contract>
+  <Contract Id="deep_space_probe_archive" Faction="ODA" Path="ColdStorage" Tier="1" Mode="SlaContinuous" Title="Deep-Space Probe Archive" CoreRoles="cat,arch,scrub" ScaleRoles="arch">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Deep-Space Probe Archive services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape CpuMul="0.75" StorageMul="1.30" PayoutMul="1.12" />
+  </Contract>
+  <Contract Id="habitat_blackbox_log_sink" Faction="Norsec" Path="ColdStorage" Tier="1" Mode="SlaContinuous" Title="Habitat Blackbox Log Sink" CoreRoles="meta,ing,vault" ScaleRoles="vault">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Habitat Blackbox Log Sink with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape MaxScaleMul="1.40" StorageMul="0.85" IoMul="1.35" WanMul="1.30" PayoutMul="0.96" />
+  </Contract>
+  <Contract Id="genomic_seed_backup" Faction="Agrizero" Path="ColdStorage" Tier="2" Mode="SlaContinuous" Title="Genomic Seed Backup" CoreRoles="idx,seq,mirr" ScaleRoles="mirr">
+    <Brief>Agrizero is scaling closed-loop bio-factory telemetry and crop automation for Genomic Seed Backup, supplying food across ODA, Sinotai, and ExMin stations.</Brief>
+    <Shape StorageMul="1.10" PayoutMul="1.18" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="long_term_telemetry_cold_lake" Faction="ODA" Path="ColdStorage" Tier="2" Mode="SlaContinuous" Title="Long-Term Telemetry Cold Lake" CoreRoles="meta,lake,comp" ScaleRoles="lake">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Long-Term Telemetry Cold Lake services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape MaxScaleMul="1.40" StorageMul="1.20" IoMul="1.25" PayoutMul="1.14" />
+  </Contract>
+  <Contract Id="asteroid_core_sample_index" Faction="ExMin" Path="ColdStorage" Tier="2" Mode="SlaContinuous" Title="Asteroid Core Sample Index" CoreRoles="idx,cat,arch,db" ScaleRoles="arch">
+    <Brief>ExMin Operations requires continuous offworld telemetry and analytics capacity for Asteroid Core Sample Index supporting deep-space rare-earth extraction.</Brief>
+    <Shape VmCountMul="1.50" StorageMul="0.90" IoMul="1.45" PayoutMul="1.10" />
+  </Contract>
+  <Contract Id="orbital_legal_escrow_vault" Faction="ODA" Path="ColdStorage" Tier="2" Mode="SlaContinuous" Title="Orbital Legal Escrow Vault" CoreRoles="kms,vault,aud" ScaleRoles="vault">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Orbital Legal Escrow Vault services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape StorageMul="1.00" IoMul="1.20" PayoutMul="1.22" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="jovian_deep_survey_archive" Faction="ExMin" Path="ColdStorage" Tier="3" Mode="SlaContinuous" Title="Jovian Deep-Survey Archive" CoreRoles="cat,arch,repl,scrub" ScaleRoles="arch">
+    <Brief>ExMin Operations requires continuous offworld telemetry and analytics capacity for Jovian Deep-Survey Archive supporting deep-space rare-earth extraction.</Brief>
+    <Shape StorageMul="1.35" WanMul="1.25" PayoutMul="1.26" />
+  </Contract>
+  <Contract Id="interplanetary_patent_mirror" Faction="ODA" Path="ColdStorage" Tier="3" Mode="SlaContinuous" Title="Interplanetary Patent Mirror" CoreRoles="idx,mirr,repl,aud" ScaleRoles="mirr">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Interplanetary Patent Mirror services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape IoMul="1.50" WanMul="1.35" PayoutMul="1.22" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="cryo_biobank_repository" Faction="AsuraBiomedia" Path="ColdStorage" Tier="3" Mode="SlaContinuous" Title="Cryo-Biobank Repository" CoreRoles="idx,seq,vault,scrub" ScaleRoles="vault">
+    <Brief>Asura Biomedia (&apos;We&apos;re in you&apos;) requires high-integrity offworld hosting for Cryo-Biobank Repository backing its colony hospitals, pharmacies, and medical vaults.</Brief>
+    <Shape StorageMul="1.25" PayoutMul="1.30" />
+    <Security RequirePin="true" RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="sol_system_heritage_vault" Faction="ODA" Path="ColdStorage" Tier="4" Mode="SlaContinuous" Title="Sol System Heritage Vault" CoreRoles="idx,cat,arch,repl" ScaleRoles="arch">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Sol System Heritage Vault services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape MaxScaleMul="1.35" StorageMul="1.40" PayoutMul="1.36" />
+  </Contract>
+  <Contract Id="deep_space_telescope_lake" Faction="ODA" Path="ColdStorage" Tier="4" Mode="SlaContinuous" Title="Deep-Space Telescope Lake" CoreRoles="ing,lake,comp,scrub" ScaleRoles="lake">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Deep-Space Telescope Lake services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape StorageMul="1.25" IoMul="1.80" WanMul="1.50" PayoutMul="1.36" />
+    <Security ExtraMinWanTier="2" />
+  </Contract>
+  <Contract Id="encrypted_sovereign_archive" Faction="Sinotai" Path="ColdStorage" Tier="4" Mode="SlaContinuous" Title="Encrypted Sovereign Archive" CoreRoles="kms,vault,enc,aud" ScaleRoles="vault">
+    <Brief>Sinotai&apos;s corporate-state infrastructure bureau is contracting resilient offworld hosting for Encrypted Sovereign Archive across its colonial energy and clearing network.</Brief>
+    <Shape StorageMul="1.15" PayoutMul="1.44" />
+    <Security RequirePin="true" RequireBlackBox="true" />
+  </Contract>
+  <Contract Id="autonomous_rover_vision_train" Faction="Norsec" Path="AiTrainingHosting" Tier="1" Mode="BatchJob" Title="Autonomous Rover Vision Train" CoreRoles="ps,vis,eval" ScaleRoles="vis">
+    <Brief>Norsec&apos;s Space Systems Division requires isolated offworld compute for Autonomous Rover Vision Train — supporting ODA orbital transports, experimental robotics, and proprietary hardware.</Brief>
+  </Contract>
+  <Contract Id="colony_copilot_inference" Faction="Xigo" Path="AiTrainingHosting" Tier="1" Mode="SlaContinuous" Title="Colony Copilot Inference" CoreRoles="rt,llm,emb" ScaleRoles="llm">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Colony Copilot Inference across Earth, Mars, and Belt distribution hubs.</Brief>
+  </Contract>
+  <Contract Id="ore_sorter_vision_inference" Faction="ExMin" Path="AiTrainingHosting" Tier="1" Mode="SlaContinuous" Title="Ore-Sorter Vision Inference" CoreRoles="gw,vis,inf" ScaleRoles="vis">
+    <Brief>ExMin Operations requires continuous offworld telemetry and analytics capacity for Ore-Sorter Vision Inference supporting deep-space rare-earth extraction.</Brief>
+    <Shape MaxScaleMul="1.30" GpuMul="0.80" StorageMul="0.80" PayoutMul="0.90" />
+  </Contract>
+  <Contract Id="airlock_anomaly_vision_api" Faction="ODA" Path="AiTrainingHosting" Tier="1" Mode="SlaContinuous" Title="Airlock Anomaly Vision API" CoreRoles="gw,vis,ing,inf" ScaleRoles="inf">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Airlock Anomaly Vision API services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape MaxScaleMul="1.35" GpuMul="0.75" StorageMul="0.65" WanMul="1.35" PayoutMul="0.94" />
+  </Contract>
+  <Contract Id="habitat_maintenance_rag_bot" Faction="Xigo" Path="AiTrainingHosting" Tier="1" Mode="SlaContinuous" Title="Habitat Maintenance RAG Bot" CoreRoles="gw,llm,rag,emb" ScaleRoles="llm">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Habitat Maintenance RAG Bot across Earth, Mars, and Belt distribution hubs.</Brief>
+    <Shape RamMul="1.30" GpuMul="0.85" StorageMul="1.15" IoMul="1.35" PayoutMul="1.04" />
+  </Contract>
+  <Contract Id="medical_triage_voice_ai" Faction="AsuraBiomedia" Path="AiTrainingHosting" Tier="1" Mode="SlaContinuous" Title="Medical Triage Voice AI" CoreRoles="gw,llm,asr,auth" ScaleRoles="llm">
+    <Brief>Asura Biomedia (&apos;We&apos;re in you&apos;) requires high-integrity offworld hosting for Medical Triage Voice AI backing its colony hospitals, pharmacies, and medical vaults.</Brief>
+    <Shape GpuMul="0.90" StorageMul="0.70" WanMul="1.25" PayoutMul="1.10" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="predictive_hvac_neural_net" Faction="ODA" Path="AiTrainingHosting" Tier="2" Mode="BatchJob" Title="Predictive HVAC Neural Net" CoreRoles="ps,hvac,val" ScaleRoles="hvac">
+    <Brief>Commissioned by the Offworld Development Agency under the Stationeer Program to process critical colonial Predictive HVAC Neural Net models for outer-rim outposts.</Brief>
+  </Contract>
+  <Contract Id="orbital_docking_llm_host" Faction="Norsec" Path="AiTrainingHosting" Tier="2" Mode="SlaContinuous" Title="Orbital Docking LLM Host" CoreRoles="gw,inf,tok" ScaleRoles="inf">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Orbital Docking LLM Host with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape PayoutMul="1.16" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="botany_yield_vision_trainer" Faction="Agrizero" Path="AiTrainingHosting" Tier="2" Mode="BatchJob" Title="Botany Yield Vision Trainer" CoreRoles="ps,vis,bio,eval" ScaleRoles="vis">
+    <Brief>Agrizero&apos;s agricultural biotech labs submitted a computational batch for Botany Yield Vision Trainer to improve yields across their Asteroid Belt vertical bio-factories.</Brief>
+    <Shape StorageMul="1.35" BatchDurationMul="1.20" PayoutMul="1.24" />
+  </Contract>
+  <Contract Id="mining_drone_swarm_policy" Faction="ExMin" Path="AiTrainingHosting" Tier="2" Mode="BatchJob" Title="Mining Drone Swarm Policy" CoreRoles="ps,rl,sim,eval" ScaleRoles="rl">
+    <Brief>ExMin&apos;s Swiss-German prospecting teams need rapid computational analysis for Mining Drone Swarm Policy to outpace Recurso across the post-Sisyphus Asteroid Belt.</Brief>
+    <Shape CpuMul="1.20" GpuMul="1.30" PayoutMul="1.26" />
+  </Contract>
+  <Contract Id="autonomous_drill_guidance_api" Faction="ExMin" Path="AiTrainingHosting" Tier="2" Mode="SlaContinuous" Title="Autonomous Drill Guidance API" CoreRoles="gw,inf,vis,mon" ScaleRoles="inf">
+    <Brief>ExMin Operations requires continuous offworld telemetry and analytics capacity for Autonomous Drill Guidance API supporting deep-space rare-earth extraction.</Brief>
+    <Shape GpuMul="1.05" StorageMul="0.75" WanMul="1.30" PayoutMul="1.18" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="colony_code_agent_inference" Faction="Xigo" Path="AiTrainingHosting" Tier="2" Mode="SlaContinuous" Title="Colony Code-Agent Inference" CoreRoles="lb,llm,cache,tok" ScaleRoles="llm">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Colony Code-Agent Inference across Earth, Mars, and Belt distribution hubs.</Brief>
+    <Shape MaxScaleMul="1.40" RamMul="1.25" GpuMul="1.20" StorageMul="0.80" PayoutMul="1.20" />
+  </Contract>
+  <Contract Id="orbital_traffic_vision_hub" Faction="ODA" Path="AiTrainingHosting" Tier="2" Mode="SlaContinuous" Title="Orbital Traffic Vision Hub" CoreRoles="gw,vlm,ing,alrt" ScaleRoles="vlm">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Orbital Traffic Vision Hub services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape VmCountMul="1.25" StorageMul="0.90" WanMul="1.45" PayoutMul="1.16" />
+  </Contract>
+  <Contract Id="multi_modal_station_assistant" Faction="ODA" Path="AiTrainingHosting" Tier="3" Mode="SlaContinuous" Title="Multi-Modal Station Assistant" CoreRoles="gw,llm,emb,tok" ScaleRoles="llm">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Multi-Modal Station Assistant services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape MaxScaleMul="1.30" RamMul="1.30" GpuMul="1.25" PayoutMul="1.26" />
+  </Contract>
+  <Contract Id="autonomous_freight_foundation" Faction="RecursoEspaciais" Path="AiTrainingHosting" Tier="3" Mode="BatchJob" Title="Autonomous Freight Foundation" CoreRoles="ps,trn,vis,eval" ScaleRoles="trn">
+    <Brief>Recurso Espaciais dispatched a high-volume processing run for Autonomous Freight Foundation tied to bulk mineral tonnage moving up the Manaus Space Elevator.</Brief>
+    <Shape GpuMul="1.30" StorageMul="1.35" BatchDurationMul="1.30" PayoutMul="1.38" />
+  </Contract>
+  <Contract Id="voice_translation_neural_hub" Faction="Hiiragi" Path="AiTrainingHosting" Tier="3" Mode="SlaContinuous" Title="Voice &amp; Translation Neural Hub" CoreRoles="gw,asr,llm,tok" ScaleRoles="llm">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Voice &amp; Translation Neural Hub.</Brief>
+    <Shape StorageMul="0.75" WanMul="1.50" PayoutMul="1.18" />
+    <Security ExtraMinWanTier="2" />
+  </Contract>
+  <Contract Id="multi_tenant_llm_token_cloud" Faction="Xigo" Path="AiTrainingHosting" Tier="3" Mode="SlaContinuous" Title="Multi-Tenant LLM Token Cloud" CoreRoles="lb,llm,tok,gw,emb" ScaleRoles="llm">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Multi-Tenant LLM Token Cloud across Earth, Mars, and Belt distribution hubs.</Brief>
+    <Shape VmCountMul="1.35" MaxScaleMul="1.50" StorageMul="0.75" WanMul="1.55" PayoutMul="1.28" />
+    <Security ExtraMinWanTier="2" />
+  </Contract>
+  <Contract Id="enterprise_private_rag_enclave" Faction="Norsec" Path="AiTrainingHosting" Tier="3" Mode="SlaContinuous" Title="Enterprise Private RAG Enclave" CoreRoles="gw,rag,llm,auth" ScaleRoles="llm">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Enterprise Private RAG Enclave with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape RamMul="1.45" GpuMul="1.15" StorageMul="1.35" IoMul="1.55" PayoutMul="1.32" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="realtime_holo_avatar_engine" Faction="Hiiragi" Path="AiTrainingHosting" Tier="3" Mode="SlaContinuous" Title="Realtime Holo-Avatar Engine" CoreRoles="gw,vlm,tts,llm" ScaleRoles="vlm">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Realtime Holo-Avatar Engine.</Brief>
+    <Shape GpuMul="1.30" StorageMul="0.85" WanMul="1.60" PayoutMul="1.36" />
+    <Security ExtraMinWanTier="2" RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="frontier_foundation_model_run" Faction="ODA" Path="AiTrainingHosting" Tier="4" Mode="BatchJob" Title="Frontier Foundation Model Run" CoreRoles="ps,trn,shrd,eval" ScaleRoles="trn">
+    <Brief>Commissioned by the Offworld Development Agency under the Stationeer Program to process critical colonial Frontier Foundation Model Run models for outer-rim outposts.</Brief>
+    <Shape GpuMul="1.35" StorageMul="1.40" BatchDurationMul="1.35" PayoutMul="1.45" />
+  </Contract>
+  <Contract Id="colony_wide_reasoning_cluster" Faction="ODA" Path="AiTrainingHosting" Tier="4" Mode="SlaContinuous" Title="Colony-Wide Reasoning Cluster" CoreRoles="gw,llm,rsn,emb" ScaleRoles="llm">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Colony-Wide Reasoning Cluster services to keep independent Stationeer habitats online and synchronized.</Brief>
+    <Shape VmCountMul="1.25" GpuMul="1.25" WanMul="1.40" PayoutMul="1.40" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="synthetic_genomics_diffusion" Faction="Agrizero" Path="AiTrainingHosting" Tier="4" Mode="BatchJob" Title="Synthetic Genomics Diffusion" CoreRoles="ps,diff,bio,eval" ScaleRoles="diff">
+    <Brief>Agrizero&apos;s agricultural biotech labs submitted a computational batch for Synthetic Genomics Diffusion to improve yields across their Asteroid Belt vertical bio-factories.</Brief>
+    <Shape RamMul="1.35" GpuMul="1.40" StorageMul="1.25" PayoutMul="1.42" />
+  </Contract>
+  <Contract Id="sol_wide_frontier_llm_api" Faction="Norsec" Path="AiTrainingHosting" Tier="4" Mode="SlaContinuous" Title="Sol-Wide Frontier LLM API" CoreRoles="lb,llm,rsn,tok,gw" ScaleRoles="llm">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Sol-Wide Frontier LLM API with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape VmCountMul="1.35" MaxScaleMul="1.50" GpuMul="1.30" StorageMul="0.80" WanMul="1.65" PayoutMul="1.44" />
+    <Security ExtraMinWanTier="3" RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="deep_space_fleet_autonomy_host" Faction="Norsec" Path="AiTrainingHosting" Tier="4" Mode="SlaContinuous" Title="Deep-Space Fleet Autonomy Host" CoreRoles="gw,vlm,rsn,mon" ScaleRoles="rsn">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Deep-Space Fleet Autonomy Host with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape RamMul="1.30" GpuMul="1.40" WanMul="1.40" PayoutMul="1.46" />
+    <Security RequirePin="true" RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="air_gapped_sovereign_llm_core" Faction="Norsec" Path="AiTrainingHosting" Tier="4" Mode="SlaContinuous" Title="Air-Gapped Sovereign LLM Core" CoreRoles="hsm,rag,llm,rsn" ScaleRoles="llm">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Air-Gapped Sovereign LLM Core with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape RamMul="1.45" GpuMul="1.35" StorageMul="1.30" PayoutMul="1.50" />
+    <Security RequirePin="true" RequireBlackBox="true" RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="interplanetary_clearing_node" Faction="ODA" Path="FinancialTrading" Tier="1" Mode="SlaContinuous" Title="Interplanetary Clearing Node" CoreRoles="fix,clr,ledg,aud" ScaleRoles="clr">
+    <Brief>Official Offworld Development Agency infrastructure contract hosting Interplanetary Clearing Node services to keep independent Stationeer habitats online and synchronized.</Brief>
+  </Contract>
+  <Contract Id="colony_credit_ledger_node" Faction="Xigo" Path="FinancialTrading" Tier="1" Mode="SlaContinuous" Title="Colony Credit Ledger Node" CoreRoles="gw,ledg,db,aud" ScaleRoles="ledg">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Colony Credit Ledger Node across Earth, Mars, and Belt distribution hubs.</Brief>
+    <Shape RamMul="1.35" StorageMul="1.60" WanMul="0.85" PayoutMul="0.96" />
+  </Contract>
+  <Contract Id="ore_futures_price_feed" Faction="Xigo" Path="FinancialTrading" Tier="1" Mode="SlaContinuous" Title="Ore Futures Price Feed" CoreRoles="feed,norm,pub,mon" ScaleRoles="feed">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Ore Futures Price Feed across Earth, Mars, and Belt distribution hubs.</Brief>
+    <Shape CpuMul="0.80" WanMul="1.40" PayoutMul="1.06" />
+  </Contract>
+  <Contract Id="hft_commodity_arbitrage" Faction="Xigo" Path="FinancialTrading" Tier="2" Mode="SlaContinuous" Title="HFT Commodity Arbitrage" CoreRoles="feed,arb,exec,risk" ScaleRoles="arb">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for HFT Commodity Arbitrage across Earth, Mars, and Belt distribution hubs.</Brief>
+    <Shape WanMul="1.25" PayoutMul="1.18" />
+  </Contract>
+  <Contract Id="orbital_exchange_matcher" Faction="Xigo" Path="FinancialTrading" Tier="2" Mode="SlaContinuous" Title="Orbital Exchange Matcher" CoreRoles="gw,mtch,book,risk" ScaleRoles="mtch">
+    <Brief>Xigo&apos;s consumer and commercial cloud arm requires scalable offworld capacity for Orbital Exchange Matcher across Earth, Mars, and Belt distribution hubs.</Brief>
+    <Shape CpuMul="1.20" PayoutMul="1.15" />
+  </Contract>
+  <Contract Id="fuel_ice_futures_desk" Faction="Sinotai" Path="FinancialTrading" Tier="2" Mode="SlaContinuous" Title="Fuel &amp; Ice Futures Desk" CoreRoles="fix,exec,book,risk" ScaleRoles="exec">
+    <Brief>Sinotai&apos;s corporate-state infrastructure bureau is contracting resilient offworld hosting for Fuel &amp; Ice Futures Desk across its colonial energy and clearing network.</Brief>
+    <Shape VmCountMul="1.25" MaxScaleMul="1.35" PayoutMul="1.16" />
+  </Contract>
+  <Contract Id="freight_insurance_actuarial" Faction="RecursoEspaciais" Path="FinancialTrading" Tier="2" Mode="SlaContinuous" Title="Freight Insurance Actuarial" CoreRoles="gw,risk,ledg,db" ScaleRoles="risk">
+    <Brief>Recurso Espaciais needs dependable, no-questions-asked offworld capacity for Freight Insurance Actuarial to keep Manaus Space Elevator bulk freight moving smoothly.</Brief>
+    <Shape RamMul="1.60" StorageMul="2.00" IoMul="1.40" PayoutMul="1.14" />
+  </Contract>
+  <Contract Id="low_latency_settlement_core" Faction="Sinotai" Path="FinancialTrading" Tier="3" Mode="SlaContinuous" Title="Low-Latency Settlement Core" CoreRoles="fix,setl,ledg,rep" ScaleRoles="setl">
+    <Brief>Sinotai&apos;s corporate-state infrastructure bureau is contracting resilient offworld hosting for Low-Latency Settlement Core across its colonial energy and clearing network.</Brief>
+    <Shape CpuMul="1.20" WanMul="1.30" PayoutMul="1.20" />
+  </Contract>
+  <Contract Id="quant_alpha_gpu_signal_grid" Faction="GeFabrik" Path="FinancialTrading" Tier="3" Mode="SlaContinuous" Title="Quant Alpha GPU Signal Grid" CoreRoles="feed,qnt,arb,risk" ScaleRoles="qnt">
+    <Brief>GeFabrik&apos;s European precision engineering group requires ultra-stable, zero-jitter offworld hosting for Quant Alpha GPU Signal Grid meeting strict &apos;ganz&apos; certification standards.</Brief>
+    <Shape AddGpuBaseCores="16" WanMul="1.25" PayoutMul="1.38" />
+  </Contract>
+  <Contract Id="belt_commodity_dark_pool" Faction="RecursoEspaciais" Path="FinancialTrading" Tier="3" Mode="SlaContinuous" Title="Belt Commodity Dark Pool" CoreRoles="fix,mtch,enc,aud" ScaleRoles="mtch">
+    <Brief>Recurso Espaciais needs dependable, no-questions-asked offworld capacity for Belt Commodity Dark Pool to keep Manaus Space Elevator bulk freight moving smoothly.</Brief>
+    <Shape PayoutMul="1.36" />
+    <Security RequirePin="true" RequireBlackBox="true" />
+  </Contract>
+  <Contract Id="sol_wide_sovereign_clearing" Faction="Sinotai" Path="FinancialTrading" Tier="4" Mode="SlaContinuous" Title="Sol-Wide Sovereign Clearing" CoreRoles="fix,clr,setl,ledg,aud" ScaleRoles="clr">
+    <Brief>Sinotai&apos;s corporate-state infrastructure bureau is contracting resilient offworld hosting for Sol-Wide Sovereign Clearing across its colonial energy and clearing network.</Brief>
+    <Shape VmCountMul="1.35" WanMul="1.40" PayoutMul="1.40" />
+    <Security ExtraMinWanTier="4" />
+  </Contract>
+  <Contract Id="quantum_hedged_hft_core" Faction="GeFabrik" Path="FinancialTrading" Tier="4" Mode="SlaContinuous" Title="Quantum-Hedged HFT Core" CoreRoles="feed,arb,mtch,qnt" ScaleRoles="arb">
+    <Brief>GeFabrik&apos;s European precision engineering group requires ultra-stable, zero-jitter offworld hosting for Quantum-Hedged HFT Core meeting strict &apos;ganz&apos; certification standards.</Brief>
+    <Shape CpuMul="1.25" AddGpuBaseCores="28" WanMul="1.35" PayoutMul="1.48" />
+    <Security ExtraMinWanTier="4" />
+  </Contract>
+  <Contract Id="interplanetary_reserve_audit" Faction="Sinotai" Path="FinancialTrading" Tier="4" Mode="SlaContinuous" Title="Interplanetary Reserve Audit" CoreRoles="gw,ledg,aud,db" ScaleRoles="ledg">
+    <Brief>Sinotai&apos;s corporate-state infrastructure bureau is contracting resilient offworld hosting for Interplanetary Reserve Audit across its colonial energy and clearing network.</Brief>
+    <Shape RamMul="1.50" StorageMul="3.00" IoMul="1.80" PayoutMul="1.34" />
+  </Contract>
+  <Contract Id="colony_holostream_edge" Faction="Hiiragi" Path="MediaEntertainment" Tier="1" Mode="SlaContinuous" Title="Colony Holostream Edge" CoreRoles="ing,edge,xcod,cdn" ScaleRoles="edge">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Colony Holostream Edge.</Brief>
+  </Contract>
+  <Contract Id="habitat_radio_podcast_cdn" Faction="Hiiragi" Path="MediaEntertainment" Tier="1" Mode="SlaContinuous" Title="Habitat Radio &amp; Podcast CDN" CoreRoles="org,cdn,cache" ScaleRoles="cdn">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Habitat Radio &amp; Podcast CDN.</Brief>
+    <Shape CpuMul="0.75" StorageMul="1.25" WanMul="0.80" PayoutMul="0.88" />
+  </Contract>
+  <Contract Id="outpost_morale_vid_library" Faction="Hiiragi" Path="MediaEntertainment" Tier="1" Mode="SlaContinuous" Title="Outpost Morale Vid-Library" CoreRoles="org,cdn,xcod,drm" ScaleRoles="cdn">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Outpost Morale Vid-Library.</Brief>
+    <Shape StorageMul="1.60" IoMul="1.25" PayoutMul="1.08" />
+  </Contract>
+  <Contract Id="zero_g_vr_sports_relay" Faction="Hiiragi" Path="MediaEntertainment" Tier="2" Mode="SlaContinuous" Title="Zero-G VR Sports Relay" CoreRoles="sync,vr,rel,edge" ScaleRoles="vr">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Zero-G VR Sports Relay.</Brief>
+    <Shape WanMul="1.25" PayoutMul="1.22" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="habitat_cinema_cdn" Faction="Hiiragi" Path="MediaEntertainment" Tier="2" Mode="SlaContinuous" Title="Habitat Cinema CDN" CoreRoles="org,cdn,xcod,drm" ScaleRoles="cdn">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Habitat Cinema CDN.</Brief>
+    <Shape StorageMul="1.50" PayoutMul="1.12" />
+  </Contract>
+  <Contract Id="4k_transcode_pipeline" Faction="Hiiragi" Path="MediaEntertainment" Tier="2" Mode="SlaContinuous" Title="4K Transcode Pipeline" CoreRoles="ing,xcod,mux,edge" ScaleRoles="xcod">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for 4K Transcode Pipeline.</Brief>
+    <Shape AddGpuBaseCores="8" IoMul="1.25" PayoutMul="1.28" />
+  </Contract>
+  <Contract Id="colony_esports_broadcast" Faction="Hiiragi" Path="MediaEntertainment" Tier="2" Mode="BatchJob" Title="Colony Esports Broadcast" CoreRoles="ing,mux,rel,edge" ScaleRoles="edge">
+    <Brief>Hiiragi Communications needs high-throughput offworld media processing for Colony Esports Broadcast across its trans-Solar PCD and broadcast network.</Brief>
+    <Shape WanMul="1.40" BatchDurationMul="0.90" PayoutMul="1.25" />
+  </Contract>
+  <Contract Id="live_colony_broadcast_hub" Faction="Hiiragi" Path="MediaEntertainment" Tier="3" Mode="SlaContinuous" Title="Live Colony Broadcast Hub" CoreRoles="enc,mux,rel,edge" ScaleRoles="rel">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Live Colony Broadcast Hub.</Brief>
+    <Shape WanMul="1.35" PayoutMul="1.20" />
+  </Contract>
+  <Contract Id="shared_vr_social_metaverse" Faction="Hiiragi" Path="MediaEntertainment" Tier="3" Mode="SlaContinuous" Title="Shared VR Social Metaverse" CoreRoles="lb,vr,sync,edge" ScaleRoles="vr">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Shared VR Social Metaverse.</Brief>
+    <Shape VmCountMul="1.35" MaxScaleMul="1.40" RamMul="1.40" PayoutMul="1.28" />
+  </Contract>
+  <Contract Id="8k_volumetric_holo_vault" Faction="Hiiragi" Path="MediaEntertainment" Tier="3" Mode="SlaContinuous" Title="8K Volumetric Holo-Vault" CoreRoles="org,cdn,xcod,lake" ScaleRoles="cdn">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for 8K Volumetric Holo-Vault.</Brief>
+    <Shape StorageMul="2.20" IoMul="1.60" PayoutMul="1.30" />
+  </Contract>
+  <Contract Id="system_wide_holonet_backbone" Faction="Hiiragi" Path="MediaEntertainment" Tier="4" Mode="SlaContinuous" Title="System-Wide HoloNet Backbone" CoreRoles="ing,mux,cdn,edge" ScaleRoles="edge">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for System-Wide HoloNet Backbone.</Brief>
+    <Shape VmCountMul="1.30" WanMul="1.45" PayoutMul="1.42" />
+    <Security ExtraMinWanTier="4" />
+  </Contract>
+  <Contract Id="full_dive_vr_championship" Faction="Hiiragi" Path="MediaEntertainment" Tier="4" Mode="SlaContinuous" Title="Full-Dive VR Championship" CoreRoles="sync,vr,xcod,edge" ScaleRoles="vr">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Full-Dive VR Championship.</Brief>
+    <Shape AddGpuBaseCores="24" WanMul="1.30" PayoutMul="1.48" />
+    <Security ExtraMinWanTier="4" RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="sol_cultural_cinema_mirror" Faction="Hiiragi" Path="MediaEntertainment" Tier="4" Mode="SlaContinuous" Title="Sol Cultural Cinema Mirror" CoreRoles="org,cdn,repl,drm" ScaleRoles="cdn">
+    <Brief>Hiiragi Communications is expanding its trans-Solar telecom and PCD footprint, leasing low-latency edge hosting for Sol Cultural Cinema Mirror.</Brief>
+    <Shape StorageMul="2.50" IoMul="1.80" PayoutMul="1.36" />
+  </Contract>
+  <Contract Id="station_module_stress_render" Faction="TKSystems" Path="CadRendering" Tier="1" Mode="BatchJob" Title="Station Module Stress Render" CoreRoles="disp,fea,rnd" ScaleRoles="rnd">
+    <Brief>Tanzanian Kinetic Systems out of Kigamboni commissioned a high-velocity engineering batch for Station Module Stress Render supporting next-gen chute and conveyor networks.</Brief>
+  </Contract>
+  <Contract Id="airlock_seal_part_preview" Faction="TKSystems" Path="CadRendering" Tier="1" Mode="BatchJob" Title="Airlock Seal Part Preview" CoreRoles="disp,cad,rnd" ScaleRoles="rnd">
+    <Brief>Tanzanian Kinetic Systems out of Kigamboni commissioned a high-velocity engineering batch for Airlock Seal Part Preview supporting next-gen chute and conveyor networks.</Brief>
+    <Shape GpuMul="0.85" BatchDurationMul="0.70" PayoutMul="0.82" />
+  </Contract>
+  <Contract Id="solar_array_shadow_bake" Faction="Sinotai" Path="CadRendering" Tier="1" Mode="BatchJob" Title="Solar Array Shadow Bake" CoreRoles="disp,bake,sim" ScaleRoles="bake">
+    <Brief>Sinotai&apos;s offworld industrial ministry dispatched a heavy engineering batch for Solar Array Shadow Bake supporting its Martian power grids and orbital fuel refineries.</Brief>
+    <Shape CpuMul="1.35" GpuMul="0.80" PayoutMul="1.02" />
+  </Contract>
+  <Contract Id="hull_blueprint_raytrace" Faction="CHAC" Path="CadRendering" Tier="2" Mode="BatchJob" Title="Hull Blueprint Raytrace" CoreRoles="disp,rt,den" ScaleRoles="rt">
+    <Brief>CHAC (&apos;Armorer to the Solar System&apos;) submitted a modular 3D-fabrication simulation batch for Hull Blueprint Raytrace to qualify mass-printable Sinotai space-force hardware.</Brief>
+    <Shape GpuMul="1.20" PayoutMul="1.18" />
+  </Contract>
+  <Contract Id="thruster_nozzle_cfd_bake" Faction="CHAC" Path="CadRendering" Tier="2" Mode="BatchJob" Title="Thruster Nozzle CFD Bake" CoreRoles="disp,bake,sim" ScaleRoles="bake">
+    <Brief>CHAC (&apos;Armorer to the Solar System&apos;) submitted a modular 3D-fabrication simulation batch for Thruster Nozzle CFD Bake to qualify mass-printable Sinotai space-force hardware.</Brief>
+    <Shape CpuMul="1.30" StorageMul="1.30" PayoutMul="1.16" />
+  </Contract>
+  <Contract Id="rover_suspension_fea_suite" Faction="GeFabrik" Path="CadRendering" Tier="2" Mode="BatchJob" Title="Rover Suspension FEA Suite" CoreRoles="disp,fea,mesh" ScaleRoles="fea">
+    <Brief>Gewehrfabrik GmbH demands uncompromising precision for Rover Suspension FEA Suite — zero thermal throttling, tight error bounds, and absolutely no humor tolerated.</Brief>
+    <Shape CpuMul="1.25" RamMul="1.60" PayoutMul="1.14" />
+  </Contract>
+  <Contract Id="habitat_interior_walkthru" Faction="TKSystems" Path="CadRendering" Tier="2" Mode="BatchJob" Title="Habitat Interior Walkthru" CoreRoles="disp,rt,den" ScaleRoles="rt">
+    <Brief>Tanzanian Kinetic Systems out of Kigamboni commissioned a high-velocity engineering batch for Habitat Interior Walkthru supporting next-gen chute and conveyor networks.</Brief>
+    <Shape GpuMul="1.10" BatchDurationMul="0.80" PayoutMul="1.04" />
+  </Contract>
+  <Contract Id="dome_truss_cad_render_farm" Faction="TKSystems" Path="CadRendering" Tier="3" Mode="BatchJob" Title="Dome Truss CAD Render Farm" CoreRoles="disp,cad,rnd" ScaleRoles="rnd">
+    <Brief>Tanzanian Kinetic Systems out of Kigamboni commissioned a high-velocity engineering batch for Dome Truss CAD Render Farm supporting next-gen chute and conveyor networks.</Brief>
+    <Shape VmCountMul="1.25" PayoutMul="1.20" />
+  </Contract>
+  <Contract Id="orbital_freighter_raytrace" Faction="RecursoEspaciais" Path="CadRendering" Tier="3" Mode="BatchJob" Title="Orbital Freighter Raytrace" CoreRoles="disp,rt,den,tex" ScaleRoles="rt">
+    <Brief>Recurso Espaciais dispatched a high-volume processing run for Orbital Freighter Raytrace tied to bulk mineral tonnage moving up the Manaus Space Elevator.</Brief>
+    <Shape GpuMul="1.35" StorageMul="2.00" BatchDurationMul="1.30" PayoutMul="1.40" />
+  </Contract>
+  <Contract Id="shipyard_live_render_queue" Faction="TKSystems" Path="CadRendering" Tier="3" Mode="SlaContinuous" Title="Shipyard Live Render Queue" CoreRoles="disp,cad,rnd,cache" ScaleRoles="rnd">
+    <Brief>TK Systems requires responsive industrial automation hosting for Shipyard Live Render Queue coordinating high-speed chute logistics and Afro-Sino partner depots.</Brief>
+    <Shape MaxScaleMul="1.20" StorageMul="1.60" PayoutMul="1.24" />
+  </Contract>
+  <Contract Id="capital_hull_stress_raytrace" Faction="GeFabrik" Path="CadRendering" Tier="4" Mode="BatchJob" Title="Capital Hull Stress Raytrace" CoreRoles="disp,fea,rt,den" ScaleRoles="rt">
+    <Brief>Gewehrfabrik GmbH demands uncompromising precision for Capital Hull Stress Raytrace — zero thermal throttling, tight error bounds, and absolutely no humor tolerated.</Brief>
+    <Shape CpuMul="1.35" GpuMul="1.35" BatchDurationMul="1.35" PayoutMul="1.45" />
+  </Contract>
+  <Contract Id="o_neill_cylinder_photoreal" Faction="CHAC" Path="CadRendering" Tier="4" Mode="BatchJob" Title="O&apos;Neill Cylinder Photoreal" CoreRoles="disp,bake,rt,tex" ScaleRoles="rt">
+    <Brief>CHAC (&apos;Armorer to the Solar System&apos;) submitted a modular 3D-fabrication simulation batch for O&apos;Neill Cylinder Photoreal to qualify mass-printable Sinotai space-force hardware.</Brief>
+    <Shape GpuMul="1.40" StorageMul="2.50" BatchDurationMul="1.40" PayoutMul="1.48" />
+  </Contract>
+  <Contract Id="interplanetary_render_cloud" Faction="CHAC" Path="CadRendering" Tier="4" Mode="SlaContinuous" Title="Interplanetary Render Cloud" CoreRoles="disp,cad,rt,den" ScaleRoles="rt">
+    <Brief>CHAC&apos;s pragmatic foundry logistics division requires durable, no-nonsense offworld hosting for Interplanetary Render Cloud supporting its Solar System manufacturing network.</Brief>
+    <Shape VmCountMul="1.25" MaxScaleMul="1.30" GpuMul="1.25" PayoutMul="1.38" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="classified_signal_decryption" Faction="Norsec" Path="BlackBoxDefense" Tier="1" Mode="BatchJob" Title="Classified Signal Decryption" CoreRoles="hsm,sig,dec,airg" ScaleRoles="dec">
+    <Brief>Norsec&apos;s Space Systems Division requires isolated offworld compute for Classified Signal Decryption — supporting ODA orbital transports, experimental robotics, and proprietary hardware.</Brief>
+    <Shape CpuMul="1.15" BatchDurationMul="0.95" PayoutMul="1.18" />
+  </Contract>
+  <Contract Id="encrypted_defense_vault" Faction="CHAC" Path="BlackBoxDefense" Tier="1" Mode="SlaContinuous" Title="Encrypted Defense Vault" CoreRoles="kms,vlt,enc,mon" ScaleRoles="vlt">
+    <Brief>CHAC&apos;s pragmatic foundry logistics division requires durable, no-nonsense offworld hosting for Encrypted Defense Vault supporting its Solar System manufacturing network.</Brief>
+    <Shape CpuMul="0.85" StorageMul="2.20" PayoutMul="1.06" />
+  </Contract>
+  <Contract Id="perimeter_sensor_enclave" Faction="CHAC" Path="BlackBoxDefense" Tier="1" Mode="SlaContinuous" Title="Perimeter Sensor Enclave" CoreRoles="hsm,sig,enc,mon" ScaleRoles="enc">
+    <Brief>CHAC&apos;s pragmatic foundry logistics division requires durable, no-nonsense offworld hosting for Perimeter Sensor Enclave supporting its Solar System manufacturing network.</Brief>
+    <Shape CpuMul="0.85" WanMul="1.25" PayoutMul="0.96" />
+  </Contract>
+  <Contract Id="air_gapped_command_enclave" Faction="Norsec" Path="BlackBoxDefense" Tier="2" Mode="SlaContinuous" Title="Air-Gapped Command Enclave" CoreRoles="hsm,c2,enc,aud" ScaleRoles="enc">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Air-Gapped Command Enclave with strict RF isolation around its classified transport and robotics divisions.</Brief>
+  </Contract>
+  <Contract Id="deep_space_cipher_crack" Faction="Norsec" Path="BlackBoxDefense" Tier="2" Mode="BatchJob" Title="Deep-Space Cipher Crack" CoreRoles="hsm,dec,cryp,airg" ScaleRoles="dec">
+    <Brief>Norsec&apos;s Space Systems Division requires isolated offworld compute for Deep-Space Cipher Crack — supporting ODA orbital transports, experimental robotics, and proprietary hardware.</Brief>
+    <Shape AddGpuBaseCores="10" BatchDurationMul="1.05" PayoutMul="1.32" />
+  </Contract>
+  <Contract Id="classified_telemetry_blackbox" Faction="Norsec" Path="BlackBoxDefense" Tier="2" Mode="SlaContinuous" Title="Classified Telemetry Blackbox" CoreRoles="kms,vlt,ing,aud" ScaleRoles="vlt">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Classified Telemetry Blackbox with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape StorageMul="2.60" IoMul="1.40" PayoutMul="1.18" />
+  </Contract>
+  <Contract Id="orbital_defense_radar_fusion" Faction="Norsec" Path="BlackBoxDefense" Tier="2" Mode="SlaContinuous" Title="Orbital Defense Radar Fusion" CoreRoles="hsm,rdr,tac,enc" ScaleRoles="rdr">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Orbital Defense Radar Fusion with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape CpuMul="1.25" WanMul="1.20" PayoutMul="1.24" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="zero_rf_orbital_c2_cluster" Faction="Norsec" Path="BlackBoxDefense" Tier="3" Mode="SlaContinuous" Title="Zero-RF Orbital C2 Cluster" CoreRoles="hsm,c2,tac,cryp" ScaleRoles="tac">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Zero-RF Orbital C2 Cluster with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape PayoutMul="1.20" />
+  </Contract>
+  <Contract Id="hostile_signal_cryptanalysis" Faction="Norsec" Path="BlackBoxDefense" Tier="3" Mode="BatchJob" Title="Hostile Signal Cryptanalysis" CoreRoles="hsm,sig,dec,gpu" ScaleRoles="dec">
+    <Brief>Norsec&apos;s Space Systems Division requires isolated offworld compute for Hostile Signal Cryptanalysis — supporting ODA orbital transports, experimental robotics, and proprietary hardware.</Brief>
+    <Shape GpuMul="1.35" BatchDurationMul="1.25" PayoutMul="1.40" />
+  </Contract>
+  <Contract Id="fleet_tactical_sim_vault" Faction="CHAC" Path="BlackBoxDefense" Tier="3" Mode="SlaContinuous" Title="Fleet Tactical Sim Vault" CoreRoles="hsm,tac,sim,vlt" ScaleRoles="tac">
+    <Brief>CHAC&apos;s pragmatic foundry logistics division requires durable, no-nonsense offworld hosting for Fleet Tactical Sim Vault supporting its Solar System manufacturing network.</Brief>
+    <Shape RamMul="1.40" StorageMul="2.00" PayoutMul="1.30" />
+  </Contract>
+  <Contract Id="sovereign_defense_c2_core" Faction="Norsec" Path="BlackBoxDefense" Tier="4" Mode="SlaContinuous" Title="Sovereign Defense C2 Core" CoreRoles="hsm,c2,tac,cryp,aud" ScaleRoles="tac">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Sovereign Defense C2 Core with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape VmCountMul="1.35" CpuMul="1.30" PayoutMul="1.42" />
+    <Security ExtraMinWanTier="3" />
+  </Contract>
+  <Contract Id="deep_black_threat_ai_enclave" Faction="Norsec" Path="BlackBoxDefense" Tier="4" Mode="SlaContinuous" Title="Deep-Black Threat AI Enclave" CoreRoles="hsm,llm,tac,enc" ScaleRoles="tac">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for Deep-Black Threat AI Enclave with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape RamMul="1.35" GpuMul="1.40" PayoutMul="1.48" />
+  </Contract>
+  <Contract Id="system_wide_sigint_archive" Faction="Norsec" Path="BlackBoxDefense" Tier="4" Mode="SlaContinuous" Title="System-Wide SIGINT Archive" CoreRoles="kms,dec,vlt,sig" ScaleRoles="vlt">
+    <Brief>Northern Security Systems is contracting hardened offworld hosting for System-Wide SIGINT Archive with strict RF isolation around its classified transport and robotics divisions.</Brief>
+    <Shape StorageMul="3.00" IoMul="1.60" PayoutMul="1.36" />
+  </Contract>
+
+  <!-- =========================================================================
+       STATIONEERS UNIVERSE HUMOR & SATIRE CONTRACTS (24 Contracts — 2/Faction)
+       ========================================================================= -->
+  <Contract Id="humor_oda_cable_coil_tool_registry" Faction="ODA" Path="CloudVms" Tier="1" Mode="SlaContinuous" Title="Cable Coil Official Tool Registry" CoreRoles="lb,web,db,aud" ScaleRoles="web,api">
+    <Brief>After the 3rd Decannual Stationeer Solar Conference officially classified Cable Coil as a &apos;tool,&apos; ODA received 14,000 furious appeals from Wrench purists. Host the dispute portal before the next conference devolves into a welder fight.</Brief>
+    <Shape CpuMul="0.90" RamMul="1.15" PayoutMul="1.06" />
+  </Contract>
+  <Contract Id="humor_oda_castaway_helmet_audit" Faction="ODA" Path="ScientificSims" Tier="2" Mode="BatchJob" Title="Cut-Price Castaway Helmet Audit" CoreRoles="ctrl,sim,calc" ScaleRoles="sim">
+    <Brief>Earth journalists keep calling Stationeers &apos;cut-price cosmic castaways.&apos; ODA needs an independent probability batch proving that opening your helmet in a vacuum to eat a canned tomato is statistically user error, not a budget cut.</Brief>
+    <Shape CpuMul="1.05" BatchDurationMul="0.88" PayoutMul="1.10" />
+  </Contract>
+
+  <Contract Id="humor_xigo_ok_zoomer_recall" Faction="Xigo" Path="CloudVms" Tier="1" Mode="SlaContinuous" Title="OK-Zoomer Microwave Recall Portal" CoreRoles="lb,web,api,db" ScaleRoles="web,wrk">
+    <Brief>Someone wired a Xigo OK-Zoomer microwave directly into a 5 kW transformer on Europa and converted a baked potato into low-grade plasma. Host Xigo&apos;s warranty intake portal (configured to politely auto-deny every single claim).</Brief>
+    <Shape VmCountMul="1.15" RamMul="1.10" PayoutMul="1.08" />
+  </Contract>
+  <Contract Id="humor_xigo_freezy_boi_cloud" Faction="Xigo" Path="CloudVms" Tier="2" Mode="SlaContinuous" Title="Freezy Boi Smart-Thermostat Cloud" CoreRoles="gw,ing,tsdb,alrt" ScaleRoles="ing,tsdb">
+    <Brief>Xigo added cloud Wi-Fi telemetry to the Freezy Boi wall cooler for reasons no thermodynamicist can justify. Keep 90,000 coolers talking to the mothership so colonists stop accidentally liquefying their bedroom nitrogen.</Brief>
+    <Shape StorageMul="1.25" IoMul="1.25" WanMul="1.20" PayoutMul="1.14" />
+  </Contract>
+
+  <Contract Id="humor_hiiragi_dadjoke_relay" Faction="Hiiragi" Path="MediaEntertainment" Tier="1" Mode="SlaContinuous" Title="Light-Lag Awkward Silence Buffer" CoreRoles="ing,edge,rel,cache" ScaleRoles="edge">
+    <Brief>A 14-minute Mars light-delay turns every family PCD call into agonizing silence. Hiiragi Communications is piloting a predictive audio relay that inserts polite nodding noises and gentle laughter while relatives wait for packets.</Brief>
+    <Shape WanMul="1.10" PayoutMul="1.05" />
+  </Contract>
+  <Contract Id="humor_hiiragi_reply_all_filter" Faction="Hiiragi" Path="AiTrainingHosting" Tier="3" Mode="SlaContinuous" Title="Anti-Reply-All Belt Spam Filter" CoreRoles="gw,llm,tok,alrt" ScaleRoles="llm">
+    <Brief>An intern at a Hiiragi subsidiary hit Reply-All across the entire Asteroid Belt asking who left a welding torch in Airlock B, triggering 400,000 &apos;please remove me from this list&apos; replies. Deploy urgent LLM suppression before Mars WAN melts.</Brief>
+    <Shape GpuMul="1.10" WanMul="1.35" PayoutMul="1.24" />
+    <Security ExtraMinWanTier="2" />
+  </Contract>
+
+  <Contract Id="humor_sinotai_duct_tape_ledger" Faction="Sinotai" Path="ColdStorage" Tier="1" Mode="SlaContinuous" Title="Duct-Tape Solar Warranty Archive" CoreRoles="idx,vault,aud" ScaleRoles="vault">
+    <Brief>Sinotai&apos;s official manual recommends repairing storm-damaged solar panels with &apos;trusty duct tape.&apos; Their Earth-bound bureaucracy now requires a 14-form cryptographic audit trail for every individual strip of tape applied.</Brief>
+    <Shape StorageMul="1.20" IoMul="1.15" PayoutMul="1.08" />
+  </Contract>
+  <Contract Id="humor_sinotai_orgchart_reconciler" Faction="Sinotai" Path="FinancialTrading" Tier="3" Mode="SlaContinuous" Title="Sub-Ministry Org-Chart Reconciler" CoreRoles="fix,ledg,db,aud" ScaleRoles="ledg">
+    <Brief>Sinotai&apos;s corporate-state bureaucracy has grown so deep that two sub-ministries accidentally outbid each other for the same lunar crater and signed an MOU with themselves. Host the live ledger reconciler before accountants revolt.</Brief>
+    <Shape RamMul="1.35" StorageMul="1.50" PayoutMul="1.24" />
+    <Security RequirePin="true" />
+  </Contract>
+
+  <Contract Id="humor_exmin_weekend_pipe_analyzer" Faction="ExMin" Path="ScientificSims" Tier="1" Mode="BatchJob" Title="Weekend Pipe-Analyzer Patch Batch" CoreRoles="ctrl,calc,spec" ScaleRoles="calc">
+    <Brief>Allegedly built during a weekend father-daughter electronics project, the ExMin pipe analyzer just reported negative Kelvin inside a Venus radiator loop. Crunch the calibration patch before colonial plumbing mutinies.</Brief>
+    <Shape CpuMul="0.95" BatchDurationMul="0.80" PayoutMul="1.05" />
+  </Contract>
+  <Contract Id="humor_exmin_hand_drill_clutch" Faction="ExMin" Path="CadRendering" Tier="2" Mode="BatchJob" Title="Hand-Drill Ration-Can Safety Sim" CoreRoles="disp,fea,cad" ScaleRoles="fea">
+    <Brief>Colonists keep using the ExMin Off-whirled Hand Drill to pry open stubborn soup cans and accidentally deconstructing the pressurized hull behind them. Simulate a slightly less enthusiastic torque limiter.</Brief>
+    <Shape CpuMul="1.15" GpuMul="0.95" BatchDurationMul="0.92" PayoutMul="1.12" />
+  </Contract>
+
+  <Contract Id="humor_recurso_coincidental_asteroid" Faction="RecursoEspaciais" Path="ColdStorage" Tier="1" Mode="SlaContinuous" Title="&apos;Natural Drift&apos; Asteroid Log Vault" CoreRoles="kms,vault,arch" ScaleRoles="vault">
+    <Brief>Recurso insists this 40,000-ton iron asteroid simply wandered into convenient low Mars orbit through pure gravitational coincidence — definitely not illegal relocation. Archive the telemetry somewhere ODA inspectors won&apos;t squint too hard.</Brief>
+    <Shape StorageMul="1.15" PayoutMul="1.14" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="humor_recurso_paperweight_customs" Faction="RecursoEspaciais" Path="FinancialTrading" Tier="2" Mode="SlaContinuous" Title="Manaus &apos;Paperweight&apos; Tariff Engine" CoreRoles="feed,exec,book,aud" ScaleRoles="exec">
+    <Brief>Recurso&apos;s attorneys remind everyone that &apos;in space, we all live in glass houses.&apos; Run low-latency customs reclassification nodes that helpfully relabel undeclared Astroloy ingots as &apos;decorative Brazilian desk weights.&apos;</Brief>
+    <Shape WanMul="1.15" PayoutMul="1.20" />
+    <Security RequirePin="true" />
+  </Contract>
+
+  <Contract Id="humor_agrizero_guilttrip_plants" Faction="Agrizero" Path="CloudVms" Tier="1" Mode="SlaContinuous" Title="Passive-Aggressive Hydroponics AI" CoreRoles="gw,ing,alrt,api" ScaleRoles="ing,alrt">
+    <Brief>Agrizero&apos;s experimental crop monitor sends colonists deeply sarcastic alerts whenever potatoes sit in darkness for more than six seconds. Host the telemetry cluster before the Mars greenhouses file a labor grievance.</Brief>
+    <Shape RamMul="1.10" StorageMul="1.10" PayoutMul="1.06" />
+  </Contract>
+  <Contract Id="humor_agrizero_soy_steak_physics" Faction="Agrizero" Path="ScientificSims" Tier="3" Mode="BatchJob" Title="Zero-G Algae-Steak Chewiness Sim" CoreRoles="ctrl,bio,fem,cfd" ScaleRoles="bio,fem">
+    <Brief>Feeding one million humans in space is solved; convincing them that recycled Belt algae paste has the mouthfeel of grilled ribeye requires 24 teraflops of molecular chewiness physics.</Brief>
+    <Shape AddGpuBaseCores="12" RamMul="1.30" BatchDurationMul="1.15" PayoutMul="1.28" />
+  </Contract>
+
+  <Contract Id="humor_asura_petfood_hospital_erp" Faction="AsuraBiomedia" Path="CloudVms" Tier="1" Mode="SlaContinuous" Title="Pharma &amp; Cat-Food Schema Firewall" CoreRoles="gw,auth,db,aud" ScaleRoles="db">
+    <Brief>Asura&apos;s famously &apos;elastic&apos; view of biotechnology means their colonial hospitals, pharmaceuticals, and luxury pet-food lines share one ERP cluster. Keep the tables strictly partitioned before a clinic orders the wrong IV drip.</Brief>
+    <Shape RamMul="1.25" StorageMul="1.20" PayoutMul="1.12" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="humor_asura_slogan_rebrand_ai" Faction="AsuraBiomedia" Path="AiTrainingHosting" Tier="2" Mode="BatchJob" Title="&apos;We&apos;re In You&apos; Slogan Focus-Group" CoreRoles="ps,llm,eval" ScaleRoles="llm">
+    <Brief>Market research finally informed Mumbai HQ that the advertising slogan &apos;We&apos;re in you&apos; makes remote colonists nervously bolt their airlocks. Train a sentiment model to test 400 marginally less unsettling alternatives.</Brief>
+    <Shape GpuMul="0.95" RamMul="1.20" BatchDurationMul="0.95" PayoutMul="1.18" />
+  </Contract>
+
+  <Contract Id="humor_tk_potato_cannon_chute" Faction="TKSystems" Path="CadRendering" Tier="1" Mode="BatchJob" Title="High-Speed Chute Bulkhead Audit" CoreRoles="disp,fea,sim" ScaleRoles="fea">
+    <Brief>TK Systems engineers took &apos;what is a gun but a high-speed goods conveyor&apos; a bit too literally and fired a 50-stack of steel frames straight through a Mars kitchen. Simulate gentler 90-degree elbow deceleration curves.</Brief>
+    <Shape CpuMul="1.15" GpuMul="0.85" BatchDurationMul="0.85" PayoutMul="1.08" />
+  </Contract>
+  <Contract Id="humor_tk_infinite_sorter_loop" Faction="TKSystems" Path="CloudVms" Tier="2" Mode="SlaContinuous" Title="Perpetual Chute Carousel Triage" CoreRoles="gw,scada,mon,alrt" ScaleRoles="scada">
+    <Brief>A Stationeer wired a Xigo/TK Sorter directly back into its own ProKompile Stacker, creating a self-sustaining orbital ore carousel at 60 items per second. Host real-time chute deadlock detection before the base achieves lift-off.</Brief>
+    <Shape CpuMul="1.10" IoMul="1.25" PayoutMul="1.14" />
+  </Contract>
+
+  <Contract Id="humor_chac_adequacy_coffee_mug" Faction="CHAC" Path="CadRendering" Tier="2" Mode="BatchJob" Title="Adequately Reliable Vacuum Mug FEA" CoreRoles="disp,cad,fea" ScaleRoles="cad">
+    <Brief>CHAC has never been accused of greatness and never suffered a major failing. Run finite-element tolerances on a 3D-printable zero-G mug engineered to be an unwavering 6.5 out of 10 in every planetary atmosphere.</Brief>
+    <Shape GpuMul="1.00" BatchDurationMul="0.90" PayoutMul="1.12" />
+  </Contract>
+  <Contract Id="humor_chac_definitely_not_ordnance" Faction="CHAC" Path="ColdStorage" Tier="3" Mode="SlaContinuous" Title="&apos;Pneumatic Mail Tube&apos; Blueprint Vault" CoreRoles="kms,vault,enc,aud" ScaleRoles="vault">
+    <Brief>Store joint TK–CHAC engineering archives for high-velocity pneumatic cargo tubes that bear a purely coincidental millimeter-for-millimeter resemblance to Sinotai&apos;s 2085 orbital autocannons.</Brief>
+    <Shape StorageMul="1.35" PayoutMul="1.26" />
+    <Security RequirePin="true" />
+  </Contract>
+
+  <Contract Id="humor_gefabrik_pun_tolerance_audit" Faction="GeFabrik" Path="CadRendering" Tier="1" Mode="BatchJob" Title="Post-Pun Micro-Tolerance Re-Audit" CoreRoles="disp,fea,mesh" ScaleRoles="fea">
+    <Brief>A junior technician in Munich made a mild joke during a 10-year bolt-thread review. GeFabrik requires an immediate zero-throttle FEA verification confirming that unauthorized levity did not compromise metallurgical integrity.</Brief>
+    <Shape CpuMul="1.15" BatchDurationMul="0.95" PayoutMul="1.18" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="humor_gefabrik_ten_year_hinge" Faction="GeFabrik" Path="BlackBoxDefense" Tier="3" Mode="SlaContinuous" Title="Ten-Year Airlock Hinge Enclave" CoreRoles="hsm,fea,mon,aud" ScaleRoles="mon">
+    <Brief>Gewehrfabrik GmbH refuses to certify a cupboard hinge until it endures 10 simulated years of thermal vacuum cycling with zero micrometers of play. Zero throttling tolerated; smiling during maintenance is discouraged.</Brief>
+    <Shape CpuMul="1.20" RamMul="1.25" PayoutMul="1.32" />
+    <Security RequirePin="true" RequireBlackBox="true" RequireZeroThrottle="true" />
+  </Contract>
+
+  <Contract Id="humor_norsec_bad_art_forensics" Faction="Norsec" Path="BlackBoxDefense" Tier="2" Mode="BatchJob" Title="General Fabricator &apos;Bad Art&apos; Scan" CoreRoles="hsm,vis,dec,airg" ScaleRoles="vis">
+    <Brief>ODA regulated the Norsec General Fabricator after reports of &apos;counterfeiting, terrorism, and bad art.&apos; Run a classified L2 Black-Box vision sweep to flag unlicensed neon plastic flamingos clogging colony print queues.</Brief>
+    <Shape AddGpuBaseCores="10" BatchDurationMul="0.95" PayoutMul="1.26" />
+    <Security RequirePin="true" RequireBlackBox="true" />
+  </Contract>
+  <Contract Id="humor_norsec_not_alien_rtg" Faction="Norsec" Path="AiTrainingHosting" Tier="3" Mode="SlaContinuous" Title="Definitely-Human RTG Thermal AI" CoreRoles="hsm,llm,sim,mon" ScaleRoles="sim">
+    <Brief>Norsec&apos;s legal team categorically denies any &apos;Zrillian&apos; involvement in their improbably powerful RTGs. Host an air-gapped L2 Black-Box physics model explaining why the casing hums softly in B-flat whenever nobody is watching.</Brief>
+    <Shape GpuMul="1.20" RamMul="1.25" PayoutMul="1.36" />
+    <Security RequirePin="true" RequireBlackBox="true" RequireZeroThrottle="true" />
+  </Contract>
+
+  <!-- =========================================================================
+       ADDITIONAL LORE-RICH FACTION COMMERCIAL CONTRACTS (24 Contracts -> 200 Total)
+       ========================================================================= -->
+  <Contract Id="asura_colonial_pharmacy_vault" Faction="AsuraBiomedia" Path="ColdStorage" Tier="1" Mode="SlaContinuous" Title="Colonial Pharmacy Batch Ledger" CoreRoles="idx,vault,repl" ScaleRoles="vault">
+    <Brief>Asura Biomedia tracks every syringe, pill bottle, and med-gel pouch shipped off Earth. Maintain a verified SAN backup of colonial pharmacy expiration and sterility batches.</Brief>
+    <Shape StorageMul="1.15" IoMul="1.15" PayoutMul="1.08" />
+  </Contract>
+  <Contract Id="asura_organ_regen_sim" Faction="AsuraBiomedia" Path="ScientificSims" Tier="2" Mode="BatchJob" Title="Cryo-Organ Regeneration Folding" CoreRoles="ctrl,fold,bio" ScaleRoles="fold">
+    <Brief>Asura&apos;s Mumbai bio-engineering labs need rapid protein-folding simulations to calibrate liquid-nitrogen cellular recovery protocols for remote medical bays.</Brief>
+    <Shape AddGpuBaseCores="8" RamMul="1.30" BatchDurationMul="1.10" PayoutMul="1.24" />
+  </Contract>
+  <Contract Id="asura_hospital_network_mesh" Faction="AsuraBiomedia" Path="CloudVms" Tier="3" Mode="SlaContinuous" Title="Orbital Trauma Network Mesh" CoreRoles="lb,auth,api,db,aud" ScaleRoles="api,db">
+    <Brief>Synchronize patient vitals, surgical telemetry, and pharmacy inventories across Asura Biomedia&apos;s network of offworld residential care and trauma stations.</Brief>
+    <Shape RamMul="1.35" StorageMul="1.40" PayoutMul="1.24" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="asura_sovereign_pharma_vault" Faction="AsuraBiomedia" Path="ColdStorage" Tier="4" Mode="SlaContinuous" Title="Pan-System Clinical Trial Vault" CoreRoles="kms,seq,vault,scrub" ScaleRoles="vault,scrub">
+    <Brief>Store decades of proprietary Asura Biomedia clinical trials and acquired biotech patents in a high-I/O, PIN-protected cold archive with zero-throttle integrity verification.</Brief>
+    <Shape StorageMul="1.45" IoMul="1.50" PayoutMul="1.38" />
+    <Security RequirePin="true" RequireZeroThrottle="true" />
+  </Contract>
+
+  <Contract Id="gefabrik_ballistic_cryo_test" Faction="GeFabrik" Path="ScientificSims" Tier="2" Mode="BatchJob" Title="Cryogenic Alloy Brittle-Point Run" CoreRoles="ctrl,therm,fem" ScaleRoles="fem">
+    <Brief>Before Gewehrfabrik GmbH signs off on a Europa-rated chassis, every alloy batch must survive extreme 90 K shock modeling without a single thermal slowdown.</Brief>
+    <Shape CpuMul="1.25" RamMul="1.20" BatchDurationMul="1.12" PayoutMul="1.26" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="gefabrik_ganz_machining_cad" Faction="GeFabrik" Path="CadRendering" Tier="3" Mode="BatchJob" Title="&apos;Ganz&apos; Precision CNC Path Suite" CoreRoles="disp,cad,fea,mesh" ScaleRoles="fea">
+    <Brief>Generate sub-micron toolpath verification meshes for GeFabrik&apos;s flagship European precision fabricators under strict zero-throttle tolerances.</Brief>
+    <Shape CpuMul="1.25" GpuMul="1.20" BatchDurationMul="1.20" PayoutMul="1.34" />
+    <Security RequirePin="true" RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="gefabrik_precision_enclave_vault" Faction="GeFabrik" Path="BlackBoxDefense" Tier="4" Mode="SlaContinuous" Title="Gewehrfabrik Master Die Enclave" CoreRoles="hsm,vlt,enc,aud" ScaleRoles="vlt">
+    <Brief>Safeguard GeFabrik&apos;s century-old proprietary machining formulas inside an air-gapped L2 Black-Box enclave with zero thermal throttling.</Brief>
+    <Shape StorageMul="1.80" CpuMul="1.20" PayoutMul="1.42" />
+    <Security RequirePin="true" RequireBlackBox="true" RequireZeroThrottle="true" />
+  </Contract>
+  <Contract Id="gefabrik_zero_play_actuators" Faction="GeFabrik" Path="CadRendering" Tier="4" Mode="BatchJob" Title="Zero-Play Vacuum Actuator Audit" CoreRoles="disp,fea,rt,den" ScaleRoles="fea,rt">
+    <Brief>Complete an exhaustive multi-year simulated durability sign-off for GeFabrik&apos;s next-generation pressure-lock actuators.</Brief>
+    <Shape CpuMul="1.30" GpuMul="1.30" BatchDurationMul="1.30" PayoutMul="1.44" />
+    <Security RequireZeroThrottle="true" />
+  </Contract>
+
+  <Contract Id="tk_kigamboni_conveyor_telemetry" Faction="TKSystems" Path="CloudVms" Tier="1" Mode="SlaContinuous" Title="Kigamboni Conveyor Control Cloud" CoreRoles="gw,scada,api,db" ScaleRoles="scada">
+    <Brief>Tanzanian Kinetic Systems requires responsive remote SCADA hosting for newly commissioned high-speed chute conveyors across Martian ore depots.</Brief>
+    <Shape CpuMul="1.05" IoMul="1.20" PayoutMul="1.08" />
+  </Contract>
+  <Contract Id="tk_silo_flow_simulation" Faction="TKSystems" Path="ScientificSims" Tier="2" Mode="BatchJob" Title="Bulk Silo Granular Flow Batch" CoreRoles="ctrl,cfd,mesh" ScaleRoles="cfd">
+    <Brief>Simulate high-volume ore-chunk packing and chute friction inside TK Systems&apos; pressurized deep-base storage silos under Martian and Lunar gravity.</Brief>
+    <Shape CpuMul="1.15" StorageMul="1.25" BatchDurationMul="1.05" PayoutMul="1.18" />
+  </Contract>
+  <Contract Id="tk_afro_sino_depot_ledger" Faction="TKSystems" Path="FinancialTrading" Tier="3" Mode="SlaContinuous" Title="Afro-Sino Freight Clearing Node" CoreRoles="fix,clr,ledg,mon" ScaleRoles="clr">
+    <Brief>Settle high-velocity conveyor hardware leases and automated chute tonnage tariffs across TK Systems&apos; Afro-Sino offworld trade corridors.</Brief>
+    <Shape WanMul="1.25" CpuMul="1.15" PayoutMul="1.24" />
+    <Security RequirePin="true" />
+  </Contract>
+  <Contract Id="tk_orbital_mass_sorter_cad" Faction="TKSystems" Path="CadRendering" Tier="4" Mode="BatchJob" Title="Orbital Mass-Sorter Raytrace Farm" CoreRoles="disp,cad,rt,den" ScaleRoles="rt">
+    <Brief>Render and stress-validate TK Systems&apos; flagship orbital docking sorter complex capable of routing 400 containers per minute in zero-G.</Brief>
+    <Shape GpuMul="1.35" StorageMul="1.80" BatchDurationMul="1.30" PayoutMul="1.42" />
+  </Contract>
+
+  <Contract Id="recurso_manaus_elevator_telemetry" Faction="RecursoEspaciais" Path="CloudVms" Tier="2" Mode="SlaContinuous" Title="Manaus Climber Telemetry Grid" CoreRoles="gw,ing,tsdb,scada" ScaleRoles="ing,scada">
+    <Brief>Monitor counterweight tension, tether power feed, and climber schedules for Recurso Espaciais&apos; bulk mineral runs up Brazil&apos;s Manaus Space Elevator.</Brief>
+    <Shape RamMul="1.25" WanMul="1.25" PayoutMul="1.18" />
+  </Contract>
+  <Contract Id="recurso_bulk_smelter_futures" Faction="RecursoEspaciais" Path="FinancialTrading" Tier="3" Mode="SlaContinuous" Title="Bulk Ingot Spot-Pricing Engine" CoreRoles="feed,arb,book,risk" ScaleRoles="arb">
+    <Brief>Coordinate spot mineral pricing for Recurso Espaciais&apos; colossal iron, copper, and silicon shipments flowing from the Belt to Inner System smelters.</Brief>
+    <Shape CpuMul="1.20" WanMul="1.30" PayoutMul="1.28" />
+  </Contract>
+  <Contract Id="recurso_belt_ore_cold_archive" Faction="RecursoEspaciais" Path="ColdStorage" Tier="4" Mode="SlaContinuous" Title="Belt Claim &amp; Assay Master Vault" CoreRoles="idx,arch,repl,scrub" ScaleRoles="arch">
+    <Brief>Archive petabytes of Recurso Espaciais&apos; mineral claim deeds, deep-belt radar sweeps, and confidential Manaus shipping manifests.</Brief>
+    <Shape StorageMul="1.45" IoMul="1.40" PayoutMul="1.36" />
+    <Security RequirePin="true" />
+  </Contract>
+
+  <Contract Id="chac_modular_printer_catalog" Faction="CHAC" Path="ColdStorage" Tier="1" Mode="SlaContinuous" Title="CHAC 3D-Print Parts Mirror" CoreRoles="idx,cat,mirr" ScaleRoles="mirr">
+    <Brief>Keep CHAC&apos;s standardized, cross-compatible 3D-printable blueprint library mirrored on local SAN for rapid colonial depot downloads.</Brief>
+    <Shape StorageMul="1.10" WanMul="1.20" PayoutMul="1.06" />
+  </Contract>
+  <Contract Id="chac_sinotai_garrison_logistics" Faction="CHAC" Path="BlackBoxDefense" Tier="2" Mode="SlaContinuous" Title="Sinotai Garrison Quartermaster Core" CoreRoles="hsm,erp,enc,aud" ScaleRoles="enc">
+    <Brief>Run encrypted supply-chain and spare-parts allocation nodes for CHAC&apos;s long-standing defense contracts supporting Sinotai&apos;s offworld space forces.</Brief>
+    <Shape RamMul="1.25" StorageMul="1.40" PayoutMul="1.20" />
+    <Security RequirePin="true" RequireBlackBox="true" />
+  </Contract>
+
+  <Contract Id="exmin_lorenz_spectrometer_lake" Faction="ExMin" Path="ColdStorage" Tier="2" Mode="SlaContinuous" Title="Lorenz Mass-Spec Telemetry Lake" CoreRoles="meta,lake,comp,idx" ScaleRoles="lake">
+    <Brief>Aggregate high-resolution atmospheric and mineral spectra from thousands of ExMin Lorenz analyzers deployed across outer-system prospecting outposts.</Brief>
+    <Shape StorageMul="1.30" IoMul="1.35" PayoutMul="1.18" />
+  </Contract>
+  <Contract Id="exmin_rare_earth_market_desk" Faction="ExMin" Path="FinancialTrading" Tier="4" Mode="SlaContinuous" Title="Zürich Rare-Earth Futures Core" CoreRoles="fix,mtch,exec,risk" ScaleRoles="mtch">
+    <Brief>ExMin&apos;s Zürich headquarters requires ultra-low-latency settlement hosting to hedge platinum, cobalt, and silver deliveries against Recurso Espaciais.</Brief>
+    <Shape CpuMul="1.25" WanMul="1.35" PayoutMul="1.40" />
+    <Security ExtraMinWanTier="3" RequirePin="true" RequireZeroThrottle="true" />
+  </Contract>
+
+  <Contract Id="agrizero_belt_ice_harvest_sim" Faction="Agrizero" Path="ScientificSims" Tier="1" Mode="BatchJob" Title="Belt Ice-Melt Irrigation Batch" CoreRoles="ctrl,hydro,calc" ScaleRoles="hydro">
+    <Brief>Optimize ice-asteroid meltwater reclamation and mineral dosing for Agrizero&apos;s newest Asteroid Belt vertical bio-factories.</Brief>
+    <Shape CpuMul="1.00" StorageMul="1.15" BatchDurationMul="0.90" PayoutMul="1.08" />
+  </Contract>
+  <Contract Id="agrizero_trader_crop_exchange" Faction="Agrizero" Path="FinancialTrading" Tier="2" Mode="SlaContinuous" Title="Bio-Factory Harvest Futures Node" CoreRoles="feed,book,exec,risk" ScaleRoles="exec">
+    <Brief>Balance perishable produce contracts supplying ODA, Sinotai, and ExMin stations across the expanding offworld Trader Network.</Brief>
+    <Shape WanMul="1.15" RamMul="1.20" PayoutMul="1.16" />
+  </Contract>
+
+  <Contract Id="sinotai_orbital_refinery_twin" Faction="Sinotai" Path="ScientificSims" Tier="3" Mode="BatchJob" Title="Orbital Fuel Refinery Thermal Twin" CoreRoles="ctrl,therm,cfd,mesh" ScaleRoles="therm">
+    <Brief>Model high-pressure cryogenic methane and LOX distillation columns for Sinotai&apos;s flagship space-borne fuel refinery.</Brief>
+    <Shape CpuMul="1.25" AddGpuBaseCores="12" StorageMul="1.50" BatchDurationMul="1.20" PayoutMul="1.32" />
+  </Contract>
+
+  <Contract Id="xigo_colonial_retail_cdn" Faction="Xigo" Path="MediaEntertainment" Tier="2" Mode="SlaContinuous" Title="Xigo Holo-Catalog Storefront CDN" CoreRoles="org,cdn,edge,cache" ScaleRoles="cdn,edge">
+    <Brief>Stream interactive 3D appliance manuals and procurement catalogs for Xigo&apos;s sprawling consumer hardware line across colonial habitats.</Brief>
+    <Shape StorageMul="1.35" WanMul="1.25" PayoutMul="1.14" />
+  </Contract>
+  <Contract Id="xigo_global_supply_forecast_ai" Faction="Xigo" Path="AiTrainingHosting" Tier="3" Mode="BatchJob" Title="Xigo Pan-Sector Demand Forecaster" CoreRoles="ps,trn,shrd,eval" ScaleRoles="trn">
+    <Brief>Train a massive multi-commodity demand model across Xigo&apos;s data, distribution, and manufacturing divisions employing 1.5% of the human race.</Brief>
+    <Shape GpuMul="1.25" RamMul="1.30" StorageMul="1.35" BatchDurationMul="1.25" PayoutMul="1.34" />
+  </Contract>
+</MsrContractPack>

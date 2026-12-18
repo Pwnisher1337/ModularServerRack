@@ -170,11 +170,13 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < MsrHypervisorContext.Reputations.Length; i++)
                 sb.AppendLine($"REP|{i}|{MsrHypervisorContext.Reputations[i].Xp}|{MsrHypervisorContext.Reputations[i].CompletedContracts}");
 
+            sb.AppendLine(string.Format(inv, "TBRD|{0:R}", MsrHypervisorContext.NextTenderArrivalSec));
+
             for (int i = 0; i < MsrHypervisorContext.AvailableOffers.Count; i++)
             {
                 MsrContractOffer o = MsrHypervisorContext.AvailableOffers[i];
                 sb.AppendLine(string.Format(inv,
-                    "OFF|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10:R}|{11:R}|{12:R}|{13}|{14}|{15}|{16}|{17:R}|{18:R}|{19:R}|{20}|{21}|{22}|{23}|{24:R}|{25:R}|{26:R}|{27:R}|{28:R}|{29}|{30}|{31}|{32}|{33}|{34}|{35}|{36}|{37:R}|{38:R}|{39}|{40}|{41}|{42:R}|{43}|{44}",
+                    "OFF|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10:R}|{11:R}|{12:R}|{13}|{14}|{15}|{16}|{17:R}|{18:R}|{19:R}|{20}|{21}|{22}|{23}|{24:R}|{25:R}|{26:R}|{27:R}|{28:R}|{29}|{30}|{31}|{32}|{33}|{34}|{35}|{36}|{37:R}|{38:R}|{39}|{40}|{41}|{42:R}|{43}|{44}|{45}|{46}|{47}|{48}|{49}|{50:R}|{51:R}|{52:R}",
                     o.OfferId, Esc(o.ClientName), Esc(o.Title), Esc(o.VmPrefix), (int)o.Path, (int)o.Mode, o.Tier,
                     o.MinVms, o.StartVms, o.MaxVms,
                     o.MinExtraStorageTb, o.StartExtraStorageTb, o.MaxExtraStorageTb,
@@ -188,14 +190,16 @@ namespace ModularServerRack.Simulation
                     o.MinGroupGpuCores, o.MinGroupGpuVramGb, o.MinGroupStorageTb, o.MinGroupStorageIoGbps,
                     o.MaxGroupOvercommitRatio, (int)o.DiurnalProfile,
                     o.BatchForbidInterruptions ? 1 : 0, o.BatchDeadlineMargin,
-                    o.TermDays, (int)o.BillingCadence));
+                    o.TermDays, (int)o.BillingCadence,
+                    (int)o.Faction, Esc(o.BlueprintId), Esc(o.StoryChapterId), o.StoryStage, Esc(o.StoryBrief),
+                    o.RemainingWindowSec, o.TotalWindowSec, o.AgeOnBoardSec));
             }
 
             for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
             {
                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
                 sb.AppendLine(string.Format(inv,
-                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}|{84}",
+                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}|{84}|{85}|{86}|{87}|{88}",
                     c.ContractId, Esc(c.ClientName), Esc(c.Title), Esc(c.VmPrefix), (int)c.Path, (int)c.Mode, c.Tier,
                     Esc(c.GroupName), c.AnchorRackRefId, c.AutoApproveScaling ? 1 : 0,
                     c.MinVms, c.MaxVms, c.MinExtraStorageTb, c.MaxExtraStorageTb, c.CurrentExtraStorageTb,
@@ -220,7 +224,8 @@ namespace ModularServerRack.Simulation
                     c.LockedMarketRateMultiplier, (int)c.RenewalState, c.RenewalProposedTermDays,
                     c.RenewalProposedMarketMult, c.RenewalsCompleted, c.EarlyBreakPenaltyApplied ? 1 : 0,
                     c.StatementElapsedSec, c.StatementHealthySec, c.StatementAccruedCr,
-                    Esc(c.ClearanceRouteId)));
+                    Esc(c.ClearanceRouteId),
+                    (int)c.Faction, Esc(c.StoryChapterId), c.StoryStage, Esc(c.StoryBrief)));
 
                 for (int v = 0; v < c.Vms.Count; v++)
                 {
@@ -312,6 +317,7 @@ namespace ModularServerRack.Simulation
 
             MsrResearchEngine.AppendSerializedLines(sb);
             MsrTradingEngine.AppendSerializedLines(sb);
+            MsrStoryArcService.AppendSerializedLines(sb);
         }
 
         public static void ImportSerializedState(string payload)
@@ -350,6 +356,7 @@ namespace ModularServerRack.Simulation
                 MsrResearchEngine.ResetForNetworkSync();
                 MsrResearchEngine.ClearTransientTelemetryForSync();
                 MsrTradingEngine.ResetAll();
+                MsrStoryArcService.ResetWorldProgress();
 
                 string[] lines = payload.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 ImportCoreSerializedLines(lines, allowTelemetry: true);
@@ -609,7 +616,17 @@ namespace ModularServerRack.Simulation
                                 BatchForbidInterruptions = p.Length >= 44 && ParseInt(p[42]) != 0,
                                 BatchDeadlineMargin = p.Length >= 44 ? Math.Max(1.05f, ParseFloat(p[43], 1.35f)) : 1.35f,
                                 TermDays = offTermDays,
-                                BillingCadence = offCadence
+                                BillingCadence = offCadence,
+                                Faction = p.Length >= 47
+                                    ? (MsrFactionId)Mathf.Clamp(ParseInt(p[46]), 0, MsrFactionCatalog.FactionCount)
+                                    : MsrFactionCatalog.ResolveFaction(MsrFactionId.None, Unesc(p[2]), offPath),
+                                BlueprintId = p.Length >= 48 ? Unesc(p[47]) : string.Empty,
+                                StoryChapterId = p.Length >= 49 ? Unesc(p[48]) : string.Empty,
+                                StoryStage = p.Length >= 50 ? Math.Max(0, ParseInt(p[49])) : 0,
+                                StoryBrief = p.Length >= 51 ? Unesc(p[50]) : string.Empty,
+                                RemainingWindowSec = p.Length >= 52 ? Math.Max(0f, ParseFloat(p[51])) : 0f,
+                                TotalWindowSec = p.Length >= 53 ? Math.Max(0f, ParseFloat(p[52])) : 0f,
+                                AgeOnBoardSec = p.Length >= 54 ? Math.Max(0f, ParseFloat(p[53])) : 200f
                             });
                         }
                         break;
@@ -777,7 +794,13 @@ namespace ModularServerRack.Simulation
                                 StatementElapsedSec = stmtElap,
                                 StatementHealthySec = stmtHealthy,
                                 StatementAccruedCr = stmtAccrued,
-                                ClearanceRouteId = p.Length >= 86 ? Unesc(p[85]) : string.Empty
+                                ClearanceRouteId = p.Length >= 86 ? Unesc(p[85]) : string.Empty,
+                                Faction = p.Length >= 87
+                                    ? (MsrFactionId)Mathf.Clamp(ParseInt(p[86]), 0, MsrFactionCatalog.FactionCount)
+                                    : MsrFactionCatalog.ResolveFaction(MsrFactionId.None, Unesc(p[2]), conPath),
+                                StoryChapterId = p.Length >= 88 ? Unesc(p[87]) : string.Empty,
+                                StoryStage = p.Length >= 89 ? Math.Max(0, ParseInt(p[88])) : 0,
+                                StoryBrief = p.Length >= 90 ? Unesc(p[89]) : string.Empty
                             };
                             MsrHypervisorContext.ActiveContracts.Add(curContract);
                             if (contractById != null)
@@ -1195,6 +1218,16 @@ namespace ModularServerRack.Simulation
                     case "TRLN":
                     case "TRHS":
                         MsrTradingEngine.ImportSerializedLine(p);
+                        break;
+
+                    case "TBRD":
+                        if (p.Length >= 2)
+                            MsrHypervisorContext.NextTenderArrivalSec = Math.Max(0f, ParseFloat(p[1], 180f));
+                        break;
+
+                    case "STORY":
+                        if (p.Length >= 2)
+                            MsrStoryArcService.ImportSerializedLine(Unesc(p[1]));
                         break;
                 }
             }

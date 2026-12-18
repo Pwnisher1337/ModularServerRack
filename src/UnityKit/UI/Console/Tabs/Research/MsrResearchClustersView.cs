@@ -49,7 +49,7 @@ namespace ModularServerRack.UI
 
             CollectFederatedRows(ctx, localSnap);
 
-            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float speedMult = MsrDifficultyProfile.EffectiveResearchSpeedMult;
             float worldRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * speedMult;
             float totalRdStoredTb = MsrResearchEngine.GetTotalAccumulatedRdStorageTb();
             float totalRdPoolTb = MsrResearchEngine.TotalWorldRdFreeStorageTb;

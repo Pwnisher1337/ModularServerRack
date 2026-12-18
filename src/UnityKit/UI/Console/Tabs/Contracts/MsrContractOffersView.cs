@@ -16,18 +16,21 @@ namespace ModularServerRack.UI
     {
         private enum OfferSortMode
         {
-            Tier = 0,
-            HighestPayout = 1,
-            BestMarketLockIn = 2,
-            ShortestBridgeTerm = 3,
-            LongestBoomLockIn = 4,
-            Scale = 5
+            StoryFirst = 0,
+            Tier = 1,
+            ExpiringSoon = 2,
+            HighestPayout = 3,
+            BestMarketLockIn = 4,
+            ShortestBridgeTerm = 5,
+            LongestBoomLockIn = 6,
+            Scale = 7
         }
 
+        private int _offerFactionFilter = -1; // -1 = All, -2 = Story Arcs Only, 1..12 = MsrFactionId
         private int _offerPathFilter = -1;
         private int _offerTierFilter;
         private int _offerSizeFilter = -1;
-        private OfferSortMode _sortMode = OfferSortMode.Tier;
+        private OfferSortMode _sortMode = OfferSortMode.StoryFirst;
         private int _selectedOfferId;
 
         private readonly List<MsrContractOffer> _filteredOffers = new List<MsrContractOffer>();
@@ -39,7 +42,16 @@ namespace ModularServerRack.UI
 
         public void SelectPathFilter(MsrHostingPathKind path)
         {
+            _offerFactionFilter = -1;
             _offerPathFilter = (int)path;
+            _offerTierFilter = 0;
+            _offerSizeFilter = -1;
+        }
+
+        public void SelectFactionFilter(MsrFactionId faction)
+        {
+            _offerFactionFilter = faction != MsrFactionId.None ? (int)faction : -1;
+            _offerPathFilter = -1;
             _offerTierFilter = 0;
             _offerSizeFilter = -1;
         }
@@ -55,6 +67,12 @@ namespace ModularServerRack.UI
             for (int i = 0; i < totalOffers; i++)
             {
                 MsrContractOffer o = MsrHypervisorEngine.AvailableOffers[i];
+                if (_offerFactionFilter == -2 && !o.IsStoryArc) continue;
+                if (_offerFactionFilter > 0)
+                {
+                    MsrFactionId fId = MsrFactionCatalog.ResolveFaction(o.Faction, o.ClientName, o.Path);
+                    if ((int)fId != _offerFactionFilter) continue;
+                }
                 if (_offerPathFilter >= 0 && (int)o.Path != _offerPathFilter) continue;
                 if (_offerTierFilter > 0 && o.Tier != _offerTierFilter) continue;
                 if (_offerSizeFilter >= 0 && (int)o.Size != _offerSizeFilter) continue;
@@ -63,35 +81,29 @@ namespace ModularServerRack.UI
 
             _filteredOffers.Sort(CompareOffers);
 
-            // Compact single-row filter & sort toolbar
+            // Compact single-row filter & sort toolbar + live rolling tender cadence
             DrawFilterToolbar(ctx, ref feedback);
             ImGui.Spacing();
 
             if (_filteredOffers.Count == 0)
             {
-                MsrTimedBanner localEmptyFeedback = feedback;
+                string nextIn = MsrTenderBoardService.FormatCountdown(MsrTenderBoardService.NextTenderArrivalSec);
                 MsrImGuiWidgets.InfoBox(
                     "NoMatchingOffersBox",
-                    "No offers match the active filters",
-                    "Reset your Path / Tier / Size filters or click Refresh Offers to pull a fresh batch of off-world client proposals.",
+                    "No open tenders match the active filters",
+                    $"Reset your Faction / Path / Tier / Size filters or check back after a mining run — new off-world tenders flow onto the board naturally (next arrival in ~{nextIn}).",
                     MsrImGuiStyle.TextSecondary,
                     badgeText: "EMPTY",
                     drawFooter: () =>
                     {
                         if (MsrImGuiWidgets.Button("Reset Filters##ResetOffFlt", MsrImGuiStyle.TonePrimary))
                         {
+                            _offerFactionFilter = -1;
                             _offerPathFilter = -1;
                             _offerTierFilter = 0;
                             _offerSizeFilter = -1;
                         }
-                        ImGui.SameLine();
-                        if (ctx.ControlButton("Refresh Offers##EmptyRefOff", MsrImGuiStyle.ToneDark))
-                        {
-                            ctx.Motherboard.SendRefreshOffers();
-                            localEmptyFeedback.Show("Refreshed available client contract offers.", 5.0f);
-                        }
                     });
-                feedback = localEmptyFeedback;
                 return;
             }
 
@@ -121,8 +133,8 @@ namespace ModularServerRack.UI
             if (ImGui.BeginChild("##OffersListPane", new Vector2(leftW, 0f), true))
             {
                 MsrImGuiWidgets.SectionHeader(
-                    $"CLIENT RFPs ({_filteredOffers.Count}/{totalOffers})",
-                    $"{MsrContractCatalog.All.Length} catalog",
+                    $"OPEN TENDERS ({_filteredOffers.Count}/{totalOffers})",
+                    $"{MsrContractCatalog.All.Length} catalog · {MsrStoryArcService.GetTotalChapters()} story",
                     MsrImGuiStyle.AccentOrange);
                 ImGui.Spacing();
 
@@ -153,11 +165,33 @@ namespace ModularServerRack.UI
         {
             float sp = ImGui.GetStyle().ItemSpacing.x;
 
+            // Faction / Story Filter Combo
+            string facPrev = _offerFactionFilter == -1 ? "Faction: All"
+                           : _offerFactionFilter == -2 ? "Faction: Story Arcs"
+                           : $"Faction: {MsrFactionCatalog.Get((MsrFactionId)_offerFactionFilter).DisplayName}";
+            if (MsrImGuiWidgets.BeginAutoCombo("##OfferFactionCombo", facPrev, minWidth: 132f, maxWidth: 185f))
+            {
+                if (ImGui.Selectable("All 12 Factions##of_all", _offerFactionFilter == -1))
+                    _offerFactionFilter = -1;
+                if (ImGui.Selectable("Story Arcs Only##of_story", _offerFactionFilter == -2))
+                    _offerFactionFilter = -2;
+                ImGui.Separator();
+                IReadOnlyList<MsrFactionDef> factions = MsrFactionCatalog.All;
+                for (int i = 0; i < factions.Count; i++)
+                {
+                    MsrFactionDef f = factions[i];
+                    if (ImGui.Selectable($"[{f.ShortTag}] {f.DisplayName}##of_{(int)f.Id}", _offerFactionFilter == (int)f.Id))
+                        _offerFactionFilter = (int)f.Id;
+                }
+                ImGui.EndCombo();
+            }
+
             // Path Combo
+            ImGui.SameLine();
             string pathPrev = _offerPathFilter < 0
                 ? "Path: All"
                 : $"Path: {MsrContractGenerator.GetPathShortName((MsrHostingPathKind)_offerPathFilter)}";
-            if (MsrImGuiWidgets.BeginAutoCombo("##OfferPathCombo", pathPrev, minWidth: 145f))
+            if (MsrImGuiWidgets.BeginAutoCombo("##OfferPathCombo", pathPrev, minWidth: 122f))
             {
                 if (ImGui.Selectable("All Hosting Paths##op_all", _offerPathFilter == -1))
                     _offerPathFilter = -1;
@@ -171,16 +205,18 @@ namespace ModularServerRack.UI
                 ImGui.EndCombo();
             }
 
-            // Tier Combo
+            // Tier Combo (shows locked status for tiers above current Dual-Gate ceiling)
+            int globalUnlockedTier = MsrContractTierGate.GetGlobalMaxUnlockedTier();
             ImGui.SameLine();
             string tierPrev = _offerTierFilter == 0 ? "Tier: All" : $"Tier: T{_offerTierFilter}";
-            if (MsrImGuiWidgets.BeginAutoCombo("##OfferTierCombo", tierPrev, minWidth: 96f))
+            if (MsrImGuiWidgets.BeginAutoCombo("##OfferTierCombo", tierPrev, minWidth: 84f))
             {
                 if (ImGui.Selectable("All Tiers##ot_0", _offerTierFilter == 0))
                     _offerTierFilter = 0;
                 for (int t = 1; t <= 4; t++)
                 {
-                    if (ImGui.Selectable($"Tier {t} (T{t})##ot_{t}", _offerTierFilter == t))
+                    string lockTag = t > globalUnlockedTier ? " (Locked)" : string.Empty;
+                    if (ImGui.Selectable($"Tier {t} (T{t}){lockTag}##ot_{t}", _offerTierFilter == t))
                         _offerTierFilter = t;
                 }
                 ImGui.EndCombo();
@@ -193,7 +229,7 @@ namespace ModularServerRack.UI
             string sizePrev = _offerSizeFilter < 0
                 ? "Size: All"
                 : $"Size: {MsrContractGenerator.GetContractSizeShort((MsrContractSize)_offerSizeFilter)}";
-            if (MsrImGuiWidgets.BeginAutoCombo("##OfferSizeCombo", sizePrev, minWidth: 118f))
+            if (MsrImGuiWidgets.BeginAutoCombo("##OfferSizeCombo", sizePrev, minWidth: 102f))
             {
                 for (int si = 0; si < sizeComboLabels.Length; si++)
                 {
@@ -207,7 +243,9 @@ namespace ModularServerRack.UI
             ImGui.SameLine();
             string[] sortLabels =
             {
+                "Story First",
                 "Tier",
+                "Expiring Soon",
                 "Effective Payout",
                 "Best Market Lock",
                 "Shortest Bridge Term",
@@ -215,7 +253,7 @@ namespace ModularServerRack.UI
                 "Scale / Size"
             };
             string sortPrev = $"Sort: {sortLabels[(int)_sortMode]}";
-            if (MsrImGuiWidgets.BeginAutoCombo("##OfferSortCombo", sortPrev, minWidth: 155f))
+            if (MsrImGuiWidgets.BeginAutoCombo("##OfferSortCombo", sortPrev, minWidth: 136f))
             {
                 for (int s = 0; s < sortLabels.Length; s++)
                 {
@@ -225,10 +263,18 @@ namespace ModularServerRack.UI
                 ImGui.EndCombo();
             }
 
-            bool anyFilter = _offerPathFilter >= 0 || _offerTierFilter > 0 || _offerSizeFilter >= 0;
-            float refreshW = MsrImGuiWidgets.MeasureButtonWidth("Refresh Offers##RefOffersBtn");
-            float resetW = anyFilter ? MsrImGuiWidgets.MeasureButtonWidth("Reset##RstOffTop") + sp : 0f;
-            float rightW = refreshW + resetW + 4f;
+            bool anyFilter = _offerFactionFilter != -1 || _offerPathFilter >= 0 || _offerTierFilter > 0 || _offerSizeFilter >= 0;
+            bool allowCreativeReroll = MsrDifficultyProfile.AllowManualOfferRefresh;
+            string accessTxt = globalUnlockedTier <= 1 ? "ACCESS T1" : $"ACCESS T1–T{globalUnlockedTier}";
+            string tickerTxt = MsrHypervisorEngine.AvailableOffers.Count >= MsrTenderBoardService.MaxTenders
+                ? $"BOARD FULL ({MsrHypervisorEngine.AvailableOffers.Count}/{MsrTenderBoardService.MaxTenders})"
+                : $"NEXT {MsrTenderBoardService.FormatCountdown(MsrTenderBoardService.NextTenderArrivalSec)}";
+
+            float accessW = MsrImGuiWidgets.MeasureBadgeWidth(accessTxt);
+            float tickerW = MsrImGuiWidgets.MeasureBadgeWidth(tickerTxt);
+            float rerollW = allowCreativeReroll ? (MsrImGuiWidgets.MeasureButtonWidth("Reroll##RefOffersBtn") + sp) : 0f;
+            float resetW = anyFilter ? (MsrImGuiWidgets.MeasureButtonWidth("Reset##RstOffTop") + sp) : 0f;
+            float rightW = resetW + rerollW + accessW + sp + tickerW + 6f;
 
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
@@ -236,41 +282,84 @@ namespace ModularServerRack.UI
             {
                 if (MsrImGuiWidgets.Button("Reset##RstOffTop", MsrImGuiStyle.ToneDark))
                 {
+                    _offerFactionFilter = -1;
                     _offerPathFilter = -1;
                     _offerTierFilter = 0;
                     _offerSizeFilter = -1;
                 }
                 ImGui.SameLine();
             }
-            if (ctx.ControlButton("Refresh Offers##RefOffersBtn", MsrImGuiStyle.ToneDark))
+            if (allowCreativeReroll)
             {
-                ctx.Motherboard.SendRefreshOffers();
-                feedback.Show("Refreshed available client contract offers.", 5.0f);
+                if (ctx.ControlButton("Reroll##RefOffersBtn", MsrImGuiStyle.ToneDark))
+                {
+                    ctx.Motherboard.SendRefreshOffers();
+                    feedback.Show("Creative sandbox: rerolled Tender Board.", 4.0f);
+                }
+                ImGui.SameLine();
+            }
+            MsrImGuiWidgets.Badge(accessTxt, MsrImGuiStyle.GetTierVec(globalUnlockedTier));
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint(MsrContractTierGate.FormatTierAccessHint(), MsrHintTone.Info, "ACCESS");
+            ImGui.SameLine();
+            MsrImGuiWidgets.Badge(tickerTxt, MsrImGuiStyle.AccentCyan);
+            if (ImGui.IsItemHovered())
+            {
+                MsrImGuiWidgets.SetHoverHint(
+                    "Organic off-world Tender Board: tenders stay open 20–55 min and rotate in/out automatically (persisted across reloads).",
+                    MsrHintTone.Info,
+                    "MARKET");
             }
         }
 
         private static bool DrawOfferListCard(MsrContractOffer o, bool selected)
         {
-            Vector4 dotCol = o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.GetTierVec(o.Tier);
+            MsrFactionDef fDef = MsrFactionBadge.ResolveDef(o.Faction, o.ClientName, o.Path);
+            Vector4 dotCol = o.IsStoryArc ? MsrFactionBadge.StoryGold
+                           : o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4)
+                           : fDef.AccentColor;
 
-            string rightTag = o.IsDedicatedGroup ? "DEDICATED"
-                            : o.Mode == MsrWorkloadMode.BatchJob ? "BATCH"
-                            : $"T{o.Tier} SLA";
-            Vector4 rightCol = o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4)
-                             : o.Mode == MsrWorkloadMode.BatchJob ? MsrImGuiStyle.UnitCompute
-                             : MsrImGuiStyle.GetTierVec(o.Tier);
+            string rightTag;
+            Vector4 rightCol;
+            if (o.IsStoryArc)
+            {
+                int totalCh = Math.Max(o.StoryStage, MsrStoryArcService.GetTotalCount(fDef.Id));
+                rightTag = $"STORY {o.StoryStage}/{totalCh}";
+                rightCol = MsrFactionBadge.StoryGold;
+            }
+            else if (o.IsDedicatedGroup)
+            {
+                rightTag = "DEDICATED";
+                rightCol = MsrImGuiStyle.GetTierVec(4);
+            }
+            else if (o.Mode == MsrWorkloadMode.BatchJob)
+            {
+                rightTag = "BATCH";
+                rightCol = MsrImGuiStyle.UnitCompute;
+            }
+            else
+            {
+                rightTag = $"T{o.Tier} SLA";
+                rightCol = MsrImGuiStyle.GetTierVec(o.Tier);
+            }
 
-            float pathMkt = MsrGlobalMarketEngine.GetPathMarketMultiplier(o.Path);
             float effMult = MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(o);
-            int dispPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrConfig.ContractPayoutMultiplier * effMult));
+            int dispPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrDifficultyProfile.EffectivePayoutMult * effMult));
             string payPart = o.Mode == MsrWorkloadMode.SlaContinuous ? $"+{dispPay:N0}/hr" : $"{dispPay:N0} Cr";
             string sizeShort = MsrContractGenerator.GetContractSizeShort(o.Size);
-            string termPart = o.Mode == MsrWorkloadMode.SlaContinuous
-                ? $"{o.TermDays}d @{pathMkt:F2}x"
-                : $"Batch @{pathMkt:F2}x";
-            string pathShort = MsrContractGenerator.GetPathShortName(o.Path);
-            string vmPart = o.MaxVms > o.MinVms ? $"{o.StartVms}–{o.MaxVms} VM" : $"{o.StartVms} VM";
-            string sub = $"T{o.Tier} {sizeShort} · {termPart} · {pathShort} · {payPart} · {vmPart}";
+            string winPart = o.IsFreshTender
+                ? "NEW"
+                : (o.TotalWindowSec > 1f
+                    ? (o.IsExpiringSoon
+                        ? $"!{MsrTenderBoardService.FormatCountdown(o.RemainingWindowSec)}"
+                        : $"{Mathf.CeilToInt(o.RemainingWindowSec / 60f)}m left")
+                    : MsrContractGenerator.GetPathShortName(o.Path));
+            string sub = $"[{fDef.ShortTag}] T{o.Tier} {sizeShort} · {payPart} · {o.StartVms} VM · {winPart}";
+
+            Vector4? borderTint = !selected
+                ? (o.IsStoryArc ? (Vector4?)MsrFactionBadge.StoryGold
+                    : (o.IsExpiringSoon ? (Vector4?)MsrImGuiStyle.StatusWarn : null))
+                : null;
 
             return MsrImGuiWidgets.SelectableCard(
                 $"offer_row_{o.OfferId}",
@@ -279,7 +368,8 @@ namespace ModularServerRack.UI
                 dotCol,
                 selected,
                 rightTag: rightTag,
-                rightTagColor: rightCol);
+                rightTagColor: rightCol,
+                borderColor: borderTint);
         }
 
         private static void DrawOfferRfpBrief(
@@ -307,15 +397,22 @@ namespace ModularServerRack.UI
             float spotMkt = MsrGlobalMarketEngine.GetPathMarketMultiplier(o.Path);
             float repYield = MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(o.Path);
             float effMult = spotMkt * repYield;
-            int baseOfferPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrConfig.ContractPayoutMultiplier));
-            int dispOfferPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrConfig.ContractPayoutMultiplier * effMult));
+            int baseOfferPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrDifficultyProfile.EffectivePayoutMult));
+            int dispOfferPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrDifficultyProfile.EffectivePayoutMult * effMult));
             MsrHypervisorEngine.ComputeOfferBreachPenalty(o, out int oFine, out int oRepLoss);
             MsrVmAggregateSpec startAgg = MsrContractGenerator.ComputeOfferAggregate(o, o.StartVms);
             string calWaveTag = MsrCalendarAndMarketMath.FormatCalendarWaveTag(o.Path, MsrGlobalMarketEngine.WorldCalendarSeconds);
 
             // =================================================================
-            // 1. CLIENT RFP HEADER
+            // 1. CLIENT RFP HEADER + FACTION & BIDDING WINDOW
             // =================================================================
+            MsrFactionBadge.DrawFactionPill(o.Faction, o.ClientName, o.Path);
+            ImGui.SameLine(0f, 6f);
+            if (o.IsStoryArc)
+            {
+                MsrFactionBadge.DrawStoryStagePill(MsrFactionCatalog.ResolveFaction(o.Faction, o.ClientName, o.Path), o.StoryStage);
+                ImGui.SameLine(0f, 6f);
+            }
             MsrImGuiWidgets.Badge(modeTag, o.Mode == MsrWorkloadMode.SlaContinuous ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.UnitCompute);
             ImGui.SameLine(0f, 6f);
             MsrImGuiWidgets.Badge($"T{o.Tier}", MsrImGuiStyle.GetTierVec(o.Tier));
@@ -338,7 +435,14 @@ namespace ModularServerRack.UI
             ImGui.SameLine();
             MsrConsoleFormatters.DrawDiurnalBadge(o.DiurnalProfile);
             ImGui.SameLine();
-            MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, $"—  {o.ClientName}");
+            MsrFactionBadge.DrawTenderWindowPill(o);
+
+            ImGui.Spacing();
+
+            // 1B. FACTION LORE & MISSION DOSSIER BRIEF
+            MsrFactionBadge.DrawFactionDossierCard(
+                $"OfferDossier_{o.OfferId}",
+                o.Faction, o.ClientName, o.Path, o.StoryBrief, o.IsStoryArc, o.StoryStage);
 
             ImGui.Spacing();
             ImGui.Separator();
@@ -360,7 +464,7 @@ namespace ModularServerRack.UI
             if (o.Mode == MsrWorkloadMode.SlaContinuous)
             {
                 int estTermBonus = MsrCalendarAndMarketMath.ComputeTermCompletionBonus(
-                    o.PayoutPerCycle, o.TermDays, spotMkt, repYield, MsrConfig.ContractPayoutMultiplier, 100f);
+                    o.PayoutPerCycle, o.TermDays, spotMkt, repYield, MsrDifficultyProfile.EffectivePayoutMult, 100f);
                 termVal = $"{o.TermDays} Days · {MsrCalendarAndMarketMath.FormatCadenceLabel(o.BillingCadence)}";
                 termSub = $"+15% maturity ~+{estTermBonus:N0} Cr · Image {o.InitialDownloadGb:F1} GB";
             }
@@ -379,7 +483,7 @@ namespace ModularServerRack.UI
             {
                 MsrCalendarAndMarketMath.ComputeEarlyTerminationPenalty(
                     o.PayoutPerCycle, o.ReputationReward, o.TermSeconds, o.TermSeconds,
-                    spotMkt, MsrConfig.ContractPayoutMultiplier,
+                    spotMkt, MsrDifficultyProfile.EffectivePayoutMult,
                     o.IsDedicatedGroup, o.StrictZeroThrottle, o.RequiresBlackBoxL2,
                     out int maxBuyoutCr, out _);
                 riskVal = $"Break -{maxBuyoutCr:N0} Cr";
@@ -580,6 +684,26 @@ namespace ModularServerRack.UI
         {
             switch (_sortMode)
             {
+                case OfferSortMode.StoryFirst:
+                {
+                    int st = b.IsStoryArc.CompareTo(a.IsStoryArc);
+                    if (st != 0) return st;
+                    int tier = a.Tier.CompareTo(b.Tier);
+                    if (tier != 0) return tier;
+                    int payA = Mathf.RoundToInt(a.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(a));
+                    int payB = Mathf.RoundToInt(b.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(b));
+                    int pay = payB.CompareTo(payA);
+                    if (pay != 0) return pay;
+                    break;
+                }
+                case OfferSortMode.ExpiringSoon:
+                {
+                    float ra = a.TotalWindowSec > 1f ? a.RemainingWindowSec : float.MaxValue;
+                    float rb = b.TotalWindowSec > 1f ? b.RemainingWindowSec : float.MaxValue;
+                    int remCmp = ra.CompareTo(rb);
+                    if (remCmp != 0) return remCmp;
+                    break;
+                }
                 case OfferSortMode.HighestPayout:
                 {
                     int payA = Mathf.RoundToInt(a.PayoutPerCycle * MsrGlobalMarketEngine.GetOfferEffectiveRateMultiplier(a));

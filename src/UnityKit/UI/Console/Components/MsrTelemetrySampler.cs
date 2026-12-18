@@ -105,7 +105,7 @@ namespace ModularServerRack.UI
             };
             if (snap == null) return s;
 
-            float payMult = MsrConfig.ContractPayoutMultiplier;
+            float payMult = MsrDifficultyProfile.EffectivePayoutMult;
             float liveRamGb = 0f, liveGpuMhz = 0f, liveSanTb = 0f, liveSanIo = 0f, liveWanGbps = 0f, liveLanGbps = 0f;
             float lockedWeightedSum = 0f, lockedWeightTotal = 0f;
             if (contracts != null)

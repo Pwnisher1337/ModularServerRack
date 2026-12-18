@@ -450,7 +450,7 @@ namespace ModularServerRack.UI
                 {
                     MsrActiveContract c = _clusterContracts[i];
                     (string phTxt, Vector4 phCol) = MsrConsoleFormatters.GetContractPhaseBadge(c);
-                    int dispPay = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrConfig.ContractPayoutMultiplier));
+                    int dispPay = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrDifficultyProfile.EffectivePayoutMult));
 
                     ImGui.PushID(c.ContractId);
                     ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
@@ -483,7 +483,7 @@ namespace ModularServerRack.UI
                             MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, "0 Cr/hr");
                         else
                         {
-                            int livePay = MsrMeteredBilling.GetDisplayLiveSlaRateInt(c, MsrConfig.ContractPayoutMultiplier, MsrHypervisorEngine.MarketRateMultiplier);
+                            int livePay = MsrMeteredBilling.GetDisplayLiveSlaRateInt(c, MsrDifficultyProfile.EffectivePayoutMult, MsrHypervisorEngine.MarketRateMultiplier);
                             MsrImGuiWidgets.TextColored(c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentOrange, $"+{livePay:N0} Cr/hr");
                         }
                     }

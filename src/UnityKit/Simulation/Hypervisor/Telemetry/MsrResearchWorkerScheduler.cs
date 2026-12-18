@@ -437,7 +437,7 @@ namespace ModularServerRack.Simulation
 
             // 2. Schedule Active Research Project(s) — up to 2 concurrently (1 HW + 1 SW when Low-Jitter Kernel unlocked)
             var activeNodes = MsrResearchEngine.FillActiveNodes(_activeNodesBuf);
-            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float speedMult = MsrDifficultyProfile.EffectiveResearchSpeedMult;
 
             for (int ni = 0; ni < activeNodes.Count; ni++)
             {
@@ -892,7 +892,7 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < core.Length; i++)
                 if (core[i].GpuCores > 0) needGpuOverall = true;
 
-            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float speedMult = MsrDifficultyProfile.EffectiveResearchSpeedMult;
             string shortPrefix = MsrResearchLabFleet.GetShortNodePrefix(node);
 
             // 2A. Place Core Lab Fleet VMs matching active stage (Stage A or Stage B/C)

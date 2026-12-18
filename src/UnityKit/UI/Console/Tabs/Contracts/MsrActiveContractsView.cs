@@ -269,7 +269,7 @@ namespace ModularServerRack.UI
         {
             (string phTxt, Vector4 phCol) = MsrConsoleFormatters.GetContractPhaseBadge(c);
             float contractEffMult = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
-            int dispPay = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrConfig.ContractPayoutMultiplier * contractEffMult));
+            int dispPay = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrDifficultyProfile.EffectivePayoutMult * contractEffMult));
 
             string rightTag;
             Vector4 rightCol;
@@ -323,7 +323,7 @@ namespace ModularServerRack.UI
                 else
                 {
                     int livePay = MsrMeteredBilling.GetDisplayLiveSlaRateInt(
-                        c, MsrConfig.ContractPayoutMultiplier, contractEffMult);
+                        c, MsrDifficultyProfile.EffectivePayoutMult, contractEffMult);
                     rightTag = $"+{livePay:N0} Cr/hr";
                     rightCol = c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble
                         ? MsrImGuiStyle.StatusWarn
@@ -413,13 +413,21 @@ namespace ModularServerRack.UI
             (string phTxt, Vector4 phCol) = MsrConsoleFormatters.GetContractPhaseBadge(c);
             string pathShort = MsrContractGenerator.GetPathShortName(c.Path);
             string sizeFull = MsrContractGenerator.GetContractSizeFull(c.Size);
-            int dispPayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrConfig.ContractPayoutMultiplier));
+            int dispPayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrDifficultyProfile.EffectivePayoutMult));
             MsrHypervisorEngine.ComputeActiveBreachPenalty(c, out int breachFine, out int breachRep);
 
             // =================================================================
             // 1. HEADER & ACTION CLUSTER
             // =================================================================
             DrawInspectorHeader(ctx, contractSnap, c, phTxt, phCol, pathShort, sizeFull, breachFine, breachRep, ref feedback);
+
+            if (c.IsStoryArc || !string.IsNullOrWhiteSpace(c.StoryBrief))
+            {
+                ImGui.Spacing();
+                MsrFactionBadge.DrawFactionDossierCard(
+                    $"ActiveStoryCard_{c.ContractId}",
+                    c.Faction, c.ClientName, c.Path, c.StoryBrief, c.IsStoryArc, c.StoryStage);
+            }
 
             ImGui.Spacing();
             ImGui.Separator();
@@ -471,7 +479,7 @@ namespace ModularServerRack.UI
             float contractEffMult = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
             float liveMktMult = MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
             float repYieldMult = MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(c.Path);
-            dispPayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrConfig.ContractPayoutMultiplier * contractEffMult));
+            dispPayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * MsrDifficultyProfile.EffectivePayoutMult * contractEffMult));
 
             string payVal, paySub;
             Vector4 payAcc;
@@ -487,7 +495,7 @@ namespace ModularServerRack.UI
             else if (c.Mode == MsrWorkloadMode.SlaContinuous)
             {
                 int livePayInt = MsrMeteredBilling.GetDisplayLiveSlaRateInt(
-                    c, MsrConfig.ContractPayoutMultiplier, contractEffMult);
+                    c, MsrDifficultyProfile.EffectivePayoutMult, contractEffMult);
                 payVal = c.Phase == MsrContractPhase.Downloading ? $"+{dispPayout:N0} Cr/hr nom"
                        : c.IsDeployingInitialCluster ? "Booting (0 Cr/hr)"
                        : c.IsSlaPayoutSuspended ? "0 Cr/hr (Paused)"
@@ -859,7 +867,14 @@ namespace ModularServerRack.UI
             if (canShowMigrate)
                 DrawLiveMigratePopup(ctx, migPopId, srcSnap, c, ref feedback);
 
-            // Row 2: Tier/Size/Path/Site/Cluster/VLAN badges + Client Name
+            // Row 2: Faction/Story/Tier/Size/Path/Site/Cluster/VLAN badges
+            MsrFactionBadge.DrawFactionPill(c.Faction, c.ClientName, c.Path);
+            ImGui.SameLine();
+            if (c.IsStoryArc)
+            {
+                MsrFactionBadge.DrawStoryStagePill(MsrFactionCatalog.ResolveFaction(c.Faction, c.ClientName, c.Path), c.StoryStage);
+                ImGui.SameLine();
+            }
             MsrImGuiWidgets.Badge($"T{c.Tier}", MsrImGuiStyle.GetTierVec(c.Tier));
             ImGui.SameLine();
             MsrImGuiWidgets.Badge(sizeFull, c.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentCyan);
@@ -911,7 +926,7 @@ namespace ModularServerRack.UI
             int liveBonusCr = MsrHypervisorEngine.ComputeTermCompletionBonus(c);
             int nomBonusCr = MsrCalendarAndMarketMath.ComputeTermCompletionBonus(
                 c.CurrentPayoutPerCycle, c.TermDays, c.LockedMarketRateMultiplier,
-                repYieldMult, MsrConfig.ContractPayoutMultiplier, 100f);
+                repYieldMult, MsrDifficultyProfile.EffectivePayoutMult, 100f);
 
             float lockDelta = c.LockedMarketRateMultiplier - liveMktMult;
             Vector4 lockCol = lockDelta >= 0.04f ? MsrImGuiStyle.StatusOk
@@ -1152,7 +1167,7 @@ namespace ModularServerRack.UI
 
             MsrNetworkSnapshot snap = ctx.Snapshot;
             Vector4 accent = ord.IsScaleUp ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan;
-            int dispDeltaPay = Mathf.RoundToInt(ord.DeltaPayoutPerCycle * MsrConfig.ContractPayoutMultiplier);
+            int dispDeltaPay = Mathf.RoundToInt(ord.DeltaPayoutPerCycle * MsrDifficultyProfile.EffectivePayoutMult);
             string deltaSign = dispDeltaPay >= 0 ? "+" : "";
             string ordWindowTxt = ord.IsScaleUp
                 ? "No Expiry — Approve when ready"

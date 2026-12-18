@@ -20,9 +20,10 @@ namespace ModularServerRack.Simulation
 
         public static float GetSevereDropRatePerSec(MsrActiveContract c)
         {
-            if (c == null) return StandardSevereDropPerSec;
-            bool isHighStrict = c.StrictZeroThrottle || c.RequiresBlackBoxL2 || c.Tier >= 3;
-            return isHighStrict ? StrictSevereDropPerSec : StandardSevereDropPerSec;
+            float baseRate = (c != null && (c.StrictZeroThrottle || c.RequiresBlackBoxL2 || c.Tier >= 3))
+                ? StrictSevereDropPerSec
+                : StandardSevereDropPerSec;
+            return baseRate * MsrDifficultyProfile.SlaDecayMult;
         }
 
         public static float EstimateSecondsToBreach(MsrActiveContract c)
@@ -1452,7 +1453,7 @@ namespace ModularServerRack.Simulation
                     }
                     else if (isSevere)
                     {
-                        float dropRate = isHighStrict ? StrictSevereDropPerSec : StandardSevereDropPerSec;
+                        float dropRate = GetSevereDropRatePerSec(c);
                         c.SlaHealth = Math.Max(0f, c.SlaHealth - dt * dropRate);
                         if (c.SlaHealth <= 0.01f)
                             MsrContractBillingService.FailContract(c, "SLA breached (0% health)", toRemove);
@@ -1461,13 +1462,13 @@ namespace ModularServerRack.Simulation
                     {
                         // Standard SLA mild trouble: bi-directionally converges toward 85% floor (never drains below 85%!)
                         if (c.SlaHealth > 85f)
-                            c.SlaHealth = Math.Max(85f, c.SlaHealth - dt * MildDropPerSec);
+                            c.SlaHealth = Math.Max(85f, c.SlaHealth - dt * MildDropPerSec * MsrDifficultyProfile.SlaDecayMult);
                         else if (c.SlaHealth < 85f)
-                            c.SlaHealth = Math.Min(85f, c.SlaHealth + dt * 0.30f);
+                            c.SlaHealth = Math.Min(85f, c.SlaHealth + dt * 0.30f * MsrDifficultyProfile.SlaRecoveryMult);
                     }
                     else
                     {
-                        c.SlaHealth = Math.Min(100f, c.SlaHealth + dt * HealthyRecoveryPerSec);
+                        c.SlaHealth = Math.Min(100f, c.SlaHealth + dt * HealthyRecoveryPerSec * MsrDifficultyProfile.SlaRecoveryMult);
                     }
                 }
 

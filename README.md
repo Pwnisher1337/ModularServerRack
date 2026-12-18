@@ -2,12 +2,12 @@
 
 ![Modular Server Rack Hero Preview](docs/images/hero_preview.png)
 
-**Early Alpha (`v0.6.2`)** — A datacenter engineering & cloud-hosting mod for **Stationeers**.
+**Early Alpha (`v0.7.0`)** — A datacenter engineering, cloud-hosting & zero-RNG orbital freight mod for **Stationeers**.
 
-Design, assemble, cool, wire, and operate full-scale off-world datacenters inside Stationeers. Start with a single Server Assembly Workbench and a starter rack, then scale into glowing aisles of 12U cabinets serving off-world clients across 8 hosting specialties — from cold-storage archival vaults to power-hungry AI inference and training clusters.
+Design, assemble, cool, wire, and operate full-scale off-world datacenters inside Stationeers — then turn your compute uptime into **deterministic, zero-RNG Orbital Freight supply lines** landing directly on your real 3D Landing Pads. Start with a single Server Assembly Workbench and a starter rack, then scale into glowing aisles of 12U cabinets serving all **12 official Stationeers Factions** across 8 hosting specialties, 200 XML-driven contracts, and 36 Story Arc chapters.
 
 - **Steam Workshop:** [Modular Server Rack (ID: 3855871126)](https://steamcommunity.com/sharedfiles/filedetails/?id=3855871126)
-- **Changelog & Roadmap:** [CHANGELOG.md](CHANGELOG.md) · [docs/ROADMAP.md](docs/ROADMAP.md)
+- **Docs & Guides:** [CHANGELOG.md](CHANGELOG.md) · [docs/ROADMAP.md](docs/ROADMAP.md) · [Custom XML Contracts Guide](docs/CUSTOM_CONTRACTS.md)
 - **Author:** Pwnisher1337
 - **Multiplayer:** Supported (authoritative host simulation + world-level save persistence)
 
@@ -31,6 +31,10 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
 
 ## Features
 
+- **Deterministic Orbital Freight & Route Commissioning (`Trading` Tab — New in `v0.7.0`!):**
+  - Replace RNG satellite-scan trading and alien pilots with a grounded, zero-RNG **Faction Supply Network** connected directly to Stationeers' native **Landing Pads (`3×3` / `5×5` / `6×6`)**, **Automated 3D Cargo Shuttles** (zero alien NPCs), **Pressurized Breathable Hangars**, **Vending Machines / Refrigerated Vending** (live chute/silo/furnace compatible), and **Pad Gas Pipes**.
+  - **8 Lore-Driven Route Commissioning Qualification Trials (`T1`–`T4`) across 7 Stationeers Factions:** Pass server Qualification Trials on your Production clusters (**no Landing Pad required upfront**, penalty-free abort) to permanently unlock **Recurso Espaciais** (Raw Bulk Ores & Ice), **ExMin** (Deep-Core Raw Rare Ores & Nitrice — zero pre-smelted alloys so on-base smelting stays core), **TK Systems & Xigo** (Chutes, Sorters, Silos, Vending & Rations), **Agrizero Stage 1 & 2** (All 15 Seed Packs, then Exotic Thermal Plants & Gene-Spliced Super-Cultivars), **Asura Biomedia** (Medical & Bio-Injectors), **Sinotai** (Bulk Gas & Cryo-Liquid Tankers pumped straight into your Pad Gas Pipe), and **Norsec** (Hardened `L2` Infinite Gas Filters, Nuclear Cells & Heavy Rocket Engines).
+  - **Single-Unit Ordering Popup & Realistic Orbital Transit:** Order exact single-unit quantities via the centered **`Orbital Freight Order`** modal (slider, numeric input, quick-step & `+1 Stack` buttons, multi-item manifests, live Vending slot packing & pad diagnostics); shuttles execute an **`IN TRANSIT`** orbital burn (`45 s` / `75 s` / `110 s`) before de-orbiting and unloading stack-by-stack with **`VENDING FULL` / `HANGAR ATMOS` / `PIPE FULL`** alerts and `85%` Recall refunds.
 - **Modular Enterprise Hardware:**
   - **12U Server Racks** with flexible `1U` / `2U` / `4U` rail mounting, built-in power/data backplane with **`3.0 s` PSU Capacitor Hold-Up** (immune to Stationeers' cable-merge power blips while switched ON), live status LEDs, and IC10 logic pins (`Power`, `Temperature`, `Ratio`, `Error`, `Setting` worst hosted SLA %, and `Mode` 0–5).
   - **Server Assembly Workbench** (14-slot ESD tray: `4 GPU`, `8 RAM`, `2 CPU`) to assemble and upgrade open-lid **1U Compute Servers** (`1× CPU, 4× RAM`) and **2U Compute Servers** (`2× CPU, 8× RAM, 4× GPU`), then pack with a Wrench and rack them with all components, group, paint color, and custom Labeller names intact.
@@ -51,17 +55,14 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
   - **Site-Wide VLANs, Auto-Numbered Networks (`NET-01`…) & Non-Destructive Bridge Hold:** Every Data Cable network gets a persistent auto-ID (`NET-01`, `NET-02`, …) with safe cosmetic renaming and `WIRE #` IDs; touching two established networks enters a lossless **Bridged Network Hold** (snip wire to recover 100%, or commit via the explicit **`Merge Networks...`** modal). Configure up to `16` Site-wide 802.1Q VLANs shared across all clusters on a site with routing mode (`PublicWan`, `FirewallPin`, `AirGapEnclave`, `InternalSanOnly`), tenancy isolation (`SharedMultiTenant` vs. `SingleClientIsolated`), real site-wide **WAN QoS bandwidth shaping**, a live **Stacked Site WAN Pipe by VLAN** visualizer, and instant same-cluster **VLAN re-tagging** (zero SAN copy).
   - **3-Node Quorum HA & Maintenance Mode:** Automatic `AutoQuorum` failover on 3+ host clusters, Graceful **Host Maintenance Mode** (`Active` / `Draining` / `InMaintenance` with amber chassis LEDs), and live-pull warnings/penalties against reckless Wrench/Screwdriver pulls.
   - **Encrypted Multi-Site WAN Tunnels:** Link separate Data Cable datacenter wings via Firewall `Network ID + PIN` (`L1↔L1` and `L2↔L2` hardening with automatic `AuthEpoch` revocation) and live-migrate workloads across sites.
-- **Neutral Client RFPs, "Sign at Your Own Risk" Onboarding & Global Market:**
-  - **116 contracts across 48 off-world clients** spanning 8 specialties, **4 Contract Sizes** (`Low`, `Medium`, `High`, plus exclusive **Dedicated Group** private-cloud leases with live minimum hardware floors), a **Solar-System Calendar** (`20`-min Contract Days with coupled weekly & `28`-day monthly load waves), and a `12`-event **Global Market** with continuous Reputation **Standing Yield (`1.00×–1.20×`)**.
-  - **Sign at Your Own Risk Onboarding:** Available Offers present clean, ungraded Client RFPs; clicking **`Onboard Client...`** opens a centered 3-step modal with blank Target Cluster/VLAN/Host pickers, an inline **`+ New VLAN`** designer, neutral side-by-side raw telemetry, and opt-in **`Auto-Fill (DRS)`** — blocking only structural impossibilities so engineering mistakes play out live.
-  - **Fixed-Term Leases, Fairer SLA Recovery & Renewals:** `3–50 Day` fixed-term contracts (`25–50d` Dedicated Leases) locking market rates at signing, `+5%` clean-statement dividends (`Daily/Weekly/Monthly` at `>= 95%` uptime), `+15%` term maturity bonuses, zero-downtime renewal offers, prorated early-break buyouts, Hybrid Metered SLA billing (`20% Reserved + 80% Live Usage`), and Stationeers-paced severe SLA breach windows (`9–16 min` with instant `0 Cr/hr` pause, live `Breach ~Xm Ys` ETAs, and `+30%/min` recovery).
+- **12 Official Factions, 200 XML Contracts, Rolling Tender Board & World Difficulty:**
+  - **200 XML-Driven Contracts across all 12 Official Stationeers Factions:** Serve **ODA**, **Xigo**, **Hiiragi**, **Sinotai**, **ExMin**, **Recurso Espaciais**, **Agrizero**, **Asura Biomedia**, **TK Systems**, **CHAC**, **GeFabrik**, and **Norsec** across **`164` commercial contracts** (including **24 Stationeers-humor satire tenders**) and **`36` sequential 3-stage Faction Story Arc chapters** spanning 8 specialties, **4 Contract Sizes** (`Low`, `Medium`, `High`, plus exclusive **Dedicated Group** private-cloud leases), a **Solar-System Calendar** (`20`-min Contract Days with weekly & `28`-day monthly load waves), and a `12`-event **Global Market** with continuous Reputation **Standing Yield (`1.00×–1.20×`)**.
+  - **Organic Rolling Tender Board & Strict Dual-Gate `T1–T4` Progression:** Replaces refresh-button cheese with `14–18` live tenders on staggered `20–55 min` bidding windows (`NEW` / `EXPIRING` / `OPEN` countdowns; manual reroll is Creative-only). Unlocking `T2`, `T3`, and `T4` contracts requires **both** Hardware R&D (`>= 1` unlocked HW node of that tier) **and** Commercial Standing (`Path Rank N` or completed contracts + total XP), tracked live via an **`ACCESS T1..T4`** badge & checklist.
+  - **Custom Player & Workshop XML Contract Packs:** Drop `SchemaVersion="1"` XML packs into `BepInEx/config/ModularServerRack/Contracts/` (auto-scaffolded with a template on first launch) or sibling Workshop mods (`<Mod>/ModularServerRackContracts/*.xml`) and hot-reload live via **`Reload XML Packs`** — see [docs/CUSTOM_CONTRACTS.md](docs/CUSTOM_CONTRACTS.md).
+  - **Sign at Your Own Risk Onboarding & Fixed-Term Leases:** Clicking **`Onboard Client...`** opens a centered 3-step modal with blank Target Cluster/VLAN/Host pickers, an inline **`+ New VLAN`** designer, neutral side-by-side raw telemetry, and opt-in **`Auto-Fill (DRS)`**. Fixed-term `3–50 Day` leases lock market rates at signing with `+5%` clean-statement dividends, `+15%` maturity bonuses, zero-downtime renewals, Hybrid Metered SLA billing (`20% Reserved + 80% Live Usage`), and Stationeers-paced SLA breach windows (`9–16 min` with instant `0 Cr/hr` pause, live `Breach ~Xm Ys` ETAs, and `+30%/min` recovery).
 - **Living R&D Labs & 4-Track, 17-Node Tech Tree:**
   - Dedicate clusters to **`R&D Lab`** fleets (`<= 96` coupled pod VMs/project) that scale out across racks with a strict Zero-Rob **`Lab WAN Cap`** (`10%–75%`), optional upfront **Seed Grant Funding Tiers** (`1.0×` / `1.6×` / `2.4×`), and `>= 75%` low-delay **Clean Certification** rebates.
   - Progress horizontally across **4 tracks (17 nodes)** — **Silicon**, **Chassis & Blades**, **SAN & Carrier Fabric**, and **MSR-VE Firmware** (`Auto-DRS`, `SAN Deduplication`, `Low-Jitter Kernel + 2nd Lab Slot`, `Optical Tunnel Compression`) — plus an interactive preview of the **4 upcoming Post-T4 Endgame Specialization Paths** right inside the Research tab.
-- **Deterministic Orbital Freight & Route Commissioning (`Trading` Tab):**
-  - Replace RNG satellite-scan trading with a grounded, zero-RNG **Faction Supply Network** connected directly to Stationeers' native **Landing Pads (`3×3` / `5×5` / `6×6`)**, **Automated 3D Cargo Shuttles** (zero alien NPCs), **Pressurized Breathable Hangars**, **Vending Machines / Refrigerated Vending** (live chute/silo/furnace compatible), and **Pad Gas Pipes**.
-  - **8 Lore-Driven Route Commissioning Qualification Trials (`T1`–`T4`) across 7 Stationeers Factions:** Pass server Qualification Trials (runnable **before building any Landing Pad**, penalty-free abort) to permanently unlock **Recurso Espaciais** (Raw Bulk Ores & Ice), **ExMin** (Deep-Core Raw Rare Ores & Nitrice — zero pre-smelted alloys so smelting stays core), **TK Systems & Xigo** (Chutes, Sorters, Silos, Vending & Rations), **Agrizero Stage 1 & 2** (All 15 Seed Packs, then Exotic Thermal Plants & Gene-Spliced Super-Cultivars), **Asura Biomedia** (Medical & Bio-Injectors), **Sinotai** (Bulk Gas & Cryo-Liquid Tankers), and **Norsec** (Hardened `L2` Infinite Gas Filters, Nuclear Cells & Heavy Rocket Engines).
-  - **Single-Unit Ordering Popup & Realistic Orbital Transit:** Order exact single-unit quantities via the centered **`Orbital Freight Order`** modal (slider, numeric input, quick-step & `+1 Stack` buttons, multi-item manifests, live Vending slot packing & pad diagnostics); shuttles perform an **`IN TRANSIT`** orbital burn (`45 s` / `75 s` / `110 s`) before de-orbiting and unloading stack-by-stack with **`VENDING FULL` / `HANGAR ATMOS` / `PIPE FULL`** alerts and `85%` Recall refunds.
 - **Control Room, 3-Card Multi-Screen Wallboards, Monitoring & Floor Diagnostics:**
   - Streamlined **7-tab modular ImGui Datacenter Console** with global always-on-top popout Z-order and **zero floating cursor tooltips** (replaced by a fixed Bottom Hint Bar, fixed chart scrub headers, and docked Host/VM inspector strips): MSR-VE-first **`Overview`**, **`Hardware`**, **`MSR-VE`**, **`Monitoring`**, **`Contracts`**, **`Trading`** (`Supply Catalog & Dispatch` + `Route Commissioning`), and **`Research`** (`4`-Track Tech Tree + Federated R&D Lab Clusters).
   - **3-Motherboard Multi-Screen Wallboard Suite:** Mount **Rack Control Motherboard** (Orange · NOC Command & Alerts), **Datacenter Monitoring Motherboard** (Cyan · Live Utilization Bars & Thermal Watchlist), and **Operations & R&D Motherboard** (Violet · Economy, Active R&D Labs & Contract Urgency) side-by-side in Desktop Computers or handheld **Laptops** (direct crash-cart tap or 35 m wireless Firewall access with PIN privacy overlays & tab-targeted Console launch), alongside blinking **UID Locate** beacons and the **Server Diagnostic Tablet Cartridge** (`4.5 s` aim-to-inspect hold across Racks, Servers, individual `4U` Blades `B1–B8`, Storage, and Network units).
@@ -75,9 +76,18 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
 
 ---
 
-## Mod Configuration
+## World Difficulty Scaling & Mod Configuration
 
-All gameplay & audio settings can be adjusted live in-game via **StationeersLaunchPad Mod Config** (or `BepInEx/config/com.modularserverrack.cfg`) without restarting:
+Modular Server Rack automatically detects your save's native **Stationeers World Difficulty** (`Creative` / `Easy` / `Normal` / `Stationeer`, displayed in the Console footer pill) and scales progression smoothly — stacking cleanly with any custom multipliers you set in **StationeersLaunchPad Mod Config** (or `BepInEx/config/com.modularserverrack.cfg`) without restarting:
+
+| Stationeers Difficulty | R&D Speed | Payouts | Batch / Trial Time | SLA Decay | Rep XP | Orbital Freight Prices |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Creative** | `10.0×` | `5.0×` | `0.20×` | `0.25×` | `5.0×` | `0.25×` *(+ all T1–T4 & manual board reroll unlocked)* |
+| **Easy** | `1.75×` | `1.60×` | `0.75×` | `0.65×` | `1.50×` | `0.75×` |
+| **Normal** | `1.00×` | `1.00×` | `1.00×` | `1.00×` | `1.00×` | `1.00×` *(intended baseline)* |
+| **Stationeer** | `0.67×` (`1.5×` time) | `0.75×` | `1.45×` | `1.35×` | `0.75×` | `1.25×` |
+
+### Live Mod Config Sliders (`BepInEx/config/com.modularserverrack.cfg`)
 
 | Section | Setting | Range / Default | Description |
 | --- | --- | --- | --- |
@@ -153,12 +163,12 @@ dotnet run -c Release --project tools/UiPreview/UiPreview.csproj
 
 - `src/ProcMeshKit/` — Pure-C# procedural mesh builder, industrial primitives, and DSP rack audio synthesizer
 - `src/Models/` — Procedural 3D models for 12U racks, server & blade workbenches, 1U/2U compute servers, 4U blade enclosures & S1/G1/H2 blades, storage/network chassis, diagnostic tablet cartridge (`DiagnosticCartridgeModel`), kits, and Tier 1–4 hardware components
-- `src/UnityKit/` — BepInEx plugin, Harmony patches, prefab factory, modular `Simulation/Hypervisor/` & `Simulation/Trading/` engines (`MSR-VE` clusters, Site-wide VLANs/tunnels/HA, Non-Destructive Bridge Hold/Merge, Living R&D Labs, Deterministic Orbital Freight & Route Commissioning, compute physics, calendar & Global Market), 4-pillar spatial audio pool, `MsrPerfProfiler`, `MsrAudioDebugOverlay`, 3-Motherboard `MsrMonitorWallboardView`, `UI/Tablet/` diagnostic view, and 7-tab `UI/Console/` ImGui console
-- `mod/` — Mod metadata (`About/About.xml`), Electronics Printer recipes (`GameData/electronics.xml`), and localization (`GameData/Language/english.xml`)
+- `src/UnityKit/` — BepInEx plugin, Harmony patches, prefab factory, `Core/MsrAtmosCompat.cs`, modular `Simulation/Hypervisor/`, `Simulation/Trading/` & `Simulation/Contracts/` engines (`MSR-VE` clusters, Site-wide VLANs/tunnels/HA, Non-Destructive Bridge Hold/Merge, Living R&D Labs, Deterministic Orbital Freight & Route Commissioning, 200 XML Contracts / 12 Factions / 36 Story Arcs / Rolling Tender Board / Dual-Gate Tier Access / World Difficulty, compute physics, calendar & Global Market), 4-pillar spatial audio pool, `MsrPerfProfiler`, `MsrAudioDebugOverlay`, 3-Motherboard `MsrMonitorWallboardView`, `UI/Tablet/` diagnostic view, and 7-tab `UI/Console/` ImGui console
+- `mod/` — Mod metadata (`About/About.xml`), built-in XML contract packs (`Contracts/factions.xml`, `story_arcs.xml`, `contracts.xml`), Electronics Printer recipes (`GameData/electronics.xml`), and localization (`GameData/Language/english.xml`)
 - `tools/MeshPreview/` — Standalone mesh validator (46 GLBs), assembly fit & coplanar overlap checker, software renderer, and WAV preview generator
 - `tools/SimBench/` — Standalone offline simulation stress benchmark (latency & GC allocations from 5 to 150 racks)
 - `tools/UiPreview/` — Standalone offline Dear ImGui Datacenter Console simulator & multi-resolution screenshot capture runner
-- `docs/` — Architecture & hardware specifications ([HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md)) and [planned feature roadmap](docs/ROADMAP.md)
+- `docs/` — Architecture & hardware specifications ([HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md)), [Custom XML Contracts Guide](docs/CUSTOM_CONTRACTS.md), and [planned feature roadmap](docs/ROADMAP.md)
 
 ---
 

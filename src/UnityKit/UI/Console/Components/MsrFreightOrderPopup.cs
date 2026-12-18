@@ -81,7 +81,7 @@ namespace ModularServerRack.UI
                 lineCount++;
                 totalUnits += kv.Value;
                 totalStacks += it.ComputeRequiredStacks(kv.Value);
-                totalCostCr += kv.Value * it.PricePerUnitCr;
+                totalCostCr += kv.Value * MsrTradingCatalog.GetEffectiveUnitPrice(it);
             }
         }
 
@@ -257,7 +257,8 @@ namespace ModularServerRack.UI
                 ? Math.Max(10, padMaxStacks)
                 : Math.Max(maxStack * 2, Math.Min(padMaxStacks * maxStack, maxStack * 20));
             int reqStacks = item.ComputeRequiredStacks(qty);
-            int lineCost = qty * item.PricePerUnitCr;
+            int unitPrice = MsrTradingCatalog.GetEffectiveUnitPrice(item);
+            int lineCost = qty * unitPrice;
 
             MsrImGuiWidgets.FramedCard(
                 "FreightFocusItemCard",
@@ -270,7 +271,7 @@ namespace ModularServerRack.UI
                     // Header row: Item picker combo + unit price & pack ratio
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Select Item:");
                     ImGui.SameLine(0f, 8f);
-                    string itemPrev = $"{item.DisplayName}  ({item.PricePerUnitCr:N0} Cr)";
+                    string itemPrev = $"{item.DisplayName}  ({unitPrice:N0} Cr)";
                     if (MsrImGuiWidgets.BeginAutoCombo("##FreightFocusCombo", itemPrev, minWidth: 260f, maxWidth: 380f))
                     {
                         for (int i = 0; i < routeItems.Count; i++)
@@ -278,7 +279,7 @@ namespace ModularServerRack.UI
                             MsrTradingCatalogItem cand = routeItems[i];
                             _cartByItemId.TryGetValue(cand.ItemId, out int cq);
                             string cTag = cq > 0 ? $"  [In Cart: {cq}]" : string.Empty;
-                            string lbl = $"{cand.DisplayName} — {cand.PricePerUnitCr:N0} Cr ({cand.Category}){cTag}##fi_{cand.ItemId}";
+                            string lbl = $"{cand.DisplayName} — {MsrTradingCatalog.GetEffectiveUnitPrice(cand):N0} Cr ({cand.Category}){cTag}##fi_{cand.ItemId}";
                             if (ImGui.Selectable(lbl, string.Equals(cand.ItemId, item.ItemId, StringComparison.OrdinalIgnoreCase)))
                                 _focusItemId = cand.ItemId;
                         }
@@ -287,10 +288,10 @@ namespace ModularServerRack.UI
 
                     ImGui.SameLine(0f, 12f);
                     string packDesc = item.CargoKind == MsrFreightCargoKind.BulkGas
-                        ? $"{item.GasMolesPerUnit:F0} mol/lot · {item.PricePerUnitCr:N0} Cr/lot"
+                        ? $"{item.GasMolesPerUnit:F0} mol/lot · {unitPrice:N0} Cr/lot"
                         : (maxStack > 1
-                            ? $"{item.PricePerUnitCr:N0} Cr / unit  ·  Packs {maxStack} per Vending slot"
-                            : $"{item.PricePerUnitCr:N0} Cr / unit  ·  1 per Vending slot");
+                            ? $"{unitPrice:N0} Cr / unit  ·  Packs {maxStack} per Vending slot"
+                            : $"{unitPrice:N0} Cr / unit  ·  1 per Vending slot");
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, packDesc, Mathf.Max(140f, ImGui.GetContentRegionAvail().x - padR));
 
                     ImGui.Spacing();
@@ -659,7 +660,7 @@ namespace ModularServerRack.UI
                     ItemId = it.ItemId,
                     DisplayName = it.DisplayName,
                     OrderedUnits = kv.Value,
-                    PricePerUnitCr = it.PricePerUnitCr
+                    PricePerUnitCr = MsrTradingCatalog.GetEffectiveUnitPrice(it)
                 });
             }
         }

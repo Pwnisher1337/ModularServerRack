@@ -111,7 +111,7 @@ namespace ModularServerRack.UI
                 ImGui.Spacing();
             }
 
-            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float speedMult = MsrDifficultyProfile.EffectiveResearchSpeedMult;
             float worldRpPerSec = MsrResearchEngine.TotalWorldRpPerSec * speedMult;
             int unlockedCount = MsrResearchEngine.CountUnlockedNodes();
             int totalNodes = MsrResearchEngine.Nodes.Length;

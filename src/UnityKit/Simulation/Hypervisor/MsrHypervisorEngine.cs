@@ -72,10 +72,10 @@ namespace ModularServerRack.Simulation
         public static MsrMeteredBillBreakdown EvaluateContractBill(MsrActiveContract c)
         {
             if (c == null)
-                return MsrMeteredBilling.EvaluateLiveBreakdown(null, MsrConfig.ContractPayoutMultiplier, 1.0f, 1.0f);
+                return MsrMeteredBilling.EvaluateLiveBreakdown(null, MsrDifficultyProfile.EffectivePayoutMult, 1.0f, 1.0f);
             return MsrMeteredBilling.EvaluateLiveBreakdown(
                 c,
-                MsrConfig.ContractPayoutMultiplier,
+                MsrDifficultyProfile.EffectivePayoutMult,
                 c.LockedMarketRateMultiplier,
                 MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(c.Path));
         }
@@ -159,10 +159,7 @@ namespace ModularServerRack.Simulation
             long simT0 = profOn ? MsrPerfProfiler.Begin() : 0L;
             long memBefore = profOn ? GC.GetTotalMemory(false) : 0L;
 
-            MsrContractCommandService.EnsureOffersPopulated();
-            MsrHypervisorContext.OfferRefreshTimer -= dt;
-            if (MsrHypervisorContext.OfferRefreshTimer <= 0f)
-                MsrContractCommandService.RefreshOffersNow();
+            MsrTenderBoardService.TickTenderBoard(dt);
 
             MsrHypervisorContext.BeginSimTick(dt);
 

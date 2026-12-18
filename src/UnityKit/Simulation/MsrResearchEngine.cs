@@ -1490,7 +1490,7 @@ namespace ModularServerRack.Simulation
         /// </summary>
         internal static void AdvanceActiveResearch(float dt)
         {
-            float speedMult = MsrConfig.ResearchSpeedMultiplier;
+            float speedMult = MsrDifficultyProfile.EffectiveResearchSpeedMult;
 
             // 1. Background Phase 4 (Orbital Lab Verification) runs independently for ANY verifying nodes!
             bool anyUnlockedNow = false;

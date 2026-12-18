@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<MsrContractPack SchemaVersion="1" Author="ModularServerRack" PackId="builtin_factions">
+  <Faction Id="ODA" Name="ODA" ShortTag="ODA" Slug="oda" AccentColor="#F28C28" PrimaryPath="CloudVms" SecondaryPath="ScientificSims">
+    <Tagline>Offworld Development Agency — UN Space Authority</Tagline>
+    <Lore>Created in 2070CE by a revamped United Nations to guide human space expansion. Inaugurated the pragmatic Stationeer Program in 2095 and funds baseline colonial telemetry, navigation, and civic registries.</Lore>
+  </Faction>
+  <Faction Id="Xigo" Name="Xigo" ShortTag="XIGO" Slug="xigo" AccentColor="#CBD5E1" PrimaryPath="CloudVms" SecondaryPath="FinancialTrading">
+    <Tagline>Trans-Industry Data, Distribution &amp; Production Giant</Tagline>
+    <Lore>Born as a price-comparison site before expanding into data, distribution, and mass production across every human industry. Analysts estimate Xigo employs over 1.5% of humanity.</Lore>
+  </Faction>
+  <Faction Id="Hiiragi" Name="Hiiragi" ShortTag="HIIR" Slug="hiir" AccentColor="#EF4444" PrimaryPath="MediaEntertainment" SecondaryPath="CloudVms">
+    <Tagline>Trans-Solar Telecommunications &amp; PCD Network</Tagline>
+    <Lore>Founded by Noboru Hiiragi after the 2110s economic bubble. Operates the dominant trans-Solar communications backbone and supplies most Personal Communication Devices (PCDs) offworld.</Lore>
+  </Faction>
+  <Faction Id="Sinotai" Name="Sinotai" ShortTag="SINO" Slug="sino" AccentColor="#DC2626" PrimaryPath="FinancialTrading" SecondaryPath="CloudVms">
+    <Tagline>State-Corporate Offworld Superpower</Tagline>
+    <Lore>The sole traditional state entity to survive offworld politics — first humans on Mars, first offworld gigawatt power grid, first orbital fuel refinery, and deep Manaus elevator alliances with Recurso.</Lore>
+  </Faction>
+  <Faction Id="ExMin" Name="ExMin" ShortTag="EXMN" Slug="exmn" AccentColor="#F59E0B" PrimaryPath="ScientificSims" SecondaryPath="CadRendering">
+    <Tagline>Swiss-German Deep-Space Rare-Earth Pioneer</Tagline>
+    <Lore>Formed in 2095 after the Sisyphus Mars disaster banned asteroid shifting. First to exploit the Manaus Space Elevator and now synonymous with rare-earth prospecting and Lorenz mass-spectrometry.</Lore>
+  </Faction>
+  <Faction Id="RecursoEspaciais" Name="Recurso Espaciais" ShortTag="RECR" Slug="recr" AccentColor="#EAB308" PrimaryPath="FinancialTrading" SecondaryPath="ColdStorage">
+    <Tagline>Brazilian Bulk Minerals &amp; Manaus Elevator Giant</Tagline>
+    <Lore>Industrial mining behemoth controlling bulk offworld minerals with heavy influence over the Manaus Space Elevator. Fast-moving and pragmatic — 'in space, we all live in glass houses.'</Lore>
+  </Faction>
+  <Faction Id="Agrizero" Name="Agrizero" ShortTag="AGRI" Slug="agri" AccentColor="#3B82F6" PrimaryPath="ScientificSims" SecondaryPath="CloudVms">
+    <Tagline>Offworld Agricultural Biotech &amp; Bio-Factories</Tagline>
+    <Lore>Rooted in late-21st-century artificial farming initiatives, deploying self-contained vertical bio-factories across the Asteroid Belt to feed 1 million humans in space and supply ODA, Sinotai, and ExMin.</Lore>
+  </Faction>
+  <Faction Id="AsuraBiomedia" Name="Asura Biomedia" ShortTag="ASUR" Slug="asur" AccentColor="#38BDF8" PrimaryPath="ColdStorage" SecondaryPath="ScientificSims">
+    <Tagline>Biotech, Pharma &amp; Colonial Healthcare — 'We're in you'</Tagline>
+    <Lore>Founded by Mumbai trillionaire Ashan Gurwaja, swallowing smaller biotech firms until operating hospitals, pharmaceutical fabrication, cryo-genetic banks, and colony health records across the System.</Lore>
+  </Faction>
+  <Faction Id="TKSystems" Name="TK Systems" ShortTag="TKS" Slug="tks" AccentColor="#0EA5E9" PrimaryPath="CadRendering" SecondaryPath="CloudVms">
+    <Tagline>Tanzanian Kinetic Systems — High-Speed Chute Automation</Tagline>
+    <Lore>Executed a peacetime pivot from brute-force weapons to Africa's premier designer of high-speed goods conveyors and chute networks out of Kigamboni, partnering frequently with CHAC.</Lore>
+  </Faction>
+  <Faction Id="CHAC" Name="CHAC" ShortTag="CHAC" Slug="chac" AccentColor="#F43F5E" PrimaryPath="CadRendering" SecondaryPath="BlackBoxDefense">
+    <Tagline>Armorer to the Solar System — Modular 3D Fabrication</Tagline>
+    <Lore>Founded in 2085 to equip Sinotai's space forces with durable, affordable, 3D-printable hardware built around pragmatic part reuse across models and offworld classes.</Lore>
+  </Faction>
+  <Faction Id="GeFabrik" Name="GeFabrik" ShortTag="GEFB" Slug="gefb" AccentColor="#FB7185" PrimaryPath="CadRendering" SecondaryPath="BlackBoxDefense">
+    <Tagline>Gewehrfabrik GmbH — Obsessive 10-Year Precision Engineering</Tagline>
+    <Lore>Founded by European master armorers after the 2030s collapse. Legendary for 10-year zero-defect qualification runs to certify 'ganz' precision formats — and zero tolerance for thermal throttling.</Lore>
+  </Faction>
+  <Faction Id="Norsec" Name="Norsec" ShortTag="NRSC" Slug="nrsc" AccentColor="#14B8A6" PrimaryPath="BlackBoxDefense" SecondaryPath="AiTrainingHosting">
+    <Tagline>Northern Security Systems — Defense, Transports &amp; Robotics</Tagline>
+    <Lore>Builds ODA's core orbital transport systems, rumored to hold a large interest in ExMin and exploit Zrillian engineering in RTGs, Longsleep cryotubes, and experimental robotics.</Lore>
+  </Faction>
+</MsrContractPack>
