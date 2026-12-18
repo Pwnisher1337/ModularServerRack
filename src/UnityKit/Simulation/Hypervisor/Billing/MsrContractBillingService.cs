@@ -13,6 +13,8 @@ namespace ModularServerRack.Simulation
         public static void ProcessSlaCycleTick(
             MsrActiveContract c, float dt, float tickUsageIndex, bool slaPayoutOk, bool inNotice)
         {
+            if (c != null && c.IsClearanceTrial) return; // Clearance Trials award Trade Clearance on maturity, not Cr/hr
+
             float clampedTickUsage = MsrMeteredBilling.ClampUsageIndex(tickUsageIndex);
             float minSlaFactor = MsrHypervisorEngine.SlaPayoutMinHealth / 100f;
             float tickSlaFactor = slaPayoutOk
@@ -134,6 +136,20 @@ namespace ModularServerRack.Simulation
         public static void CompleteMaturedTermOrRenew(MsrActiveContract c, List<MsrActiveContract> toRemove)
         {
             if (c == null) return;
+            if (c.IsClearanceTrial)
+            {
+                c.Phase = MsrContractPhase.Completed;
+                MsrTradingEngine.CompleteRouteCommissioning(c.ClearanceRouteId);
+                AwardReputation(c.Path, c.ReputationReward, countCompletion: true);
+                MsrTradingRouteDef route = MsrTradingCatalog.FindRoute(c.ClearanceRouteId);
+                string routeLbl = route != null ? $"{route.FactionName} — {route.RouteTitle}" : c.ClearanceRouteId;
+                RecordHistory(c, succeeded: true, repDelta: c.ReputationReward, $"COMMISSIONED: {routeLbl} Trade Clearance granted!");
+                toRemove.Add(c);
+                MsrHypervisorContext.StateRevision++;
+                MsrHypervisorContext.RequestImmediateNetworkSync();
+                return;
+            }
+
             if (c.StatementElapsedSec >= 600f)
                 SettleStatementPeriod(c, isProRataMaturity: true);
 
@@ -190,7 +206,7 @@ namespace ModularServerRack.Simulation
 
         public static void ComputeEarlyTerminationPenalty(MsrActiveContract c, out int buyoutCr, out int repLoss)
         {
-            if (c == null || c.Mode != MsrWorkloadMode.SlaContinuous)
+            if (c == null || c.Mode != MsrWorkloadMode.SlaContinuous || c.IsClearanceTrial)
             {
                 buyoutCr = 0;
                 repLoss = 0;
@@ -245,6 +261,17 @@ namespace ModularServerRack.Simulation
         public static void CompleteBatchContract(MsrActiveContract c, List<MsrActiveContract> toRemove)
         {
             c.Phase = MsrContractPhase.Completed;
+            if (c.IsClearanceTrial)
+            {
+                MsrTradingEngine.CompleteRouteCommissioning(c.ClearanceRouteId);
+                AwardReputation(c.Path, c.ReputationReward, countCompletion: true);
+                MsrTradingRouteDef route = MsrTradingCatalog.FindRoute(c.ClearanceRouteId);
+                string routeLbl = route != null ? $"{route.FactionName} — {route.RouteTitle}" : c.ClearanceRouteId;
+                RecordHistory(c, succeeded: true, repDelta: c.ReputationReward, $"COMMISSIONED: {routeLbl} Trade Clearance granted!");
+                toRemove.Add(c);
+                return;
+            }
+
             float effMarket = MsrGlobalMarketEngine.GetContractEffectiveRateMultiplier(c);
             int basePayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * effMarket * MsrConfig.ContractPayoutMultiplier));
             bool expressBonus = c.BatchInitialDeadlineSeconds > 1f &&
@@ -333,6 +360,16 @@ namespace ModularServerRack.Simulation
             out int newRank)
         {
             c.Phase = MsrContractPhase.Failed;
+            if (c.IsClearanceTrial)
+            {
+                chargedFine = 0;
+                repLost = 0;
+                oldRank = 1;
+                newRank = 1;
+                RecordHistory(c, succeeded: false, repDelta: 0, $"Qualification Trial failed: {reason} (retry anytime)");
+                return;
+            }
+
             ComputeActiveBreachPenalty(c, out int baseFine, out int baseRep);
             float sf = Mathf.Clamp(scaleFactor, 0.10f, 1.0f);
             chargedFine = Math.Max(5, Mathf.RoundToInt(baseFine * sf));

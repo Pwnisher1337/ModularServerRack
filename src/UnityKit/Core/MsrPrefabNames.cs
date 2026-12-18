@@ -46,6 +46,8 @@ namespace ModularServerRack
         public const string BladeHeavy = "ItemMsrBladeHeavy";
         public const string BladeGpu = "ItemMsrBladeGpu";
         public const string RackControlMotherboard = "ItemMsrRackControlMotherboard";
+        public const string MonitoringMotherboard = "ItemMsrMonitoringMotherboard";
+        public const string OperationsMotherboard = "ItemMsrOperationsMotherboard";
         public const string DiagnosticCartridge = "ItemMsrDiagnosticCartridge";
         public const string FirewallModule = "ItemMsrFirewallModule";
 
@@ -83,6 +85,8 @@ namespace ModularServerRack
             [BladeHeavy] = "Compute Blade H2 (2C / 16R)",
             [BladeGpu] = "Compute Blade G1 (1C / 4R / 1G)",
             [RackControlMotherboard] = "Rack Control Motherboard",
+            [MonitoringMotherboard] = "Datacenter Monitoring Motherboard",
+            [OperationsMotherboard] = "Operations & R&D Motherboard",
             [DiagnosticCartridge] = "Server Diagnostic Cartridge",
             [FirewallModule] = "Hot-Swap Firewall & Mgmt Module",
 

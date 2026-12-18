@@ -246,6 +246,9 @@ namespace ModularServerRack.Simulation
                 MsrPowerTelemetryPublisher.ApplyRackLoads(buckets[b]);
             if (profOn) MsrPerfProfiler.End(MsrPerfSection.SimPower, pwrT0);
 
+            // Step active orbital freight shuttles (stack-by-stack vending delivery & gas tanker pumping)
+            MsrTradingEngine.TickDeliveries(dt);
+
             // Advance world-wide active Research project from all contributing Datacenter rooms
             long tRdAdv = profOn ? Stopwatch.GetTimestamp() : 0L;
             MsrResearchEngine.AdvanceActiveResearch(dt);

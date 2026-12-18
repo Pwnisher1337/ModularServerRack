@@ -96,6 +96,26 @@ namespace ModularServerRack.UI
                     c => c.OpenContracts(MsrContractsSubTab.Active)));
             }
 
+            // 1B. Stalled Orbital Freight Shuttles (VENDING FULL / HANGAR ATMOS / PIPE FULL)
+            var activeShuttles = MsrTradingEngine.ActiveDeliveries;
+            for (int i = 0; i < activeShuttles.Count; i++)
+            {
+                MsrFreightDelivery del = activeShuttles[i];
+                if (del == null || !del.IsActive || !del.IsStalled) continue;
+                if (del.NetworkScopeId != 0L && snap.ScopeId != 0L && del.NetworkScopeId != snap.ScopeId) continue;
+                string badge = del.Phase == MsrFreightDeliveryPhase.PausedVendingFull ? "VENDING FULL"
+                             : del.Phase == MsrFreightDeliveryPhase.PausedAtmosphere ? "HANGAR ATMOS"
+                             : "PIPE FULL";
+                string rid = del.RouteId;
+                Add(new NocIncident(
+                    IncidentSeverity.Warning,
+                    badge,
+                    MsrImGuiStyle.StatusWarn,
+                    $"Freight shuttle '{del.FactionName}' on '{del.PadName}' stalled ({del.DeliveredUnits}/{del.TotalUnits}): {del.StatusNote}",
+                    "Trading",
+                    c => c.OpenTrading(MsrTradingSubTab.SupplyCatalog, rid)));
+            }
+
             // 2. Contract SLA / Floor / Degraded / Pending Orders
             if (contracts != null)
             {

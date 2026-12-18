@@ -41,7 +41,6 @@ namespace ModularServerRack.UI
     public class MsrRackControlMotherboard : Motherboard
     {
         private const float RefreshIntervalSeconds = 0.75f;
-        private const int MaxPreviewRows = 4;
         private const float OperatorRangeMeters = 12f; // covers the vanilla 10 m Computer viewing zone
         private const float DirectTapRangeMeters = 5f;
 
@@ -91,6 +90,9 @@ namespace ModularServerRack.UI
         private const int CmdUnpinHostVms            = 1043;
         private const int CmdRenameSiteNetwork       = 1044;
         private const int CmdMergeBridgedNetworks    = 1045;
+        private const int CmdDispatchFreightOrder    = 1046;
+        private const int CmdRecallFreightShuttle    = 1047;
+        private const int CmdCreativeSetRoute        = 1048;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -118,24 +120,12 @@ namespace ModularServerRack.UI
         public bool IsLaptopHost => ParentComputer is Laptop;
         public int SavedCredentialCount => _savedTokens.Count;
 
-        // Live 3D monitor UI references
+        internal virtual MsrWallboardMode WallboardMode => MsrWallboardMode.NocCommand;
+        internal virtual MsrConsoleTabId DefaultConsoleTab => MsrConsoleTabId.Overview;
+
+        // Live 3D monitor UI controller (zero-GC pre-allocated wallboard per Motherboard mode)
         private GameObject _monitorRoot;
-        private TextMeshProUGUI _titleText;
-        private TextMeshProUGUI _statusBadgeText;
-        private Image _statusBadgeBg;
-
-        private TextMeshProUGUI _kpiRacksVal;
-        private TextMeshProUGUI _kpiRacksSub;
-        private TextMeshProUGUI _kpiComputeVal;
-        private TextMeshProUGUI _kpiComputeSub;
-        private TextMeshProUGUI _kpiStorageVal;
-        private TextMeshProUGUI _kpiStorageSub;
-        private TextMeshProUGUI _kpiNetworkVal;
-        private TextMeshProUGUI _kpiNetworkSub;
-
-        private TextMeshProUGUI _listHeaderText;
-        private RectTransform _rackListContainer;
-        private TextMeshProUGUI _footerHintText;
+        private MsrMonitorWallboardView _wallboardView;
 
         public override bool IsOperable => IsLaptopHost || _connectedRackCount > 0;
 
@@ -490,7 +480,7 @@ namespace ModularServerRack.UI
         {
             if (!CanControl(out _)) return;
             string clean = MsrServerGroups.SanitizeGroupName(groupName);
-            if (offerId <= 0 || string.IsNullOrEmpty(clean)) return;
+            if (offerId == 0 || string.IsNullOrEmpty(clean)) return;
             long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
             UseComputer(CmdAcceptContract, ReferenceId, anchorId, offerId, sendToAll: true, text: clean);
         }
@@ -506,7 +496,7 @@ namespace ModularServerRack.UI
         {
             if (!CanControl(out _)) return;
             string clean = MsrServerGroups.SanitizeGroupName(groupName);
-            if (offerId <= 0 || string.IsNullOrEmpty(clean)) return;
+            if (offerId == 0 || string.IsNullOrEmpty(clean)) return;
 
             var sb = new System.Text.StringBuilder(96);
             sb.Append(clean);
@@ -833,6 +823,42 @@ namespace ModularServerRack.UI
         {
             if (!CanControl(out _) || !WorldManager.IsCreative()) return;
             UseComputer(CmdCreativeSetResearch, ReferenceId, 0L, unlockAll ? 1 : 0, sendToAll: true, text: string.Empty);
+        }
+
+        internal void SendDispatchFreightOrder(MsrRack12U anchorRack, long padCenterRefId, string routeId, List<MsrFreightManifestLine> lines)
+        {
+            if (!CanControl(out _) || string.IsNullOrEmpty(routeId) || lines == null || lines.Count == 0) return;
+            var sb = new System.Text.StringBuilder(128);
+            sb.Append(padCenterRefId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append('|');
+            sb.Append(routeId);
+            sb.Append('|');
+            int added = 0;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                MsrFreightManifestLine ln = lines[i];
+                if (ln == null || ln.OrderedUnits <= 0 || string.IsNullOrEmpty(ln.ItemId)) continue;
+                if (added > 0) sb.Append(',');
+                sb.Append(ln.ItemId);
+                sb.Append('=');
+                sb.Append(ln.OrderedUnits.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                added++;
+            }
+            if (added == 0) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            UseComputer(CmdDispatchFreightOrder, ReferenceId, anchorId, 0, sendToAll: true, text: sb.ToString());
+        }
+
+        internal void SendRecallFreightShuttle(int deliveryId)
+        {
+            if (deliveryId <= 0 || !CanControl(out _)) return;
+            UseComputer(CmdRecallFreightShuttle, ReferenceId, 0L, deliveryId, sendToAll: true, text: string.Empty);
+        }
+
+        internal void SendCreativeSetRouteCommissioned(string routeId, bool unlocked)
+        {
+            if (string.IsNullOrEmpty(routeId) || !CanControl(out _) || !WorldManager.IsCreative()) return;
+            UseComputer(CmdCreativeSetRoute, ReferenceId, 0L, unlocked ? 1 : 0, sendToAll: true, text: routeId);
         }
 
         internal void SendAutoCreateStarterGroup(MsrRack12U anchorRack, string preferredGroupName = "msr-01")
@@ -1711,6 +1737,54 @@ namespace ModularServerRack.UI
                     RefreshMonitorNow(force: true);
                     return;
                 }
+
+                case CmdDispatchFreightOrder:
+                {
+                    if (GameManager.RunSimulation && !string.IsNullOrEmpty(text))
+                    {
+                        if (reference is MsrRack12U anchor && !IsAuthorizedTargetRack(anchor)) return;
+                        string[] parts = text.Split(new[] { '|' }, 3);
+                        if (parts.Length >= 3 &&
+                            long.TryParse(parts[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long padRefId))
+                        {
+                            string routeId = parts[1];
+                            var reqLines = new List<MsrFreightManifestLine>(8);
+                            string[] items = parts[2].Split(',');
+                            for (int i = 0; i < items.Length; i++)
+                            {
+                                string entry = items[i];
+                                int eq = entry.IndexOf('=');
+                                if (eq <= 0 || eq >= entry.Length - 1) continue;
+                                string itemId = entry.Substring(0, eq);
+                                if (int.TryParse(entry.Substring(eq + 1), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int q) && q > 0)
+                                    reqLines.Add(new MsrFreightManifestLine { ItemId = itemId, OrderedUnits = q });
+                            }
+                            if (reqLines.Count > 0)
+                            {
+                                MsrNetworkSnapshot snap = CaptureSnapshotForCommand(reference as MsrRack12U);
+                                MsrTradingEngine.DispatchOrder(snap, padRefId, routeId, reqLines, out _);
+                            }
+                        }
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdRecallFreightShuttle:
+                {
+                    if (GameManager.RunSimulation)
+                        MsrTradingEngine.RecallDelivery(referenceInt, out _);
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdCreativeSetRoute:
+                {
+                    if (GameManager.RunSimulation && WorldManager.IsCreative() && !string.IsNullOrEmpty(text))
+                        MsrTradingEngine.CreativeSetRouteCommissioned(text, referenceInt != 0, out _);
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
             }
 
             base.MotherboardCommand(command, reference, referenceInt, text);
@@ -2000,117 +2074,20 @@ namespace ModularServerRack.UI
         }
 
         // =====================================================================
-        // 3D MONITOR UI CONSTRUCTION
+        // 3D MONITOR UI CONSTRUCTION (3-Card NOC Wallboard Architecture)
         // =====================================================================
         private void EnsureMonitorScreenBuilt()
         {
-            if (_screenBuilt && _monitorRoot != null) return;
+            if (_screenBuilt && _monitorRoot != null && _wallboardView != null) return;
             _screenBuilt = true;
 
             if (Screens == null)
                 Screens = new List<GameObject>();
             Screens.Clear();
 
-            var rootRt = MsrUiBuilder.CreateRect(transform, "MsrNocMonitorScreen");
-            rootRt.anchorMin = Vector2.zero;
-            rootRt.anchorMax = Vector2.one;
-            rootRt.offsetMin = Vector2.zero;
-            rootRt.offsetMax = Vector2.zero;
-            rootRt.sizeDelta = new Vector2(862f, 584f);
-
-            MsrUiBuilder.AddImage(rootRt, MsrUiTheme.BgMonitor, raycastTarget: true);
-            MsrUiBuilder.AddBorder(rootRt, MsrUiTheme.BorderStrong);
-
-            MsrUiBuilder.AddVLayout(rootRt, spacing: 10f, padLeft: 16, padTop: 12, padRight: 16, padBottom: 14,
-                childAlignment: TextAnchor.UpperLeft, controlW: true, controlH: true, forceExpandW: true, forceExpandH: false);
-
-            MsrUiBuilder.AddAccentStripe(rootRt, MsrUiTheme.AccentOrange, height: 4f);
-
-            // 1. Header Bar
-            var header = MsrUiBuilder.AddPanel(rootRt, "Header", MsrUiTheme.BgHeader, MsrUiTheme.BorderSubtle);
-            MsrUiBuilder.AddLayoutElement(header, minHeight: 54f, prefHeight: 54f, flexWidth: 1f);
-            MsrUiBuilder.AddHLayout(header, spacing: 10f, padLeft: 14, padTop: 6, padRight: 14, padBottom: 6,
-                childAlignment: TextAnchor.MiddleLeft, forceExpandW: false, forceExpandH: true);
-
-            _titleText = MsrUiBuilder.AddLabel(header, "DATACENTER NOC", 26f, MsrUiTheme.TextPrimary,
-                TextAlignmentOptions.MidlineLeft, bold: true);
-            MsrUiBuilder.AddLayoutElement(_titleText.rectTransform, flexWidth: 1f);
-
-            var (_, badgeLbl, badgeBg) = MsrUiBuilder.AddBadge(header, "SCANNING", MsrUiTheme.StatusOffBg,
-                MsrUiTheme.StatusOff, fontSize: 16f, prefWidth: 158f, prefHeight: 34f, borderColor: MsrUiTheme.BorderStrong);
-            _statusBadgeText = badgeLbl;
-            _statusBadgeBg = badgeBg;
-
-            // 2. Four Big Legible KPI Cards
-            var kpiRow = MsrUiBuilder.CreateRect(rootRt, "KpiRow");
-            MsrUiBuilder.AddLayoutElement(kpiRow, minHeight: 112f, prefHeight: 112f, flexWidth: 1f);
-            MsrUiBuilder.AddHLayout(kpiRow, spacing: 10f, forceExpandW: true, forceExpandH: true);
-
-            (_kpiRacksVal, _kpiRacksSub) = BuildMonitorKpiCard(kpiRow, "RACKS ONLINE", MsrUiTheme.AccentOrange);
-            (_kpiComputeVal, _kpiComputeSub) = BuildMonitorKpiCard(kpiRow, "COMPUTE", MsrUiTheme.UnitComputeAccent);
-            (_kpiStorageVal, _kpiStorageSub) = BuildMonitorKpiCard(kpiRow, "STORAGE", MsrUiTheme.UnitStorageAccent);
-            (_kpiNetworkVal, _kpiNetworkSub) = BuildMonitorKpiCard(kpiRow, "NETWORK", MsrUiTheme.UnitNetworkAccent);
-
-            // 3. Connected Racks Summary List
-            var listPanel = MsrUiBuilder.AddPanel(rootRt, "RackListPanel", MsrUiTheme.BgPanel, MsrUiTheme.BorderSubtle);
-            MsrUiBuilder.AddLayoutElement(listPanel, minHeight: 248f, prefHeight: 248f, flexHeight: 1f, flexWidth: 1f);
-            MsrUiBuilder.AddVLayout(listPanel, spacing: 6f, padLeft: 12, padTop: 10, padRight: 12, padBottom: 10,
-                forceExpandW: true, forceExpandH: false);
-
-            _listHeaderText = MsrUiBuilder.AddLabel(listPanel, "CONNECTED RACKS ON THIS DATA NETWORK", 16f,
-                MsrUiTheme.TextSecondary, TextAlignmentOptions.MidlineLeft, bold: true, mono: true);
-            MsrUiBuilder.AddLayoutElement(_listHeaderText.rectTransform, minHeight: 22f, prefHeight: 22f);
-
-            _rackListContainer = MsrUiBuilder.CreateRect(listPanel, "Rows");
-            MsrUiBuilder.AddLayoutElement(_rackListContainer, flexWidth: 1f, flexHeight: 1f);
-            MsrUiBuilder.AddVLayout(_rackListContainer, spacing: 6f, forceExpandW: true, forceExpandH: false);
-
-            _footerHintText = MsrUiBuilder.AddLabel(listPanel, "", 15f, MsrUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft, mono: true);
-            MsrUiBuilder.AddLayoutElement(_footerHintText.rectTransform, minHeight: 20f, prefHeight: 20f);
-
-            // 4. Bottom Action Bar
-            var actionRow = MsrUiBuilder.CreateRect(rootRt, "ActionRow");
-            MsrUiBuilder.AddLayoutElement(actionRow, minHeight: 74f, prefHeight: 74f, flexWidth: 1f);
-            MsrUiBuilder.AddHLayout(actionRow, spacing: 12f, forceExpandW: false, forceExpandH: true);
-
-            var openBtn = MsrUiBuilder.AddButton(actionRow, "OPEN DATACENTER CONSOLE",
-                MsrUiTheme.AccentOrange, MsrUiTheme.AccentOrangeHover, MsrUiTheme.TextDark,
-                fontSize: 25f, onClick: OnOpenConsoleClicked, borderColor: MsrUiTheme.TextPrimary, bold: true);
-            MsrUiBuilder.AddLayoutElement(openBtn.GetComponent<RectTransform>(), flexWidth: 1f);
-
-            var refreshBtn = MsrUiBuilder.AddButton(actionRow, "REFRESH",
-                MsrUiTheme.BgCard, MsrUiTheme.BgCardActive, MsrUiTheme.TextPrimary,
-                fontSize: 20f, onClick: OnRefreshClicked, borderColor: MsrUiTheme.BorderStrong, bold: true);
-            MsrUiBuilder.AddLayoutElement(refreshBtn.GetComponent<RectTransform>(), minWidth: 170f, prefWidth: 170f);
-
-            _monitorRoot = rootRt.gameObject;
-            _monitorRoot.SetActive(false);
+            _wallboardView = new MsrMonitorWallboardView(WallboardMode);
+            _monitorRoot = _wallboardView.Build(transform, OnOpenConsoleRequested, OnRefreshClicked);
             Screens.Add(_monitorRoot);
-        }
-
-        private static (TextMeshProUGUI valueLbl, TextMeshProUGUI subLbl) BuildMonitorKpiCard(
-            RectTransform parent, string title, Color accent)
-        {
-            var card = MsrUiBuilder.AddPanel(parent, "Kpi_" + title, MsrUiTheme.BgCard, MsrUiTheme.BorderSubtle);
-            MsrUiBuilder.AddVLayout(card, spacing: 4f, padLeft: 10, padTop: 8, padRight: 10, padBottom: 8,
-                forceExpandW: true, forceExpandH: false);
-
-            MsrUiBuilder.AddAccentStripe(card, accent, height: 3f);
-
-            var titleLbl = MsrUiBuilder.AddLabel(card, title, 14f, MsrUiTheme.TextSecondary,
-                TextAlignmentOptions.MidlineLeft, bold: true, mono: true);
-            MsrUiBuilder.AddLayoutElement(titleLbl.rectTransform, minHeight: 20f, prefHeight: 20f);
-
-            var valLbl = MsrUiBuilder.AddLabel(card, "0", 30f, MsrUiTheme.TextPrimary,
-                TextAlignmentOptions.MidlineLeft, bold: true, mono: true);
-            MsrUiBuilder.AddLayoutElement(valLbl.rectTransform, minHeight: 38f, prefHeight: 38f);
-
-            var subLbl = MsrUiBuilder.AddLabel(card, "—", 14f, MsrUiTheme.TextMuted,
-                TextAlignmentOptions.MidlineLeft, mono: true);
-            MsrUiBuilder.AddLayoutElement(subLbl.rectTransform, minHeight: 20f, prefHeight: 20f);
-
-            return (valLbl, subLbl);
         }
 
         public override void OnInsertedToComputer(IComputer computer)
@@ -2168,17 +2145,20 @@ namespace ModularServerRack.UI
             if (ParentComputer == null || !ParentComputer.ShowComputerScreen) return;
             if (Time.unscaledTime < _nextRefreshTime) return;
 
-            _nextRefreshTime = Time.unscaledTime + RefreshIntervalSeconds;
+            // Gently stagger refreshes across multiple wallboard Computers so they never pile onto one frame
+            float stagger = (Math.Abs(ReferenceId) % 7L) * 0.03f;
+            _nextRefreshTime = Time.unscaledTime + RefreshIntervalSeconds + stagger;
             RefreshMonitorNow();
         }
 
-        private void OnOpenConsoleClicked()
+        private void OnOpenConsoleRequested(MsrConsoleTabId? requestedTab, bool openTelemetryPopup)
         {
             if (ParentComputer == null || !ParentComputer.ShowComputerScreen) return;
+            MsrConsoleTabId? targetTab = requestedTab ?? (WallboardMode == MsrWallboardMode.NocCommand ? (MsrConsoleTabId?)null : DefaultConsoleTab);
             if (IsLaptopHost)
-                MsrDatacenterConsole.OpenFromLaptop(this);
+                MsrDatacenterConsole.OpenFromLaptop(this, focusRackId: 0L, focusUnitId: 0L, initialTab: targetTab, openTelemetryPopup: openTelemetryPopup);
             else
-                MsrDatacenterConsole.Open(this);
+                MsrDatacenterConsole.Open(this, initialTab: targetTab, openTelemetryPopup: openTelemetryPopup);
         }
 
         private void OnRefreshClicked()
@@ -2255,11 +2235,11 @@ namespace ModularServerRack.UI
         }
 
         // =====================================================================
-        // LIVE 3D MONITOR REFRESH (Desktop & Laptop)
+        // LIVE 3D MONITOR REFRESH (Desktop & Laptop — All 3 Wallboard Cards)
         // =====================================================================
         public void RefreshMonitorNow(bool force = false)
         {
-            if (!_screenBuilt || _monitorRoot == null) return;
+            if (!_screenBuilt || _monitorRoot == null || _wallboardView == null) return;
 
             MsrNetworkSnapshot snap = CaptureSnapshot();
             bool authorized = IsAuthorizedFor(snap.PrimaryFirewall);
@@ -2267,7 +2247,8 @@ namespace ModularServerRack.UI
                 ? MsrLaptopBridge.DiscoverWirelessNetworks(GetHostWorldPosition()).Count
                 : 0;
 
-            int fp = snap.StateFingerprint ^ (authorized ? 0x55AA : 0) ^ ((int)ActiveLaptopMode << 24) ^ (nearbyCount << 16) ^ (IsWirelessOutOfRange ? 0x77 : 0);
+            int simRev = MsrHypervisorEngine.StateRevision ^ (MsrResearchEngine.ResearchRevision << 12) ^ (MsrGlobalMarketEngine.HistoryRevision << 20) ^ (MsrTradingEngine.TradingRevision << 6);
+            int fp = snap.StateFingerprint ^ simRev ^ (authorized ? 0x55AA : 0) ^ ((int)ActiveLaptopMode << 24) ^ (nearbyCount << 16) ^ (IsWirelessOutOfRange ? 0x77 : 0);
             if (!force && _hasRenderedMonitor && fp == _lastMonitorFingerprint)
                 return;
 
@@ -2278,203 +2259,7 @@ namespace ModularServerRack.UI
             if (prevCount != _connectedRackCount)
                 ParentComputer?.CheckStatus();
 
-            if (_titleText != null)
-            {
-                if (IsLaptopHost)
-                {
-                    string modeTag = ActiveLaptopMode == MsrLaptopLinkMode.DirectTap ? "TAP"
-                                   : ActiveLaptopMode == MsrLaptopLinkMode.Wireless ? "WIFI"
-                                   : "MOBILE";
-                    _titleText.text = $"LAPTOP [{modeTag}] // {snap.NetworkName.ToUpperInvariant()}";
-                }
-                else
-                {
-                    string fwTag = snap.HasFirewall ? $" [{snap.SecurityNetworkId}]" : string.Empty;
-                    _titleText.text = $"NOC // {snap.NetworkName.ToUpperInvariant()}{fwTag}";
-                }
-            }
-
-            // Locked Laptop View: don't reveal rack contents on 3D screen before PIN entry!
-            if (IsLaptopHost && !authorized)
-            {
-                SetBadge("PIN LOCKED", MsrUiTheme.StatusWarn, MsrUiTheme.StatusWarnBg);
-                SetKpiCards("LOCKED", "PIN required", "—", "Locked", "—", "Locked", "FW", snap.SecurityNetworkId);
-                if (_listHeaderText != null) _listHeaderText.text = "FIREWALL AUTHENTICATION REQUIRED";
-                if (_rackListContainer != null)
-                {
-                    MsrUiBuilder.ClearChildren(_rackListContainer);
-                    var msg = MsrUiBuilder.AddLabel(_rackListContainer,
-                        $"Network '{snap.SecurityNetworkId}' is protected by a Hot-Swap Firewall Module PIN.\nOpen the Datacenter Console (Left-Click Laptop or click below) to authenticate.",
-                        18f, MsrUiTheme.StatusWarn, TextAlignmentOptions.MidlineLeft, wrap: true);
-                    MsrUiBuilder.AddLayoutElement(msg.rectTransform, minHeight: 90f, prefHeight: 90f, flexWidth: 1f);
-                }
-                if (_footerHintText != null) _footerHintText.text = "Remembered Laptop credentials are invalidated immediately when the Firewall PIN is rotated.";
-                return;
-            }
-
-            // Unconnected Laptop View
-            if (IsLaptopHost && ActiveLaptopMode == MsrLaptopLinkMode.None)
-            {
-                if (nearbyCount > 0)
-                    SetBadge($"{nearbyCount} WIRELESS", MsrUiTheme.StatusOk, MsrUiTheme.StatusOkBg);
-                else
-                    SetBadge("MOBILE READY", MsrUiTheme.AccentCyan, MsrUiTheme.BgCard);
-
-                SetKpiCards("0", "Not linked", "—", "Tap or Scan", "—", "35m Wireless", nearbyCount.ToString(), "Nearby Net(s)");
-                if (_listHeaderText != null) _listHeaderText.text = "HANDHELD DATACENTER TROUBLESHOOTING";
-                if (_rackListContainer != null)
-                {
-                    MsrUiBuilder.ClearChildren(_rackListContainer);
-                    var msg = MsrUiBuilder.AddLabel(_rackListContainer,
-                        "• DIRECT TAP: Left-Click any 12U Server Rack or mounted Server while holding this powered Laptop.\n" +
-                        "• WIRELESS ROAMING: Left-Click in open air (or click OPEN DATACENTER CONSOLE below) to scan Firewall-enabled networks within 35 m.",
-                        18f, MsrUiTheme.TextPrimary, TextAlignmentOptions.MidlineLeft, wrap: true);
-                    MsrUiBuilder.AddLayoutElement(msg.rectTransform, minHeight: 110f, prefHeight: 110f, flexWidth: 1f);
-                }
-                if (_footerHintText != null) _footerHintText.text = $"Saved network tokens on this Laptop: {_savedTokens.Count}";
-                return;
-            }
-
-            // Status Badge (Wired Desktop or Authorized Laptop)
-            if (IsLaptopHost && IsWirelessOutOfRange)
-                SetBadge("NO SIGNAL", MsrUiTheme.StatusErr, MsrUiTheme.StatusErrBg);
-            else if (!snap.HasDataNetwork && !snap.IsLocalSingleRack)
-                SetBadge("NO DATA CABLE", MsrUiTheme.StatusErr, MsrUiTheme.StatusErrBg);
-            else if (snap.TotalRacks == 0)
-                SetBadge("NO RACKS", MsrUiTheme.StatusWarn, MsrUiTheme.StatusWarnBg);
-            else if (snap.ThermalShutdownRacks > 0)
-                SetBadge("OVERHEAT", MsrUiTheme.StatusErr, MsrUiTheme.StatusErrBg);
-            else if (snap.UnpoweredRacks > 0)
-                SetBadge("PWR FAULT", MsrUiTheme.StatusErr, MsrUiTheme.StatusErrBg);
-            else if (snap.ThrottlingRacks > 0 || snap.WarmRacks > 0)
-                SetBadge("THERMAL WARN", MsrUiTheme.StatusWarn, MsrUiTheme.StatusWarnBg);
-            else if (snap.OnlineRacks == snap.TotalRacks)
-                SetBadge(snap.HasPin ? "LOCKED · OK" : "ONLINE", MsrUiTheme.StatusOk, MsrUiTheme.StatusOkBg);
-            else
-                SetBadge("STANDBY", MsrUiTheme.StatusWarn, MsrUiTheme.StatusWarnBg);
-
-            string compVal = snap.TotalCpuCores > 0
-                ? $"{snap.TotalCpuCores} pCPU · {MsrHardwareSpecs.FormatCpuFreqMhz(snap.TotalCpuMhz)}"
-                : $"{snap.ComputeServers} Srv";
-            string compSub = snap.TotalGpuCores > 0
-                ? $"{MsrHardwareSpecs.FormatCapacityGb(snap.TotalRamGb)} · {snap.TotalGpuCores} pGPU"
-                : MsrHardwareSpecs.FormatCapacityGb(snap.TotalRamGb);
-            string storVal = snap.TotalStorageTb > 0f ? MsrHardwareSpecs.FormatStorageTb(snap.TotalStorageTb) : $"{snap.StorageServers} Srv";
-            string storSub = $"{snap.TotalStorageThroughputGbps:F0} GB/s · {snap.TotalSsds} SSD";
-            string netVal  = snap.TotalWanBandwidthGbps > 0f ? MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalWanBandwidthGbps) : $"{snap.TotalLanMaxServers} Srv";
-            string netSub  = $"{snap.ManagedServers}/{snap.TotalLanMaxServers} LAN · {MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel)}";
-
-            SetKpiCards(
-                $"{snap.OnlineRacks} / {snap.TotalRacks}", $"{MsrHardwareSpecs.FormatPower(snap.TotalWatts)} · {snap.MaxRackTempC:F0}°C",
-                compVal, compSub,
-                storVal, storSub,
-                netVal, netSub);
-
-            if (_listHeaderText != null)
-            {
-                _listHeaderText.text = snap.IsLocalSingleRack
-                    ? "LOCAL CRASH-CART DIAGNOSTIC (UNWIRED RACK)"
-                    : "CONNECTED RACKS ON THIS DATA NETWORK";
-            }
-
-            if (_rackListContainer != null)
-            {
-                MsrUiBuilder.ClearChildren(_rackListContainer);
-
-                if (snap.TotalRacks == 0)
-                {
-                    string notice = !string.IsNullOrEmpty(LaptopLinkWarning)
-                        ? LaptopLinkWarning
-                        : snap.HasDataNetwork
-                            ? "No 12U Server Racks detected on this Data Cable network.\nConnect rear DATA port of any 12U Rack to this Computer's cable."
-                            : "Computer Data port is not connected to a Cable Network.";
-                    var empty = MsrUiBuilder.AddLabel(_rackListContainer, notice,
-                        18f, MsrUiTheme.TextSecondary, TextAlignmentOptions.MidlineLeft, wrap: true);
-                    MsrUiBuilder.AddLayoutElement(empty.rectTransform, minHeight: 80f, prefHeight: 90f, flexWidth: 1f);
-                    if (_footerHintText != null) _footerHintText.text = "Isolated per-network NOC: each Computer controls only its own Data Cable network.";
-                }
-                else
-                {
-                    int show = Mathf.Min(snap.Racks.Count, MaxPreviewRows);
-                    for (int i = 0; i < show; i++)
-                        AddMonitorRackRow(_rackListContainer, snap.Racks[i]);
-
-                    if (_footerHintText != null)
-                    {
-                        _footerHintText.text = snap.Racks.Count > MaxPreviewRows
-                            ? $"+ {snap.Racks.Count - MaxPreviewRows} more rack(s) — open console for full rack, hardware & security control."
-                            : snap.HasFirewall
-                                ? $"Firewall active: ID '{snap.SecurityNetworkId}' · PIN {(snap.HasPin ? "ON" : "OFF")} · Wireless {(snap.WirelessEnabled ? "ON" : "OFF")}"
-                                : $"Showing all {snap.Racks.Count} rack(s). Install a Hot-Swap Firewall Module in any 1U Network Chassis for PIN & Wireless.";
-                    }
-                }
-            }
-        }
-
-        private void SetBadge(string text, Color fg, Color bg)
-        {
-            if (_statusBadgeText != null)
-            {
-                _statusBadgeText.text = text;
-                _statusBadgeText.color = fg;
-            }
-            if (_statusBadgeBg != null)
-                _statusBadgeBg.color = bg;
-        }
-
-        private void SetKpiCards(
-            string rVal, string rSub,
-            string cVal, string cSub,
-            string sVal, string sSub,
-            string nVal, string nSub)
-        {
-            if (_kpiRacksVal != null) { _kpiRacksVal.text = rVal; _kpiRacksSub.text = rSub; }
-            if (_kpiComputeVal != null) { _kpiComputeVal.text = cVal; _kpiComputeSub.text = cSub; }
-            if (_kpiStorageVal != null) { _kpiStorageVal.text = sVal; _kpiStorageSub.text = sSub; }
-            if (_kpiNetworkVal != null) { _kpiNetworkVal.text = nVal; _kpiNetworkSub.text = nSub; }
-        }
-
-        private static void AddMonitorRackRow(RectTransform parent, MsrRackSnapshot rack)
-        {
-            var row = MsrUiBuilder.AddPanel(parent, "RackRow_" + rack.ReferenceId, MsrUiTheme.BgCard, MsrUiTheme.BorderSubtle);
-            MsrUiBuilder.AddLayoutElement(row, minHeight: 38f, prefHeight: 38f, flexWidth: 1f);
-            MsrUiBuilder.AddHLayout(row, spacing: 10f, padLeft: 10, padTop: 4, padRight: 10, padBottom: 4,
-                childAlignment: TextAnchor.MiddleLeft, forceExpandW: false, forceExpandH: true);
-
-            Color dotColor = rack.IsOnline ? MsrUiTheme.StatusOk
-                : !rack.IsCompleted ? MsrUiTheme.StatusWarn
-                : rack.HasPowerFault ? MsrUiTheme.StatusErr
-                : MsrUiTheme.StatusOff;
-
-            var dot = MsrUiBuilder.CreateRect(row, "StatusDot");
-            MsrUiBuilder.AddImage(dot, dotColor);
-            MsrUiBuilder.AddLayoutElement(dot, minWidth: 10f, prefWidth: 10f, minHeight: 22f, prefHeight: 22f);
-
-            var nameLbl = MsrUiBuilder.AddLabel(row, rack.DisplayName, 18f, MsrUiTheme.TextPrimary,
-                TextAlignmentOptions.MidlineLeft, bold: true);
-            MsrUiBuilder.AddLayoutElement(nameLbl.rectTransform, flexWidth: 1f);
-
-            var slotLbl = MsrUiBuilder.AddLabel(row, $"{rack.UsedU,2}/12 U", 17f, MsrUiTheme.AccentCyan,
-                TextAlignmentOptions.MidlineRight, mono: true);
-            MsrUiBuilder.AddLayoutElement(slotLbl.rectTransform, minWidth: 96f, prefWidth: 96f);
-
-            var pwrLbl = MsrUiBuilder.AddLabel(row, MsrHardwareSpecs.FormatPower(rack.Watts), 17f, MsrUiTheme.TextSecondary,
-                TextAlignmentOptions.MidlineRight, mono: true);
-            MsrUiBuilder.AddLayoutElement(pwrLbl.rectTransform, minWidth: 88f, prefWidth: 88f);
-
-            string stText = (rack.IsOnline && !rack.IsInSealedRoom) ? "NO ROOM"
-                : (rack.IsOnline && rack.IsLowPressureShutdown) ? "LOW AIR"
-                : rack.IsThermalShutdown ? "OVERHEAT"
-                : rack.ThermalStatus == MsrThermalStatus.Throttling ? "THROTTLE"
-                : rack.IsOnline ? "ONLINE"
-                : (!rack.IsCompleted ? "FRAME" : (rack.HasPowerFault ? "NO PWR" : "STANDBY"));
-            Color stBg = (rack.IsOnline && rack.IsHalted) || rack.HasPowerFault ? MsrUiTheme.StatusErrBg
-                : rack.ThermalStatus == MsrThermalStatus.Throttling ? MsrUiTheme.StatusWarnBg
-                : rack.IsOnline ? MsrUiTheme.StatusOkBg
-                : MsrUiTheme.StatusOffBg;
-            if (rack.IsOnline && rack.IsHalted) dotColor = MsrUiTheme.StatusErr;
-            else if (rack.ThermalStatus == MsrThermalStatus.Throttling || rack.ThermalStatus == MsrThermalStatus.Warm) dotColor = MsrUiTheme.StatusWarn;
-            MsrUiBuilder.AddBadge(row, stText, stBg, dotColor, fontSize: 14f, prefWidth: 98f, prefHeight: 26f);
+            _wallboardView.UpdateView(this, snap, authorized, nearbyCount);
         }
 
         private static void SetLayerRecursive(GameObject go, int layer)

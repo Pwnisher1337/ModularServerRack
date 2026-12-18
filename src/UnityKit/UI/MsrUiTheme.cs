@@ -30,7 +30,11 @@ namespace ModularServerRack.UI
         public static readonly Color AccentOrange      = new Color(0.85f, 0.41f, 0.11f, 1.00f);
         public static readonly Color AccentOrangeHover = new Color(0.95f, 0.49f, 0.16f, 1.00f);
         public static readonly Color AccentCyan        = new Color(0.20f, 0.70f, 0.90f, 1.00f);
+        public static readonly Color AccentCyanHover   = new Color(0.30f, 0.79f, 0.96f, 1.00f);
         public static readonly Color AccentCyanDark    = new Color(0.11f, 0.30f, 0.40f, 1.00f);
+        public static readonly Color AccentViolet      = new Color(0.62f, 0.44f, 0.92f, 1.00f);
+        public static readonly Color AccentVioletHover = new Color(0.71f, 0.54f, 0.97f, 1.00f);
+        public static readonly Color AccentVioletBg    = new Color(0.20f, 0.14f, 0.32f, 1.00f);
 
         public static readonly Color StatusOk      = new Color(0.22f, 0.76f, 0.42f, 1.00f);
         public static readonly Color StatusOkBg    = new Color(0.09f, 0.27f, 0.16f, 1.00f);

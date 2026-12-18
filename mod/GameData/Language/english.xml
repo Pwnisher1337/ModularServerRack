@@ -391,10 +391,28 @@ Mount onto a {THING:StructureMsrBladeWorkbench} to open the lid and manually pop
     <RecordThing>
       <Key>ItemMsrRackControlMotherboard</Key>
       <Value>Rack Control Motherboard</Value>
-      <Description>Specialized datacenter management motherboard engineered for installation inside a {THING:StructureComputer} or a handheld {THING:ItemLaptop} to monitor, secure, and control {THING:StructureMsrRack12U} infrastructure. Printed in the {THING:StructureElectronicsPrinter}.
+      <Description>Primary NOC Command &amp; Alerts datacenter management motherboard engineered for installation inside a {THING:StructureComputer} or handheld {THING:ItemLaptop} to monitor, secure, and control {THING:StructureMsrRack12U} infrastructure. Printed in the {THING:StructureElectronicsPrinter}.
 
-{HEADER:DESKTOP &amp; LAPTOP OPERATION}
-Inside a wired {THING:StructureComputer}, the motherboard controls every {THING:StructureMsrRack12U} on that Data Cable network and configures any installed {THING:ItemMsrFirewallModule}. Inside an open, powered {THING:ItemLaptop} (Right-Click or O to power on), Left-Click any rack or mounted server for an instant Crash-Cart Direct Tap, or Left-Click in open air to roam wirelessly within 35 m of any Firewall-enabled datacenter network. Authenticated network PINs are saved directly on the Laptop's motherboard until rotated or revoked.</Description>
+{HEADER:LIVE NOC WALLBOARD &amp; LAPTOP OPERATION}
+Inside a wired {THING:StructureComputer}, its 3D screen displays an at-a-glance NOC wallboard with real-time site health verdict, Revenue, Workloads, Active R&amp;D, Site Power/Cooling KPIs, prioritized active incidents (Bridge Hold, SLA breaches, Thermal/Power/SAN faults, Change Orders), and MSR-VE cluster status. Pair side-by-side with {THING:ItemMsrMonitoringMotherboard} and {THING:ItemMsrOperationsMotherboard} in additional Computers to build a multi-screen NOC wall. Inside a powered {THING:ItemLaptop}, Left-Click any rack or server for Crash-Cart Direct Tap or Left-Click in open air for 35 m Wireless Firewall roaming.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrMonitoringMotherboard</Key>
+      <Value>Datacenter Monitoring Motherboard</Value>
+      <Description>Dedicated live Telemetry &amp; Thermal wallboard motherboard for {THING:StructureComputer} (and {THING:ItemLaptop}) monitors on your datacenter Data Cable network. Printed in the {THING:StructureElectronicsPrinter}.
+
+{HEADER:LIVE TELEMETRY &amp; THERMAL WATCHLIST}
+Displays 5 high-visibility live utilization bars (CPU, RAM, GPU, SAN I/O, and WAN) alongside an auto-sorted Rack Thermal &amp; Power Watchlist that surfaces faulted, overheating, throttling, and heaviest-loaded {THING:StructureMsrRack12U} units first. Click the monitor footer to jump straight into the Datacenter Console Monitoring tab or open the live 6-chart Telemetry Monitor.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrOperationsMotherboard</Key>
+      <Value>Operations &amp; R&amp;D Motherboard</Value>
+      <Description>Dedicated Economy, Client Contracts &amp; Living R&amp;D wallboard motherboard for {THING:StructureComputer} (and {THING:ItemLaptop}) monitors on your datacenter Data Cable network. Printed in the {THING:StructureElectronicsPrinter}.
+
+{HEADER:ADAPTIVE R&amp;D &amp; CONTRACT PROGRESS WALLBOARD}
+Displays live Income (Cr/hr), Account Balance / SLA Debt, Solar Market Index &amp; macro events, full-width Active R&amp;D Lab progress bars (supporting both parallel HW + SW slots with live RP/s, ETA, Clean Certification %, and Lab SAN usage), and urgency-sorted Active Client Contracts with live SLA / Batch progress bars. Automatically adapts its layout whether you are running R&amp;D-only, Contracts-only, or both.</Description>
     </RecordThing>
 
     <RecordThing>
@@ -604,7 +622,7 @@ Configure from the MSR-VE → Network &amp; SDN view of any wired {THING:Structu
 
 {HEADER:3. STORAGE, NETWORKING, CONSOLE &amp; HANDHELD DIAGNOSTICS}
 {LIST}- Use {THING:ItemMsrKitServers} to mount rack-direct units straight onto a {THING:StructureMsrRack12U}: {THING:StructureMsrStorageServer2U} (8 vertical hot-swap SSD bays), {THING:StructureMsrNetworkChassis1U} (4 universal bays mixing LAN Switch, WAN Uplink, and {THING:ItemMsrFirewallModule} cards), and {THING:StructureMsrBlankingPlate1U}.
-- 6-Tab Datacenter Console: Install {THING:ItemMsrRackControlMotherboard} in a wired {THING:StructureComputer} (or handheld {THING:ItemLaptop} for Direct Crash-Cart Tap / 35 m wireless roaming) to manage your facility across Overview (with the 5-step Commissioning Checklist), Hardware, MSR-VE, Monitoring (Health Triage, Host Heatmap, virtualized All VMs &amp; 6-chart Telemetry), Contracts, and Research.
+- 3-Card Multi-Screen NOC &amp; 6-Tab Datacenter Console: Install {THING:ItemMsrRackControlMotherboard} (NOC Command &amp; Alerts + handheld {THING:ItemLaptop} roaming), {THING:ItemMsrMonitoringMotherboard} (Live CPU/RAM/GPU/SAN/WAN Bars &amp; Thermal Watchlist), and {THING:ItemMsrOperationsMotherboard} (Adaptive Economy, Contracts &amp; Living R&amp;D Progress) into side-by-side wired {THING:StructureComputer}s to build a live control room wall and launch directly into the 6-tab Console.
 - Handheld Floor Diagnostics: Print {THING:ItemMsrDiagnosticCartridge} and slot it into any {THING:ItemTablet} or {THING:ItemAdvancedTablet} to aim at racks, servers, or individual seated 4U Blades (B1–B8) for 3-page live vitals, hosted VMs, hardware bays, and a standby UID Locate rangefinder.
 - Security, Site VLANs &amp; Multi-Site Tunnels: Open MSR-VE → Network &amp; SDN to monitor LAN ports, stacked WAN pipe traffic, Site-wide 802.1Q VLANs, and {THING:ItemMsrFirewallModule} policy (L1 Encrypted PIN or L2 Hardened Black Box with PIN ON + Wireless OFF). Peer Firewalls across separate server rooms via encrypted Multi-Site WAN Tunnels (L1↔L1 or Hardened L2↔L2) to manage multiple sites in one Console and live-migrate contracts across rooms.{/LIST}
 
@@ -653,7 +671,7 @@ Kits, Blades &amp; Control:
 - {THING:ItemMsrPortableComputeServer1U}
 - {THING:ItemMsrPortableComputeServer}
 - {THING:ItemMsrBladeStandard}, {THING:ItemMsrBladeGpu}, {THING:ItemMsrBladeHeavy}
-- {THING:ItemMsrRackControlMotherboard}
+- {THING:ItemMsrRackControlMotherboard}, {THING:ItemMsrMonitoringMotherboard}, {THING:ItemMsrOperationsMotherboard}
 - {THING:ItemMsrDiagnosticCartridge}
 - {THING:ItemMsrFirewallModule}{/LIST}
 

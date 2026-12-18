@@ -17,18 +17,28 @@ namespace ModularServerRack
     /// </summary>
     public static partial class MsrPrefabFactory
     {
-        private static Thing BuildRackControlMotherboard(Thing vanillaMotherboard)
+        private static Thing BuildRackControlMotherboard(Thing vanillaMotherboard) =>
+            BuildMotherboardPrefab<MsrRackControlMotherboard>(MsrPrefabNames.RackControlMotherboard, vanillaMotherboard);
+
+        private static Thing BuildMonitoringMotherboard(Thing vanillaMotherboard) =>
+            BuildMotherboardPrefab<MsrMonitoringMotherboard>(MsrPrefabNames.MonitoringMotherboard, vanillaMotherboard);
+
+        private static Thing BuildOperationsMotherboard(Thing vanillaMotherboard) =>
+            BuildMotherboardPrefab<MsrOperationsMotherboard>(MsrPrefabNames.OperationsMotherboard, vanillaMotherboard);
+
+        private static Thing BuildMotherboardPrefab<TMobo>(string prefabName, Thing vanillaMotherboard)
+            where TMobo : MsrRackControlMotherboard
         {
             if (vanillaMotherboard == null) return null;
 
-            var go = CreatePrefabGo(MsrPrefabNames.RackControlMotherboard, vanillaMotherboard);
-            var mobo = go.AddComponent<MsrRackControlMotherboard>();
+            var go = CreatePrefabGo(prefabName, vanillaMotherboard);
+            var mobo = go.AddComponent<TMobo>();
 
             Bounds bounds = vanillaMotherboard.Bounds.size.sqrMagnitude > 1e-5f
                 ? vanillaMotherboard.Bounds
                 : new Bounds(new Vector3(0f, -0.015f, 0.018f), new Vector3(0.334f, 0.231f, 0.045f));
 
-            InitCommonThing(mobo, MsrPrefabNames.RackControlMotherboard, bounds, vanillaMotherboard);
+            InitCommonThing(mobo, prefabName, bounds, vanillaMotherboard);
 
             // Copy physical mesh & materials from vanilla motherboard (clean exact fit in Computer motherboard bay!)
             MeshFilter srcMf = vanillaMotherboard.GetComponentInChildren<MeshFilter>(includeInactive: true);

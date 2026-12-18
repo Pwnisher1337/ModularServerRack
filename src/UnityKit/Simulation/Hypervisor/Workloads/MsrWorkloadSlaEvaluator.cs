@@ -1524,13 +1524,16 @@ namespace ModularServerRack.Simulation
                         c.ContractTermSeconds > 1f)
                     {
                         c.TermElapsedSeconds += dt;
-                        float renWindowSec = MsrCalendarAndMarketMath.GetRenewalWindowSeconds(c.TermDays);
-                        if (c.TermRemainingSeconds <= renWindowSec && c.RenewalState == MsrRenewalState.None)
+                        if (!c.IsClearanceTrial)
                         {
-                            c.RenewalState = MsrRenewalState.OfferPending;
-                            c.RenewalProposedTermDays = MsrCalendarAndMarketMath.ClampTermDays(c.TermDays);
-                            c.RenewalProposedMarketMult = MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
-                            MsrHypervisorContext.StateRevision++;
+                            float renWindowSec = MsrCalendarAndMarketMath.GetRenewalWindowSeconds(c.TermDays);
+                            if (c.TermRemainingSeconds <= renWindowSec && c.RenewalState == MsrRenewalState.None)
+                            {
+                                c.RenewalState = MsrRenewalState.OfferPending;
+                                c.RenewalProposedTermDays = MsrCalendarAndMarketMath.ClampTermDays(c.TermDays);
+                                c.RenewalProposedMarketMult = MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
+                                MsrHypervisorContext.StateRevision++;
+                            }
                         }
 
                         if (c.TermElapsedSeconds >= c.ContractTermSeconds)
@@ -1542,7 +1545,7 @@ namespace ModularServerRack.Simulation
                     }
 
                     // Dedicated Group tenants self-orchestrate VMs & SAN autonomously; shared contracts use manual Scale-Up Requests
-                    if (!inNotice)
+                    if (!inNotice && !c.IsClearanceTrial)
                     {
                         if (c.IsDedicatedGroup)
                         {

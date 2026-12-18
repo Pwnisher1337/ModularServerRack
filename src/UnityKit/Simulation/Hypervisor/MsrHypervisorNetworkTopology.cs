@@ -250,6 +250,11 @@ namespace ModularServerRack.Simulation
         private static readonly List<MsrNetworkBucket> _allBuckets = new List<MsrNetworkBucket>(8);
         private static readonly List<IMsrComputeHost> _bladeScratch = new List<IMsrComputeHost>(8);
 
+        /// <summary>
+        /// Most recent tick's network buckets (reused in-place each 0.5 s tick; read-only outside topology).
+        /// </summary>
+        public static List<MsrNetworkBucket> LastBuckets => _allBuckets;
+
         private struct RackHostCount
         {
             public string Group;

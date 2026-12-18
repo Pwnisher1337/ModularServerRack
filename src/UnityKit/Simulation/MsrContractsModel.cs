@@ -318,6 +318,10 @@ namespace ModularServerRack.Simulation
         public int TermDays; // 0 for BatchJob; 3..50 Contract Days for SlaContinuous
         public MsrBillingCadence BillingCadence = MsrBillingCadence.Daily;
 
+        // Route Commissioning Qualification Trial link (empty for regular commercial offers)
+        public string ClearanceRouteId = string.Empty;
+        public bool IsClearanceTrial => !string.IsNullOrEmpty(ClearanceRouteId);
+
         public float TermSeconds => TermDays * MsrCalendarAndMarketMath.ContractDaySeconds;
 
         public MsrWorkloadArchetype Archetype => MsrComputePhysics.ResolveWorkloadArchetype(Path, Mode, StrictZeroThrottle);
@@ -458,6 +462,10 @@ namespace ModularServerRack.Simulation
         public float StatementElapsedSec;
         public float StatementHealthySec;
         public long StatementAccruedCr;
+
+        // Route Commissioning Qualification Trial link (empty for regular commercial contracts)
+        public string ClearanceRouteId = string.Empty;
+        public bool IsClearanceTrial => !string.IsNullOrEmpty(ClearanceRouteId);
 
         public float TermRemainingSeconds => Mode == MsrWorkloadMode.SlaContinuous && ContractTermSeconds > 1f
             ? Math.Max(0f, ContractTermSeconds - TermElapsedSeconds)

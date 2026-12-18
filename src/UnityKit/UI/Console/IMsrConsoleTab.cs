@@ -7,8 +7,9 @@ namespace ModularServerRack.UI
         MsrVe = 2,      // Virtual Infrastructure & SDN (Groups + Security + Tunnels + VLANs + HA)
         Monitoring = 3, // Health & Triage, All VMs, Rolling Telemetry (+ Multi-Site Scope)
         Contracts = 4,  // Active, Offers (Single Deployment Matrix), Reputation
-        Research = 5,   // Tech Tree (incl. Early T2 Auto-DRS) & R&D Clusters
-        Platforms = 6   // Milestone G Endgame Ventures (hidden in Milestone D..F)
+        Trading = 5,    // Supply Catalog & Deterministic Shuttles, Route Commissioning (Qualification Trials)
+        Research = 6,   // Tech Tree (incl. Early T2 Auto-DRS) & R&D Clusters
+        Platforms = 7   // Milestone G Endgame Ventures (hidden in Milestone D..F)
     }
 
     internal enum MsrVeNodeKind
@@ -66,6 +67,12 @@ namespace ModularServerRack.UI
     {
         TechTree = 0,
         Clusters = 1
+    }
+
+    internal enum MsrTradingSubTab
+    {
+        SupplyCatalog = 0,
+        RouteCommissioning = 1
     }
 
     /// <summary>

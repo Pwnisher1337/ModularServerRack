@@ -195,7 +195,7 @@ namespace ModularServerRack.Simulation
             {
                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
                 sb.AppendLine(string.Format(inv,
-                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}",
+                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}|{84}",
                     c.ContractId, Esc(c.ClientName), Esc(c.Title), Esc(c.VmPrefix), (int)c.Path, (int)c.Mode, c.Tier,
                     Esc(c.GroupName), c.AnchorRackRefId, c.AutoApproveScaling ? 1 : 0,
                     c.MinVms, c.MaxVms, c.MinExtraStorageTb, c.MaxExtraStorageTb, c.CurrentExtraStorageTb,
@@ -219,7 +219,8 @@ namespace ModularServerRack.Simulation
                     c.TermDays, c.TermElapsedSeconds, (int)c.BillingCadence,
                     c.LockedMarketRateMultiplier, (int)c.RenewalState, c.RenewalProposedTermDays,
                     c.RenewalProposedMarketMult, c.RenewalsCompleted, c.EarlyBreakPenaltyApplied ? 1 : 0,
-                    c.StatementElapsedSec, c.StatementHealthySec, c.StatementAccruedCr));
+                    c.StatementElapsedSec, c.StatementHealthySec, c.StatementAccruedCr,
+                    Esc(c.ClearanceRouteId)));
 
                 for (int v = 0; v < c.Vms.Count; v++)
                 {
@@ -310,6 +311,7 @@ namespace ModularServerRack.Simulation
                 sb.AppendLine("ONBD|1");
 
             MsrResearchEngine.AppendSerializedLines(sb);
+            MsrTradingEngine.AppendSerializedLines(sb);
         }
 
         public static void ImportSerializedState(string payload)
@@ -347,6 +349,7 @@ namespace ModularServerRack.Simulation
                 MsrHypervisorContext.ResetStateInternal(preservePrevLedsAndBeacon: true);
                 MsrResearchEngine.ResetForNetworkSync();
                 MsrResearchEngine.ClearTransientTelemetryForSync();
+                MsrTradingEngine.ResetAll();
 
                 string[] lines = payload.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 ImportCoreSerializedLines(lines, allowTelemetry: true);
@@ -773,7 +776,8 @@ namespace ModularServerRack.Simulation
                                 EarlyBreakPenaltyApplied = earlyApplied,
                                 StatementElapsedSec = stmtElap,
                                 StatementHealthySec = stmtHealthy,
-                                StatementAccruedCr = stmtAccrued
+                                StatementAccruedCr = stmtAccrued,
+                                ClearanceRouteId = p.Length >= 86 ? Unesc(p[85]) : string.Empty
                             };
                             MsrHypervisorContext.ActiveContracts.Add(curContract);
                             if (contractById != null)
@@ -1184,6 +1188,13 @@ namespace ModularServerRack.Simulation
                     case "RGTEL":
                         if (allowTelemetry)
                             MsrResearchEngine.ImportNetworkTelemetryLine(p);
+                        break;
+
+                    case "TRUN":
+                    case "TRDL":
+                    case "TRLN":
+                    case "TRHS":
+                        MsrTradingEngine.ImportSerializedLine(p);
                         break;
                 }
             }

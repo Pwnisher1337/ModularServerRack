@@ -308,6 +308,11 @@ namespace ModularServerRack.UI
                 rightTag = $"EXIT {c.TransferFraction * 100f:F0}%";
                 rightCol = MsrImGuiStyle.AccentOrange;
             }
+            else if (c.IsClearanceTrial)
+            {
+                rightTag = "CLEARANCE";
+                rightCol = MsrImGuiStyle.AccentCyan;
+            }
             else if (c.Mode == MsrWorkloadMode.SlaContinuous)
             {
                 if (c.IsSlaPayoutSuspended)
@@ -470,7 +475,16 @@ namespace ModularServerRack.UI
 
             string payVal, paySub;
             Vector4 payAcc;
-            if (c.Mode == MsrWorkloadMode.SlaContinuous)
+            if (c.IsClearanceTrial)
+            {
+                MsrTradingRouteDef cr = MsrTradingCatalog.FindRoute(c.ClearanceRouteId);
+                payVal = "Trade Clearance";
+                paySub = cr != null
+                    ? $"Unlocks: {cr.FactionName} — {cr.RouteTitle} (abort penalty-free)"
+                    : "Unlocks permanent Faction Supply Route (abort penalty-free)";
+                payAcc = MsrImGuiStyle.AccentCyan;
+            }
+            else if (c.Mode == MsrWorkloadMode.SlaContinuous)
             {
                 int livePayInt = MsrMeteredBilling.GetDisplayLiveSlaRateInt(
                     c, MsrConfig.ContractPayoutMultiplier, contractEffMult);
@@ -674,19 +688,23 @@ namespace ModularServerRack.UI
 
             // Compute right-aligned action cluster width first
             bool isTerminating = c.Phase == MsrContractPhase.Terminating;
-            bool isLongTermActive = c.Mode == MsrWorkloadMode.SlaContinuous &&
+            bool isLongTermActive = !c.IsClearanceTrial &&
+                                    c.Mode == MsrWorkloadMode.SlaContinuous &&
                                     (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Migrating);
             bool isEarlyTermBreak = isLongTermActive && c.ContractTermSeconds > 1f && !c.EarlyBreakPenaltyApplied;
-            bool isActiveBatch = c.Mode == MsrWorkloadMode.BatchJob &&
+            bool isActiveBatch = !c.IsClearanceTrial &&
+                                 c.Mode == MsrWorkloadMode.BatchJob &&
                                  (c.Phase == MsrContractPhase.Running ||
                                   c.Phase == MsrContractPhase.Migrating ||
                                   c.Phase == MsrContractPhase.Uploading);
-            bool isPaidDownloadCancel = c.Phase == MsrContractPhase.Downloading &&
+            bool isPaidDownloadCancel = !c.IsClearanceTrial &&
+                                        c.Phase == MsrContractPhase.Downloading &&
                                         c.AgeSeconds >= MsrHypervisorEngine.DownloadFreeCancelGraceSec;
             bool requiresConfirm = isTerminating || isActiveBatch || isPaidDownloadCancel || isEarlyTermBreak;
             int confirmId = c.ContractId * 5 + (isTerminating ? 1 : isActiveBatch ? 2 : isEarlyTermBreak ? 4 : 3);
 
-            string cancelLabel = isTerminating ? "Force Cut"
+            string cancelLabel = c.IsClearanceTrial ? "Abort Trial"
+                               : isTerminating ? "Force Cut"
                                : isEarlyTermBreak ? "Break Term"
                                : isLongTermActive ? "End Contract"
                                : isActiveBatch ? "Abandon"

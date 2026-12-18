@@ -128,6 +128,12 @@ All tiered hardware follows one unified non-emissive industrial color code paire
 - **Aim-to-Inspect Live Telemetry:** Point at any `12U` Rack, `1U/2U` Compute Server, individual `4U` Compute Blade (`B1–B8` via per-bay targeting), `4U` Blade Enclosure, `2U` Storage Server, `1U` Network Chassis, or Workbench/Portable unit (`4.5 s` sticky hold; scroll wheel debounced at `0.14 s` switches pages across **Vitals & Faults**, **Workloads & VMs**, and **Hardware Bays**).
 - **Standby Locate & Wireless Rangefinder:** When not locked onto a unit, lists active **UID Locate Beacons** with live distance in meters (`m`) and nearby wireless Firewalls within `<= 35 m`, rendered on a pooled `4 Hz` zero-GC `360 × 280` canvas.
 
+### 3.9 Multi-Screen NOC Wallboard Motherboards (`Computer` & `Laptop` — 3 Cards)
+All 3 motherboards are Tier-1 Electronics Printer blueprints (`Slot.Class.Motherboard`), share `MsrMotherboardSaveData` + full Multiplayer RPC & Wireless Laptop Bridge support, and run staggered `0.75 s` zero-GC wallboard refreshes (`MsrMonitorWallboardView`):
+- **`ItemMsrRackControlMotherboard` *(Orange — NOC Command & Alerts)*:** Deduplicated network header, `L0/L1/L2` security pill, 20-tier operational verdict badge, 4 strictly equal-width KPI cards (`REVENUE`, `WORKLOADS`, `ACTIVE R&D`, `SITE INFRA`), prioritized Active Incidents & `MSR-VE` Clusters board, and live site-load footer.
+- **`ItemMsrMonitoringMotherboard` *(Cyan — Live Telemetry & Thermal)*:** 5 full-width color-coded site utilization bars (`CPU`, `RAM`, `GPU`, `SAN`, `WAN`), auto-sorted Rack Thermal & Power Watchlist (faulted → hottest → highest load), and direct **`OPEN MONITORING TAB`** + **`TELEMETRY CHARTS`** launch buttons.
+- **`ItemMsrOperationsMotherboard` *(Violet — Economy, Contracts & R&D)*:** 3 economy/market ticker cards (`REVENUE RATE`, `TREASURY`, `SOLAR MARKET`), dual-slot active R&D Lab progress cards (`RP/s`, ETA, Clean Cert %, Scale-Out Advisor), urgency-sorted active client contracts, and direct **`OPEN RESEARCH LAB`** + **`OPEN CONTRACTS`** launch buttons.
+
 ---
 
 ## 4. Per-Component Power, Thermal Simulation, Pilot Lamps & IC10 Pins
@@ -136,6 +142,7 @@ All tiered hardware follows one unified non-emissive industrial color code paire
 
 ### Sealed-Room & Pressure Interlock Curve (`MsrRackThermalSim.cs`)
 - **Enclosed Sealed Room Required (`NoRoom`):** Racks must be inside an enclosed Stationeers Room (outdoors / breached rooms halt servers immediately to prevent vacuum/outdoor cooling exploits).
+- **Built-In Rack PSU Hold-Up (`3.0 s` Ride-Through):** Every `12U Server Rack` retains `3.0 s` of capacitor hold-up while switched ON (recharging at `0.5×` speed over `6.0 s` of steady power) to immunize running VMs, Strict Batch runs, HA quorum, and audio against Stationeers' 1–3 tick `CableNetwork.Merge` power dips — while flipping `OnOff` OFF or hitting thermal/pressure halts still drops immediately (`0 s`).
 - **Full Convection (`>= 80 kPa`):** `100%` forced-air cooling efficiency.
 - **Degraded Convection (`50–80 kPa`):** Drops linearly down to `40%` efficiency.
 - **Thin Air Warning (`20–50 kPa`):** Collapses quadratically down to `7%` efficiency — loaded racks heat rapidly.
@@ -226,6 +233,23 @@ Players start with **Tier 1 blueprints only** in the Electronics Printer (`T2–
 
 ---
 
-## 9. Implementation Status
+## 9. Deterministic Orbital Freight & Route Commissioning (`Trading` Tab)
 
-All core Phase 2–3 systems plus Milestone A–E+, Living R&D Labs (`V7` saves), Site-Wide VLANs & Unified `Network & SDN`, Neutral RFP / Sign-at-Your-Own-Risk onboarding, Monitoring VLAN/Security Triage, `ItemMsrDiagnosticCartridge`, `MsrPerfProfiler`, `tools/SimBench`, and `tools/UiPreview` are **complete and live**. For remaining Milestone F–G features and Endgame Specialization plans, see [docs/ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](../CHANGELOG.md).
+Connects the Datacenter directly into Stationeers' native **Landing Pads (`LandingPadCenter` / `LandingPadNetwork`)**, **Automated 3D Cargo Shuttles (`TraderShuttlePool`)**, **Pressurized Breathable Hangars**, **Vending Machines (`VendingMachine` / `VendingMachineRefrigerated`)**, and **Pad Gas Pipes (`LandingPadGas` / `LandingPadTankConnector`)** — eliminating RNG satellite-scan trading while keeping physical Stationeers smelting, crafting, piping, and hangar engineering front and center.
+
+- **7 Official Stationeers Factions & 8 Route Commissioning Stages (`T1`–`T4`, `MsrTradingCatalog`):**
+  1. **T1 · Recurso Espaciais** (*Manaus Manifest Backfill*) — Raw Bulk Ores & Common Ice (`3×3` Small Pad + `VendingMachine`).
+  2. **T2 · ExMin** (*Sisyphus Belt Core Survey*) — Deep-Core Raw Rare Ores & Nitrice ONLY (zero pre-smelted alloys; `5×5` Medium Pad).
+  3. **T2 · TK Systems & Xigo** (*Conveyor Routing & Index Sync*) — Chutes, Sorters, Stackers, Silos, Vending Kits, Bulk Building & Rations (`5×5` Medium Pad).
+  4. **T3 · Agrizero Stage 1 & 2** (*Belt Bio-Dome Seed Qualification* → *Extremophile Genome Folding*) — All 15 Seed Packs, then Exotic Thermal Plants (`Endothermic`, `Thermogenic`, `Filter Fern`, `Alien Mushroom`, `Fertilized Egg`) & gene-spliced Super-Cultivars (`5×5` **Breathable Hangar** + **`VendingMachineRefrigerated`**).
+  5. **T3 · Asura Biomedia** (*ReadyMed Clinical Archive Audit*) — Medical Supplies & Bio-Injectors (`5×5` **Breathable Hangar**, `L1` PIN trial).
+  6. **T4 · Sinotai** (*Gigawatt Refinery Load-Balance*) — Bulk Gases & Cryo-Liquids (`100 mol` lots pumped directly into `LandingPadNetwork.Atmosphere` below a `45 MPa` safety cap; `6×6` Large Pad + Gas Pump/Tank Connector).
+  7. **T4 · Norsec** (*Black-Box Fabricator Security Audit*) — Classified Rare Gear: Infinite Gas Filters, Full-Charge Nuclear Battery Cells & Heavy Rocket Engines (`6×6` Large Pad + **Hardened `L2`** enclave).
+- **No Pad Required to Run Qualification Trials:** Trials deploy natively onto Production clusters via `MsrContractDeployPopup` (`CLEARANCE` badge, penalty-free abort, `0 Cr` cash payout / permanent Trade Clearance unlock). Physical Pad Size, Breathable Atmosphere, Refrigerated Vending, Gas Pump, and WAN Uplink gates are enforced live at Shuttle Dispatch.
+- **Single-Unit Ordering, Orbital Transit & Auto Stack-Packing (`MsrFreightOrderPopup`, `MsrTradingEngine`):** Solid items are priced and ordered per single unit, packed automatically into Vending slots up to vanilla stack caps (`Small <= 10`, `Medium <= 30`, `Large <= 80` stacks), and fly an **`IN TRANSIT`** orbital burn (`45 s` / `75 s` / `110 s`) before de-orbiting and unloading stack-by-stack (compatible with live Vending → Chute → Silo → Furnace drainage) with **`VENDING FULL` / `HANGAR ATMOS` / `PIPE FULL`** pause alerts and `85%` Recall/timeout refunds (`TRUN|`, `TRDL|`, `TRLN|`, `TRHS|` persistence).
+
+---
+
+## 10. Implementation Status
+
+All core Phase 2–3 systems plus Milestone A–E+, Living R&D Labs (`V7` saves), Site-Wide VLANs & `NET-XX` Non-Destructive Bridge Hold/Merge, Neutral RFP / Sign-at-Your-Own-Risk onboarding, Monitoring VLAN/Security Triage, `3.0 s` Rack PSU Hold-Up, the 3-Motherboard Multi-Screen Wallboard Suite, `ItemMsrDiagnosticCartridge`, Deterministic Orbital Freight & Route Commissioning (`Trading` tab), `MsrPerfProfiler`, `tools/SimBench`, and `tools/UiPreview` are **complete and live**. For remaining Milestone F–G features and Endgame Specialization plans, see [docs/ROADMAP.md](ROADMAP.md) and [CHANGELOG.md](../CHANGELOG.md).

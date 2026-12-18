@@ -478,6 +478,83 @@ namespace ModularServerRack.UiPreview
 
             // Sync per-host telemetry maps & finalize snapshots
             SyncHostTelemetryFromVms();
+
+            // Seed wired Landing Pads, Commissioned Routes, active Freight Shuttle & Agrizero Qualification Trial
+            localSnap.LandingPads.Add(new MsrLandingPadSnapshot
+            {
+                PadCenterRefId = 8801L,
+                PadName = "Hangar Pad Alpha",
+                IsPowered = true,
+                HasPadError = false,
+                IsCompleted = true,
+                MaxPadSize = MsrPadSizeTier.Medium,
+                HasTaxiThreshold = true,
+                IsStormBlocked = false,
+                IsBreathableHangar = true,
+                PressureKpa = 101.4f,
+                TemperatureC = 21.2f,
+                OxygenKpa = 21.3f,
+                ToxinsKpa = 0f,
+                AtmosphereNote = "Breathable OK (101 kPa · 21°C · 21 kPa O2)",
+                StandardVendingCount = 1,
+                StandardFreeSlots = 74,
+                StandardTotalSlots = 100,
+                RefrigeratedVendingCount = 1,
+                RefrigeratedFreeSlots = 88,
+                RefrigeratedTotalSlots = 100,
+                HasGasConnector = true,
+                PadPipePressureKpa = 12400f,
+                ActiveMsrDeliveryId = 1,
+                BusyReason = "MSR Freight #1 (ExMin)"
+            });
+            localSnap.LandingPads.Add(new MsrLandingPadSnapshot
+            {
+                PadCenterRefId = 8802L,
+                PadName = "Pad Beta (Outdoor)",
+                IsPowered = true,
+                HasPadError = false,
+                IsCompleted = true,
+                MaxPadSize = MsrPadSizeTier.Small,
+                HasTaxiThreshold = false,
+                IsStormBlocked = false,
+                IsBreathableHangar = false,
+                PressureKpa = 0f,
+                TemperatureC = -68f,
+                OxygenKpa = 0f,
+                ToxinsKpa = 0f,
+                AtmosphereNote = "Vacuum (unpressurized pad)",
+                StandardVendingCount = 1,
+                StandardFreeSlots = 92,
+                StandardTotalSlots = 100,
+                RefrigeratedVendingCount = 0,
+                RefrigeratedFreeSlots = 0,
+                RefrigeratedTotalSlots = 0,
+                HasGasConnector = false,
+                PadPipePressureKpa = 0f
+            });
+
+            var mockShuttle = new MsrFreightDelivery
+            {
+                DeliveryId = 1,
+                NetworkScopeId = localScopeId,
+                PadCenterRefId = 8801L,
+                PadName = "Hangar Pad Alpha",
+                RouteId = "exmin_rare",
+                FactionName = "ExMin",
+                ShuttleType = Assets.Scripts.ShuttleType.Medium,
+                Phase = MsrFreightDeliveryPhase.InTransit,
+                TransitTotalSec = 75f,
+                TransitRemainingSec = 42f,
+                StatusNote = "ExMin Medium in orbital transit — arrival in 42s",
+                TotalCostCr = 4125
+            };
+            mockShuttle.Lines.Add(new MsrFreightManifestLine { ItemId = "exm_cobalt", DisplayName = "Cobalt Ore", OrderedUnits = 150, DeliveredUnits = 0, PricePerUnitCr = 18 });
+            mockShuttle.Lines.Add(new MsrFreightManifestLine { ItemId = "exm_gold", DisplayName = "Gold Ore", OrderedUnits = 158, DeliveredUnits = 0, PricePerUnitCr = 9 });
+
+            MsrTradingEngine.SeedPreviewState(
+                new[] { "recurso_ores", "exmin_rare", "tksys_logistics" },
+                activeDelivery: mockShuttle);
+
             MsrNetworkSnapshot.FinalizePreviewSnapshot(localSnap);
             MsrNetworkSnapshot.FinalizePreviewSnapshot(remoteSnap);
 

@@ -42,6 +42,7 @@ namespace ModularServerRack.UI
         public MsrContractDeployPopup ContractDeployPopup { get; } = new MsrContractDeployPopup();
         public MsrHostMigratePopup HostMigratePopup { get; } = new MsrHostMigratePopup();
         public MsrNetworkMergePopup NetworkMergePopup { get; } = new MsrNetworkMergePopup();
+        public MsrFreightOrderPopup FreightOrderPopup { get; } = new MsrFreightOrderPopup();
 
         public MsrRackControlMotherboard Motherboard { get; internal set; }
         public MsrNetworkSnapshot Snapshot { get; internal set; }
@@ -66,6 +67,9 @@ namespace ModularServerRack.UI
         public MsrVmTriageFilter MonitoringVmFilter { get; set; } = MsrVmTriageFilter.All;
         public MsrContractsSubTab ContractsSubTab { get; set; } = MsrContractsSubTab.Active;
         public MsrResearchSubTab ResearchSubTab { get; set; } = MsrResearchSubTab.TechTree;
+        public MsrTradingSubTab TradingSubTab { get; set; } = MsrTradingSubTab.SupplyCatalog;
+        public string SelectedTradingRouteId { get; set; } = "recurso_ores";
+        public long SelectedTradingPadRefId { get; set; }
         public int SelectedContractId { get; set; }
 
         public bool HasUpLinkedSites
@@ -303,6 +307,14 @@ namespace ModularServerRack.UI
             if (groupFilter != null)
                 MonitoringGroupFilter = groupFilter;
             ActiveTab = MsrConsoleTabId.Monitoring;
+        }
+
+        public void OpenTrading(MsrTradingSubTab subTab = MsrTradingSubTab.SupplyCatalog, string routeId = null)
+        {
+            TradingSubTab = subTab;
+            if (!string.IsNullOrEmpty(routeId))
+                SelectedTradingRouteId = routeId;
+            ActiveTab = MsrConsoleTabId.Trading;
         }
 
         public void OpenMonitoringForHost(long hostUnitRefId, string groupFilter = null, MsrVmTriageFilter vmFilter = MsrVmTriageFilter.All)

@@ -616,6 +616,38 @@ namespace ModularServerRack.UiPreview
                         c.OpenSiteNetwork(s.PrimarySnapshot.ScopeId, MsrSiteNetworkSubTab.VlansAndTraffic);
                         c.NetworkMergePopup.Open(s.PrimarySnapshot);
                     }
+                },
+                new CaptureShot
+                {
+                    FileName = "16_Trading_Catalog.png",
+                    Configure = (c, s) =>
+                    {
+                        c.NetworkMergePopup.Close();
+                        c.FreightOrderPopup.Close();
+                        c.OpenTrading(MsrTradingSubTab.SupplyCatalog, "exmin_rare");
+                        c.SelectedTradingPadRefId = 8802L;
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "16b_Trading_OrderPopup.png",
+                    Configure = (c, s) =>
+                    {
+                        c.NetworkMergePopup.Close();
+                        c.OpenTrading(MsrTradingSubTab.SupplyCatalog, "exmin_rare");
+                        c.SelectedTradingPadRefId = 8801L;
+                        c.FreightOrderPopup.OpenForItem("exmin_rare", "exm_cobalt");
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "17_Trading_Commissioning.png",
+                    Configure = (c, s) =>
+                    {
+                        c.NetworkMergePopup.Close();
+                        c.FreightOrderPopup.Close();
+                        c.OpenTrading(MsrTradingSubTab.RouteCommissioning, "agrizero_seeds");
+                    }
                 }
             };
 

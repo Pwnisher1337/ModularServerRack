@@ -185,6 +185,7 @@ namespace ModularServerRack.UI
                 new MsrVeTab(),
                 new MsrMonitoringTab(),
                 new MsrContractsTab(),
+                new MsrTradingTab(),
                 new MsrResearchTab()
             };
 
@@ -197,23 +198,34 @@ namespace ModularServerRack.UI
             _popupWindows.Add(_ctx.ContractDeployPopup);
             _popupWindows.Add(_ctx.HostMigratePopup);
             _popupWindows.Add(_ctx.NetworkMergePopup);
+            _popupWindows.Add(_ctx.FreightOrderPopup);
         }
 
-        public static void Open(MsrRackControlMotherboard motherboard)
+        public static void Open(
+            MsrRackControlMotherboard motherboard,
+            MsrConsoleTabId? initialTab = null,
+            bool openTelemetryPopup = false)
         {
             if (motherboard == null || motherboard.ParentComputer == null) return;
-            Instance.OpenInternal(motherboard, focusRackId: 0L, focusUnitId: 0L);
+            Instance.OpenInternal(motherboard, focusRackId: 0L, focusUnitId: 0L, initialTab, openTelemetryPopup);
         }
 
-        public static void OpenFromLaptop(MsrRackControlMotherboard motherboard, long focusRackId = 0L, long focusUnitId = 0L)
+        public static void OpenFromLaptop(
+            MsrRackControlMotherboard motherboard,
+            long focusRackId = 0L,
+            long focusUnitId = 0L,
+            MsrConsoleTabId? initialTab = null,
+            bool openTelemetryPopup = false)
         {
             if (motherboard == null || motherboard.ParentComputer == null) return;
-            Instance.OpenInternal(motherboard, focusRackId, focusUnitId);
+            Instance.OpenInternal(motherboard, focusRackId, focusUnitId, initialTab, openTelemetryPopup);
         }
 
         public static void Close()
         {
             if (!Instance._isOpen) return;
+            if (Instance._ctx.FreightOrderPopup.TryHandleEscape())
+                return;
             if (Instance._ctx.NetworkMergePopup.TryHandleEscape())
                 return;
             if (Instance._ctx.HostMigratePopup.TryHandleEscape())
@@ -280,7 +292,12 @@ namespace ModularServerRack.UI
             RefreshSnapshot(force: true);
         }
 
-        private void OpenInternal(MsrRackControlMotherboard motherboard, long focusRackId, long focusUnitId)
+        private void OpenInternal(
+            MsrRackControlMotherboard motherboard,
+            long focusRackId,
+            long focusUnitId,
+            MsrConsoleTabId? initialTab = null,
+            bool openTelemetryPopup = false)
         {
             bool switchingComputer = _activeMotherboard != motherboard;
             _activeMotherboard = motherboard;
@@ -303,10 +320,17 @@ namespace ModularServerRack.UI
                 _ctx.SelectedUnitId = focusUnitId;
                 _ctx.SwitchTab(MsrConsoleTabId.Hardware);
             }
+            else if (initialTab.HasValue)
+            {
+                _ctx.SwitchTab(initialTab.Value);
+            }
 
             ApplyInputCapture(capture: true);
             _laptopView.RefreshWirelessScan(_ctx, force: true);
             RefreshSnapshot(force: true);
+
+            if (openTelemetryPopup && _ctx.TelemetryPopup != null)
+                _ctx.TelemetryPopup.Open();
         }
 
         private void CloseInternal()
@@ -324,6 +348,7 @@ namespace ModularServerRack.UI
             _ctx.ContractDeployPopup?.Close();
             _ctx.HostMigratePopup?.Close();
             _ctx.NetworkMergePopup?.Close();
+            _ctx.FreightOrderPopup?.Close();
 
             for (int i = 0; i < _tabs.Length; i++)
                 _tabs[i].OnClose(_ctx);

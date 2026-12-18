@@ -271,7 +271,7 @@ namespace ModularServerRack.UI
 
             if (laptop.OnOff && laptop.Powered)
             {
-                MsrDatacenterConsole.OpenFromLaptop(mobo);
+                MsrDatacenterConsole.OpenFromLaptop(mobo, initialTab: mobo.DefaultConsoleTab);
                 return false;
             }
             return true;

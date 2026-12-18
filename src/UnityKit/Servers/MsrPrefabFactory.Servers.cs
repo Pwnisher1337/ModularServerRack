@@ -29,6 +29,8 @@ namespace ModularServerRack
             Thing tplKitBattery,
             Thing tplCircuit,
             Thing tplMotherboard,
+            Thing tplMoboMonitor,
+            Thing tplMoboOps,
             out MultiConstructor kitServers,
             out Thing rackMobo)
         {
@@ -113,10 +115,18 @@ namespace ModularServerRack
             // 4B. Hot-Swap Firewall & Management Security Module (unique configurable module, MaxQuantity = 1)
             allPrefabs.Add(BuildFirewallModuleItem(ComponentItemsModel.BuildFirewallModule(true), tplMotherboard));
 
-            // 5. Rack Control Motherboard (cloned cleanly from vanilla Motherboard for Phase 2 UI)
+            // 5. NOC Wallboard & Control Motherboards (ItemMsrRackControlMotherboard keeps its exact PrefabHash!)
             rackMobo = BuildRackControlMotherboard(tplMotherboard);
             if (rackMobo != null)
                 allPrefabs.Add(rackMobo);
+
+            Thing monitorMobo = BuildMonitoringMotherboard(tplMoboMonitor ?? tplMotherboard);
+            if (monitorMobo != null)
+                allPrefabs.Add(monitorMobo);
+
+            Thing opsMobo = BuildOperationsMotherboard(tplMoboOps ?? tplMotherboard);
+            if (opsMobo != null)
+                allPrefabs.Add(opsMobo);
         }
 
         // =====================================================================

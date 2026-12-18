@@ -264,6 +264,7 @@ namespace ModularServerRack.Simulation
         {
             ResetStateInternal(preservePrevLedsAndBeacon: false);
             MsrResearchEngine.ResetAll();
+            MsrTradingEngine.ResetAll();
             StateRevision++;
         }
 

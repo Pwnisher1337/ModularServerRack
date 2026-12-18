@@ -73,6 +73,11 @@ namespace ModularServerRack
                 Thing tplMotherboard = VanillaKitbash.FindPrefab(world.SourcePrefabs, "MotherboardComms")
                     ?? VanillaKitbash.FindPrefab(world.SourcePrefabs, "MotherboardLogic")
                     ?? VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemMotherboard");
+                Thing tplMoboMonitor = VanillaKitbash.FindPrefab(world.SourcePrefabs, "MotherboardLogic")
+                    ?? tplMotherboard;
+                Thing tplMoboOps = VanillaKitbash.FindPrefab(world.SourcePrefabs, "MotherboardManufacturing")
+                    ?? VanillaKitbash.FindPrefab(world.SourcePrefabs, "MotherboardMissionControl")
+                    ?? tplMotherboard;
                 Thing tplCartridge = VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemCartridgeConfiguration")
                     ?? VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemCartridgeAtmos")
                     ?? VanillaKitbash.FindPrefab(world.SourcePrefabs, "ItemCartridgeElectronicReader");
@@ -104,6 +109,8 @@ namespace ModularServerRack
                     tplKitBattery,
                     tplCircuit,
                     tplMotherboard,
+                    tplMoboMonitor,
+                    tplMoboOps,
                     out MultiConstructor kitServers,
                     out Thing rackMobo);
 
@@ -136,7 +143,7 @@ namespace ModularServerRack
 
                     p.HideInStationpedia = !MsrConfig.IsPrefabModuleEnabled(p.PrefabName) || (p is MsrBladeAssemblyUnit);
 
-                    if (p != rackMobo || p.Thumbnail == null)
+                    if ((p != rackMobo && !(p is UI.MsrRackControlMotherboard)) || p.Thumbnail == null)
                     {
                         bool isWorkbench = p.PrefabName == MsrPrefabNames.Workbench || p.PrefabName == MsrPrefabNames.BladeWorkbench;
                         float yaw = p is MsrRack12U ? 30f : (isWorkbench ? 34f : 28f);

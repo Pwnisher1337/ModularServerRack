@@ -306,6 +306,9 @@ namespace ModularServerRack.UI
         public MsrRack12U PrimaryFirewallRack;
         public bool PrimaryFirewallRackOnline;
 
+        // Wired Stationeers Landing Pads on this Data Cable Network (for Orbital Freight Trading)
+        public readonly List<MsrLandingPadSnapshot> LandingPads = new List<MsrLandingPadSnapshot>();
+
         // Optional offline UI preview overrides (always null in-game)
         internal bool? PreviewHasFirewall;
         internal string PreviewSecurityNetworkId;
@@ -495,6 +498,8 @@ namespace ModularServerRack.UI
 
             snap.UnassignedGroup.Members.Clear();
             BuildServerGroupSnapshots(snap, extraDefinedGroups);
+            if (!MsrUiRuntime.IsPreviewMode)
+                MsrLandingPadScanner.CapturePadsForCableNetwork(snap.SourceCableNetwork, snap.LandingPads);
             snap.ComputeFingerprint();
         }
 
@@ -854,6 +859,8 @@ namespace ModularServerRack.UI
             }
 
             BuildServerGroupSnapshots(snap, extraDefinedGroups);
+            if (!MsrUiRuntime.IsPreviewMode)
+                MsrLandingPadScanner.CapturePadsForCableNetwork(snap.SourceCableNetwork, snap.LandingPads);
             snap.ComputeFingerprint();
         }
 

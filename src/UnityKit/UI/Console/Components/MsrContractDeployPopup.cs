@@ -102,7 +102,9 @@ namespace ModularServerRack.UI
             ImGui.SetNextWindowSizeConstraints(new Vector2(680f, 420f), new Vector2(sw * 0.95f, sh * 0.92f));
 
             bool keepOpen = _isOpen;
-            string title = $"Onboard Client — {_offerTitle}###MsrContractDeployPopup";
+            string title = offer.IsClearanceTrial
+                ? $"Commission Route — {_offerTitle}###MsrContractDeployPopup"
+                : $"Onboard Client — {_offerTitle}###MsrContractDeployPopup";
             bool expanded = ImGui.Begin(title, ref keepOpen, ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoCollapse);
             try
             {
@@ -126,7 +128,9 @@ namespace ModularServerRack.UI
 
                     if (deployedNow)
                     {
-                        string msg = $"Accepted '{offer.Title}' — downloading initial workload!";
+                        string msg = offer.IsClearanceTrial
+                            ? $"Started Qualification Trial '{offer.Title}' — downloading initial workload!"
+                            : $"Accepted '{offer.Title}' — downloading initial workload!";
                         Action<string> cb = _onDeployed;
                         Close();
                         cb?.Invoke(msg);
@@ -145,7 +149,9 @@ namespace ModularServerRack.UI
 
         private static MsrContractOffer FindOfferById(int offerId)
         {
-            if (offerId <= 0) return null;
+            if (offerId == 0) return null;
+            if (offerId < 0)
+                return MsrTradingCatalog.TryGetClearanceOfferById(offerId, out MsrContractOffer clearance, out _) ? clearance : null;
             var offers = MsrHypervisorEngine.AvailableOffers;
             for (int i = 0; i < offers.Count; i++)
             {

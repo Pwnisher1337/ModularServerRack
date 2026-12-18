@@ -95,13 +95,39 @@ namespace ModularServerRack.Simulation
             EnsureOffersPopulated();
             MsrContractOffer offer = null;
             int offerIdx = -1;
-            for (int i = 0; i < MsrHypervisorContext.AvailableOffers.Count; i++)
+            bool isClearanceOffer = false;
+
+            if (offerId < 0 && MsrTradingCatalog.TryGetClearanceOfferById(offerId, out MsrContractOffer clearanceOffer, out MsrTradingRouteDef routeDef))
             {
-                if (MsrHypervisorContext.AvailableOffers[i].OfferId == offerId)
+                if (MsrTradingEngine.IsRouteCommissioned(routeDef.RouteId))
                 {
-                    offer = MsrHypervisorContext.AvailableOffers[i];
-                    offerIdx = i;
-                    break;
+                    feedback = $"'{routeDef.FactionName} — {routeDef.RouteTitle}' is already commissioned!";
+                    return false;
+                }
+                if (!MsrTradingEngine.AreRoutePrereqsMet(routeDef))
+                {
+                    MsrTradingRouteDef pre = MsrTradingCatalog.FindRoute(routeDef.PrereqRouteId);
+                    feedback = $"Commission '{(pre != null ? $"{pre.FactionName} ({pre.RouteTitle})" : routeDef.PrereqRouteId)}' first.";
+                    return false;
+                }
+                if (MsrTradingEngine.FindActiveTrialContract(routeDef.RouteId) != null)
+                {
+                    feedback = $"A Qualification Trial for '{routeDef.FactionName}' is already running!";
+                    return false;
+                }
+                offer = clearanceOffer;
+                isClearanceOffer = true;
+            }
+            else
+            {
+                for (int i = 0; i < MsrHypervisorContext.AvailableOffers.Count; i++)
+                {
+                    if (MsrHypervisorContext.AvailableOffers[i].OfferId == offerId)
+                    {
+                        offer = MsrHypervisorContext.AvailableOffers[i];
+                        offerIdx = i;
+                        break;
+                    }
                 }
             }
             if (offer == null)
@@ -136,10 +162,12 @@ namespace ModularServerRack.Simulation
             string deployPrefix = MsrContractGenerator.BuildDeploymentPrefix(offer.ClientName, offer.Title, contractId, usedPrefixes);
 
             int termDays = offer.Mode == MsrWorkloadMode.SlaContinuous
-                ? MsrCalendarAndMarketMath.ClampTermDays(
-                    offer.TermDays > 0
-                        ? offer.TermDays
-                        : MsrCalendarAndMarketMath.InferLegacyTermDays(offer.Tier, offer.Size, offer.OfferId))
+                ? (isClearanceOffer
+                    ? Math.Max(1, offer.TermDays)
+                    : MsrCalendarAndMarketMath.ClampTermDays(
+                        offer.TermDays > 0
+                            ? offer.TermDays
+                            : MsrCalendarAndMarketMath.InferLegacyTermDays(offer.Tier, offer.Size, offer.OfferId)))
                 : 0;
             float termSec = termDays * MsrCalendarAndMarketMath.ContractDaySeconds;
             MsrBillingCadence cadence = offer.Mode == MsrWorkloadMode.SlaContinuous
@@ -217,7 +245,10 @@ namespace ModularServerRack.Simulation
                 LockedMarketRateMultiplier = lockedMktMult,
                 RenewalState = MsrRenewalState.None,
                 NextScalingTimerSec = 360f + MsrHypervisorContext.Rng.Next(240),
-                HealthNote = "Downloading initial VM images over WAN..."
+                ClearanceRouteId = offer.ClearanceRouteId ?? string.Empty,
+                HealthNote = isClearanceOffer
+                    ? "Downloading Qualification Trial workload over WAN..."
+                    : "Downloading initial VM images over WAN..."
             };
 
             for (int v = 0; v < offer.StartVms; v++)
@@ -232,23 +263,28 @@ namespace ModularServerRack.Simulation
             }
 
             MsrHypervisorContext.ActiveContracts.Add(active);
-            MsrHypervisorContext.AvailableOffers.RemoveAt(offerIdx);
+            if (!isClearanceOffer && offerIdx >= 0 && offerIdx < MsrHypervisorContext.AvailableOffers.Count)
+            {
+                MsrHypervisorContext.AvailableOffers.RemoveAt(offerIdx);
 
-            // Immediately replenish one fresh non-duplicate offer (preserving Dedicated vs Shared & bridge vs long-term slot!)
-            int rank = MsrHypervisorContext.GetReputationRank(offer.Path);
-            int nextTier = MsrContractGenerator.PickTierForRank(rank, offer.Path, MsrHypervisorContext.Rng, preferEntry: false);
-            MsrContractSize nextSize = offer.IsDedicatedGroup
-                ? MsrContractSize.DedicatedGroup
-                : MsrContractGenerator.PickSharedSizeForRank(rank, MsrHypervisorContext.Rng, preferCompact: false);
-            if (nextSize == MsrContractSize.DedicatedGroup)
-                nextTier = Mathf.Clamp(Math.Max(2, nextTier), 2, 4);
-            bool preferLong = offer.IsDedicatedGroup || offer.TermDays >= 10;
-            MsrHypervisorContext.AvailableOffers.Add(MsrContractGenerator.CreateOffer(
-                offer.Path, nextTier, MsrHypervisorContext.NextOfferId++, MsrHypervisorContext.Rng,
-                MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: true), nextSize, preferLong));
+                // Immediately replenish one fresh non-duplicate offer (preserving Dedicated vs Shared & bridge vs long-term slot!)
+                int rank = MsrHypervisorContext.GetReputationRank(offer.Path);
+                int nextTier = MsrContractGenerator.PickTierForRank(rank, offer.Path, MsrHypervisorContext.Rng, preferEntry: false);
+                MsrContractSize nextSize = offer.IsDedicatedGroup
+                    ? MsrContractSize.DedicatedGroup
+                    : MsrContractGenerator.PickSharedSizeForRank(rank, MsrHypervisorContext.Rng, preferCompact: false);
+                if (nextSize == MsrContractSize.DedicatedGroup)
+                    nextTier = Mathf.Clamp(Math.Max(2, nextTier), 2, 4);
+                bool preferLong = offer.IsDedicatedGroup || offer.TermDays >= 10;
+                MsrHypervisorContext.AvailableOffers.Add(MsrContractGenerator.CreateOffer(
+                    offer.Path, nextTier, MsrHypervisorContext.NextOfferId++, MsrHypervisorContext.Rng,
+                    MsrHypervisorContext.BuildExcludedOfferTitles(includeAvailableOffers: true), nextSize, preferLong));
+            }
 
             MsrHypervisorContext.StateRevision++;
-            feedback = $"Accepted '{active.Title}' onto '{cleanGroup}' (VLAN {boundVlanId}) — downloading {active.TransferTotalGb:F1} GB...";
+            feedback = isClearanceOffer
+                ? $"Started Qualification Trial '{active.Title}' on '{cleanGroup}' (VLAN {boundVlanId}) — downloading {active.TransferTotalGb:F1} GB..."
+                : $"Accepted '{active.Title}' onto '{cleanGroup}' (VLAN {boundVlanId}) — downloading {active.TransferTotalGb:F1} GB...";
             return true;
         }
 
@@ -1111,6 +1147,16 @@ namespace ModularServerRack.Simulation
                 if (MsrHypervisorContext.ActiveContracts[i].ContractId == contractId)
                 {
                     MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+
+                    // Route Commissioning Qualification Trials abort cleanly with zero Credit/Rep penalty so players can retry anytime
+                    if (c.IsClearanceTrial)
+                    {
+                        MsrHypervisorContext.ActiveContracts.RemoveAt(i);
+                        MsrContractBillingService.RecordHistory(c, succeeded: false, repDelta: 0, "Qualification Trial aborted (retry anytime)");
+                        MsrHypervisorContext.StateRevision++;
+                        feedback = $"Aborted Qualification Trial '{c.Title}' — no penalty (retry anytime from Trading -> Route Commissioning).";
+                        return true;
+                    }
 
                     // Breaking an active fixed-term SLA contract early applies a scaled buyout fee upfront
                     // then enters the 2-stage Notice Period -> WAN Export offboard workflow.

@@ -92,7 +92,7 @@ namespace ModularServerRack.UI
 
         public void ClearChoice(int offerId)
         {
-            if (offerId > 0)
+            if (offerId != 0)
                 _choices.Remove(offerId);
             _creatingVlan = false;
             _slotHosts.Clear();
@@ -106,7 +106,7 @@ namespace ModularServerRack.UI
 
         public void SeedChoice(int offerId, long scopeId, string clusterName, int vlanId, bool openNewVlan = false)
         {
-            if (offerId <= 0) return;
+            if (offerId == 0) return;
             _choices[offerId] = new OfferDeployChoice
             {
                 ScopeId = scopeId,
@@ -260,7 +260,9 @@ namespace ModularServerRack.UI
                 {
                     float sp = ImGui.GetStyle().ItemSpacing.x;
                     string cancelLbl = "Cancel##DeployCancelBtn";
-                    string accLbl = $"Accept & Deploy ({o.InitialDownloadGb:F1} GB)##DeployAcc_{o.OfferId}";
+                    string accLbl = o.IsClearanceTrial
+                        ? $"Deploy Qualification Trial ({o.InitialDownloadGb:F1} GB)##DeployAcc_{o.OfferId}"
+                        : $"Accept & Deploy ({o.InitialDownloadGb:F1} GB)##DeployAcc_{o.OfferId}";
                     float cancelW = MsrImGuiWidgets.MeasureButtonWidth(cancelLbl);
                     float accW = MsrImGuiWidgets.MeasureButtonWidth(accLbl);
                     float btnsW = cancelW + sp + accW + 4f;
@@ -340,27 +342,35 @@ namespace ModularServerRack.UI
             float spotMkt = MsrGlobalMarketEngine.GetPathMarketMultiplier(o.Path);
             float repYield = MsrGlobalMarketEngine.GetLiveReputationYieldMultiplier(o.Path);
             int dispPay = Math.Max(1, Mathf.RoundToInt(o.PayoutPerCycle * MsrConfig.ContractPayoutMultiplier * spotMkt * repYield));
-            string payTxt = o.Mode == MsrWorkloadMode.SlaContinuous ? $"+{dispPay:N0} Cr/hr" : $"{dispPay:N0} Cr";
+            MsrTradingRouteDef clearanceRoute = o.IsClearanceTrial ? MsrTradingCatalog.FindRoute(o.ClearanceRouteId) : null;
+            string payTxt = o.IsClearanceTrial
+                ? $"Reward: {(clearanceRoute != null ? clearanceRoute.RouteTitle : o.ClientName)} Trade Clearance"
+                : (o.Mode == MsrWorkloadMode.SlaContinuous ? $"+{dispPay:N0} Cr/hr" : $"{dispPay:N0} Cr");
             string termTxt = o.Mode == MsrWorkloadMode.SlaContinuous
-                ? $"{o.TermDays}d {MsrCalendarAndMarketMath.FormatCadenceLabel(o.BillingCadence)}"
+                ? (o.IsClearanceTrial ? $"{o.TermDays}d Qualification SLA" : $"{o.TermDays}d {MsrCalendarAndMarketMath.FormatCadenceLabel(o.BillingCadence)}")
                 : $"Batch · {MsrConsoleFormatters.FormatTimeShort(o.BatchDeadlineSeconds)} deadline";
 
-            string stepBadge = canDeployNow ? "READY TO SIGN"
+            string stepBadge = canDeployNow ? (o.IsClearanceTrial ? "READY TO COMMISSION" : "READY TO SIGN")
                              : !hasCluster ? "STEP 1: CLUSTER"
                              : !hasVlan ? "STEP 1: VLAN"
                              : needsManualPlacement ? $"STEP 2: {assignedSlots}/{_specBuf.Count} VMs"
                              : "CONFIGURE";
-            Vector4 stepCol = canDeployNow ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan;
+            Vector4 stepCol = canDeployNow ? (o.IsClearanceTrial ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.AccentOrange) : MsrImGuiStyle.AccentCyan;
 
             MsrImGuiWidgets.FramedCard(
                 $"DeploySummary_{o.OfferId}",
                 MsrImGuiStyle.CardBg,
                 MsrImGuiStyle.Border,
-                o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentOrange,
+                o.IsClearanceTrial ? MsrImGuiStyle.AccentCyan : (o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentOrange),
                 4f,
                 padR =>
                 {
                     float badgeW = MsrImGuiWidgets.MeasureBadgeWidth(stepBadge) + 4f;
+                    if (o.IsClearanceTrial)
+                    {
+                        MsrImGuiWidgets.Badge("CLEARANCE", MsrImGuiStyle.AccentCyan);
+                        ImGui.SameLine(0f, 5f);
+                    }
                     MsrImGuiWidgets.Badge(o.Mode == MsrWorkloadMode.SlaContinuous ? "SLA" : "BATCH",
                         o.Mode == MsrWorkloadMode.SlaContinuous ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.UnitCompute);
                     ImGui.SameLine(0f, 5f);
@@ -386,7 +396,8 @@ namespace ModularServerRack.UI
 
                     string gpuPart = startAgg.GpuCores > 0 ? $" · {startAgg.GpuCores} vGPU ({startAgg.GpuVramGb}G)" : string.Empty;
                     string vmPart = o.MaxVms > o.MinVms ? $"{o.StartVms} ({o.MinVms}–{o.MaxVms}) VMs" : $"{o.StartVms} VMs";
-                    string line2 = $"{payTxt} ({termTxt} · Spot {spotMkt:F2}x)   ·   {vmPart}: {startAgg.CpuCores} vCPU · {MsrHardwareSpecs.FormatCapacityGb(startAgg.RamGb)}{gpuPart} · {MsrHardwareSpecs.FormatStorageTb(o.StartTotalStorageTb)} SAN ({startAgg.StorageIoGbps:F1} GB/s)   ·   Image {o.InitialDownloadGb:F1} GB";
+                    string rateSuffix = o.IsClearanceTrial ? $" ({termTxt})" : $" ({termTxt} · Spot {spotMkt:F2}x)";
+                    string line2 = $"{payTxt}{rateSuffix}   ·   {vmPart}: {startAgg.CpuCores} vCPU · {MsrHardwareSpecs.FormatCapacityGb(startAgg.RamGb)}{gpuPart} · {MsrHardwareSpecs.FormatStorageTb(o.StartTotalStorageTb)} SAN ({startAgg.StorageIoGbps:F1} GB/s)   ·   Image {o.InitialDownloadGb:F1} GB";
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, line2, Mathf.Max(160f, ImGui.GetContentRegionAvail().x - padR));
                 });
         }

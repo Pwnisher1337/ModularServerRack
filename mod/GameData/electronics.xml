@@ -45,6 +45,20 @@
       </Recipe>
     </RecipeData>
     <RecipeData>
+      <PrefabName>ItemMsrMonitoringMotherboard</PrefabName>
+      <Recipe>
+        <Time>10</Time><Energy>850</Energy>
+        <Silicon>6</Silicon><Copper>4</Copper><Gold>2</Gold>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrOperationsMotherboard</PrefabName>
+      <Recipe>
+        <Time>10</Time><Energy>850</Energy>
+        <Silicon>6</Silicon><Copper>4</Copper><Gold>2</Gold>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
       <PrefabName>ItemMsrDiagnosticCartridge</PrefabName>
       <Recipe>
         <Time>8</Time><Energy>750</Energy>
