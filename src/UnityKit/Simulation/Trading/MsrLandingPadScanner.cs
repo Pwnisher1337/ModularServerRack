@@ -222,7 +222,7 @@ namespace ModularServerRack.Simulation
             note = "Vacuum";
 
             if (MsrUiRuntime.IsPreviewMode || center == null) return;
-            Atmosphere atmos = AtmosphericsController.World?.SampleGlobalAtmosphere(center.WorldGrid);
+            Atmosphere atmos = MsrAtmosCompat.SampleGlobalAtmosphere(AtmosphericsController.World, center.WorldGrid);
             if (atmos == null)
             {
                 note = "Vacuum (0 kPa)";

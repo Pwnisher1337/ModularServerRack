@@ -44,6 +44,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.6.2] — 2026-12-18
+
+### Fixed
+- **Stationeers Hotfix `v0.2.6437.27829` Atmosphere ABI Compatibility (`MsrAtmosCompat`, `MsrRackAudioSystem`, `MsrRackHost`):**
+  - Fixed per-frame `MissingMethodException` spam in `MsrRackAudioSystem` and per-tick errors in `MsrRack12U.OnAtmosphericTick` caused by Stationeers hotfix `v0.2.6437.27829` adding an optional `bool allowCrewModules = true` parameter to `AtmosphericsController.SampleGlobalAtmosphere`.
+  - Added a zero-allocation, thread-safe `MsrAtmosCompat.SampleGlobalAtmosphere(...)` delegate bridge that binds once at startup to either the `(WorldGrid, bool)` or legacy `(WorldGrid)` signature (plus optional-parameter fallback), keeping the mod compatible across both updated and older/rolled-back game builds.
+
+---
+
 ## [0.6.1] — 2026-12-17
 
 ### Added

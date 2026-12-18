@@ -2029,7 +2029,7 @@ namespace ModularServerRack
             {
                 Atmosphere atm = InventoryManager.Parent?.WorldAtmosphere;
                 if (atm == null)
-                    atm = GridController.World?.AtmosphericsController?.SampleGlobalAtmosphere(new WorldGrid(listenerPos));
+                    atm = MsrAtmosCompat.SampleGlobalAtmosphere(GridController.World?.AtmosphericsController, new WorldGrid(listenerPos));
                 if (atm != null)
                 {
                     float p = (float)atm.PressureGassesAndLiquids.ToDouble();
@@ -2048,7 +2048,7 @@ namespace ModularServerRack
             if (p > 0.1f) return p;
             try
             {
-                Atmosphere atm = GridController.World?.AtmosphericsController?.SampleGlobalAtmosphere(rack.WorldGrid);
+                Atmosphere atm = MsrAtmosCompat.SampleGlobalAtmosphere(GridController.World?.AtmosphericsController, rack.WorldGrid);
                 if (atm != null)
                 {
                     float sampled = (float)atm.PressureGassesAndLiquids.ToDouble();

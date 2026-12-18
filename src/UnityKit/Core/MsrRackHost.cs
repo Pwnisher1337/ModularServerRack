@@ -235,9 +235,7 @@ namespace ModularServerRack
 
         internal Assets.Scripts.Atmospherics.Atmosphere SampleRackAtmosphere()
         {
-            return AtmosphericsController != null
-                ? AtmosphericsController.SampleGlobalAtmosphere(WorldGrid)
-                : null;
+            return MsrAtmosCompat.SampleGlobalAtmosphere(AtmosphericsController, WorldGrid);
         }
 
         internal bool IsInsideSealedRoom(Assets.Scripts.Atmospherics.Atmosphere atm)

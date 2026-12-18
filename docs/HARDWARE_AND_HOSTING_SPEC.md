@@ -1,6 +1,6 @@
 # Modular Server Rack (v2) — Hardware Specifications & Hosting Paths
 
-> **Status:** Live Specification (`v0.6.1`) — Matches `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrResearchEngine.cs`, `MsrComputePhysics.cs`, `MsrVeClusterModel.cs`, `MsrSiteTunnelService.cs`, `MsrGlobalMarketEngine.cs`, and `Simulation/Hypervisor/`
+> **Status:** Live Specification (`v0.6.2`) — Matches `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrResearchEngine.cs`, `MsrComputePhysics.cs`, `MsrVeClusterModel.cs`, `MsrSiteTunnelService.cs`, `MsrGlobalMarketEngine.cs`, and `Simulation/Hypervisor/`
 > **Power & Cooling Design Target:** Scaled explicitly for **20–50 Rack Stationeers datacenters** (and dedicated megabases up to **75 Racks**) so multi-row Heavy Cable (`100 kW`) power distribution and vanilla AC cooling loops are genuinely rewarding and achievable in survival Stationeers.
 
 ---
