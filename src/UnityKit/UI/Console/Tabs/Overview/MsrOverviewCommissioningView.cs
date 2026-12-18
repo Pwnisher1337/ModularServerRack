@@ -104,7 +104,7 @@ namespace ModularServerRack.UI
             }
             float actionColW = maxActionW + st.CellPadding.x * 2f + 6f;
 
-            ImGuiTableFlags tblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags tblFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                        ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable("##OvCommissionTbl", 4, tblFlags))
             {

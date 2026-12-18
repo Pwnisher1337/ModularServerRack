@@ -75,10 +75,10 @@ namespace ModularServerRack.UI
 
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
             Vector4 bgCol = hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.CardBg;
+            // Severity is carried by the stripe + status pill; a red outline on top of both was triple-signalling
             Vector4 borderCol = hovered ? stripeCol
-                              : hasCritical ? MsrImGuiStyle.StatusErr
-                              : hasWarn ? new Vector4(MsrImGuiStyle.StatusWarn.x, MsrImGuiStyle.StatusWarn.y, MsrImGuiStyle.StatusWarn.z, 0.55f)
-                              : MsrImGuiStyle.Border;
+                              : hasCritical ? new Vector4(MsrImGuiStyle.StatusErr.x, MsrImGuiStyle.StatusErr.y, MsrImGuiStyle.StatusErr.z, 0.35f)
+                              : MsrImGuiStyle.BorderSubtle;
 
             dl.AddRectFilled(pMin, pMax, MsrImGuiStyle.ToU32(bgCol), 5f);
             dl.AddRectFilled(pMin, new Vector2(pMin.x + 3.5f, pMax.y), MsrImGuiStyle.ToU32(stripeCol), 5f);

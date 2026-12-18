@@ -113,10 +113,7 @@ namespace ModularServerRack.UI
             bool confirmingOff = requiresOffConfirm && _confirmRackOff.IsPending(confirmId) && !ctx.ViewOnly;
 
             string pwrLabel = rack.IsOn ? "Turn Rack OFF" : "Turn Rack ON";
-            string confOffLabel = rackHostedVms > 0 ? $"Confirm OFF ({rackHostedVms} VM)?##RkOffConf" : "Confirm OFF (Floor)?##RkOffConf";
-            float pwrBlockW = !rack.IsCompleted ? 0f
-                            : confirmingOff ? (MsrImGuiWidgets.MeasureButtonWidth(confOffLabel) + st.ItemSpacing.x + MsrImGuiWidgets.MeasureButtonWidth("Keep##RkOffKeep"))
-                            : MsrImGuiWidgets.MeasureButtonWidth(pwrLabel);
+            string confOffLabel = rackHostedVms > 0 ? $"Confirm OFF ({rackHostedVms} VM)?" : "Confirm OFF (Floor)?";
 
             MsrImGuiWidgets.FramedCard("RackCtxCard", MsrImGuiStyle.ChildBg, MsrImGuiStyle.BorderSubtle, stCol, 3.5f, padR =>
             {
@@ -139,10 +136,6 @@ namespace ModularServerRack.UI
                     return;
                 }
 
-                float locateBtnW = MsrLocateButton.MeasureRackButtonWidth(rack);
-                float renameBtnW = MsrImGuiWidgets.MeasureButtonWidth("Rename");
-                float rightBtnsW = locateBtnW + st.ItemSpacing.x + renameBtnW + (pwrBlockW > 0f ? (st.ItemSpacing.x + pwrBlockW) : 0f);
-
                 int groupableCount = MsrConsoleFormatters.CountGroupableServers(rack);
                 bool hasGroupable = groupableCount > 0;
                 string rackGrpState = hasGroupable ? MsrConsoleFormatters.DescribeRackGroupState(rack) : string.Empty;
@@ -150,67 +143,90 @@ namespace ModularServerRack.UI
                 string rackPoolBadge = string.Empty;
                 string rackAssBtnLbl = string.Empty;
                 int rackUnassCount = 0;
-                float clusterCtrlW = hasGroupable
-                    ? MsrGroupPicker.MeasureRackAssignControlsWidth(rack, rackGrpState, canAssign, out rackPoolBadge, out rackAssBtnLbl, out rackUnassCount)
-                    : 0f;
+                if (hasGroupable)
+                    MsrGroupPicker.MeasureRackAssignControlsWidth(rack, rackGrpState, canAssign, out rackPoolBadge, out rackAssBtnLbl, out rackUnassCount);
 
-                float badgeW = MsrImGuiWidgets.MeasureBadgeWidth(stTxt);
-                bool clusterInline = hasGroupable && (140f + badgeW + clusterCtrlW + rightBtnsW + 32f <= availW);
-                float rightBlockW = clusterInline ? (clusterCtrlW + st.ItemSpacing.x + rightBtnsW) : rightBtnsW;
-                float nameBudget = Mathf.Max(80f, availW - badgeW - rightBlockW - 20f);
+                string assignShort = rackUnassCount > 0 ? $"Assign ({rackUnassCount})..." : "Assign...";
+                bool isLocating = MsrLocateBeacon.IsTargetRack(rack.ReferenceId);
+                string locateLbl = isLocating ? "Stop Locate" : "Locate";
+                string pwrHint = !confirmingOff && requiresOffConfirm
+                    ? (rackHostedVms > 0
+                        ? $"Rack hosts {rackHostedVms} active VM(s) — turning power OFF requires 2-step confirmation."
+                        : "Rack contributes to an active Dedicated Group Hardware Floor — turning power OFF requires 2-step confirmation.")
+                    : null;
 
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, MsrImGuiWidgets.TruncateToWidth(rack.DisplayName, nameBudget));
-                ImGui.SameLine();
-                MsrImGuiWidgets.Badge(stTxt, stCol);
+                MsrAction aAssign = MsrAction.Ghost("##rkAss", assignShort, rackUnassCount > 0 ? MsrTone.Ok : MsrTone.Info,
+                    hint: "Assign servers in this rack to MSR-VE clusters.", hintTag: "POOLS", active: rackUnassCount > 0, hidden: !canAssign);
+                MsrAction aLocate = MsrAction.Ghost("##rkLoc", locateLbl, MsrTone.Brand,
+                    hint: isLocating ? "Stop 3D UID Locator Beacon." : "Locate this 12U Rack in 3D with the UID Beacon.",
+                    hintTag: "LOCATE", active: isLocating);
+                MsrAction aRename = MsrAction.Ghost("##rkRen", "Rename", MsrTone.Neutral,
+                    hint: "Rename this 12U Rack nameplate.", hintTag: "RENAME", disabled: ctx.ViewOnly);
+                MsrAction aPower = MsrAction.PrimaryBtn("##rkPwr", pwrLabel, rack.IsOn ? MsrTone.Danger : MsrTone.Ok,
+                    hint: pwrHint, hintTag: "POWER", disabled: ctx.ViewOnly, hidden: !rack.IsCompleted,
+                    hintTone: requiresOffConfirm ? MsrHintTone.Warn : MsrHintTone.Info);
 
-                ImGui.SameLine();
-                MsrImGuiWidgets.AlignRight(rightBlockW + padR, minGap: 8f);
+                MsrAction aConfOff = MsrAction.Danger("##rkConf", confOffLabel, primary: true, separatorBefore: false);
+                MsrAction aKeep = MsrAction.Ghost("##rkKeep", "Keep", MsrTone.Neutral);
 
-                if (clusterInline)
+                float barW = confirmingOff
+                    ? MsrKit.MeasureActionBar(aConfOff, aKeep)
+                    : MsrKit.MeasureActionBar(aAssign, aLocate, aRename, aPower);
+                float poolW = hasGroupable ? (MsrKit.MeasureTag(rackPoolBadge) + MsrImGuiStyle.Space2) : 0f;
+                float reserve = Mathf.Min(barW, availW * 0.52f) + poolW + padR;
+
+                MsrKit.EntityTitle(rack.DisplayName, stTxt, stCol, reserve);
+                if (hasGroupable)
                 {
-                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, rackPoolBadge, rackAssBtnLbl, rackUnassCount, canAssign, snap);
-                    ImGui.SameLine();
+                    Vector4 poolCol = rackGrpState == "UNASSIGNED" ? MsrImGuiStyle.StatusWarn
+                                    : rackGrpState == "MIXED GROUPS" ? MsrImGuiStyle.AccentCyan
+                                    : MsrImGuiStyle.AccentOrange;
+                    ImGui.SameLine(0f, MsrImGuiStyle.Space2);
+                    MsrKit.CellAlignToFrame(MsrKit.PillHeight);
+                    MsrKit.Tag(rackPoolBadge, poolCol);
                 }
 
-                MsrLocateButton.DrawRackButton("RackLocateBtn", rack);
-
-                ImGui.SameLine();
-                if (ctx.ControlButton("Rename##RackRenameBtn", MsrImGuiStyle.ToneDark))
-                    renameState.Begin(rackKey, MsrConsoleContext.GetInitialRenameText(rack.RackRef));
-
-                if (rack.IsCompleted)
+                if (confirmingOff)
                 {
-                    ImGui.SameLine();
-                    if (confirmingOff)
+                    int ca = MsrKit.ActionBar("##rkConfBar", aConfOff, aKeep, rightAlign: true, allowOverflow: false);
+                    if (ca == 0)
                     {
-                        if (ctx.ControlButton(confOffLabel, MsrImGuiStyle.ToneDanger))
-                        {
-                            _confirmRackOff.Clear();
-                            MsrNetworkSnapshot.ToggleRackPower(rack.RackRef, ctx.Motherboard);
-                            ctx.RequestRefresh();
-                        }
-                        ImGui.SameLine();
-                        if (MsrImGuiWidgets.Button("Keep##RkOffKeep", MsrImGuiStyle.ToneDark))
-                            _confirmRackOff.Clear();
+                        _confirmRackOff.Clear();
+                        MsrNetworkSnapshot.ToggleRackPower(rack.RackRef, ctx.Motherboard);
+                        ctx.RequestRefresh();
                     }
-                    else if (ctx.ControlButton(pwrLabel, rack.IsOn ? MsrImGuiStyle.ToneDanger : MsrImGuiStyle.ToneOk))
+                    else if (ca == 1)
                     {
-                        if (requiresOffConfirm)
-                        {
-                            _confirmRackOff.Arm(confirmId, 6f);
-                        }
-                        else
-                        {
-                            MsrNetworkSnapshot.ToggleRackPower(rack.RackRef, ctx.Motherboard);
-                            ctx.RequestRefresh();
-                        }
+                        _confirmRackOff.Clear();
                     }
-                    if (!confirmingOff && requiresOffConfirm && ImGui.IsItemHovered())
+                }
+                else
+                {
+                    int ra = MsrKit.ActionBar("##rkActBar", aAssign, aLocate, aRename, aPower, rightAlign: true, allowOverflow: true,
+                        overflowHint: "Assign, Locate, or Rename this rack.");
+                    switch (ra)
                     {
-                        string warnTip = rackHostedVms > 0
-                            ? $"Rack hosts {rackHostedVms} active VM(s) — turning power OFF requires 2-step confirmation."
-                            : "Rack contributes to an active Dedicated Group Hardware Floor — turning power OFF requires 2-step confirmation.";
-                        MsrImGuiWidgets.SetHoverHint(warnTip, MsrHintTone.Warn, "POWER");
+                        case 0:
+                            ctx.HardwareAssignPopup.OpenForRack(snap, rack);
+                            break;
+                        case 1:
+                            if (isLocating) MsrLocateBeacon.Stop();
+                            else MsrLocateBeacon.StartLocateRack(rack.ReferenceId, rack.DisplayName);
+                            break;
+                        case 2:
+                            renameState.Begin(rackKey, MsrConsoleContext.GetInitialRenameText(rack.RackRef));
+                            break;
+                        case 3:
+                            if (requiresOffConfirm)
+                            {
+                                _confirmRackOff.Arm(confirmId, 6f);
+                            }
+                            else
+                            {
+                                MsrNetworkSnapshot.ToggleRackPower(rack.RackRef, ctx.Motherboard);
+                                ctx.RequestRefresh();
+                            }
+                            break;
                     }
                 }
 
@@ -277,9 +293,6 @@ namespace ModularServerRack.UI
                         ImGui.PopTextWrapPos();
                     }
                 }
-
-                if (hasGroupable && !clusterInline)
-                    MsrGroupPicker.DrawRackClusterSelector(ctx, rack, rackGrpState, rackPoolBadge, rackAssBtnLbl, rackUnassCount, canAssign, snap);
             });
         }
 
@@ -350,7 +363,7 @@ namespace ModularServerRack.UI
                 string comboPreview = hasGroup ? unit.GroupName : "Unassigned";
                 float comboOrBadgeW = !hasGroupControls ? 0f
                                     : !ctx.ViewOnly ? MsrImGuiWidgets.MeasureComboWidth(comboPreview, minWidth: 145f, maxWidth: 340f)
-                                    : MsrImGuiWidgets.MeasureBadgeWidth(hasGroup ? unit.GroupName : "UNASSIGNED");
+                                    : MsrImGuiWidgets.MeasureText(hasGroup ? unit.GroupName : "Unassigned").x + 4f;
                 float openGrpW = hasGroup ? (st.ItemSpacing.x + MsrImGuiWidgets.MeasureButtonWidth("Open Group")) : 0f;
                 float groupControlsW = hasGroupControls ? (grpLabelW + st.ItemSpacing.x + comboOrBadgeW + openGrpW) : 0f;
 
@@ -366,9 +379,11 @@ namespace ModularServerRack.UI
                     ImGui.SameLine();
                 }
 
+                MsrKit.CellAlignText();
                 MsrImGuiWidgets.TextColored(accent, MsrImGuiWidgets.TruncateToWidth(unit.DisplayName, nameBudget));
-                ImGui.SameLine();
-                MsrImGuiWidgets.Badge(posBadge, accent);
+                ImGui.SameLine(0f, 8f);
+                MsrKit.CellAlignToFrame(MsrKit.PillHeight);
+                MsrKit.Tag(posBadge, MsrImGuiStyle.TextSecondary);
 
                 if (groupInline)
                 {

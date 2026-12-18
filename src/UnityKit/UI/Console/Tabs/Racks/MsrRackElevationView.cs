@@ -310,10 +310,11 @@ namespace ModularServerRack.UI
                                          snap != null &&
                                          MsrHypervisorEngine.FindDedicatedContractForGroup(snap, unit.GroupName) != null;
                     string r3Left = !string.IsNullOrEmpty(unit.GroupName)
-                        ? (unitDedicated ? $"[DED · {unit.GroupName}]" : $"[{unit.GroupName}]")
+                        ? (unitDedicated ? $"DED · {unit.GroupName}" : unit.GroupName)
                         : "Unassigned";
+                    // Cluster names are plain secondary text (orange is reserved for "selected")
                     Vector4 r3LeftCol = unitDedicated ? MsrImGuiStyle.GetTierVec(4)
-                                      : !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.AccentOrange
+                                      : !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.TextSecondary
                                       : MsrImGuiStyle.TextMuted;
 
                     string r3Right = string.Empty;
@@ -393,9 +394,9 @@ namespace ModularServerRack.UI
                     else
                     {
                         r2Right = !string.IsNullOrEmpty(unit.GroupName)
-                            ? $"[{unit.GroupName}]"
+                            ? unit.GroupName
                             : $"{unit.PopulatedSlots}/{unit.TotalSlots}";
-                        r2RightCol = !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.AccentOrange : accent;
+                        r2RightCol = !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.TextSecondary : accent;
                     }
                     string r2RightFit = MsrImGuiWidgets.TruncateToWidth(r2Right, Mathf.Max(40f, rowContentW * 0.48f));
                     float r2RightW = ImGui.CalcTextSize(r2RightFit).x;
@@ -520,8 +521,8 @@ namespace ModularServerRack.UI
                     float grpBudget = textRightEdge - r2RightW - 8f - grpLeftX;
                     if (grpBudget >= 32f)
                     {
-                        string grpTxt = !string.IsNullOrEmpty(unit.GroupName) ? $"[{unit.GroupName}]" : "Unassigned";
-                        Vector4 grpCol = !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted;
+                        string grpTxt = !string.IsNullOrEmpty(unit.GroupName) ? unit.GroupName : "Unassigned";
+                        Vector4 grpCol = !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted;
                         dl.AddText(new Vector2(grpLeftX, row2Y), MsrImGuiStyle.ToU32(grpCol),
                             MsrImGuiWidgets.TruncateToWidth(grpTxt, grpBudget));
                     }
@@ -882,8 +883,8 @@ namespace ModularServerRack.UI
                         float grpBudget = (r2RightEdge - vmW - 6f) - (tMin.x + 7f);
                         if (grpBudget >= 28f)
                         {
-                            string grpTxt = !string.IsNullOrEmpty(blade.GroupName) ? $"[{blade.GroupName}]" : $"B{b + 1}";
-                            Vector4 grpCol = !string.IsNullOrEmpty(blade.GroupName) ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted;
+                            string grpTxt = !string.IsNullOrEmpty(blade.GroupName) ? blade.GroupName : $"B{b + 1}";
+                            Vector4 grpCol = !string.IsNullOrEmpty(blade.GroupName) ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted;
                             dl.AddText(new Vector2(tMin.x + 7f, r2Y), MsrImGuiStyle.ToU32(grpCol),
                                 MsrImGuiWidgets.TruncateToWidth(grpTxt, grpBudget));
                         }

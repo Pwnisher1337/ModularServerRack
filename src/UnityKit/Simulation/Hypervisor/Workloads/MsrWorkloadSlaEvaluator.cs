@@ -168,6 +168,7 @@ namespace ModularServerRack.Simulation
         private static readonly List<MsrVmInstance> _fastPathCommittedScratch = new List<MsrVmInstance>(128);
         private static readonly HashSet<MsrVmInstance> _offlinePinnedVmsScratch = new HashSet<MsrVmInstance>();
         private static readonly Dictionary<MsrVmInstance, float> _vmEstMhzByVm = new Dictionary<MsrVmInstance, float>(256);
+        private static readonly Dictionary<MsrVmInstance, int> _vmTierByVm = new Dictionary<MsrVmInstance, int>(256);
         private static readonly Dictionary<MsrVmInstance, MsrComputeHostSlot> _placedHostByVm = new Dictionary<MsrVmInstance, MsrComputeHostSlot>(256);
         private static readonly HashSet<string> _scaleRoleSetScratch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -361,9 +362,11 @@ namespace ModularServerRack.Simulation
             var prepStates = _prepStatesScratch;
             var eligibleByGroup = _eligibleByGroup;
             var vmEstMhzByVm = _vmEstMhzByVm;
+            var vmTierByVm = _vmTierByVm;
             prepStates.Clear();
             eligibleByGroup.Clear();
             vmEstMhzByVm.Clear();
+            vmTierByVm.Clear();
             _offlinePinnedVmsScratch.Clear();
 
             for (int ci = 0; ci < contracts.Count; ci++)
@@ -736,6 +739,7 @@ namespace ModularServerRack.Simulation
 
                     prep.EligibleVms.Add(vm);
                     vmEstMhzByVm[vm] = MsrContractGenerator.EstimateVmBaselineMhz(c.Tier, c.Path, vm.Name, vm.CpuCores, c.DiurnalProfile);
+                    vmTierByVm[vm] = c.Tier;
                     if (!eligibleByGroup.TryGetValue(c.GroupName, out var grpVmList))
                     {
                         grpVmList = RentScratchVmList();
@@ -823,7 +827,7 @@ namespace ModularServerRack.Simulation
                 if (_groupPackSubsetScratch.Count > 0)
                 {
                     MsrPlacementPolicy policy = MsrHypervisorContext.GetGroupPlacementPolicy(net.ScopeId, grpName);
-                    MsrVmPlacementScheduler.PlaceGroupVmsStrict(hosts, _groupPackSubsetScratch, vmEstMhzByVm, policy, placedHostByVm);
+                    MsrVmPlacementScheduler.PlaceGroupVmsStrict(hosts, _groupPackSubsetScratch, vmEstMhzByVm, policy, placedHostByVm, vmTierByVm);
                 }
             }
 
@@ -1678,6 +1682,7 @@ namespace ModularServerRack.Simulation
             placedContracts.Clear();
             _placedHostByVm.Clear();
             _vmEstMhzByVm.Clear();
+            _vmTierByVm.Clear();
             _offlinePinnedVmsScratch.Clear();
             _groupPackSubsetScratch.Clear();
         }

@@ -16,6 +16,7 @@ namespace ModularServerRack.UI
     {
         private const float LeftRailWidth = 274f;
         private string _searchFilter = string.Empty;
+        private readonly MsrTableColumn[] _catCols = new MsrTableColumn[5];
 
         public void Reset()
         {
@@ -150,9 +151,8 @@ namespace ModularServerRack.UI
                 if (d.NetworkScopeId != 0L && snap.ScopeId != 0L && d.NetworkScopeId != snap.ScopeId) continue;
                 shown++;
 
-                Vector4 stripeCol = d.IsStalled ? MsrImGuiStyle.StatusErr
-                                  : d.Phase == MsrFreightDeliveryPhase.InTransit ? MsrImGuiStyle.AccentOrange
-                                  : MsrImGuiStyle.AccentCyan;
+                // In transit is the normal state (Info); only a stalled shuttle is coloured as a problem
+                Vector4 stripeCol = d.IsStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentCyan;
 
                 MsrImGuiWidgets.FramedCard(
                     $"ActiveShuttle_{d.DeliveryId}",
@@ -164,30 +164,21 @@ namespace ModularServerRack.UI
                     {
                         string phaseBadge = FormatDeliveryPhaseBadge(d.Phase);
                         string recallLbl = $"Recall (85% Refund)##Recall_{d.DeliveryId}";
-                        bool canRecall = !d.RecallRequested &&
+                        bool canRecall = !ctx.ViewOnly && !d.RecallRequested &&
                                          d.Phase != MsrFreightDeliveryPhase.ClosingDoors &&
                                          d.Phase != MsrFreightDeliveryPhase.Departing;
-                        float rightW = MsrImGuiWidgets.MeasureBadgeWidth(phaseBadge)
-                                     + (canRecall ? MsrImGuiWidgets.MeasureButtonWidth(recallLbl) + 8f : 0f)
-                                     + padR + 6f;
+                        float rightW = (canRecall ? MsrNav.MeasureGhostButton("Recall") + 8f : 0f) + padR + 6f;
 
-                        MsrImGuiWidgets.Badge("SHUTTLE", stripeCol);
-                        ImGui.SameLine(0f, 6f);
-                        float leftBudget = Mathf.Max(120f, ImGui.GetContentRegionAvail().x - rightW);
                         string countInfo = d.Phase == MsrFreightDeliveryPhase.InTransit
                             ? $"{d.TotalUnits:N0} units inbound"
                             : $"{d.DeliveredUnits:N0}/{d.TotalUnits:N0} delivered";
-                        MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary,
-                            $"{d.FactionName} ({d.ShuttleType}) -> {d.PadName}   ·   {countInfo}",
-                            leftBudget);
+                        MsrKit.EntityTitle($"{d.FactionName} -> {d.PadName}", phaseBadge, d.IsStalled ? MsrTone.Danger : MsrTone.Info, rightW);
 
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
-                        MsrImGuiWidgets.Badge(phaseBadge, stripeCol);
                         if (canRecall)
                         {
-                            ImGui.SameLine(0f, 6f);
-                            if (ctx.ControlButton(recallLbl, MsrImGuiStyle.ToneDanger))
+                            ImGui.SameLine();
+                            MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
+                            if (MsrNav.GhostButton($"Recall##Recall_{d.DeliveryId}", hoverTone: MsrTone.Danger) && !ctx.GuardPreviewMutation("Recall shuttle"))
                             {
                                 if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
                                     ctx.Motherboard.SendRecallFreightShuttle(d.DeliveryId);
@@ -196,13 +187,16 @@ namespace ModularServerRack.UI
                                 localFb.Show($"Recalling {d.FactionName} shuttle from '{d.PadName}' (85% refund on remaining cargo)...", 4.5f, MsrImGuiStyle.StatusWarn);
                                 ctx.RequestRefresh();
                             }
+                            if (ImGui.IsItemHovered())
+                                MsrImGuiWidgets.SetHoverHint("Recall the shuttle: 85% refund on cargo not yet delivered.", MsrHintTone.Warn, "RECALL");
                         }
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"{d.ShuttleType} shuttle  ·  {countInfo}");
 
                         float barFrac = d.Phase == MsrFreightDeliveryPhase.InTransit ? d.TransitFraction : d.ProgressFraction;
                         string barOverlay = string.IsNullOrEmpty(d.StatusNote)
                             ? $"{d.DeliveredUnits:N0}/{d.TotalUnits:N0}"
                             : d.StatusNote;
-                        MsrImGuiWidgets.UsageBar(barFrac, barOverlay, stripeCol, height: 18f);
+                        MsrImGuiWidgets.UsageBar(barFrac, barOverlay, stripeCol);
                     });
                 ImGui.Spacing();
             }
@@ -300,21 +294,14 @@ namespace ModularServerRack.UI
             float height,
             Action<string> onOrderDispatched)
         {
-            ImGuiTableFlags flags = ImGuiTableFlags.RowBg |
-                                    ImGuiTableFlags.BordersInnerH |
-                                    ImGuiTableFlags.ScrollY |
-                                    ImGuiTableFlags.SizingStretchProp;
+            _catCols[0] = MsrTableColumn.Stretch("Item", 2.2f);
+            _catCols[1] = MsrTableColumn.Fixed("Category", 108f);
+            _catCols[2] = MsrTableColumn.Stretch("Notes", 2.1f);
+            _catCols[3] = MsrTableColumn.Fixed(route.IsGasTankerRoute ? "Price / 100m" : "Price / unit", 98f);
+            _catCols[4] = MsrTableColumn.Actions(MsrKit.MeasureRowAction("In cart · 9,999") + 12f, "##order");
 
-            if (!ImGui.BeginTable("##TradingCatalogTbl", 5, flags, new Vector2(0f, Mathf.Max(90f, height))))
+            if (!MsrKit.BeginDataTable("##TradingCatalogTbl", _catCols, maxHeight: Mathf.Max(90f, height), alignToFrame: true))
                 return;
-
-            ImGui.TableSetupScrollFreeze(0, 1);
-            ImGui.TableSetupColumn("Item / Commodity", ImGuiTableColumnFlags.WidthStretch, 2.2f);
-            ImGui.TableSetupColumn("Category", ImGuiTableColumnFlags.WidthFixed, 108f);
-            ImGui.TableSetupColumn("Packing & Notes", ImGuiTableColumnFlags.WidthStretch, 2.1f);
-            ImGui.TableSetupColumn(route.IsGasTankerRoute ? "Price / 100m" : "Price / Unit", ImGuiTableColumnFlags.WidthFixed, 98f);
-            ImGui.TableSetupColumn("Order", ImGuiTableColumnFlags.WidthFixed, 128f);
-            ImGui.TableHeadersRow();
 
             string filter = (_searchFilter ?? string.Empty).Trim();
 
@@ -329,40 +316,33 @@ namespace ModularServerRack.UI
 
                 int cartQty = ctx.FreightOrderPopup.GetItemQuantity(route.RouteId, it.ItemId);
 
-                ImGui.TableNextRow();
-                ImGui.TableNextColumn();
-                MsrImGuiWidgets.TextEllipsis(cartQty > 0 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextPrimary, it.DisplayName);
+                MsrKit.DataRow(i, selected: cartQty > 0);
+                MsrKit.CellText(it.DisplayName, MsrImGuiStyle.TextPrimary);
 
-                ImGui.TableNextColumn();
                 Vector4 catCol = it.RequiresRefrigerated ? MsrImGuiStyle.AccentCyan
                                : it.CargoKind == MsrFreightCargoKind.BulkGas ? MsrImGuiStyle.UnitStorage
                                : it.Genes != null ? MsrImGuiStyle.StatusOk
                                : MsrImGuiStyle.TextSecondary;
-                MsrImGuiWidgets.TextEllipsis(catCol, it.Category);
+                MsrKit.CellText(it.Category, catCol);
+                MsrKit.CellText(it.Note, MsrImGuiStyle.TextMuted, it.Note, it.DisplayName);
+                MsrKit.CellRight($"{MsrTradingCatalog.GetEffectiveUnitPrice(it):N0} Cr", MsrImGuiStyle.TextPrimary);
 
-                ImGui.TableNextColumn();
-                MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted, it.Note);
-
-                ImGui.TableNextColumn();
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"{MsrTradingCatalog.GetEffectiveUnitPrice(it):N0} Cr");
-
-                ImGui.TableNextColumn();
                 if (!commissioned)
                 {
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Locked");
+                    MsrKit.CellSingleAction($"##ord_{it.ItemId}", "Locked", MsrTone.Info, disabled: true);
                 }
                 else
                 {
-                    string btnLbl = cartQty > 0
-                        ? $"Edit ({cartQty:N0})...##ord_{it.ItemId}"
-                        : $"Order...##ord_{it.ItemId}";
-                    MsrButtonTone tone = cartQty > 0 ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary;
-                    if (MsrImGuiWidgets.Button(btnLbl, tone, minWidth: 108f))
+                    // In-cart rows are highlighted and their action is "on"; others are a quiet ghost action
+                    string lbl = cartQty > 0 ? $"In cart · {cartQty:N0}" : "Order...";
+                    if (MsrKit.CellSingleAction($"##ord_{it.ItemId}", lbl, MsrTone.Brand, active: cartQty > 0))
                         ctx.FreightOrderPopup.OpenForItem(route.RouteId, it.ItemId, onOrderDispatched);
                 }
+
+                MsrKit.EndDataRow();
             }
 
-            ImGui.EndTable();
+            MsrKit.EndDataTable();
         }
 
         private static void DrawSlimManifestFooter(

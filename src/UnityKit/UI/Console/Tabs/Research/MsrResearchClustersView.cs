@@ -107,23 +107,22 @@ namespace ModularServerRack.UI
 
             MsrTimedBanner localFeedback = feedback;
             ImGuiStylePtr style = ImGui.GetStyle();
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
-                                    ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+            ImGuiTableFlags flags = MsrKit.DataTableFlags;
 
             if (ImGui.BeginTable("##RdFedClustersTbl", 6, flags))
             {
                 try
                 {
-                    float roleW = Mathf.Max(110f, MsrImGuiWidgets.MeasureBadgeWidth("PRODUCTION") + style.CellPadding.x * 2f);
+                    float roleW = Mathf.Max(110f, MsrKit.MeasureTag("Production") + style.CellPadding.x * 2f);
                     float actW = Mathf.Max(148f, MsrImGuiWidgets.MeasureButtonWidth("Switch to R&D Lab") + style.CellPadding.x * 2f);
 
-                    ImGui.TableSetupColumn("Site & Role", ImGuiTableColumnFlags.WidthFixed, roleW + 58f);
+                    ImGui.TableSetupColumn("Site · Role", ImGuiTableColumnFlags.WidthFixed, roleW + 58f);
                     ImGui.TableSetupColumn("Cluster", ImGuiTableColumnFlags.WidthStretch, 0.90f);
                     ImGui.TableSetupColumn("Hardware Pool", ImGuiTableColumnFlags.WidthStretch, 1.15f);
-                    ImGui.TableSetupColumn("Live Lab Fleet & Output", ImGuiTableColumnFlags.WidthStretch, 1.25f);
-                    ImGui.TableSetupColumn("Lab / Lock Status", ImGuiTableColumnFlags.WidthStretch, 1.25f);
-                    ImGui.TableSetupColumn("Role Control", ImGuiTableColumnFlags.WidthFixed, actW);
-                    ImGui.TableHeadersRow();
+                    ImGui.TableSetupColumn("Lab Fleet & Output", ImGuiTableColumnFlags.WidthStretch, 1.25f);
+                    ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthStretch, 1.25f);
+                    ImGui.TableSetupColumn("##role", ImGuiTableColumnFlags.WidthFixed, actW);
+                    MsrKit.TableHeaders();
 
                     float rowH = Mathf.Max(MsrImGuiWidgets.FrameHeight + 12f, Mathf.Ceil(MsrImGuiWidgets.LineHeight * 2f + 10f));
                     for (int i = 0; i < _rows.Count; i++)
@@ -189,24 +188,26 @@ namespace ModularServerRack.UI
 
                 // Col 0: Site + Role Badge
                 ImGui.TableSetColumnIndex(0);
-                MsrImGuiWidgets.TextEllipsis(row.IsLocal ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.AccentCyan,
-                    row.IsLocal ? $"{row.SiteLabel} (Local)" : $"{row.SiteLabel} (Tunnel)");
+                MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, row.SiteLabel);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint(row.IsLocal ? $"{row.SiteLabel}: this console's local site." : $"{row.SiteLabel}: remote site over a firewall tunnel.", MsrHintTone.Info, "SITE");
                 if (isLab)
-                    MsrImGuiWidgets.Badge("R&D LAB", MsrImGuiStyle.AccentCyan);
+                    MsrKit.Tag("R&D Lab", MsrImGuiStyle.AccentViolet);
                 else
-                    MsrImGuiWidgets.Badge("PRODUCTION", MsrImGuiStyle.TextSecondary);
+                    MsrKit.Tag("Production", MsrImGuiStyle.TextSecondary);
 
                 // Col 1: Cluster Name (clickable -> MSR-VE) + Contract lock note
                 ImGui.TableSetColumnIndex(1);
-                MsrVmTableView.DrawClickableGroupPrefix(ctx, grp.GroupName, grp.GroupName);
-                if (ImGui.IsItemClicked())
+                if (MsrKit.LinkText(grp.GroupName, MsrImGuiStyle.TextPrimary))
                     ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterRoot, snap.ScopeId);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint($"Open cluster '{grp.GroupName}' in MSR-VE.", MsrHintTone.Info, "CLUSTER");
                 if (blockingContracts > 0)
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"{blockingContracts} Active Contract(s)");
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, blockingContracts == 1 ? "1 active contract" : $"{blockingContracts} active contracts");
                 else if (isLab)
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, "Dedicated to R&D");
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Dedicated to R&D");
                 else
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Idle Production Pool");
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Idle");
 
                 // Col 2: Hardware Pool
                 ImGui.TableSetColumnIndex(2);
@@ -229,18 +230,17 @@ namespace ModularServerRack.UI
                     string outTxt = rp > 0.01f
                         ? $"{rp:F1} RP/s · Delay {tel.AvgDelayMs:F0}ms · Eff {tel.Efficiency * 100f:F0}%"
                         : $"Delay {tel.AvgDelayMs:F0}ms · SAN {MsrHardwareSpecs.FormatStorageTb(tel.ReservedRdStorageTb)}";
-                    MsrImGuiWidgets.TextColored(tel.QueuedVmCount > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute, vmTxt);
+                    MsrImGuiWidgets.TextColored(tel.QueuedVmCount > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextPrimary, vmTxt);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, outTxt);
                 }
                 else if (isLab)
                 {
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Standby R&D Lab");
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Ready for active project");
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Standby");
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Ready for a project");
                 }
                 else
                 {
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Production Mode");
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Switch role when idle for R&D");
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "—");
                 }
 
                 // Col 4: Status Note
@@ -258,8 +258,10 @@ namespace ModularServerRack.UI
                 }
                 else if (blockingContracts > 0)
                 {
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.StatusWarn,
-                        $"Locked: evacuate or finish {blockingContracts} contract(s) before converting to R&D Lab.");
+                    // Not a fault: just why the role can't change yet (full text in the hint bar)
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, "In use by contracts");
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint($"Evacuate or finish {blockingContracts} contract(s) before converting this cluster to an R&D Lab.", MsrHintTone.Info, "LOCK");
                 }
                 else
                 {
@@ -280,7 +282,7 @@ namespace ModularServerRack.UI
                 }
                 else if (blockingContracts > 0)
                 {
-                    MsrImGuiWidgets.ControlButton($"Locked ({blockingContracts})##RdLock_{snap.ScopeId}_{index}", MsrImGuiStyle.ToneDark, disabled: true);
+                    MsrKit.RowAction($"##RdLock_{snap.ScopeId}_{index}", "-> R&D Lab", MsrTone.Ok, disabled: true);
                     if (ImGui.IsItemHovered())
                         MsrImGuiWidgets.SetHoverHint($"Cannot become R&D Lab while {blockingContracts} Production Contract(s) are assigned or migrating here.", MsrHintTone.Warn, "LOCK");
                 }

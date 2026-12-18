@@ -17,6 +17,7 @@ namespace ModularServerRack.UI
     {
         private readonly Dictionary<string, int> _cartByItemId = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly List<MsrFreightManifestLine> _manifestScratch = new List<MsrFreightManifestLine>(16);
+        private readonly MsrTableColumn[] _manifestCols = new MsrTableColumn[5];
         private string _cartRouteId = string.Empty;
         private string _focusItemId = string.Empty;
         private bool _isOpen;
@@ -397,7 +398,7 @@ namespace ModularServerRack.UI
                                     : holdFrac >= 0.85f ? MsrImGuiStyle.StatusWarn
                                     : MsrImGuiStyle.AccentCyan;
                     string holdOverlay = $"{shuttleType} Hold: {totalStacks}/{padMaxStacks} {capWord}  ·  Orbital Transit: {FormatEta(transitSec)}";
-                    MsrImGuiWidgets.UsageBar(holdFrac, holdOverlay, holdCol, height: 18f);
+                    MsrImGuiWidgets.UsageBar(holdFrac, holdOverlay, holdCol);
                     ImGui.Spacing();
 
                     if (_manifestScratch.Count == 0)
@@ -406,17 +407,16 @@ namespace ModularServerRack.UI
                         return;
                     }
 
-                    float tblH = Mathf.Clamp(_manifestScratch.Count * (MsrImGuiWidgets.FrameHeight + 4f) + MsrImGuiWidgets.LineHeight + 14f, 64f, 155f);
-                    if (ImGui.BeginTable("##PopupManifestTbl", 5, ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.ScrollY | ImGuiTableFlags.SizingStretchProp, new Vector2(0f, tblH)))
-                    {
-                        ImGui.TableSetupScrollFreeze(0, 1);
-                        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 2.2f);
-                        ImGui.TableSetupColumn("Qty", ImGuiTableColumnFlags.WidthFixed, 72f);
-                        ImGui.TableSetupColumn("Packed", ImGuiTableColumnFlags.WidthFixed, 105f);
-                        ImGui.TableSetupColumn("Subtotal", ImGuiTableColumnFlags.WidthFixed, 92f);
-                        ImGui.TableSetupColumn("Edit", ImGuiTableColumnFlags.WidthFixed, 108f);
-                        ImGui.TableHeadersRow();
+                    float tblH = Mathf.Clamp(_manifestScratch.Count * (MsrKit.DataRowHeight + 4f) + MsrImGuiWidgets.LineHeight + 16f, 64f, 155f);
+                    float actW = MsrKit.MeasureRowActionsWidth("Edit", "Remove") + 16f;
+                    _manifestCols[0] = MsrTableColumn.Stretch("Item", 2.2f);
+                    _manifestCols[1] = MsrTableColumn.Fixed("Qty", 72f);
+                    _manifestCols[2] = MsrTableColumn.Fixed("Packed", 105f);
+                    _manifestCols[3] = MsrTableColumn.Fixed("Subtotal", 92f);
+                    _manifestCols[4] = MsrTableColumn.Actions(actW, "##edit");
 
+                    if (MsrKit.BeginDataTable("##PopupManifestTbl", _manifestCols, maxHeight: tblH))
+                    {
                         for (int i = 0; i < _manifestScratch.Count; i++)
                         {
                             MsrFreightManifestLine ln = _manifestScratch[i];
@@ -424,28 +424,23 @@ namespace ModularServerRack.UI
                             int st = cat != null ? cat.ComputeRequiredStacks(ln.OrderedUnits) : ln.OrderedUnits;
                             bool isFocus = string.Equals(ln.ItemId, _focusItemId, StringComparison.OrdinalIgnoreCase);
 
-                            ImGui.TableNextRow();
-                            ImGui.TableNextColumn();
-                            MsrImGuiWidgets.TextEllipsis(isFocus ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextPrimary, ln.DisplayName);
-
-                            ImGui.TableNextColumn();
-                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, $"{ln.OrderedUnits:N0}");
-
-                            ImGui.TableNextColumn();
+                            MsrKit.DataRow(i, selected: isFocus);
+                            MsrKit.CellText(ln.DisplayName, isFocus ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextPrimary);
+                            MsrKit.CellRight($"{ln.OrderedUnits:N0}", MsrImGuiStyle.TextPrimary);
                             string stLbl = route.IsGasTankerRoute ? $"{st} lot{(st == 1 ? "" : "s")}" : $"{st} stack{(st == 1 ? "" : "s")}";
-                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, stLbl);
+                            MsrKit.CellText(stLbl, MsrImGuiStyle.AccentCyan);
+                            MsrKit.CellRight($"{ln.OrderedUnits * ln.PricePerUnitCr:N0} Cr", MsrImGuiStyle.AccentOrange);
 
-                            ImGui.TableNextColumn();
-                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentOrange, $"{ln.OrderedUnits * ln.PricePerUnitCr:N0} Cr");
+                            int act = MsrKit.CellActions(
+                                "##mAct",
+                                MsrAction.Ghost("##ed", "Edit", MsrTone.Brand, active: isFocus),
+                                MsrAction.Danger("##rm", "Remove", hint: $"Remove {ln.DisplayName} from manifest."));
+                            if (act == 0) _focusItemId = ln.ItemId;
+                            else if (act == 1) _cartByItemId.Remove(ln.ItemId);
 
-                            ImGui.TableNextColumn();
-                            if (MsrImGuiWidgets.Button($"Edit##ed_{ln.ItemId}", isFocus ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary, minWidth: 48f))
-                                _focusItemId = ln.ItemId;
-                            ImGui.SameLine(0f, 4f);
-                            if (MsrImGuiWidgets.Button($"X##rm_{ln.ItemId}", MsrImGuiStyle.ToneDanger, minWidth: 28f))
-                                _cartByItemId.Remove(ln.ItemId);
+                            MsrKit.EndDataRow();
                         }
-                        ImGui.EndTable();
+                        MsrKit.EndDataTable();
                     }
                 });
         }

@@ -130,17 +130,17 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             // Sub-tab switcher bar + inline timed feedback banner
-            if (MsrImGuiWidgets.Button("Supply Catalog & Dispatch",
-                ctx.TradingSubTab == MsrTradingSubTab.SupplyCatalog ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+            MsrNav.SubTabsBegin("##TrSubTabs");
+            if (MsrNav.SubTab("Supply Catalog & Dispatch##TrSub0", ctx.TradingSubTab == MsrTradingSubTab.SupplyCatalog))
                 ctx.TradingSubTab = MsrTradingSubTab.SupplyCatalog;
 
             ImGui.SameLine();
             string commLbl = activeTrials > 0
-                ? $"Route Commissioning ({commissioned}/{totalRoutes} · {activeTrials} Trial)"
-                : $"Route Commissioning ({commissioned}/{totalRoutes})";
-            if (MsrImGuiWidgets.Button(commLbl,
-                ctx.TradingSubTab == MsrTradingSubTab.RouteCommissioning ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+                ? $"Route Commissioning ({commissioned}/{totalRoutes} · {activeTrials} Trial)##TrSub1"
+                : $"Route Commissioning ({commissioned}/{totalRoutes})##TrSub1";
+            if (MsrNav.SubTab(commLbl, ctx.TradingSubTab == MsrTradingSubTab.RouteCommissioning))
                 ctx.TradingSubTab = MsrTradingSubTab.RouteCommissioning;
+            MsrNav.SubTabsEnd();
 
             if (_feedback.IsActive)
             {

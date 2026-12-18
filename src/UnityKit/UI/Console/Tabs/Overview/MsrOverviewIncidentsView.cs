@@ -468,19 +468,16 @@ namespace ModularServerRack.UI
 
             // Render compact incident rows OUTSIDE FramedCard (never nest BeginTable inside FramedCard!)
             ImGuiStylePtr st = ImGui.GetStyle();
-            float badgeW = Mathf.Max(104f, MsrImGuiWidgets.MeasureBadgeWidth("FLOOR BREACH") + st.CellPadding.x * 2f + 4f);
-            float actBtnW = Mathf.Max(82f, MsrImGuiWidgets.MeasureButtonWidth("Workloads"));
-            float actColW = actBtnW + st.CellPadding.x * 2f + 6f;
+            float badgeW = MsrKit.MeasureCellStatus("FLOOR BREACH") + st.CellPadding.x * 2f + 4f;
+            float actColW = MsrKit.MeasureRowAction("Workloads") + st.CellPadding.x * 2f + 6f;
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
-                                    ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable("##OvIncidentsTbl", 3, flags))
+            if (ImGui.BeginTable("##OvIncidentsTbl", 3, MsrKit.DataTableFlags))
             {
                 ImGui.TableSetupColumn("Alert", ImGuiTableColumnFlags.WidthFixed, badgeW);
                 ImGui.TableSetupColumn("Incident Details", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableSetupColumn("Jump", ImGuiTableColumnFlags.WidthFixed, actColW);
 
-                float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 6f);
+                float rowH = MsrKit.DataRowHeight;
                 int limit = _showAll ? _incidents.Count : Math.Min(DefaultVisibleRows, _incidents.Count);
                 for (int i = 0; i < limit; i++)
                 {
@@ -489,14 +486,18 @@ namespace ModularServerRack.UI
                     ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
 
                     ImGui.TableSetColumnIndex(0);
-                    MsrImGuiWidgets.Badge(inc.Badge, inc.Color);
+                    MsrKit.CellAlignToFrame();
+                    MsrKit.CellStatus(inc.Badge, inc.Color);
 
                     ImGui.TableSetColumnIndex(1);
+                    MsrKit.CellAlignText();
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, inc.Message);
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint(inc.Message, MsrHintTone.Warn, inc.Badge);
 
                     ImGui.TableSetColumnIndex(2);
-                    MsrButtonTone tone = inc.Severity == IncidentSeverity.Critical ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary;
-                    if (MsrImGuiWidgets.Button($"{inc.ActionLabel}##incact_{i}", tone, minWidth: actBtnW))
+                    MsrKit.CellAlignToFrame(MsrKit.PillHeight);
+                    if (MsrKit.RowAction($"##incact_{i}", inc.ActionLabel, inc.Severity == IncidentSeverity.Critical ? MsrTone.Warn : MsrTone.Info))
                         inc.OnAction?.Invoke(ctx);
 
                     ImGui.PopID();

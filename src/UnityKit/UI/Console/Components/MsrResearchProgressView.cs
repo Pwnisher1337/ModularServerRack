@@ -144,7 +144,7 @@ namespace ModularServerRack.UI
             string sub2 = s2 == MsrPipelineStepState.Error
                 ? "SAN FULL!"
                 : s2 == MsrPipelineStepState.Active
-                    ? $"{node.ComputeFraction * 100f:F1}% · {MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)}"
+                    ? $"{node.ComputeFraction * 100f:F0}% · {MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)}"
                     : $"{MsrResearchEngine.FormatRp(node.RequiredRp)} · {MsrHardwareSpecs.FormatStorageTb(node.EffectiveStorageTb)}";
             string sub3 = s3 == MsrPipelineStepState.Active
                 ? $"{node.UploadFraction * 100f:F0}% · {node.UploadTelemetryGb:F0} GB"
@@ -155,14 +155,22 @@ namespace ModularServerRack.UI
 
             MsrImGuiWidgets.PipelineStepper(
                 id,
-                new MsrPipelineStep("1. Download", s1, sub1),
-                new MsrPipelineStep("2. Compute + SAN", s2, sub2),
-                new MsrPipelineStep("3. Lab Upload", s3, sub3),
-                new MsrPipelineStep("4. Lab Verify", s4, sub4));
+                new MsrPipelineStep("1. Ingest", s1, sub1),
+                new MsrPipelineStep("2. Lab", s2, sub2),
+                new MsrPipelineStep("3. Upload", s3, sub3),
+                new MsrPipelineStep("4. Verify", s4, sub4));
+        }
+
+        private static string FormatShortRp(double rp)
+        {
+            if (rp >= 1_000_000_000.0) return $"{rp / 1_000_000_000.0:0.##}B";
+            if (rp >= 1_000_000.0)     return $"{rp / 1_000_000.0:0.#}M";
+            if (rp >= 1_000.0)         return $"{rp / 1_000.0:0.#}k";
+            return $"{rp:0}";
         }
 
         /// <summary>
-        /// Draws the active phase progress bar for a Research Node (compact mode for Overview sidebar, detailed mode for Research tab).
+        /// Draws the active phase progress meter for a Research Node (compact mode for Overview sidebar, detailed mode for Research tab).
         /// </summary>
         public static void DrawNodePhaseBar(MsrResearchNode node, float worldRpPerSec, float speedMult, bool compact = false)
         {
@@ -171,58 +179,62 @@ namespace ModularServerRack.UI
             if (node.Phase == MsrResearchPhase.Downloading)
             {
                 string eta = MsrConsoleFormatters.FormatEta(node.DownloadDatasetGb - node.DownloadDoneGb, node.LastTransferRateGBps);
-                string txt = compact
-                    ? $"Download {node.DownloadFraction * 100f:F0}% · ETA {eta}"
-                    : $"Phase 1 Download: {node.DownloadDoneGb:F1} / {node.DownloadDatasetGb:F0} GB ({node.DownloadFraction * 100f:F0}%) · {node.TransferBottleneck} · ETA {eta}";
-                MsrImGuiWidgets.UsageBar(node.DownloadFraction, txt, MsrImGuiStyle.AccentCyan);
+                string val = compact
+                    ? $"{node.DownloadFraction * 100f:F0}% · ETA {eta}"
+                    : $"{node.DownloadDoneGb:F1}/{node.DownloadDatasetGb:F0} GB ({node.DownloadFraction * 100f:F0}%) · ETA {eta}";
+                MsrKit.Meter("1. Ingest", node.DownloadFraction, val, MsrTone.Info,
+                    hint: $"Phase 1 Download: {node.DownloadDoneGb:F1} / {node.DownloadDatasetGb:F0} GB · {node.TransferBottleneck} · ETA {eta}");
             }
             else if (node.Phase == MsrResearchPhase.Computing)
             {
                 string eta = MsrConsoleFormatters.FormatResearchEta(node.RemainingRp, worldRpPerSec);
-                string txt = compact
-                    ? (node.IsStorageStalled
-                        ? $"SAN FULL ({node.ComputeFraction * 100f:F0}%) — Add Storage!"
-                        : $"Compute {node.ComputeFraction * 100f:F0}% · {worldRpPerSec:F1} RP/s · ETA {eta}")
-                    : $"Phase 2 Compute: {MsrResearchEngine.FormatRp(node.ProgressRp)} / {MsrResearchEngine.FormatRp(node.RequiredRp)} ({node.ComputeFraction * 100f:F1}%) · {worldRpPerSec:F1} RP/s · ETA {eta}";
-                Vector4 col = node.IsStorageStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange;
-                MsrImGuiWidgets.UsageBar(node.ComputeFraction, txt, col);
+                string val = node.IsStorageStalled
+                    ? $"SAN FULL ({node.ComputeFraction * 100f:F0}%) — Add Storage!"
+                    : compact
+                        ? $"{node.ComputeFraction * 100f:F0}% · {worldRpPerSec:F0} RP/s · {eta}"
+                        : $"{FormatShortRp(node.ProgressRp)}/{FormatShortRp(node.RequiredRp)} ({node.ComputeFraction * 100f:F0}%) · {eta}";
+                MsrTone tone = node.IsStorageStalled ? MsrTone.Danger : MsrTone.Brand;
+                MsrKit.Meter("2. Compute", node.ComputeFraction, val, tone,
+                    hint: $"Phase 2 Compute: {MsrResearchEngine.FormatRp(node.ProgressRp)} / {MsrResearchEngine.FormatRp(node.RequiredRp)} ({node.ComputeFraction * 100f:F1}%) · {worldRpPerSec:F1} RP/s · ETA {eta}");
             }
             else if (node.Phase == MsrResearchPhase.Uploading)
             {
                 string eta = MsrConsoleFormatters.FormatEta(node.UploadTelemetryGb - node.UploadDoneGb, node.LastTransferRateGBps);
-                string txt = compact
-                    ? $"Lab Upload {node.UploadFraction * 100f:F0}% · ETA {eta}"
-                    : $"Phase 3 Lab Upload: {node.UploadDoneGb:F1} / {node.UploadTelemetryGb:F0} GB ({node.UploadFraction * 100f:F0}%) · {node.TransferBottleneck} · ETA {eta}";
-                MsrImGuiWidgets.UsageBar(node.UploadFraction, txt, MsrImGuiStyle.StatusOk);
+                string val = compact
+                    ? $"{node.UploadFraction * 100f:F0}% · ETA {eta}"
+                    : $"{node.UploadDoneGb:F1}/{node.UploadTelemetryGb:F0} GB ({node.UploadFraction * 100f:F0}%) · ETA {eta}";
+                MsrKit.Meter("3. Upload", node.UploadFraction, val, MsrTone.Ok,
+                    hint: $"Phase 3 Lab Upload: {node.UploadDoneGb:F1} / {node.UploadTelemetryGb:F0} GB · {node.TransferBottleneck} · ETA {eta}");
             }
             else if (node.Phase == MsrResearchPhase.Verifying)
             {
                 float remSec = speedMult > 0.01f ? node.RemainingVerifySec / speedMult : node.RemainingVerifySec;
-                string txt = compact
-                    ? $"Lab Verification {node.VerifyFraction * 100f:F0}% · {MsrConsoleFormatters.FormatTimeShort(remSec)} left"
-                    : $"Phase 4 Blueprint Certification: {node.VerifyFraction * 100f:F0}% · ETA {MsrConsoleFormatters.FormatTimeShort(remSec)}";
-                MsrImGuiWidgets.UsageBar(node.VerifyFraction, txt, MsrImGuiStyle.StatusOk);
+                string val = $"{node.VerifyFraction * 100f:F0}% · {MsrConsoleFormatters.FormatTimeShort(remSec)} left";
+                MsrKit.Meter("4. Verify", node.VerifyFraction, val, MsrTone.Ok,
+                    hint: $"Phase 4 Orbital Blueprint Certification: {node.VerifyFraction * 100f:F0}% · ETA {MsrConsoleFormatters.FormatTimeShort(remSec)}");
             }
             else if (node.Unlocked)
             {
-                MsrImGuiWidgets.UsageBar(1f, "Certified — Available in all Electronics Printers", MsrImGuiStyle.StatusOk);
+                MsrKit.Meter("Certified", 1f, "Available in Electronics Printers", MsrTone.Ok);
             }
         }
 
         /// <summary>
-        /// Draws the live Accumulated R&amp;D SAN Dataset bar for a node holding or requiring SAN scratch space.
+        /// Draws the live Accumulated R&amp;D SAN Dataset meter for a node holding or requiring SAN scratch space.
         /// </summary>
         public static void DrawSanAccumulationBar(MsrResearchNode node, float totalRdPoolTb)
         {
             if (node == null) return;
             float effTb = node.EffectiveStorageTb;
             float sanFrac = effTb > 0.01f ? node.AccumulatedStorageTb / effTb : 0f;
-            Vector4 sanCol = node.IsStorageStalled ? MsrImGuiStyle.StatusErr
-                           : (totalRdPoolTb > 0.01f && node.AccumulatedStorageTb > totalRdPoolTb * 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitStorage);
-            MsrImGuiWidgets.UsageBar(
+            MsrTone tone = node.IsStorageStalled ? MsrTone.Danger
+                         : (totalRdPoolTb > 0.01f && node.AccumulatedStorageTb > totalRdPoolTb * 0.85f ? MsrTone.Warn : MsrTone.Brand);
+            MsrKit.Meter(
+                "SAN Dataset",
                 sanFrac,
-                $"Accumulated SAN Dataset: {MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(effTb)}  (World R&D SAN Pool: {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)})",
-                sanCol);
+                $"{MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(effTb)} · Pool {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)}",
+                tone,
+                hint: $"Accumulated R&D SAN Dataset: {MsrHardwareSpecs.FormatStorageTb(node.AccumulatedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(effTb)} (World R&D SAN Pool: {MsrHardwareSpecs.FormatStorageTb(totalRdPoolTb)})");
         }
     }
 }

@@ -347,7 +347,7 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
             if (faultRacks > 0)
             {
-                if (MsrImGuiWidgets.Button($"Faults ({faultRacks})##OvRkFlt", _rackFaultsOnly ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                if (MsrNav.FilterChip($"Faults ({faultRacks})##OvRkFlt", _rackFaultsOnly))
                     _rackFaultsOnly = !_rackFaultsOnly;
                 ImGui.SameLine();
             }

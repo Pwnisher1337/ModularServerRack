@@ -69,7 +69,7 @@ namespace ModularServerRack.UI
         private static readonly string[] RowSubtitles =
         {
             "CPU / GPU / RAM",
-            "Blades & 4U",
+            "4U & Blades",
             "Enterprise SSD",
             "LAN & WAN",
             "Permanent ROI"
@@ -338,40 +338,35 @@ namespace ModularServerRack.UI
 
             Vector2 origin = ImGui.GetCursorScreenPos();
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
-
-            const float headerH = 28f;
-            const float railGap = 18f;
-            const float colGap = 28f;
-            const float rowGap = 26f;
-            const float padRight = 16f;
-            const float padBottom = 18f;
-
             float lineH = MsrImGuiWidgets.LineHeight;
-            float maxRailW = 0f;
-            for (int r = 0; r < RowTitles.Length; r++)
-            {
-                maxRailW = Mathf.Max(maxRailW, ImGui.CalcTextSize(RowTitles[r]).x);
-                maxRailW = Mathf.Max(maxRailW, ImGui.CalcTextSize(RowSubtitles[r]).x);
-            }
-            float railBoxW = Mathf.Max(132f, Mathf.Ceil(maxRailW + 24f));
-            float gridStartX = origin.x + railBoxW + railGap;
 
-            float measuredMinW = ImGui.CalcTextSize("800M · 55,000 Cr").x + 26f;
-            for (int c = 0; c < ColHeaders.Length; c++)
-                measuredMinW = Mathf.Max(measuredMinW, ImGui.CalcTextSize(ColHeaders[c]).x + 20f);
-            float minCardW = Mathf.Max(184f, Mathf.Ceil(measuredMinW));
+            float headerH = Mathf.Ceil(lineH + 10f);
+            float laneLblH = Mathf.Ceil(lineH + 4f);
+            const float colGap = 20f;
+            const float rowGap = 16f;
+            const float padSide = 6f;
+            const float padBottom = 14f;
 
             float availW = ImGui.GetContentRegionAvail().x;
-            float fitCardW = Mathf.Floor((availW - railBoxW - railGap - 3 * colGap - padRight) / 4f);
-            float cardW = Mathf.Max(minCardW, Mathf.Min(232f, fitCardW));
-            float cardH = Mathf.Max(90f, Mathf.Ceil(8f + (lineH + 6f) + 6f + lineH + 8f + 6f + 7f + lineH + 8f));
+            float measuredMinW = ImGui.CalcTextSize("800M · 88.0k Cr").x + 24f;
+            for (int c = 0; c < ColHeaders.Length; c++)
+                measuredMinW = Mathf.Max(measuredMinW, ImGui.CalcTextSize(ColHeaders[c]).x + 18f);
+            float minCardW = Mathf.Max(200f, Mathf.Ceil(measuredMinW));
 
-            const float teaserGapTop = 26f;
-            float teaserH = Mathf.Max(78f, Mathf.Ceil(8f + (lineH + 4f) + 6f + lineH + 6f + lineH + 10f));
-            float mainRowsEndY = origin.y + headerH + 5 * cardH + 4 * rowGap;
+            float fitCardW = Mathf.Floor((availW - padSide * 2f - 3f * colGap) / 4f);
+            float cardW = Mathf.Max(minCardW, Mathf.Min(340f, fitCardW));
+            float cardH = Mathf.Max(98f, Mathf.Ceil(8f + (lineH + 4f) + 6f + lineH + 8f + 5f + 8f + lineH + 8f));
+            float rowPitch = laneLblH + cardH + rowGap;
+
+            float gridStartX = origin.x + padSide;
+            float gridTopY = origin.y + headerH + 6f;
+
+            float teaserGapTop = Mathf.Ceil(lineH + 16f);
+            float teaserH = Mathf.Max(82f, Mathf.Ceil(8f + (lineH + 4f) + 6f + lineH + 6f + lineH + 10f));
+            float mainRowsEndY = gridTopY + 5f * rowPitch - rowGap;
             float teaserY = mainRowsEndY + teaserGapTop;
 
-            float canvasW = railBoxW + railGap + 4 * cardW + 3 * colGap + padRight;
+            float canvasW = padSide * 2f + 4f * cardW + 3f * colGap;
             float canvasH = (teaserY - origin.y) + teaserH + padBottom;
 
             // Column header cap bars & subtle vertical tier lanes (spanning the 5 active tech tracks)
@@ -380,66 +375,67 @@ namespace ModularServerRack.UI
                 float cx = gridStartX + c * (cardW + colGap);
                 Vector4 tCol = MsrImGuiStyle.GetTierVec(c <= 1 ? 2 : (c == 2 ? 3 : 4));
                 dl.AddRectFilled(
-                    new Vector2(cx - 6f, origin.y),
-                    new Vector2(cx + cardW + 6f, origin.y + headerH - 4f),
+                    new Vector2(cx - 4f, origin.y),
+                    new Vector2(cx + cardW + 4f, origin.y + headerH),
                     MsrImGuiStyle.WithAlpha(tCol, 0.11f), 5f);
                 dl.AddRectFilled(
-                    new Vector2(cx - 6f, origin.y + headerH - 4f),
-                    new Vector2(cx + cardW + 6f, mainRowsEndY + 6f),
-                    MsrImGuiStyle.WithAlpha(tCol, 0.035f), 5f);
-                float capTextY = origin.y + Mathf.Max(2f, (headerH - 4f - lineH) * 0.5f);
+                    new Vector2(cx - 4f, origin.y + headerH),
+                    new Vector2(cx + cardW + 4f, mainRowsEndY + 4f),
+                    MsrImGuiStyle.WithAlpha(tCol, 0.030f), 5f);
+                float capTextY = origin.y + Mathf.Floor((headerH - lineH) * 0.5f);
                 dl.AddText(
-                    new Vector2(cx + 4f, capTextY),
+                    new Vector2(cx + 6f, capTextY),
                     MsrImGuiStyle.ToU32(tCol),
-                    MsrImGuiWidgets.TruncateToWidth(ColHeaders[c], cardW - 4f));
+                    MsrImGuiWidgets.TruncateToWidth(ColHeaders[c], cardW - 10f));
             }
 
-            // Row track rail labels & subtle row dividers
-            float railTextW = railBoxW - 18f;
-            float railTextBlockH = lineH * 2f + 5f;
-            for (int r = 0; r < 5; r++)
-            {
-                float ry = origin.y + headerH + r * (cardH + rowGap);
-                Vector4 laneCol = GetRowAccent(r);
-                Vector2 railMin = new Vector2(origin.x, ry + 2f);
-                Vector2 railMax = new Vector2(origin.x + railBoxW, ry + cardH - 2f);
-                dl.AddRectFilled(railMin, railMax, MsrImGuiStyle.WithAlpha(laneCol, 0.09f), 5f);
-                dl.AddRect(railMin, railMax, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.BorderSubtle, 0.65f), 5f, 1f);
-                dl.AddRectFilled(
-                    new Vector2(origin.x + 1f, ry + 7f),
-                    new Vector2(origin.x + 5f, ry + cardH - 7f),
-                    MsrImGuiStyle.ToU32(laneCol), 2f);
-
-                float ty = ry + Mathf.Max(8f, (cardH - railTextBlockH) * 0.5f);
-                dl.AddText(
-                    new Vector2(origin.x + 12f, ty),
-                    MsrImGuiStyle.ToU32(laneCol),
-                    MsrImGuiWidgets.TruncateToWidth(RowTitles[r], railTextW));
-                dl.AddText(
-                    new Vector2(origin.x + 12f, ty + lineH + 5f),
-                    MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
-                    MsrImGuiWidgets.TruncateToWidth(RowSubtitles[r], railTextW));
-
-                if (r > 0)
-                {
-                    float sepY = ry - rowGap * 0.5f;
-                    dl.AddLine(
-                        new Vector2(origin.x, sepY),
-                        new Vector2(origin.x + canvasW - 6f, sepY),
-                        MsrImGuiStyle.WithAlpha(MsrImGuiStyle.BorderSubtle, 0.35f), 1f);
-                }
-            }
-
-            // Pass 1: Draw Prerequisite Connector Pipes UNDER node cards
+            // Pass 1: Draw Prerequisite Connector Pipes UNDER track headers & node cards
             for (int i = 0; i < GraphNodes.Length; i++)
             {
                 GraphPlacement dst = GraphNodes[i];
                 MsrResearchNode dstNode = MsrResearchEngine.GetNode(dst.Id);
                 if (dstNode == null) continue;
 
-                DrawPrereqPipe(dl, gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, dstNode.Prerequisite, dst, isSecondary: false);
+                DrawPrereqPipe(dl, gridStartX, gridTopY, laneLblH, cardW, cardH, colGap, rowPitch, rowGap, dstNode.Prerequisite, dst, isSecondary: false);
                 if (dstNode.Prerequisite2 != MsrResearchNodeId.None)
-                    DrawPrereqPipe(dl, gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, dstNode.Prerequisite2, dst, isSecondary: true);
+                    DrawPrereqPipe(dl, gridStartX, gridTopY, laneLblH, cardW, cardH, colGap, rowPitch, rowGap, dstNode.Prerequisite2, dst, isSecondary: true);
+            }
+
+            // Inline horizontal track lane headers (0 horizontal overhead so all 4 columns fit on 1080p!)
+            for (int r = 0; r < 5; r++)
+            {
+                float rowY = gridTopY + r * rowPitch;
+                Vector4 laneCol = GetRowAccent(r);
+                string titleTxt = RowTitles[r];
+                // Keep Row 1 label compact so Col 0's vertical pipe (Silicon -> Chassis) passes cleanly to its right!
+                string subTxt = r == 1 ? string.Empty : (" · " + RowSubtitles[r]);
+                float titleW = ImGui.CalcTextSize(titleTxt).x;
+                float subW = subTxt.Length > 0 ? ImGui.CalcTextSize(subTxt).x : 0f;
+                float chipEndX = gridStartX + 10f + titleW + subW + 8f;
+
+                // Subtle opaque backing behind the label chip so any cross-row vertical pipe routes cleanly under it.
+                dl.AddRectFilled(
+                    new Vector2(gridStartX - 2f, rowY - 1f),
+                    new Vector2(chipEndX, rowY + lineH + 1f),
+                    MsrImGuiStyle.WithAlpha(MsrImGuiStyle.ChildBg, 0.94f), 4f);
+                dl.AddRectFilled(
+                    new Vector2(gridStartX, rowY + 3f),
+                    new Vector2(gridStartX + 4f, rowY + lineH - 2f),
+                    MsrImGuiStyle.ToU32(laneCol), 2f);
+                dl.AddText(new Vector2(gridStartX + 10f, rowY), MsrImGuiStyle.ToU32(laneCol), titleTxt);
+                if (subTxt.Length > 0)
+                    dl.AddText(new Vector2(gridStartX + 10f + titleW, rowY), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), subTxt);
+
+                float ruleX0 = chipEndX + 4f;
+                float ruleX1 = gridStartX + 4f * cardW + 3f * colGap;
+                if (ruleX1 > ruleX0 + 12f)
+                {
+                    float ruleY = rowY + Mathf.Floor(lineH * 0.5f);
+                    dl.AddLine(
+                        new Vector2(ruleX0, ruleY),
+                        new Vector2(ruleX1, ruleY),
+                        MsrImGuiStyle.WithAlpha(laneCol, 0.26f), 1f);
+                }
             }
 
             // Pass 2: Draw Interactive Node Cards
@@ -449,16 +445,16 @@ namespace ModularServerRack.UI
                 MsrResearchNode node = MsrResearchEngine.GetNode(pl.Id);
                 if (node == null) continue;
 
-                Vector2 cardPos = GetCardPos(gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, pl.Row, pl.Col);
+                Vector2 cardPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, pl.Row, pl.Col);
                 DrawNodeCard(dl, node, cardPos, new Vector2(cardW, cardH), _selectedTeaserIndex < 0 && selected != null && selected.Id == node.Id);
             }
 
             // Dashed Ghost Box for T4+ Chassis Reserved (Row 1, Col 3)
-            Vector2 ghostPos = GetCardPos(gridStartX, origin.y, headerH, cardW, cardH, colGap, rowGap, 1, 3);
+            Vector2 ghostPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, 1, 3);
             DrawReservedGhostCard(dl, ghostPos, new Vector2(cardW, cardH));
 
             // Pass 3: Upcoming Endgame Specialization Paths Teaser Track (Row 5)
-            DrawEndgameTeaserTrack(dl, origin.x, gridStartX, teaserY, railBoxW, cardW, teaserH, colGap, canvasW);
+            DrawEndgameTeaserTrack(dl, gridStartX, teaserY, cardW, teaserH, colGap, canvasW);
 
             // Reserve full scrolling canvas bounds for Dear ImGui cleanly
             ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + canvasH));
@@ -466,11 +462,11 @@ namespace ModularServerRack.UI
         }
 
         private static Vector2 GetCardPos(
-            float gridStartX, float originY, float headerH, float cardW, float cardH, float colGap, float rowGap, int row, int col)
+            float gridStartX, float gridTopY, float laneLblH, float cardW, float colGap, float rowPitch, int row, int col)
         {
             return new Vector2(
                 gridStartX + col * (cardW + colGap),
-                originY + headerH + row * (cardH + rowGap));
+                gridTopY + row * rowPitch + laneLblH);
         }
 
         private static bool TryFindGraphPlacement(MsrResearchNodeId id, out GraphPlacement found)
@@ -489,7 +485,7 @@ namespace ModularServerRack.UI
 
         private static void DrawPrereqPipe(
             ImDrawListPtr dl,
-            float gridStartX, float originY, float headerH, float cardW, float cardH, float colGap, float rowGap,
+            float gridStartX, float gridTopY, float laneLblH, float cardW, float cardH, float colGap, float rowPitch, float rowGap,
             MsrResearchNodeId srcId,
             GraphPlacement dst,
             bool isSecondary)
@@ -509,14 +505,16 @@ namespace ModularServerRack.UI
             float thickness = satisfied ? 2.4f : 1.6f;
             uint col = MsrImGuiStyle.WithAlpha(pipeVec, alpha);
 
-            Vector2 sPos = GetCardPos(gridStartX, originY, headerH, cardW, cardH, colGap, rowGap, src.Row, src.Col);
-            Vector2 dPos = GetCardPos(gridStartX, originY, headerH, cardW, cardH, colGap, rowGap, dst.Row, dst.Col);
+            Vector2 sPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, src.Row, src.Col);
+            Vector2 dPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, dst.Row, dst.Col);
 
-            // Case A: Straight vertical cross-track pipe in same column (SiliconCpuT2 -> BladesT2, SiliconGpuT2 -> BladeGpuT2, SiliconT3 -> BladeHeavyT3)
+            // Case A: Straight vertical cross-track pipe in same column (SiliconCpuT2 -> BladesT2, SiliconGpuT2 -> BladeGpuT2, SiliconT3 -> BladeHeavyT3).
+            // Offset right of the Row 1 "2. CHASSIS" chip so the vertical pipe runs completely unbroken!
             if (src.Col == dst.Col && src.Row < dst.Row)
             {
-                Vector2 a = new Vector2(sPos.x + cardW * 0.5f, sPos.y + cardH);
-                Vector2 b = new Vector2(dPos.x + cardW * 0.5f, dPos.y);
+                float vx = sPos.x + cardW * (src.Col == 0 ? 0.80f : 0.50f);
+                Vector2 a = new Vector2(vx, sPos.y + cardH);
+                Vector2 b = new Vector2(vx, dPos.y);
                 dl.AddCircleFilled(a, 2.6f, col, 8);
                 dl.AddLine(a, b, col, thickness);
                 DrawArrowHeadDown(dl, b, col);
@@ -530,7 +528,7 @@ namespace ModularServerRack.UI
                 if (src.Row == 1 && dst.Col - src.Col > 1)
                 {
                     Vector2 p0 = new Vector2(sPos.x + cardW * 0.72f, sPos.y + cardH);
-                    float gutterY = sPos.y + cardH + rowGap * 0.48f;
+                    float gutterY = sPos.y + cardH + rowGap * 0.50f;
                     Vector2 p1 = new Vector2(p0.x, gutterY);
                     Vector2 p2 = new Vector2(dPos.x + cardW * 0.25f, gutterY);
                     Vector2 p3 = new Vector2(p2.x, dPos.y + cardH);
@@ -615,7 +613,7 @@ namespace ModularServerRack.UI
             bool isDimmedLocked = !canStart && !isActive && !isPaused && !isVerifying && !node.Unlocked;
             Vector4 bg = isSelected ? MsrImGuiStyle.CardSelectedBg
                        : hovered ? MsrImGuiStyle.CardHoverBg
-                       : isDimmedLocked ? new Vector4(MsrImGuiStyle.ChildBg.x, MsrImGuiStyle.ChildBg.y, MsrImGuiStyle.ChildBg.z, 0.92f)
+                       : isDimmedLocked ? MsrImGuiStyle.ChildBg
                        : MsrImGuiStyle.CardBg;
             Vector4 brd = isSelected ? MsrImGuiStyle.AccentOrange
                         : isActive ? stAccent
@@ -667,29 +665,38 @@ namespace ModularServerRack.UI
             dl.AddText(new Vector2(pillMin.x + pillPadX, pillMin.y + 2f), MsrImGuiStyle.ToU32(stAccent), tagTxt);
             y += lineH + 10f;
 
-            // Short title (clipped cleanly to card width)
+            // Short title (Bold for unlocked/ready/active cards, clipped cleanly to card width)
             string label = MsrImGuiWidgets.TruncateToWidth(node.ShortLabel, innerW);
-            Vector4 titleCol = (canStart || isActive || isPaused || isVerifying || node.Unlocked)
-                ? MsrImGuiStyle.TextPrimary
-                : MsrImGuiStyle.TextMuted;
-            dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(titleCol), label);
-            y += lineH + 7f;
+            bool boldTitle = canStart || isActive || isPaused || isVerifying || node.Unlocked || isSelected;
+            Vector4 titleCol = boldTitle ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextSecondary;
+            if (boldTitle && MsrImGuiFonts.TryGetFont(MsrFontKind.Bold, label, out ImFontPtr boldFont, out float boldPx))
+                dl.AddText(boldFont, boldPx, new Vector2(x, y), MsrImGuiStyle.ToU32(titleCol), label);
+            else
+                dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(titleCol), label);
+            y += lineH + 8f;
 
             // Progress Bar inside Card
-            const float barH = 6f;
+            const float barH = 5f;
             float frac = node.Unlocked ? 1f : node.OverallFraction;
             dl.AddRectFilled(
                 new Vector2(x, y),
                 new Vector2(x + innerW, y + barH),
-                MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 3f);
+                MsrImGuiStyle.WithAlpha(MsrImGuiStyle.Border, 0.35f), 2.5f);
             if (frac > 0.005f)
             {
                 dl.AddRectFilled(
                     new Vector2(x, y),
-                    new Vector2(x + innerW * Mathf.Clamp01(frac), y + barH),
-                    MsrImGuiStyle.ToU32(stAccent), 3f);
+                    new Vector2(x + Mathf.Max(5f, innerW * Mathf.Clamp01(frac)), y + barH),
+                    MsrImGuiStyle.ToU32(stAccent), 2.5f);
             }
-            y += barH + 7f;
+            else if (canStart)
+            {
+                dl.AddRectFilled(
+                    new Vector2(x, y),
+                    new Vector2(x + 18f, y + barH),
+                    MsrImGuiStyle.WithAlpha(stAccent, 0.45f), 2.5f);
+            }
+            y += barH + 8f;
 
             // Footer: Live Fleet / RP or compact RP + Seed Grant (never truncated mid-number)
             int grantCr = node.PaidGrantCredits > 0
@@ -716,6 +723,14 @@ namespace ModularServerRack.UI
                 footCol = canStart || isPaused ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted;
             }
             dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(footCol), MsrImGuiWidgets.TruncateToWidth(footTxt, innerW));
+
+            if (hovered)
+            {
+                MsrImGuiWidgets.SetHoverHint(
+                    $"{node.Title}: {node.UnlocksSummary}",
+                    node.Unlocked || isActive ? MsrHintTone.Metric : MsrHintTone.Info,
+                    tierTxt);
+            }
         }
 
         private static string FormatCompactRp(double rp)
@@ -766,10 +781,8 @@ namespace ModularServerRack.UI
 
         private void DrawEndgameTeaserTrack(
             ImDrawListPtr dl,
-            float originX,
             float gridStartX,
             float teaserY,
-            float railBoxW,
             float cardW,
             float teaserH,
             float colGap,
@@ -778,13 +791,21 @@ namespace ModularServerRack.UI
             float lineH = MsrImGuiWidgets.LineHeight;
             Vector4 endgameAccent = MsrImGuiStyle.GetTierVec(4);
 
-            // Subtle section divider + preview caption
-            float divY = teaserY - 18f;
-            string capTxt = "POST-T4 SPECIALIZATION PATHS · COMING SOON (Click any path to preview)";
-            Vector2 capSz = ImGui.CalcTextSize(capTxt);
-            dl.AddText(new Vector2(originX + 4f, divY - 1f), MsrImGuiStyle.WithAlpha(endgameAccent, 0.88f), capTxt);
-            float lineStartX = originX + capSz.x + 14f;
-            float lineEndX = originX + canvasW - 6f;
+            // Inline horizontal section header cleanly above the teaser row (no 24px descender overlap!)
+            float divY = teaserY - lineH - 6f;
+            const string capTitle = "5. ENDGAME SPECIALIZATIONS";
+            const string capSub = " · Coming Soon (click to preview)";
+            float titleW = ImGui.CalcTextSize(capTitle).x;
+            float subW = ImGui.CalcTextSize(capSub).x;
+            dl.AddRectFilled(
+                new Vector2(gridStartX, divY + 3f),
+                new Vector2(gridStartX + 4f, divY + lineH - 2f),
+                MsrImGuiStyle.ToU32(endgameAccent), 2f);
+            dl.AddText(new Vector2(gridStartX + 10f, divY), MsrImGuiStyle.ToU32(endgameAccent), capTitle);
+            dl.AddText(new Vector2(gridStartX + 10f + titleW, divY), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), capSub);
+
+            float lineStartX = gridStartX + 10f + titleW + subW + 10f;
+            float lineEndX = gridStartX + 4f * cardW + 3f * colGap;
             if (lineEndX > lineStartX + 16f)
             {
                 DrawDashedSegment(
@@ -794,28 +815,6 @@ namespace ModularServerRack.UI
                     MsrImGuiStyle.WithAlpha(endgameAccent, 0.35f),
                     6f, 4f, 1f);
             }
-
-            // Left rail pill ("5. ENDGAME · Specializations")
-            Vector2 railMin = new Vector2(originX, teaserY + 2f);
-            Vector2 railMax = new Vector2(originX + railBoxW, teaserY + teaserH - 2f);
-            dl.AddRectFilled(railMin, railMax, MsrImGuiStyle.WithAlpha(endgameAccent, 0.08f), 5f);
-            DrawDashedRect(dl, railMin, railMax, MsrImGuiStyle.WithAlpha(endgameAccent, 0.45f), 6f, 4f, 1f);
-            dl.AddRectFilled(
-                new Vector2(originX + 1f, teaserY + 7f),
-                new Vector2(originX + 5f, teaserY + teaserH - 7f),
-                MsrImGuiStyle.ToU32(endgameAccent), 2f);
-
-            float railTextW = railBoxW - 18f;
-            float railTextBlockH = lineH * 2f + 5f;
-            float ty = teaserY + Mathf.Max(8f, (teaserH - railTextBlockH) * 0.5f);
-            dl.AddText(
-                new Vector2(originX + 12f, ty),
-                MsrImGuiStyle.ToU32(endgameAccent),
-                MsrImGuiWidgets.TruncateToWidth("5. ENDGAME", railTextW));
-            dl.AddText(
-                new Vector2(originX + 12f, ty + lineH + 5f),
-                MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
-                MsrImGuiWidgets.TruncateToWidth("4 Spec Paths", railTextW));
 
             // 4 Interactive Dashed Specialization Teaser Cards aligned cleanly under Col 0..3
             for (int i = 0; i < EndgameTeasers.Length; i++)
@@ -872,8 +871,12 @@ namespace ModularServerRack.UI
                 dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(t.Accent), MsrImGuiWidgets.TruncateToWidth(t.Code, Mathf.Max(30f, innerW - soonW - 6f)));
                 y += lineH + 6f;
 
-                // Row 2: Short Title
-                dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), MsrImGuiWidgets.TruncateToWidth(t.ShortTitle, innerW));
+                // Row 2: Short Title (Bold)
+                string fittedTitle = MsrImGuiWidgets.TruncateToWidth(t.ShortTitle, innerW);
+                if (MsrImGuiFonts.TryGetFont(MsrFontKind.Bold, fittedTitle, out ImFontPtr boldFont, out float boldPx))
+                    dl.AddText(boldFont, boldPx, new Vector2(x, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), fittedTitle);
+                else
+                    dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), fittedTitle);
                 y += lineH + 6f;
 
                 // Row 3: Signature Hardware Tease
@@ -964,8 +967,7 @@ namespace ModularServerRack.UI
             for (int i = 0; i < EndgameTeasers.Length; i++)
             {
                 if (i > 0) ImGui.SameLine();
-                if (MsrImGuiWidgets.Button($"{EndgameTeasers[i].ShortTitle}##RdSpecSw_{i}",
-                        i == index ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                if (MsrNav.FilterChip($"{EndgameTeasers[i].ShortTitle}##RdSpecSw_{i}", i == index))
                 {
                     _selectedTeaserIndex = i;
                 }
@@ -1015,25 +1017,33 @@ namespace ModularServerRack.UI
                 out bool canStart,
                 out string lockReason);
 
-            // 1. Header Card
-            MsrImGuiWidgets.BadgedSectionHeader(
-                MsrResearchProgressView.GetBranchTitle(node.Branch),
-                $"Tier {node.TargetTier} {(node.IsSoftwareNode ? "Firmware" : "Hardware")}",
-                stBadge,
-                stCol,
-                null,
-                branchCol);
+            // 1. Header: Bold EntityTitle + smooth status pill + compact tag row (Branch, Tier, clickable Prereqs)
+            MsrKit.EntityTitle(node.Title, stBadge, stCol);
+
+            MsrKit.BeginTagRow();
+            MsrKit.RowTag($"T{node.TargetTier} {(node.IsSoftwareNode ? "Firmware" : "Hardware")}",
+                node.IsSoftwareNode ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.GetTierVec(node.TargetTier));
+            MsrKit.RowTag(MsrResearchProgressView.GetBranchTitle(node.Branch), branchCol);
+            DrawPrereqTags(node);
+            MsrKit.EndTagRow();
+
             ImGui.Spacing();
 
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, node.Title);
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, $"Effect: {node.UnlocksSummary}");
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"Fleet Profile: {node.LabProfileSummary}");
-            if (!node.IsSoftwareNode)
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"Alloys: {node.AlloyHint}");
-            ImGui.Spacing();
+            // Unlocks Callout + Fleet/Alloys properties (clean sibling of Trading Commissioning inspector)
+            MsrKit.Callout(
+                $"RdUnlock_{(int)node.Id}",
+                node.Unlocked ? MsrTone.Ok : MsrTone.Info,
+                node.IsSoftwareNode ? "Permanent Firmware ROI" : "Hardware Blueprints",
+                node.UnlocksSummary);
 
-            // Prerequisite quick status pills
-            DrawPrereqPills(node);
+            ImGui.Spacing();
+            if (MsrKit.BeginProps($"##RdMetaProps_{(int)node.Id}", pairs: 1))
+            {
+                MsrKit.Prop("Lab Fleet", node.LabProfileSummary);
+                if (!node.IsSoftwareNode)
+                    MsrKit.Prop("Alloys", node.AlloyHint, MsrImGuiStyle.TextSecondary);
+                MsrKit.EndProps();
+            }
             ImGui.Spacing();
 
             // 2. Seed Grant Funding Tier & Action Controls Card
@@ -1182,10 +1192,8 @@ namespace ModularServerRack.UI
             feedback = localFeedback;
             ImGui.Spacing();
 
-            // 3. 4-Phase Pipeline Stepper + Live Phase/SAN Bars + Clean Cert Gauge
-            MsrImGuiWidgets.SectionHeader("4-PHASE R&D PIPELINE",
-                "Download -> Live Lab Fleet -> Upload -> Orbital Lab", MsrImGuiStyle.AccentOrange);
-            ImGui.Spacing();
+            // 3. 4-Phase Pipeline Stepper + Live Phase/SAN Meters + Clean Cert Meter
+            MsrKit.SectionLabel("4-PHASE R&D PIPELINE", "Ingest · Lab · Upload · Verify");
             MsrResearchProgressView.DrawFourPhaseStepper($"rdstep_{(int)node.Id}", node, speedMult);
 
             if (isActive || isPaused || isVerifying)
@@ -1193,9 +1201,15 @@ namespace ModularServerRack.UI
                 ImGui.Spacing();
                 MsrResearchProgressView.DrawNodePhaseBar(node, nodeRpPerSec, speedMult, compact: false);
                 if (!isVerifying && (node.HoldsSanData || isActive))
+                {
+                    ImGui.Dummy(new Vector2(0f, 2f));
                     MsrResearchProgressView.DrawSanAccumulationBar(node, totalRdPoolTb);
+                }
                 if (!node.Unlocked && node.Phase >= MsrResearchPhase.Computing)
+                {
+                    ImGui.Dummy(new Vector2(0f, 2f));
                     DrawCleanCertGauge(node);
+                }
             }
 
             ImGui.Spacing();
@@ -1212,31 +1226,29 @@ namespace ModularServerRack.UI
             DrawLabVerificationsSection(node, speedMult);
         }
 
-        private static void DrawPrereqPills(MsrResearchNode node)
+        private void DrawPrereqTags(MsrResearchNode node)
         {
             if (node.Prerequisite == MsrResearchNodeId.None)
             {
-                MsrImGuiWidgets.Badge("ROOT TIER 2", MsrImGuiStyle.StatusOk);
-                ImGui.SameLine();
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No prerequisite research needed.");
+                MsrKit.RowTag("Root T2", MsrTone.Ok, "No prerequisite research needed.");
                 return;
             }
 
-            DrawSinglePrereqPill("Prereq:", node.Prerequisite);
+            DrawSinglePrereqTag(node.Prerequisite);
             if (node.Prerequisite2 != MsrResearchNodeId.None)
-            {
-                ImGui.SameLine();
-                DrawSinglePrereqPill("+", node.Prerequisite2);
-            }
+                DrawSinglePrereqTag(node.Prerequisite2);
         }
 
-        private static void DrawSinglePrereqPill(string prefix, MsrResearchNodeId pid)
+        private void DrawSinglePrereqTag(MsrResearchNodeId pid)
         {
             MsrResearchNode p = MsrResearchEngine.GetNode(pid);
             bool ok = p != null && p.Unlocked;
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, prefix);
-            ImGui.SameLine();
-            MsrImGuiWidgets.Badge(p != null ? p.ShortLabel : pid.ToString(), ok ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn);
+            string lbl = p != null ? $"Prereq: {p.ShortLabel}" : $"Prereq: {pid}";
+            if (MsrKit.RowTag(lbl, ok ? MsrTone.Ok : MsrTone.Warn, "Click to jump to prerequisite node.", clickable: true))
+            {
+                _selectedNodeId = pid;
+                _selectedTeaserIndex = -1;
+            }
         }
 
         private void DrawFundingTierControls(MsrConsoleContext ctx, MsrResearchNode node, ref MsrTimedBanner feedback)
@@ -1249,16 +1261,31 @@ namespace ModularServerRack.UI
                     ? "Seed Grant Funding Tier (paid on Start):"
                     : $"Grant Funding: {MsrResearchEngine.GetFundingTierShort(node.FundingTier)} ({node.PaidGrantCredits:N0} Cr paid)");
 
+            float fundRowRight = ImGui.GetCursorScreenPos().x + ImGui.GetContentRegionAvail().x;
             for (int t = 0; t <= 2; t++)
             {
                 var tier = (MsrResearchFundingTier)t;
-                if (t > 0) ImGui.SameLine();
 
                 int tierCost = MsrResearchEngine.ComputeGrantCost(node, tier);
                 bool selectedTier = curTier == tier;
                 string lbl = t == 0 ? $"Standard ({tierCost:N0} Cr)##RdFund0"
                            : t == 1 ? $"Funded ({tierCost:N0} Cr)##RdFund1"
                            : $"Accel ({tierCost:N0} Cr)##RdFund2";
+
+                // Flow layout: continue on this line only if the next control fits (it overflowed the panel at 720p)
+                if (t > 0)
+                {
+                    float nextW;
+                    if (isIdle)
+                        nextW = MsrImGuiWidgets.MeasureButtonWidth(lbl);
+                    else if (tier > node.FundingTier)
+                        nextW = MsrImGuiWidgets.MeasureButtonWidth($"Upgrade {MsrResearchEngine.GetFundingTierShort(tier)} (+{Math.Max(0, tierCost - node.PaidGrantCredits):N0} Cr)");
+                    else
+                        nextW = MsrImGuiWidgets.MeasureBadgeWidth($"{MsrResearchEngine.GetFundingTierShort(tier)} ACTIVE");
+                    ImGui.SameLine();
+                    if (ImGui.GetCursorScreenPos().x + nextW > fundRowRight)
+                        ImGui.NewLine();
+                }
 
                 if (isIdle)
                 {
@@ -1298,11 +1325,17 @@ namespace ModularServerRack.UI
             float score = node.CleanScaleScore;
             int rebate = Mathf.RoundToInt(node.PaidGrantCredits * 0.20f);
             bool cleanPass = score >= 0.75f;
-            Vector4 col = cleanPass ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn;
-            string overlay = cleanPass
-                ? $"Clean Certification: {score * 100f:F0}% (PASS >= 75%) · Bonus +{rebate:N0} Cr & Standing XP"
-                : $"Clean Certification: {score * 100f:F0}% (Need >= 75% low-delay compute for +20% Grant Rebate)";
-            MsrImGuiWidgets.UsageBar(score, overlay, col);
+            string val = cleanPass
+                ? $"{score * 100f:F0}% PASS · +{rebate:N0} Cr rebate"
+                : $"{score * 100f:F0}% (need >= 75% for rebate)";
+            MsrKit.Meter(
+                "Clean Cert",
+                score,
+                val,
+                cleanPass ? MsrTone.Ok : MsrTone.Warn,
+                hint: cleanPass
+                    ? $"Clean Certification: {score * 100f:F0}% (PASS >= 75%) · Bonus +{rebate:N0} Cr & Standing XP on completion."
+                    : $"Clean Certification: {score * 100f:F0}% — Keep lab hosts low-delay (>= 75% clean) for +20% Grant Rebate.");
         }
 
         private void DrawLiveLabFleetAndAdvisor(MsrConsoleContext ctx, MsrResearchNode node, bool isActive)
@@ -1347,13 +1380,11 @@ namespace ModularServerRack.UI
             {
                 bool hasIssue = node.QueuedVms.Count > 0 || node.ContendedVmCount > 0 ||
                                 node.AvgLabHostDelayMs >= 18f || node.ClockCappedVmCount > 0;
-                Vector4 advCol = hasIssue ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk;
-                MsrImGuiWidgets.InfoBox(
+                MsrKit.Callout(
                     $"RdScaleAdv_{(int)node.Id}",
-                    hasIssue ? "Bottleneck Detected" : "Lab Fleet Healthy",
-                    node.ScaleOutAdvice,
-                    advCol,
-                    "SCALE-OUT ADVISOR");
+                    hasIssue ? MsrTone.Warn : MsrTone.Ok,
+                    hasIssue ? "Scale-Out Advisor — Bottleneck Detected" : "Scale-Out Advisor — Fleet Healthy",
+                    node.ScaleOutAdvice);
                 ImGui.Spacing();
             }
 
@@ -1493,7 +1524,7 @@ namespace ModularServerRack.UI
                 ImGui.Dummy(new Vector2(indentPx, 0f));
                 ImGui.SameLine(0f, 0f);
             }
-            MsrImGuiWidgets.Badge(roleTag, vCol);
+            MsrKit.Tag(roleTag, vCol);
             ImGui.SameLine();
             MsrImGuiWidgets.TextColored(isDraining ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.TextPrimary, vm.Name);
             ImGui.SameLine();

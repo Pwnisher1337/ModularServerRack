@@ -20,6 +20,8 @@ namespace ModularServerRack.Simulation
             public int MaxVcpu;
             public int FreeCpu;
             public float CapCpuMhz;
+            public float AvgCpuClockGhz;
+            public float AvgGpuClockGhz;
             public float UsedEstMhz;
             public int CapRam;
             public int FreeRam;
@@ -35,6 +37,7 @@ namespace ModularServerRack.Simulation
         {
             public long PinnedHostRefId;
             public bool IsHardPinned;
+            public int ContractTier;
             public MsrVmClass Class;
             public MsrHostAffinityRole AffinityRole;
             public int CpuCores;
@@ -166,6 +169,8 @@ namespace ModularServerRack.Simulation
                     MaxVcpu = mv,
                     FreeCpu = mv,
                     CapCpuMhz = m.Unit.Specs.CpuMhz,
+                    AvgCpuClockGhz = m.Unit.Specs.AvgCpuClockGhz,
+                    AvgGpuClockGhz = m.Unit.Specs.AvgGpuClockGhz,
                     UsedEstMhz = 0f,
                     CapRam = m.Unit.Specs.RamGb,
                     FreeRam = m.Unit.Specs.RamGb,
@@ -246,6 +251,7 @@ namespace ModularServerRack.Simulation
                     {
                         PinnedHostRefId = inGrp ? vm.HostComputeRefId : 0L,
                         IsHardPinned = inGrp && vm.IsHostPinned,
+                        ContractTier = c.Tier,
                         Class = pCls,
                         AffinityRole = MsrHostAffinityHelper.ClassifyVmAffinity(pCls, c.Archetype),
                         CpuCores = vm.CpuCores,
@@ -253,7 +259,7 @@ namespace ModularServerRack.Simulation
                         GpuCores = vm.GpuCores,
                         GpuVramGb = vm.GpuVramGb,
                         EstMhz = MsrContractGenerator.EstimateVmBaselineMhz(c.Tier, c.Path, vm.Name, vm.CpuCores, c.DiurnalProfile),
-                        Weight = ComputeVmPackingWeight(vm.GpuCores, vm.GpuVramGb, vm.RamGb, vm.CpuCores)
+                        Weight = ComputeVmPackingWeight(vm.GpuCores, vm.GpuVramGb, vm.RamGb, vm.CpuCores, c.Tier)
                     });
                 }
             }
@@ -266,6 +272,7 @@ namespace ModularServerRack.Simulation
                 {
                     PinnedHostRefId = 0L,
                     IsHardPinned = false,
+                    ContractTier = incomingTier,
                     Class = s.Class,
                     AffinityRole = MsrHostAffinityHelper.ClassifyVmAffinity(s.Class, incomingArch),
                     CpuCores = s.CpuCores,
@@ -273,7 +280,7 @@ namespace ModularServerRack.Simulation
                     GpuCores = s.GpuCores,
                     GpuVramGb = s.GpuVramGb,
                     EstMhz = MsrContractGenerator.EstimateVmBaselineMhz(incomingTier, incomingPath, s.Role, s.CpuCores, incomingDiurnalProfile),
-                    Weight = ComputeVmPackingWeight(s.GpuCores, s.GpuVramGb, s.RamGb, s.CpuCores)
+                    Weight = ComputeVmPackingWeight(s.GpuCores, s.GpuVramGb, s.RamGb, s.CpuCores, incomingTier)
                 });
             }
 
@@ -315,6 +322,8 @@ namespace ModularServerRack.Simulation
                     MaxVcpu = t.MaxVcpu,
                     FreeCpu = t.MaxVcpu,
                     CapCpuMhz = t.CapCpuMhz,
+                    AvgCpuClockGhz = t.AvgCpuClockGhz,
+                    AvgGpuClockGhz = t.AvgGpuClockGhz,
                     UsedEstMhz = 0f,
                     CapRam = t.CapRam,
                     FreeRam = t.CapRam,
@@ -392,7 +401,8 @@ namespace ModularServerRack.Simulation
                         cand.MaxVgpu, cand.FreeGpuCores, cand.CapGpuVram, cand.FreeGpuVram,
                         cand.CapCpuMhz, cand.UsedEstMhz, v.EstMhz,
                         cand.AssignedVmCount, v.CpuCores, v.RamGb, v.GpuCores, v.GpuVramGb,
-                        policy, ignoreMhzSoftCap, cand.AffinityRole, v.AffinityRole);
+                        policy, ignoreMhzSoftCap, cand.AffinityRole, v.AffinityRole,
+                        v.ContractTier, cand.AvgCpuClockGhz, cand.AvgGpuClockGhz);
                     if (sc > bestScore)
                     {
                         bestScore = sc;
@@ -415,14 +425,104 @@ namespace ModularServerRack.Simulation
             return true;
         }
 
-        private static float ComputeVmPackingWeight(int gpuCores, int gpuVram, int ramGb, int cpuCores)
+        private static float ComputeVmPackingWeight(int gpuCores, int gpuVram, int ramGb, int cpuCores, int contractTier = 0)
         {
-            // Place hardest-to-fit VMs first: GPU workers -> high-RAM -> high-vCPU (classic multi-dim BFD)
-            return (gpuCores > 0 ? 1_000_000f : 0f)
+            // Place hardest-to-fit VMs first: GPU workers -> higher contract tier (claims high-clock silicon first) -> high-RAM -> high-vCPU
+            return (gpuCores > 0 ? 10_000_000f : 0f)
+                 + Math.Max(0, contractTier) * 500_000f
                  + gpuCores * 1500f
                  + gpuVram * 250f
                  + ramGb * 40f
                  + cpuCores * 8f;
+        }
+
+        /// <summary>
+        /// Evaluates whether a host's effective CPU/GPU clock speeds meet a contract tier's reference clocks
+        /// (matching <see cref="MsrComputePhysics.EvaluateSlaVmClockScaling"/> / <see cref="MsrComputePhysics.EvaluateBatchVmRunnable"/>).
+        /// </summary>
+        internal static void EvaluateHostClockTier(
+            int contractTier,
+            bool needsGpu,
+            float hostCpuGhz,
+            float hostGpuGhz,
+            out bool meetsTier,
+            out float worstRatio)
+        {
+            if (contractTier <= 0 || hostCpuGhz <= 0.01f)
+            {
+                meetsTier = true;
+                worstRatio = 1f;
+                return;
+            }
+
+            float refCpu = MsrComputePhysics.GetRefCpuClockGhz(contractTier);
+            float refGpu = MsrComputePhysics.GetRefGpuClockGhz(contractTier);
+            float cpuRatio = refCpu > 0.01f ? hostCpuGhz / refCpu : 1f;
+            float gpuRatio = (needsGpu && refGpu > 0.01f) ? hostGpuGhz / refGpu : 1f;
+            bool cpuOk = hostCpuGhz >= refCpu * 0.98f;
+            bool gpuOk = !needsGpu || hostGpuGhz >= refGpu * 0.98f;
+            meetsTier = cpuOk && gpuOk;
+            worstRatio = needsGpu ? Math.Min(cpuRatio, gpuRatio) : cpuRatio;
+        }
+
+        /// <summary>
+        /// Shared clock-tier placement score delta used by strict bin-packing, Deployment Matrix suggestions,
+        /// and live host evacuation. Strongly penalizes hosts that would clock-cap the VM while still allowing
+        /// fallback when no full-speed host fits, and gently right-sizes lower-tier VMs onto matching-tier silicon.
+        /// </summary>
+        internal static float ComputeClockTierScoreDelta(
+            int contractTier,
+            bool needsGpu,
+            float hostCpuGhz,
+            float hostGpuGhz)
+        {
+            if (contractTier <= 0 || hostCpuGhz <= 0.01f)
+                return 0f;
+
+            EvaluateHostClockTier(contractTier, needsGpu, hostCpuGhz, hostGpuGhz, out bool meetsTier, out float worstRatio);
+            if (!meetsTier)
+            {
+                float deficit = Mathf.Clamp01(1f - worstRatio);
+                return -650f - deficit * 250f;
+            }
+
+            float refCpu = MsrComputePhysics.GetRefCpuClockGhz(contractTier);
+            float excessCpu = Math.Max(0f, hostCpuGhz - refCpu);
+            float rightSize = -Mathf.Clamp(excessCpu * 14f, 0f, 35f);
+            if (needsGpu && hostGpuGhz > 0.01f)
+            {
+                float refGpu = MsrComputePhysics.GetRefGpuClockGhz(contractTier);
+                float excessGpu = Math.Max(0f, hostGpuGhz - refGpu);
+                rightSize -= Mathf.Clamp(excessGpu * 10f, 0f, 25f);
+            }
+            return rightSize;
+        }
+
+        private static float EstimateClockOverrunMs(
+            int contractTier,
+            bool needsGpu,
+            float hostEffCpuGhz,
+            float hostEffGpuGhz)
+        {
+            if (contractTier <= 0 || hostEffCpuGhz <= 0.01f)
+                return 0f;
+
+            float refCpu = MsrComputePhysics.GetRefCpuClockGhz(contractTier);
+            float cpuRatio = refCpu > 0.01f ? hostEffCpuGhz / refCpu : 1f;
+            float cpuOverrun = cpuRatio < 0.995f
+                ? 10.0f * ((1.0f / Math.Max(0.15f, cpuRatio)) - 1.0f)
+                : 0f;
+
+            float gpuOverrun = 0f;
+            if (needsGpu)
+            {
+                float refGpu = MsrComputePhysics.GetRefGpuClockGhz(contractTier);
+                float gpuRatio = refGpu > 0.01f ? hostEffGpuGhz / refGpu : 1f;
+                if (gpuRatio < 0.995f)
+                    gpuOverrun = 10.0f * ((1.0f / Math.Max(0.15f, gpuRatio)) - 1.0f);
+            }
+
+            return Math.Max(cpuOverrun, gpuOverrun);
         }
 
         private static float ScoreHostPlacement(
@@ -436,14 +536,18 @@ namespace ModularServerRack.Simulation
             MsrPlacementPolicy policy,
             bool ignoreMhzSoftCap = false,
             MsrHostAffinityRole hostAffinityRole = MsrHostAffinityRole.Any,
-            MsrHostAffinityRole vmAffinityRole = MsrHostAffinityRole.Any)
+            MsrHostAffinityRole vmAffinityRole = MsrHostAffinityRole.Any,
+            int contractTier = 0,
+            float hostCpuGhz = 0f,
+            float hostGpuGhz = 0f)
         {
             bool needsGpu = vmGpuCores > 0;
             float roleAffinity = MsrHostAffinityHelper.ComputeAffinityScoreDelta(hostAffinityRole, vmAffinityRole);
+            float clockScore = ComputeClockTierScoreDelta(contractTier, needsGpu, hostCpuGhz, hostGpuGhz);
 
             // Strong hardware-affinity rule (applies in BOTH policies):
             // CPU-only VMs (CTL/APP/MEM/STO/NET) strongly avoid GPU-equipped servers whenever CPU-only servers exist!
-            float gpuAffinity = roleAffinity;
+            float gpuAffinity = roleAffinity + clockScore;
             if (!needsGpu && maxVgpu > 0)
                 gpuAffinity -= 1000f + maxVgpu * 2f;
 
@@ -498,7 +602,8 @@ namespace ModularServerRack.Simulation
             List<MsrVmInstance> vms,
             Dictionary<MsrVmInstance, float> vmEstMhzByVm,
             MsrPlacementPolicy policy,
-            Dictionary<MsrVmInstance, MsrComputeHostSlot> placedHostByVm)
+            Dictionary<MsrVmInstance, MsrComputeHostSlot> placedHostByVm,
+            Dictionary<MsrVmInstance, int> vmTierByVm = null)
         {
             if (hosts == null || hosts.Count == 0 || vms == null || vms.Count == 0) return;
 
@@ -517,7 +622,7 @@ namespace ModularServerRack.Simulation
             // Attempt 1: Sticky strict placement (honors explicit pins first, then sticky affinity)
             _mapSticky.Clear();
             int stickyPlaced = SimulateStrictGroupPack(
-                hosts, hc, vms, vmEstMhzByVm, policy, honorSticky: true, ignoreMhzSoftCap: false, _mapSticky);
+                hosts, hc, vms, vmEstMhzByVm, vmTierByVm, policy, honorSticky: true, ignoreMhzSoftCap: false, _mapSticky);
 
             Dictionary<MsrVmInstance, int> chosenMap = _mapSticky;
             int chosenPlaced = stickyPlaced;
@@ -528,7 +633,7 @@ namespace ModularServerRack.Simulation
             {
                 _mapPol.Clear();
                 int defragPolPlaced = SimulateStrictGroupPack(
-                    hosts, hc, vms, vmEstMhzByVm, policy, honorSticky: false, ignoreMhzSoftCap: false, _mapPol);
+                    hosts, hc, vms, vmEstMhzByVm, vmTierByVm, policy, honorSticky: false, ignoreMhzSoftCap: false, _mapPol);
                 if (defragPolPlaced > chosenPlaced)
                 {
                     chosenPlaced = defragPolPlaced;
@@ -539,7 +644,7 @@ namespace ModularServerRack.Simulation
                 {
                     _mapCons.Clear();
                     int defragConsPlaced = SimulateStrictGroupPack(
-                        hosts, hc, vms, vmEstMhzByVm, MsrPlacementPolicy.Consolidated, honorSticky: false, ignoreMhzSoftCap: false, _mapCons);
+                        hosts, hc, vms, vmEstMhzByVm, vmTierByVm, MsrPlacementPolicy.Consolidated, honorSticky: false, ignoreMhzSoftCap: false, _mapCons);
                     if (defragConsPlaced > chosenPlaced)
                     {
                         chosenPlaced = defragConsPlaced;
@@ -551,7 +656,7 @@ namespace ModularServerRack.Simulation
                 {
                     _mapTight.Clear();
                     int defragTightPlaced = SimulateStrictGroupPack(
-                        hosts, hc, vms, vmEstMhzByVm, MsrPlacementPolicy.Consolidated, honorSticky: false, ignoreMhzSoftCap: true, _mapTight);
+                        hosts, hc, vms, vmEstMhzByVm, vmTierByVm, MsrPlacementPolicy.Consolidated, honorSticky: false, ignoreMhzSoftCap: true, _mapTight);
                     if (defragTightPlaced > chosenPlaced)
                     {
                         chosenPlaced = defragTightPlaced;
@@ -579,6 +684,7 @@ namespace ModularServerRack.Simulation
             int hc,
             List<MsrVmInstance> vms,
             Dictionary<MsrVmInstance, float> vmEstMhzByVm,
+            Dictionary<MsrVmInstance, int> vmTierByVm,
             MsrPlacementPolicy policy,
             bool honorSticky,
             bool ignoreMhzSoftCap,
@@ -606,8 +712,10 @@ namespace ModularServerRack.Simulation
             {
                 int pinCmp = (b.IsHostPinned ? 1 : 0).CompareTo(a.IsHostPinned ? 1 : 0);
                 if (pinCmp != 0) return pinCmp;
-                return ComputeVmPackingWeight(b.GpuCores, b.GpuVramGb, b.RamGb, b.CpuCores)
-                    .CompareTo(ComputeVmPackingWeight(a.GpuCores, a.GpuVramGb, a.RamGb, a.CpuCores));
+                int ta = vmTierByVm != null && vmTierByVm.TryGetValue(a, out int tav) ? tav : 0;
+                int tb = vmTierByVm != null && vmTierByVm.TryGetValue(b, out int tbv) ? tbv : 0;
+                return ComputeVmPackingWeight(b.GpuCores, b.GpuVramGb, b.RamGb, b.CpuCores, tb)
+                    .CompareTo(ComputeVmPackingWeight(a.GpuCores, a.GpuVramGb, a.RamGb, a.CpuCores, ta));
             });
 
             // 1. Place explicit user pins first, then sticky affinity hosts if they fit
@@ -643,15 +751,21 @@ namespace ModularServerRack.Simulation
                 }
             }
 
-            // 2. Place unpinned / newly deployed / rebalanced VMs Largest-First using chosen Policy
-            _unpinnedScratch.Sort((a, b) => ComputeVmPackingWeight(b.GpuCores, b.GpuVramGb, b.RamGb, b.CpuCores)
-                .CompareTo(ComputeVmPackingWeight(a.GpuCores, a.GpuVramGb, a.RamGb, a.CpuCores)));
+            // 2. Place unpinned / newly deployed / rebalanced VMs Largest/Highest-Tier First using chosen Policy
+            _unpinnedScratch.Sort((a, b) =>
+            {
+                int ta = vmTierByVm != null && vmTierByVm.TryGetValue(a, out int tav) ? tav : 0;
+                int tb = vmTierByVm != null && vmTierByVm.TryGetValue(b, out int tbv) ? tbv : 0;
+                return ComputeVmPackingWeight(b.GpuCores, b.GpuVramGb, b.RamGb, b.CpuCores, tb)
+                    .CompareTo(ComputeVmPackingWeight(a.GpuCores, a.GpuVramGb, a.RamGb, a.CpuCores, ta));
+            });
 
             for (int i = 0; i < _unpinnedScratch.Count; i++)
             {
                 MsrVmInstance vm = _unpinnedScratch[i];
                 float vmEstMhz = (vmEstMhzByVm != null && vmEstMhzByVm.TryGetValue(vm, out float est))
                     ? est : vm.CpuCores * MsrComputePhysics.GetRefCpuClockMhz(2) * 0.20f;
+                int vmTier = (vmTierByVm != null && vmTierByVm.TryGetValue(vm, out int tv)) ? tv : 0;
                 int bestIdx = -1;
                 float bestScore = float.NegativeInfinity;
                 for (int h = 0; h < hc; h++)
@@ -670,7 +784,8 @@ namespace ModularServerRack.Simulation
                         slot.MaxVgpu, _freeGpu[h], slot.Cap.GpuVramGb, _freeVram[h],
                         slot.TotalCpuMhz, _usedEstMhz[h], vmEstMhz,
                         _vmCnt[h], vm.CpuCores, vm.RamGb, vm.GpuCores, vm.GpuVramGb,
-                        policy, ignoreMhzSoftCap, slot.AffinityRole, vmRole);
+                        policy, ignoreMhzSoftCap, slot.AffinityRole, vmRole,
+                        vmTier, slot.Cap.AvgCpuClockGhz, slot.Cap.AvgGpuClockGhz);
                     if (sc > bestScore)
                     {
                         bestScore = sc;
@@ -766,8 +881,11 @@ namespace ModularServerRack.Simulation
                 {
                     if (hosts[i].IsDraining) continue;
                     activeNonDrain++;
-                    if (hosts[i].Cap.AvgCpuClockGhz > maxActiveCpuGhz) maxActiveCpuGhz = hosts[i].Cap.AvgCpuClockGhz;
-                    if (hosts[i].Cap.AvgGpuClockGhz > maxActiveGpuGhz) maxActiveGpuGhz = hosts[i].Cap.AvgGpuClockGhz;
+                    float hp = Mathf.Clamp01(hosts[i].PerformanceScale);
+                    float effCpu = hosts[i].Cap.AvgCpuClockGhz * hp;
+                    float effGpu = hosts[i].Cap.AvgGpuClockGhz * hp;
+                    if (effCpu > maxActiveCpuGhz) maxActiveCpuGhz = effCpu;
+                    if (effGpu > maxActiveGpuGhz) maxActiveGpuGhz = effGpu;
                 }
                 if (activeNonDrain < 2) continue;
 
@@ -783,10 +901,13 @@ namespace ModularServerRack.Simulation
                     contractsMapped = true;
                 }
 
+                // Evaluate all feasible (troubled VM -> non-downgrading peer host) moves so an unrelievable VM
+                // never blocks a clock-capped or latency-stressed VM that DOES have a valid target.
                 MsrVmInstance bestMoveVm = null;
-                MsrActiveContract bestMoveCon = null;
-                MsrComputeHostSlot bestSrcSlot = null;
+                MsrComputeHostSlot bestTarget = null;
+                string bestMoveReason = "Auto-DRS migrated (latency relief)";
                 float bestUrgency = 0f;
+                float bestPairScore = float.NegativeInfinity;
 
                 for (int i = 0; i < hosts.Count; i++)
                 {
@@ -794,6 +915,10 @@ namespace ModularServerRack.Simulation
                     if (src.IsDraining) continue;
                     if (!MsrHypervisorContext.VmsByHostRefId.TryGetValue(src.Host.HostRefId, out var hVms) || hVms == null)
                         continue;
+
+                    float srcPerf = Mathf.Clamp01(src.PerformanceScale);
+                    float srcEffCpuGhz = src.Cap.AvgCpuClockGhz * srcPerf;
+                    float srcEffGpuGhz = src.Cap.AvgGpuClockGhz * srcPerf;
 
                     bool hasDelayedLatCrit = false;
                     for (int vi = 0; vi < hVms.Count; vi++)
@@ -813,12 +938,16 @@ namespace ModularServerRack.Simulation
                         if (vm.IsHostPinned || vm.Status != MsrVmStatus.Running || vm.IsMaintenanceParked) continue;
                         if (!_drsContractByVmScratch.TryGetValue(vm, out MsrActiveContract con)) continue;
 
+                        bool needsGpu = vm.GpuCores > 0;
                         MsrWorkloadArchetype arch = con.Archetype;
+                        EvaluateHostClockTier(con.Tier, needsGpu, srcEffCpuGhz, srcEffGpuGhz, out bool srcMeetsClock, out float srcClockRatio);
+
                         bool latTrouble = arch == MsrWorkloadArchetype.LatencyCritical && vm.EffectiveDelayMs > 12f;
                         bool burstTrouble = arch == MsrWorkloadArchetype.InteractiveBurst && vm.EffectiveDelayMs > 20f;
                         bool batchCoHost = arch == MsrWorkloadArchetype.ThroughputBatch && hasDelayedLatCrit;
-                        bool clockCapTrouble = (vm.IsCpuClockCapped && maxActiveCpuGhz > src.Cap.AvgCpuClockGhz + 0.1f) ||
-                                               (vm.GpuCores > 0 && vm.IsGpuClockCapped && maxActiveGpuGhz > src.Cap.AvgGpuClockGhz + 0.1f);
+                        bool clockCapTrouble = !srcMeetsClock &&
+                                               ((srcEffCpuGhz < MsrComputePhysics.GetRefCpuClockGhz(con.Tier) * 0.98f && maxActiveCpuGhz > srcEffCpuGhz + 0.10f) ||
+                                                (needsGpu && srcEffGpuGhz < MsrComputePhysics.GetRefGpuClockGhz(con.Tier) * 0.98f && maxActiveGpuGhz > srcEffGpuGhz + 0.10f));
                         MsrHostAffinityRole vmRole = MsrHostAffinityHelper.ClassifyVmAffinity(
                             MsrContractGenerator.GetEffectiveVmClass(vm.Name, vm.GpuCores), arch);
                         bool affMismatch = src.AffinityRole != MsrHostAffinityRole.Any && src.AffinityRole != vmRole;
@@ -827,85 +956,107 @@ namespace ModularServerRack.Simulation
                         float urgency = latTrouble ? (200f + vm.EffectiveDelayMs)
                                       : burstTrouble ? (120f + vm.EffectiveDelayMs)
                                       : batchCoHost ? (90f + src.HostCpuDelayMs)
-                                      : clockCapTrouble ? 60f
+                                      : clockCapTrouble ? 80f
                                       : 35f;
-                        if (urgency > bestUrgency)
+                        if (urgency < bestUrgency - 0.01f)
+                            continue;
+
+                        float srcSchedDelay = Math.Max(src.HostCpuDelayMs, needsGpu ? src.HostGpuDelayMs : 0f);
+                        float srcEffDelay = srcSchedDelay + EstimateClockOverrunMs(con.Tier, needsGpu, srcEffCpuGhz, srcEffGpuGhz);
+
+                        MsrComputeHostSlot localBestTarget = null;
+                        float localBestScore = float.NegativeInfinity;
+                        string localBestReason = "Auto-DRS migrated (latency relief)";
+
+                        for (int j = 0; j < hosts.Count; j++)
                         {
-                            bestUrgency = urgency;
-                            bestMoveVm = vm;
-                            bestMoveCon = con;
-                            bestSrcSlot = src;
-                        }
-                    }
-                }
+                            MsrComputeHostSlot cand = hosts[j];
+                            if (cand == src || cand.IsDraining) continue;
+                            if (cand.FreeCpu < vm.CpuCores || cand.FreeRam < vm.RamGb ||
+                                cand.FreeGpuCores < vm.GpuCores || cand.FreeGpuVram < vm.GpuVramGb)
+                                continue;
 
-                if (bestMoveVm == null || bestMoveCon == null || bestSrcSlot == null)
-                    continue;
+                            float candPerf = Mathf.Clamp01(cand.PerformanceScale);
+                            float candEffCpuGhz = cand.Cap.AvgCpuClockGhz * candPerf;
+                            float candEffGpuGhz = cand.Cap.AvgGpuClockGhz * candPerf;
+                            EvaluateHostClockTier(con.Tier, needsGpu, candEffCpuGhz, candEffGpuGhz, out bool candMeetsClock, out float candClockRatio);
 
-                MsrComputeHostSlot bestTarget = null;
-                float bestTargetScore = float.NegativeInfinity;
-                float srcDelay = Math.Max(bestSrcSlot.HostCpuDelayMs, bestMoveVm.GpuCores > 0 ? bestSrcSlot.HostGpuDelayMs : 0f);
-                bool isMovingClockCapped = (bestMoveVm.IsCpuClockCapped || (bestMoveVm.GpuCores > 0 && bestMoveVm.IsGpuClockCapped));
+                            // Hard Clock-Tier Guard:
+                            // 1) Never migrate a VM from a host that meets its tier clock onto slower hardware that would clock-cap it.
+                            // 2) If already clock-capped on a lower-tier host, never downgrade it onto even slower silicon.
+                            if (srcMeetsClock && !candMeetsClock) continue;
+                            if (!srcMeetsClock && candClockRatio < srcClockRatio - 0.02f) continue;
 
-                for (int i = 0; i < hosts.Count; i++)
-                {
-                    MsrComputeHostSlot cand = hosts[i];
-                    if (cand == bestSrcSlot || cand.IsDraining) continue;
-                    if (cand.FreeCpu < bestMoveVm.CpuCores || cand.FreeRam < bestMoveVm.RamGb ||
-                        cand.FreeGpuCores < bestMoveVm.GpuCores || cand.FreeGpuVram < bestMoveVm.GpuVramGb)
-                        continue;
+                            float candPostCpuDelay = MsrComputePhysics.EvaluateHostSchedulingDelayMs(
+                                cand.AllocatedCustomerVcpu + vm.CpuCores, cand.Cap.CpuCores,
+                                cand.UsedCpuMhz + vm.HostRunnableCpuMhz, cand.TotalCpuMhz * candPerf);
+                            float candPostGpuDelay = (needsGpu && cand.Cap.GpuCores > 0)
+                                ? MsrComputePhysics.EvaluateHostSchedulingDelayMs(
+                                    cand.AllocatedCustomerVgpu + vm.GpuCores, cand.Cap.GpuCores,
+                                    cand.UsedGpuMhz + vm.HostRunnableGpuMhz, cand.TotalGpuMhz * candPerf)
+                                : 0f;
+                            float candPostDelay = Math.Max(candPostCpuDelay, candPostGpuDelay);
+                            float candEffDelay = candPostDelay + EstimateClockOverrunMs(con.Tier, needsGpu, candEffCpuGhz, candEffGpuGhz);
 
-                    float candPerf = Mathf.Clamp01(cand.PerformanceScale);
-                    float candPostCpuDelay = MsrComputePhysics.EvaluateHostSchedulingDelayMs(
-                        cand.AllocatedCustomerVcpu + bestMoveVm.CpuCores, cand.Cap.CpuCores,
-                        cand.UsedCpuMhz + bestMoveVm.HostRunnableCpuMhz, cand.TotalCpuMhz * candPerf);
-                    float candPostGpuDelay = (bestMoveVm.GpuCores > 0 && cand.Cap.GpuCores > 0)
-                        ? MsrComputePhysics.EvaluateHostSchedulingDelayMs(
-                            cand.AllocatedCustomerVgpu + bestMoveVm.GpuCores, cand.Cap.GpuCores,
-                            cand.UsedGpuMhz + bestMoveVm.HostRunnableGpuMhz, cand.TotalGpuMhz * candPerf)
-                        : 0f;
-                    float candPostDelay = Math.Max(candPostCpuDelay, candPostGpuDelay);
-
-                    bool targetHasLatCrit = false;
-                    if (MsrHypervisorContext.VmsByHostRefId.TryGetValue(cand.Host.HostRefId, out var candVms) && candVms != null)
-                    {
-                        for (int vi = 0; vi < candVms.Count; vi++)
-                        {
-                            if (_drsContractByVmScratch.TryGetValue(candVms[vi], out MsrActiveContract cvc) &&
-                                cvc.Archetype == MsrWorkloadArchetype.LatencyCritical)
+                            bool targetHasLatCrit = false;
+                            if (MsrHypervisorContext.VmsByHostRefId.TryGetValue(cand.Host.HostRefId, out var candVms) && candVms != null)
                             {
-                                targetHasLatCrit = true;
-                                break;
+                                for (int cvi = 0; cvi < candVms.Count; cvi++)
+                                {
+                                    if (_drsContractByVmScratch.TryGetValue(candVms[cvi], out MsrActiveContract cvc) &&
+                                        cvc.Archetype == MsrWorkloadArchetype.LatencyCritical)
+                                    {
+                                        targetHasLatCrit = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (targetHasLatCrit && candPostDelay > 10.0f) continue;
+
+                            bool affImprove = src.AffinityRole != MsrHostAffinityRole.Any && cand.AffinityRole == vmRole;
+                            bool delayGain = (srcEffDelay - candEffDelay) >= 8.0f;
+                            float clockUpgradeDelayCap = arch == MsrWorkloadArchetype.LatencyCritical
+                                ? 10.0f
+                                : Math.Max(18.0f, srcSchedDelay + 4.0f);
+                            bool clockGain = !srcMeetsClock &&
+                                             (candMeetsClock || candClockRatio > srcClockRatio + 0.04f) &&
+                                             candPostDelay <= clockUpgradeDelayCap;
+                            if (!delayGain && !clockGain && !(affImprove && candEffDelay <= srcEffDelay + 4.0f)) continue;
+
+                            float gpuAffinity = (!needsGpu && cand.Cap.GpuCores > 0) ? -25f : 0f;
+                            float roleBonus = MsrHostAffinityHelper.ComputeAffinityScoreDelta(cand.AffinityRole, vmRole);
+                            float rightSize = ComputeClockTierScoreDelta(con.Tier, needsGpu, candEffCpuGhz, candEffGpuGhz);
+                            float sc = (srcEffDelay - candEffDelay) * 4f
+                                     + (clockGain ? (candMeetsClock ? 80f : 40f) : 0f)
+                                     + gpuAffinity + roleBonus + rightSize - candPostDelay;
+                            if (sc > localBestScore)
+                            {
+                                localBestScore = sc;
+                                localBestTarget = cand;
+                                localBestReason = clockGain
+                                    ? "Auto-DRS migrated (clock-tier upgrade)"
+                                    : (affImprove && !delayGain
+                                        ? "Auto-DRS migrated (host role affinity)"
+                                        : "Auto-DRS migrated (latency relief)");
                             }
                         }
-                    }
-                    if (targetHasLatCrit && candPostDelay > 10.0f) continue;
 
-                    MsrHostAffinityRole movingRole = MsrHostAffinityHelper.ClassifyVmAffinity(
-                        MsrContractGenerator.GetEffectiveVmClass(bestMoveVm.Name, bestMoveVm.GpuCores),
-                        bestMoveCon.Archetype);
-                    bool affImprove = bestSrcSlot.AffinityRole != MsrHostAffinityRole.Any &&
-                                      cand.AffinityRole == movingRole;
-                    bool delayGain = (srcDelay - candPostDelay) >= 8.0f;
-                    bool clockGain = isMovingClockCapped &&
-                                     ((bestMoveVm.IsCpuClockCapped && cand.Cap.AvgCpuClockGhz > bestSrcSlot.Cap.AvgCpuClockGhz + 0.1f) ||
-                                      (bestMoveVm.GpuCores > 0 && bestMoveVm.IsGpuClockCapped && cand.Cap.AvgGpuClockGhz > bestSrcSlot.Cap.AvgGpuClockGhz + 0.1f));
-                    if (!delayGain && !clockGain && !(affImprove && candPostDelay <= srcDelay + 4.0f)) continue;
-
-                    float gpuAffinity = (bestMoveVm.GpuCores == 0 && cand.Cap.GpuCores > 0) ? -25f : 0f;
-                    float roleBonus = MsrHostAffinityHelper.ComputeAffinityScoreDelta(cand.AffinityRole, movingRole);
-                    float sc = (srcDelay - candPostDelay) * 4f + (clockGain ? 40f : 0f) + gpuAffinity + roleBonus - candPostDelay;
-                    if (sc > bestTargetScore)
-                    {
-                        bestTargetScore = sc;
-                        bestTarget = cand;
+                        if (localBestTarget != null &&
+                            (urgency > bestUrgency + 0.01f || (Math.Abs(urgency - bestUrgency) <= 0.01f && localBestScore > bestPairScore)))
+                        {
+                            bestUrgency = urgency;
+                            bestPairScore = localBestScore;
+                            bestMoveVm = vm;
+                            bestTarget = localBestTarget;
+                            bestMoveReason = localBestReason;
+                        }
                     }
                 }
 
-                if (bestTarget != null)
+                if (bestMoveVm != null && bestTarget != null)
                 {
                     bestMoveVm.HostComputeRefId = bestTarget.Host.HostRefId;
-                    bestMoveVm.StatusNote = "Auto-DRS migrated (latency relief)";
+                    bestMoveVm.StatusNote = bestMoveReason;
                     cfg.DrsCooldownRemainingSec = 15.0f;
                     MsrHypervisorContext.StateRevision++;
                 }
@@ -932,6 +1083,7 @@ namespace ModularServerRack.Simulation
 
             var hosts = new List<SimPackHost>();
             var hostCpuGhz = new Dictionary<long, float>();
+            var hostGpuGhz = new Dictionary<long, float>();
             var hostDelay = new Dictionary<long, float>();
             var hostHasBatch = new HashSet<long>();
             var hostHasLatCrit = new HashSet<long>();
@@ -952,6 +1104,8 @@ namespace ModularServerRack.Simulation
                     MaxVcpu = maxVcpu,
                     FreeCpu = maxVcpu,
                     CapCpuMhz = m.Unit.Specs.CpuMhz,
+                    AvgCpuClockGhz = m.Unit.Specs.AvgCpuClockGhz,
+                    AvgGpuClockGhz = m.Unit.Specs.AvgGpuClockGhz,
                     UsedEstMhz = 0f,
                     CapRam = m.Unit.Specs.RamGb,
                     FreeRam = m.Unit.Specs.RamGb,
@@ -963,6 +1117,7 @@ namespace ModularServerRack.Simulation
                 };
                 hosts.Add(sh);
                 hostCpuGhz[hid] = m.Unit.Specs.AvgCpuClockGhz;
+                hostGpuGhz[hid] = m.Unit.Specs.AvgGpuClockGhz;
                 hostDelay[hid] = Math.Max(m.Unit.HostCpuDelayMs, m.Unit.HostGpuDelayMs);
             }
             if (hosts.Count == 0) return result;
@@ -1006,11 +1161,13 @@ namespace ModularServerRack.Simulation
                         continue;
 
                     MsrHostAffinityRole specRole = MsrHostAffinityHelper.ClassifyVmAffinity(spec.Class, offerArch);
+                    float cpuGhz = hostCpuGhz.TryGetValue(cand.HostRefId, out float cg) ? cg : 2f;
+                    float gpuGhz = hostGpuGhz.TryGetValue(cand.HostRefId, out float gg) ? gg : 0f;
                     float sc = MsrHostAffinityHelper.ComputeAffinityScoreDelta(cand.AffinityRole, specRole);
+                    sc += ComputeClockTierScoreDelta(offer.Tier, spec.GpuCores > 0, cpuGhz, gpuGhz);
                     if (spec.GpuCores == 0 && cand.MaxVgpu > 0) sc -= 300f;
                     if (offerArch == MsrWorkloadArchetype.LatencyCritical && hostHasBatch.Contains(cand.HostRefId)) sc -= 120f;
                     if (offerArch == MsrWorkloadArchetype.ThroughputBatch && hostHasLatCrit.Contains(cand.HostRefId)) sc -= 120f;
-                    sc += (hostCpuGhz.TryGetValue(cand.HostRefId, out float ghz) ? ghz : 2f) * 20f;
                     sc -= (hostDelay.TryGetValue(cand.HostRefId, out float d) ? d : 0f) * 2f;
                     sc -= cand.AssignedVmCount * 10f;
                     if (sc > bestScore) { bestScore = sc; best = cand; }

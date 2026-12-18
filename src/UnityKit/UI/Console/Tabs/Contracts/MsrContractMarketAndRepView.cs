@@ -129,11 +129,13 @@ namespace ModularServerRack.UI
 
             int doneCh = MsrStoryArcService.GetTotalCompletedChapters();
             int totCh = MsrStoryArcService.GetTotalChapters();
-            if (MsrImGuiWidgets.Button("Solar Market & Sector Standing##MktSubMkt", !_showFactionsView ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            MsrNav.SubTabsBegin("##MktSubTabs");
+            if (MsrNav.SubTab("Solar Market & Sector Standing##MktSubMkt", !_showFactionsView))
                 _showFactionsView = false;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button($"12 Factions & Story Arcs ({doneCh}/{totCh})##MktSubFac", _showFactionsView ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.SubTab($"12 Factions & Story Arcs ({doneCh}/{totCh})##MktSubFac", _showFactionsView))
                 _showFactionsView = true;
+            MsrNav.SubTabsEnd();
             ImGui.Spacing();
 
             if (_showFactionsView)
@@ -241,16 +243,16 @@ namespace ModularServerRack.UI
                 MsrImGuiStyle.AccentOrange);
             ImGui.Spacing();
 
-            if (MsrImGuiWidgets.Button("Top Movers (4)##MktGrp0", _trendGroup == TrendGroup.TopMovers ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Top Movers (4)##MktGrp0", _trendGroup == TrendGroup.TopMovers))
                 _trendGroup = TrendGroup.TopMovers;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button("Compute & AI##MktGrp1", _trendGroup == TrendGroup.ComputeAi ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Compute & AI##MktGrp1", _trendGroup == TrendGroup.ComputeAi))
                 _trendGroup = TrendGroup.ComputeAi;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button("Finance & Defense##MktGrp2", _trendGroup == TrendGroup.FinDef ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Finance & Defense##MktGrp2", _trendGroup == TrendGroup.FinDef))
                 _trendGroup = TrendGroup.FinDef;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button("Storage & Media##MktGrp3", _trendGroup == TrendGroup.StorageMedia ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Storage & Media##MktGrp3", _trendGroup == TrendGroup.StorageMedia))
                 _trendGroup = TrendGroup.StorageMedia;
 
             ImGui.Spacing();
@@ -331,7 +333,7 @@ namespace ModularServerRack.UI
             float rankW = Mathf.Max(104f, MsrImGuiWidgets.MeasureBadgeWidth("RANK 4 / 4") + st.CellPadding.x * 2f + 6f);
             float actW = Mathf.Max(92f, MsrImGuiWidgets.MeasureButtonWidth("Offers ->##MktJump_0") + st.CellPadding.x * 2f + 8f);
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable("##MarketRepTable", 7, flags))
             {
@@ -342,7 +344,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Sector Rank", ImGuiTableColumnFlags.WidthFixed, rankW);
                 ImGui.TableSetupColumn("XP Progress & Locks", ImGuiTableColumnFlags.WidthStretch, 1.25f);
                 ImGui.TableSetupColumn("Deals", ImGuiTableColumnFlags.WidthFixed, actW);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 14f);
                 double calSec = MsrGlobalMarketEngine.WorldCalendarSeconds;
@@ -436,7 +438,7 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             IReadOnlyList<MsrFactionDef> factions = MsrFactionCatalog.All;
-            ImGuiTableFlags tblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags tblFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                        ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable("##FactionsStoryTable", 5, tblFlags))
             {
@@ -445,7 +447,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Arc", ImGuiTableColumnFlags.WidthFixed, 86f);
                 ImGui.TableSetupColumn("Next Story Chapter", ImGuiTableColumnFlags.WidthStretch, 1.10f);
                 ImGui.TableSetupColumn("Tenders", ImGuiTableColumnFlags.WidthFixed, 92f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 12f);
                 for (int i = 0; i < factions.Count; i++)
@@ -537,7 +539,7 @@ namespace ModularServerRack.UI
             }
 
             ImGuiStylePtr st = ImGui.GetStyle();
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable("##HistoryTable", 5, flags))
             {
@@ -547,7 +549,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Path", ImGuiTableColumnFlags.WidthFixed, 138f);
                 ImGui.TableSetupColumn("Net Cr", ImGuiTableColumnFlags.WidthFixed, 125f);
                 ImGui.TableSetupColumn("Term & Settlement Details", ImGuiTableColumnFlags.WidthStretch, 1.55f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 12f);
                 for (int i = 0; i < histCount; i++)

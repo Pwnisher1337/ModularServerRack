@@ -102,6 +102,113 @@ namespace ModularServerRack.UI
         }
 
         // =====================================================================
+        // 0a. TEXT ROLES & NATIVE BAKED / SCALED TEXT (see MsrTextRole & MsrImGuiFonts)
+        // =====================================================================
+
+        /// <summary>
+        /// Size of <paramref name="text"/> when drawn at <paramref name="scale"/> (using native baked fonts
+        /// from <see cref="MsrImGuiFonts"/> when available so measurements match rendered glyphs pixel-for-pixel).
+        /// </summary>
+        public static Vector2 MeasureText(string text, float scale = 1f)
+        {
+            string t = text ?? string.Empty;
+            if (scale > 0.999f && scale < 1.001f)
+                return ImGui.CalcTextSize(t);
+
+            if (MsrImGuiFonts.HasNativeFonts)
+            {
+                MsrImGuiFonts.ResolveForScale(scale, t, out ImFontPtr font, out float drawSize);
+                return MsrImGuiFonts.MeasureWithFont(font, drawSize, t);
+            }
+
+            Vector2 s = ImGui.CalcTextSize(t);
+            return new Vector2(Mathf.Ceil(s.x * scale), Mathf.Ceil(s.y * scale));
+        }
+
+        /// <summary>
+        /// Truncates <paramref name="text"/> to fit <paramref name="maxWidth"/> px when drawn at <paramref name="scale"/>.
+        /// </summary>
+        public static string TruncateToWidthScaled(string text, float maxWidth, float scale)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            if (scale > 0.999f && scale < 1.001f)
+                return TruncateToWidth(text, maxWidth);
+            if (maxWidth <= 8f) return string.Empty;
+
+            if (MeasureText(text, scale).x <= maxWidth)
+                return text;
+
+            const string ellipsis = "...";
+            float ellW = MeasureText(ellipsis, scale).x;
+            if (ellW >= maxWidth) return ellipsis;
+
+            int lo = 0;
+            int hi = text.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi + 1) / 2;
+                if (MeasureText(text.Substring(0, mid), scale).x + ellW <= maxWidth)
+                    lo = mid;
+                else
+                    hi = mid - 1;
+            }
+            string fitted = lo > 0 ? text.Substring(0, lo).TrimEnd() + ellipsis : ellipsis;
+            MsrUiRuntime.OnTextTruncated?.Invoke(text, fitted);
+            return fitted;
+        }
+
+        /// <summary>
+        /// Draws text at <paramref name="scale"/> using the nearest native baked font (or scaled fallback)
+        /// as a layout item (advances the cursor). Safe for '%' (no printf formatting).
+        /// </summary>
+        public static void TextScaled(Vector4 color, string text, float scale)
+        {
+            if (scale > 0.999f && scale < 1.001f)
+            {
+                TextColored(color, text);
+                return;
+            }
+
+            string t = text ?? string.Empty;
+            Vector2 pos = ImGui.GetCursorScreenPos();
+            Vector2 size = MeasureText(t, scale);
+            DrawTextScaled(ImGui.GetWindowDrawList(), pos, color, t, scale);
+            ImGui.Dummy(size);
+        }
+
+        /// <summary>Draw-list variant of <see cref="TextScaled"/> for custom-drawn widgets (no layout).</summary>
+        public static void DrawTextScaled(ImDrawListPtr dl, Vector2 pos, Vector4 color, string text, float scale)
+        {
+            string t = text ?? string.Empty;
+            // Whole-pixel origin keeps glyphs razor-sharp under Point filtering.
+            Vector2 p = new Vector2(Mathf.Round(pos.x), Mathf.Round(pos.y));
+            MsrImGuiFonts.ResolveForScale(scale, t, out ImFontPtr font, out float drawSize);
+            dl.AddText(font, drawSize, p, MsrImGuiStyle.ToU32(color), t);
+        }
+
+        /// <summary>Draws text using its role's default color and native baked font/size.</summary>
+        public static void Text(MsrTextRole role, string text)
+        {
+            Text(role, text, MsrImGuiStyle.TextRoleColor(role));
+        }
+
+        /// <summary>Draws text at its role's native baked font/size with an explicit color.</summary>
+        public static void Text(MsrTextRole role, string text, Vector4 color)
+        {
+            string t = text ?? string.Empty;
+            if (role == MsrTextRole.Title && MsrImGuiFonts.TryGetFont(MsrFontKind.Bold, t, out ImFontPtr boldFont, out float boldPx))
+            {
+                Vector2 pos = ImGui.GetCursorScreenPos();
+                Vector2 size = MsrImGuiFonts.MeasureWithFont(boldFont, boldPx, t);
+                ImGui.GetWindowDrawList().AddText(boldFont, boldPx, new Vector2(Mathf.Round(pos.x), Mathf.Round(pos.y)), MsrImGuiStyle.ToU32(color), t);
+                ImGui.Dummy(size);
+                return;
+            }
+
+            TextScaled(color, t, MsrImGuiStyle.TextRoleScale(role));
+        }
+
+        // =====================================================================
         // 0b. PREDICTABLY LOCATED HOVER HINT BAR CHANNEL (ZERO FLOATING POPUPS)
         // =====================================================================
         private static string _hoverHintTag;
@@ -197,9 +304,13 @@ namespace ModularServerRack.UI
             return Mathf.Max(minWidth, Mathf.Ceil(textW + pad));
         }
 
+        // Badge padding (soft pill since the Phase 4 clean-up: smaller, no strong outline)
+        private const float BadgePadX = 7f;
+        private const float BadgePadY = 2f;
+
         public static float MeasureBadgeWidth(string text)
         {
-            return Mathf.Ceil(ImGui.CalcTextSize(text ?? string.Empty).x + 20f);
+            return Mathf.Ceil(ImGui.CalcTextSize(text ?? string.Empty).x + BadgePadX * 2f);
         }
 
         /// <summary>
@@ -231,7 +342,7 @@ namespace ModularServerRack.UI
         public static Vector2 MeasureBadgeSize(string text)
         {
             Vector2 ts = ImGui.CalcTextSize(text ?? string.Empty);
-            return new Vector2(Mathf.Ceil(ts.x + 20f), Mathf.Ceil(ts.y + 6f));
+            return new Vector2(Mathf.Ceil(ts.x + BadgePadX * 2f), Mathf.Ceil(ts.y + BadgePadY * 2f));
         }
 
         /// <summary>
@@ -271,7 +382,9 @@ namespace ModularServerRack.UI
                 else
                     hi = mid - 1;
             }
-            return lo > 0 ? text.Substring(0, lo).TrimEnd() + ellipsis : ellipsis;
+            string fitted = lo > 0 ? text.Substring(0, lo).TrimEnd() + ellipsis : ellipsis;
+            MsrUiRuntime.OnTextTruncated?.Invoke(text, fitted);
+            return fitted;
         }
 
         // =====================================================================
@@ -302,17 +415,21 @@ namespace ModularServerRack.UI
             return clicked;
         }
 
+        /// <summary>
+        /// Soft label pill: faint tint of <paramref name="fg"/>, hairline outline, tinted text. For state prefer
+        /// <see cref="MsrKit.StatusPill(string, Vector4)"/>, for metadata <see cref="MsrKit.Tag(string, Vector4, string, bool, float)"/>.
+        /// </summary>
         public static void Badge(string text, Vector4 fg)
         {
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
             Vector2 pos = ImGui.GetCursorScreenPos();
-            Vector2 pad = new Vector2(10f, 3f);
+            Vector2 pad = new Vector2(BadgePadX, BadgePadY);
             Vector2 txtSize = ImGui.CalcTextSize(text ?? string.Empty);
             Vector2 size = new Vector2(Mathf.Ceil(txtSize.x + pad.x * 2f), Mathf.Ceil(txtSize.y + pad.y * 2f));
 
-            dl.AddRectFilled(pos, pos + size, MsrImGuiStyle.WithAlpha(fg, 0.18f), 4f);
-            dl.AddRect(pos, pos + size, MsrImGuiStyle.WithAlpha(fg, 0.72f), 4f, 1f);
-            dl.AddText(pos + pad, MsrImGuiStyle.ToU32(fg), text ?? string.Empty);
+            dl.AddRectFilled(pos, pos + size, MsrImGuiStyle.WithAlpha(fg, 0.13f), MsrImGuiStyle.RadiusSm);
+            dl.AddRect(pos, pos + size, MsrImGuiStyle.WithAlpha(fg, 0.32f), MsrImGuiStyle.RadiusSm, 1f);
+            dl.AddText(pos + pad, MsrImGuiStyle.ToU32(Vector4.Lerp(fg, MsrImGuiStyle.TextPrimary, 0.15f)), text ?? string.Empty);
             ImGui.Dummy(size);
         }
 
@@ -336,14 +453,19 @@ namespace ModularServerRack.UI
             bool hovered = !disabled && ImGui.IsItemHovered();
             bool active = !disabled && ImGui.IsItemActive();
 
+            // Quiet at rest (hairline + tone-tinted text), tinted fill only on hover: rows full of chips stay calm
             Vector4 col = disabled ? MsrImGuiStyle.TextMuted : fg;
-            float bgAlpha = disabled ? 0.08f : active ? 0.44f : hovered ? 0.30f : 0.18f;
-            float brdAlpha = disabled ? 0.30f : hovered ? 0.95f : 0.72f;
+            float bgAlpha = disabled ? 0f : active ? 0.36f : hovered ? 0.22f : 0f;
+            Vector4 brd = hovered ? new Vector4(col.x, col.y, col.z, 0.70f) : MsrImGuiStyle.BorderSubtle;
+            Vector4 txt = disabled ? new Vector4(MsrImGuiStyle.TextMuted.x, MsrImGuiStyle.TextMuted.y, MsrImGuiStyle.TextMuted.z, 0.6f)
+                        : hovered ? Vector4.Lerp(col, MsrImGuiStyle.TextPrimary, 0.35f)
+                        : Vector4.Lerp(col, MsrImGuiStyle.TextSecondary, 0.45f);
 
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
-            dl.AddRectFilled(pos, pos + size, MsrImGuiStyle.WithAlpha(col, bgAlpha), 4f);
-            dl.AddRect(pos, pos + size, MsrImGuiStyle.WithAlpha(col, brdAlpha), 4f, 1f);
-            dl.AddText(pos + pad, MsrImGuiStyle.ToU32(col), text ?? string.Empty);
+            if (bgAlpha > 0f)
+                dl.AddRectFilled(pos, pos + size, MsrImGuiStyle.WithAlpha(col, bgAlpha), MsrImGuiStyle.RadiusSm);
+            dl.AddRect(pos, pos + size, MsrImGuiStyle.ToU32(brd), MsrImGuiStyle.RadiusSm, 1f);
+            dl.AddText(pos + pad, MsrImGuiStyle.ToU32(txt), text ?? string.Empty);
             return clicked;
         }
 
@@ -354,10 +476,13 @@ namespace ModularServerRack.UI
         {
             float avail = ImGui.GetContentRegionAvail().x;
             float rightW = string.IsNullOrEmpty(rightHint) ? 0f : ImGui.CalcTextSize(rightHint).x + 10f;
+            // The title wins: when both don't fit, the (secondary) right hint is dropped instead of cutting the title
+            if (rightW > 0f && ImGui.CalcTextSize(title ?? string.Empty).x + rightW > avail)
+                rightW = 0f;
             float titleBudget = Mathf.Max(60f, avail - rightW);
 
             TextColored(titleColor ?? MsrImGuiStyle.TextSecondary, TruncateToWidth(title, titleBudget));
-            if (!string.IsNullOrEmpty(rightHint) && avail > rightW + 40f)
+            if (rightW > 0f && avail > rightW + 40f)
             {
                 ImGui.SameLine();
                 AlignRight(ImGui.CalcTextSize(rightHint).x, minGap: 6f);
@@ -437,7 +562,8 @@ namespace ModularServerRack.UI
 
                 dl.ChannelsSetCurrent(0);
                 dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.CardBg), 6f);
-                dl.AddRect(outerStart, outerMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.Border), 6f, 1f);
+                dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.WithAlpha(accent, 0.05f), 6f);
+                dl.AddRect(outerStart, outerMax, MsrImGuiStyle.WithAlpha(accent, 0.30f), 6f, 1f);
                 dl.AddRectFilled(
                     outerStart + new Vector2(1f, 5f),
                     new Vector2(outerStart.x + 5.5f, outerMax.y - 5f),
@@ -460,38 +586,84 @@ namespace ModularServerRack.UI
         // =====================================================================
         // 4. RESPONSIVE KPI CARD STRIP
         // =====================================================================
+        // KPI row metrics (shared by KpiStrip & KpiStripInteractive)
+        private const float KpiGap = MsrImGuiStyle.Space2 + 2f;
+        private const float KpiPadX = MsrImGuiStyle.Space3;
+        private const float KpiPadY = MsrImGuiStyle.Space2 + 2f;
+
+        /// <summary>Card height: label + scaled value + detail line.</summary>
+        public static float KpiCardHeight =>
+            Mathf.Ceil(KpiPadY * 2f + LineHeight * 2f + MeasureText("0", MsrImGuiStyle.TypeMetric).y + 6f);
+
+        private static void DrawKpiCard(ImDrawListPtr dl, Vector2 pos, float w, float h, in MsrKpiItem item, bool hovered)
+        {
+            Vector2 max = pos + new Vector2(w, h);
+            dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.CardBg), MsrImGuiStyle.RadiusMd + 1f);
+            dl.AddRect(pos, max, hovered ? MsrImGuiStyle.WithAlpha(item.Accent, 0.85f) : MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), MsrImGuiStyle.RadiusMd + 1f, 1f);
+            dl.AddRectFilled(pos + new Vector2(1f, KpiPadY), pos + new Vector2(1f + MsrImGuiStyle.StripeWidth, h - KpiPadY), MsrImGuiStyle.ToU32(item.Accent), 2f);
+
+            float x = pos.x + MsrImGuiStyle.StripeWidth + KpiPadX;
+            float budget = w - (x - pos.x) - MsrImGuiStyle.Space2;
+            float lineH = LineHeight;
+            float metricH = MeasureText("0", MsrImGuiStyle.TypeMetric).y;
+            float y = pos.y + KpiPadY;
+
+            // 1. Label (muted caption)
+            dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), TruncateToWidth(item.Title, budget));
+            y += lineH + 3f;
+
+            // 2. Value: scaled up when it fits, otherwise normal size centred in the same slot
+            string value = item.Value ?? string.Empty;
+            if (MeasureText(value, MsrImGuiStyle.TypeMetric).x <= budget)
+            {
+                DrawTextScaled(dl, new Vector2(x, y), MsrImGuiStyle.TextPrimary, value, MsrImGuiStyle.TypeMetric);
+            }
+            else
+            {
+                float dy = Mathf.Floor((metricH - lineH) * 0.5f);
+                dl.AddText(new Vector2(x, y + dy), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), TruncateToWidth(value, budget));
+            }
+            y += metricH + 3f;
+
+            // 3. Detail line
+            dl.AddText(new Vector2(x, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), TruncateToWidth(item.Subtext, budget));
+        }
+
+        private static void KpiHoverHint(in MsrKpiItem item)
+        {
+            // Full, untruncated card text goes to the hint bar (cards often clip at 720p)
+            SetHoverHint($"{item.Title}: {item.Value} · {item.Subtext}", MsrHintTone.Metric, "KPI");
+        }
+
+        private static float KpiCardWidth(int count)
+        {
+            float availW = ImGui.GetContentRegionAvail().x;
+            return Mathf.Max(120f, Mathf.Floor((availW - KpiGap * (count - 1)) / count));
+        }
+
         public static void KpiStrip(params MsrKpiItem[] items)
         {
             if (items == null || items.Length == 0) return;
 
+            // Wrap onto two rows when a single row would squeeze cards below a readable width
+            // (e.g. the 4-up stat row in the hardware inspector at 720p cut "16 pCPU · 38.4 GHz" to "16 pCPU · 38...").
+            const float minReadableCardW = 175f;
+            int perRow = items.Length;
             float availW = ImGui.GetContentRegionAvail().x;
-            float gap = 10f;
-            float cardW = Mathf.Max(140f, Mathf.Floor((availW - gap * (items.Length - 1)) / items.Length));
-            float lineH = LineHeight;
-            float cardH = Mathf.Ceil(lineH * 3f + 30f);
-
+            if (items.Length > 2 && (availW - KpiGap * (items.Length - 1)) / items.Length < minReadableCardW)
+                perRow = (items.Length + 1) / 2;
+            float cardW = KpiCardWidth(perRow);
+            float cardH = KpiCardHeight;
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
             for (int i = 0; i < items.Length; i++)
             {
-                if (i > 0) ImGui.SameLine(0f, gap);
-                MsrKpiItem item = items[i];
+                if (i % perRow != 0) ImGui.SameLine(0f, KpiGap);
+                else if (i > 0) ImGui.Dummy(new Vector2(0f, Mathf.Max(0f, KpiGap - ImGui.GetStyle().ItemSpacing.y * 2f)));
                 Vector2 pos = ImGui.GetCursorScreenPos();
-                Vector2 max = pos + new Vector2(cardW, cardH);
-                float textBudget = cardW - 28f;
-
-                dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.CardBg), 6f);
-                dl.AddRect(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.Border), 6f, 1f);
-                dl.AddRectFilled(pos + new Vector2(1f, 6f), pos + new Vector2(5.5f, cardH - 6f), MsrImGuiStyle.ToU32(item.Accent), 2f);
-
-                float y1 = 9f;
-                float y2 = y1 + lineH + 5f;
-                float y3 = y2 + lineH + 5f;
-
-                dl.AddText(pos + new Vector2(15f, y1), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), TruncateToWidth(item.Title, textBudget));
-                dl.AddText(pos + new Vector2(15f, y2), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), TruncateToWidth(item.Value, textBudget));
-                dl.AddText(pos + new Vector2(15f, y3), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), TruncateToWidth(item.Subtext, textBudget));
-
                 ImGui.Dummy(new Vector2(cardW, cardH));
+                bool hovered = ImGui.IsItemHovered();
+                DrawKpiCard(dl, pos, cardW, cardH, items[i], false);
+                if (hovered) KpiHoverHint(items[i]);
             }
         }
 
@@ -504,23 +676,15 @@ namespace ModularServerRack.UI
             in MsrKpiItem c4)
         {
             int clicked = -1;
-            float availW = ImGui.GetContentRegionAvail().x;
-            float gap = 10f;
-            float cardW = Mathf.Max(140f, Mathf.Floor((availW - gap * 4f) / 5f));
-            float lineH = LineHeight;
-            float cardH = Mathf.Ceil(lineH * 3f + 30f);
-            float y1 = 9f;
-            float y2 = y1 + lineH + 5f;
-            float y3 = y2 + lineH + 5f;
-            float textBudget = cardW - 28f;
+            float cardW = KpiCardWidth(5);
+            float cardH = KpiCardHeight;
 
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
             for (int i = 0; i < 5; i++)
             {
-                if (i > 0) ImGui.SameLine(0f, gap);
+                if (i > 0) ImGui.SameLine(0f, KpiGap);
                 MsrKpiItem item = i == 0 ? c0 : i == 1 ? c1 : i == 2 ? c2 : i == 3 ? c3 : c4;
                 Vector2 pos = ImGui.GetCursorScreenPos();
-                Vector2 max = pos + new Vector2(cardW, cardH);
 
                 ImGui.PushID(idPrefix);
                 ImGui.PushID(i);
@@ -530,16 +694,8 @@ namespace ModularServerRack.UI
                 ImGui.PopID();
 
                 if (pressed) clicked = i;
-
-                Vector4 bgCol = hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.CardBg;
-                Vector4 brdCol = hovered ? item.Accent : MsrImGuiStyle.Border;
-                dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(bgCol), 6f);
-                dl.AddRect(pos, max, MsrImGuiStyle.ToU32(brdCol), 6f, hovered ? 1.5f : 1f);
-                dl.AddRectFilled(pos + new Vector2(1f, 6f), pos + new Vector2(5.5f, cardH - 6f), MsrImGuiStyle.ToU32(item.Accent), 2f);
-
-                dl.AddText(pos + new Vector2(15f, y1), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), TruncateToWidth(item.Title, textBudget));
-                dl.AddText(pos + new Vector2(15f, y2), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), TruncateToWidth(item.Value, textBudget));
-                dl.AddText(pos + new Vector2(15f, y3), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), TruncateToWidth(item.Subtext, textBudget));
+                DrawKpiCard(dl, pos, cardW, cardH, item, hovered);
+                if (hovered) KpiHoverHint(item);
             }
             return clicked;
         }
@@ -559,10 +715,11 @@ namespace ModularServerRack.UI
             if (string.IsNullOrEmpty(text) && !ImGui.IsItemActive())
             {
                 Vector2 p = ImGui.GetItemRectMin();
+                float maxTextW = Mathf.Max(24f, (ImGui.GetItemRectMax().x - p.x) - MsrImGuiStyle.FramePadding.x * 2f);
                 ImGui.GetWindowDrawList().AddText(
                     p + new Vector2(MsrImGuiStyle.FramePadding.x, MsrImGuiStyle.FramePadding.y),
                     MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
-                    placeholder ?? string.Empty);
+                    TruncateToWidth(placeholder ?? string.Empty, maxTextW));
             }
 
             if (hasText)
@@ -608,13 +765,17 @@ namespace ModularServerRack.UI
             Vector4 bg = selected ? MsrImGuiStyle.CardSelectedBg
                        : hovered ? MsrImGuiStyle.CardHoverBg
                        : MsrImGuiStyle.CardBg;
+            // Only the selected card gets a full (brand) outline. An attention tint is a slim left stripe,
+            // so a list with several flagged rows no longer turns into a wall of coloured boxes.
             Vector4 bdr = selected ? MsrImGuiStyle.AccentOrange
-                        : borderColor.HasValue ? borderColor.Value
                         : hovered ? MsrImGuiStyle.Border
                         : MsrImGuiStyle.BorderSubtle;
 
             dl.AddRectFilled(pos, pos + new Vector2(w, h), MsrImGuiStyle.ToU32(bg), 5f);
             dl.AddRect(pos, pos + new Vector2(w, h), MsrImGuiStyle.ToU32(bdr), 5f, selected ? 1.6f : 1f);
+            if (borderColor.HasValue && !selected)
+                dl.AddRectFilled(pos + new Vector2(1f, 5f), new Vector2(pos.x + 1f + MsrImGuiStyle.StripeWidth, pos.y + h - 5f),
+                    MsrImGuiStyle.WithAlpha(borderColor.Value, 0.9f), 1.5f);
 
             // Status indicator dot aligned with top text line
             dl.AddCircleFilled(pos + new Vector2(13f, 7f + lineH * 0.5f), 4.5f, MsrImGuiStyle.ToU32(dotColor), 12);
@@ -665,43 +826,53 @@ namespace ModularServerRack.UI
         {
             float clamped = Mathf.Clamp01(fraction);
             float w = Mathf.Max(60f, ImGui.GetContentRegionAvail().x - 4f);
-            float h = height > 0f ? height : Mathf.Ceil(LineHeight + 6f);
-
-            Vector2 pos = ImGui.GetCursorScreenPos() + new Vector2(2f, 2f);
-            Vector2 max = pos + new Vector2(w, h);
+            float lh = LineHeight;
+            float h = height > 0f ? height : Mathf.Ceil(lh + 8f);
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
 
-            // Dark track + subtle border
+            // Readable layout (default): label on its own line, slim bar underneath, same footprint as before.
+            // Text printed across a half-filled bar was hard to read and got cut in narrow cells.
+            if (h >= lh + 6f)
+            {
+                Vector2 p = ImGui.GetCursorScreenPos() + new Vector2(2f, 2f);
+                const float trackH = 4f;
+                float trackY = p.y + h - trackH;
+                string fitted = null;
+                if (!string.IsNullOrEmpty(overlayText))
+                {
+                    fitted = TruncateToWidth(overlayText, w);
+                    float txtY = Mathf.Max(p.y, trackY - 2f - lh);
+                    dl.AddText(new Vector2(p.x, txtY), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), fitted);
+                }
+                dl.AddRectFilled(new Vector2(p.x, trackY), new Vector2(p.x + w, trackY + trackH), MsrImGuiStyle.ToU32(MsrImGuiStyle.FrameBg), 2f);
+                float fw = Mathf.Round(w * clamped);
+                if (fw >= 2f)
+                    dl.AddRectFilled(new Vector2(p.x, trackY), new Vector2(p.x + fw, trackY + trackH), MsrImGuiStyle.WithAlpha(fillColor, 0.92f), 2f);
+                ImGui.Dummy(new Vector2(w + 4f, h + 4f));
+                if (fitted != null && !ReferenceEquals(fitted, overlayText) && ImGui.IsItemHovered())
+                    SetHoverHint(overlayText, MsrHintTone.Metric, null);
+                return;
+            }
+
+            // Short strip (explicit small height): text inside the bar
+            Vector2 pos = ImGui.GetCursorScreenPos() + new Vector2(2f, 2f);
+            Vector2 max = pos + new Vector2(w, h);
             dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 4f);
             dl.AddRect(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), 4f, 1f);
-
-            // Colored fill (controlled alpha so overlaid light text stays high-contrast on bright hues,
-            // paired with a crisp 2px full-brightness bottom accent rail)
             float fillW = Mathf.Round((w - 2f) * clamped);
             if (fillW >= 3f)
             {
-                dl.AddRectFilled(
-                    pos + new Vector2(1f, 1f),
-                    new Vector2(pos.x + 1f + fillW, max.y - 1f),
-                    MsrImGuiStyle.WithAlpha(fillColor, 0.44f), 3f);
-                dl.AddRectFilled(
-                    new Vector2(pos.x + 1f, max.y - 3f),
-                    new Vector2(pos.x + 1f + fillW, max.y - 1f),
-                    MsrImGuiStyle.WithAlpha(fillColor, 0.92f), 1.5f);
+                dl.AddRectFilled(pos + new Vector2(1f, 1f), new Vector2(pos.x + 1f + fillW, max.y - 1f), MsrImGuiStyle.WithAlpha(fillColor, 0.34f), 3f);
+                dl.AddRectFilled(new Vector2(pos.x + 1f, max.y - 3f), new Vector2(pos.x + 1f + fillW, max.y - 1f), MsrImGuiStyle.WithAlpha(fillColor, 0.92f), 1.5f);
             }
-
-            // Centered crisp label with subtle dark drop-shadow, guaranteed clamped inside bar bounds
             if (!string.IsNullOrEmpty(overlayText))
             {
                 string fitted = TruncateToWidth(overlayText, Mathf.Max(20f, w - 12f));
                 Vector2 ts = ImGui.CalcTextSize(fitted);
-                Vector2 txtPos = new Vector2(
-                    pos.x + Mathf.Max(6f, Mathf.Floor((w - ts.x) * 0.5f)),
-                    pos.y + Mathf.Floor((h - ts.y) * 0.5f));
+                Vector2 txtPos = new Vector2(pos.x + 6f, pos.y + Mathf.Floor((h - ts.y) * 0.5f));
                 dl.AddText(txtPos + new Vector2(1f, 1f), MsrImGuiStyle.ToU32(new Vector4(0f, 0f, 0f, 0.92f)), fitted);
                 dl.AddText(txtPos, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), fitted);
             }
-
             ImGui.Dummy(new Vector2(w + 4f, h + 4f));
         }
 
@@ -763,11 +934,45 @@ namespace ModularServerRack.UI
             float clampedLive = Mathf.Clamp01(liveFraction);
             float clampedRes = Mathf.Clamp01(reservedFraction);
             float w = Mathf.Max(60f, ImGui.GetContentRegionAvail().x - 4f);
-            float h = height > 0f ? height : Mathf.Ceil(LineHeight + 6f);
+            float lh = LineHeight;
+            float h = height > 0f ? height : Mathf.Ceil(lh + 8f);
 
             Vector2 pos = ImGui.GetCursorScreenPos() + new Vector2(2f, 2f);
             Vector2 max = pos + new Vector2(w, h);
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            // Readable layout (default height): text above, slim track below with the reserved share as a
+            // faint fill + end tick and the live share solid. Same footprint as the old overlay bar.
+            if (h >= lh + 6f)
+            {
+                const float trackH = 5f;
+                float trackY = max.y - trackH;
+                string fitted = null;
+                if (!string.IsNullOrEmpty(overlayText))
+                {
+                    fitted = TruncateToWidth(overlayText, w);
+                    float txtY = Mathf.Max(pos.y, trackY - 2f - lh);
+                    dl.AddText(new Vector2(pos.x, txtY), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), fitted);
+                }
+                dl.AddRectFilled(new Vector2(pos.x, trackY), new Vector2(max.x, max.y), MsrImGuiStyle.ToU32(MsrImGuiStyle.FrameBg), 2f);
+                float rW = Mathf.Round(w * clampedRes);
+                float lW = Mathf.Round(w * clampedLive);
+                if (rW >= 2f)
+                    dl.AddRectFilled(new Vector2(pos.x, trackY), new Vector2(pos.x + rW, max.y), MsrImGuiStyle.WithAlpha(fillColor, 0.28f), 2f);
+                if (lW >= 2f)
+                    dl.AddRectFilled(new Vector2(pos.x, trackY), new Vector2(pos.x + lW, max.y), MsrImGuiStyle.WithAlpha(fillColor, 0.92f), 2f);
+                if (rW >= 4f && Mathf.Abs(rW - lW) >= 2f)
+                    dl.AddLine(new Vector2(pos.x + rW, trackY - 2f), new Vector2(pos.x + rW, max.y), MsrImGuiStyle.WithAlpha(fillColor, 0.95f), 1.5f);
+                ImGui.Dummy(new Vector2(w + 4f, h + 4f));
+                if (ImGui.IsItemHovered())
+                {
+                    if (!string.IsNullOrEmpty(tooltip))
+                        SetHoverHint(tooltip, MsrHintTone.Metric, "POOL");
+                    else if (fitted != null && !ReferenceEquals(fitted, overlayText))
+                        SetHoverHint(overlayText, MsrHintTone.Metric, null);
+                }
+                return;
+            }
 
             dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 4f);
             dl.AddRect(pos, max, MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), 4f, 1f);
@@ -1148,7 +1353,11 @@ namespace ModularServerRack.UI
             ImGui.PushID(id);
             float availW = ImGui.GetContentRegionAvail().x;
             float gap = 14f;
-            float stepW = Mathf.Max(82f, Mathf.Floor((availW - gap * (steps.Length - 1)) / steps.Length));
+            // Narrow panels (R&D detail at 720p): wrap into two rows instead of cutting every label to "1. Do..."
+            int perRow = steps.Length;
+            if (steps.Length >= 4 && (availW - gap * (steps.Length - 1)) / steps.Length < 130f)
+                perRow = (steps.Length + 1) / 2;
+            float stepW = Mathf.Max(82f, Mathf.Floor((availW - gap * (perRow - 1)) / perRow));
             float lineH = LineHeight;
             bool anySub = false;
             for (int i = 0; i < steps.Length; i++)
@@ -1163,14 +1372,18 @@ namespace ModularServerRack.UI
             Vector2 rowOrigin = ImGui.GetCursorScreenPos();
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
 
+            const float rowGap = 6f;
+            int rows = (steps.Length + perRow - 1) / perRow;
             for (int i = 0; i < steps.Length; i++)
             {
                 MsrPipelineStep s = steps[i];
-                Vector2 p0 = new Vector2(rowOrigin.x + i * (stepW + gap), rowOrigin.y);
+                int col = i % perRow;
+                int row = i / perRow;
+                Vector2 p0 = new Vector2(rowOrigin.x + col * (stepW + gap), rowOrigin.y + row * (stepH + rowGap));
                 Vector2 p1 = p0 + new Vector2(stepW, stepH);
 
-                // Connector arrow between previous step and this step
-                if (i > 0)
+                // Connector arrow between previous step and this step (same row only)
+                if (col > 0)
                 {
                     float midY = p0.y + stepH * 0.5f;
                     float x0 = p0.x - gap + 2f;
@@ -1224,7 +1437,7 @@ namespace ModularServerRack.UI
                 dl.AddCircleFilled(dotCenter, 4f, MsrImGuiStyle.ToU32(dotCol), 12);
 
                 float txtBudget = Mathf.Max(32f, stepW - 26f);
-                string titleStr = s.State == MsrPipelineStepState.Done ? $"{s.Label} [OK]" : (s.Label ?? string.Empty);
+                string titleStr = s.Label ?? string.Empty; // Done is shown by colour + dot (the "[OK]" suffix only cost width)
                 dl.AddText(new Vector2(p0.x + 21f, p0.y + 7f), MsrImGuiStyle.ToU32(titleCol), TruncateToWidth(titleStr, txtBudget));
 
                 if (anySub && !string.IsNullOrEmpty(s.Subtitle))
@@ -1241,7 +1454,7 @@ namespace ModularServerRack.UI
                     SetHoverHint(s.Tooltip, MsrHintTone.Info, s.Label);
             }
 
-            ImGui.SetCursorScreenPos(new Vector2(rowOrigin.x, rowOrigin.y + stepH));
+            ImGui.SetCursorScreenPos(new Vector2(rowOrigin.x, rowOrigin.y + rows * stepH + (rows - 1) * rowGap));
             ImGui.Dummy(Vector2.zero);
             ImGui.PopID();
         }

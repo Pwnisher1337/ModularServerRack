@@ -682,7 +682,7 @@ namespace ModularServerRack.UI
             ImGuiStylePtr st = ImGui.GetStyle();
             float pinColW = Mathf.Max(52f, ImGui.CalcTextSize("Pin").x + st.CellPadding.x * 2f + 16f);
             float specColW = Mathf.Max(148f, ImGui.CalcTextSize("99v · 999G · 99g (99G)").x + st.CellPadding.x * 2f + 6f);
-            ImGuiTableFlags tblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags tblFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                        ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
 
             if (ImGui.BeginTable($"##OfferDeployMatrix_{o.OfferId}", 5, tblFlags))
@@ -692,7 +692,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Target Compute Host", ImGuiTableColumnFlags.WidthStretch, 1.25f);
                 ImGui.TableSetupColumn("Host Live Telemetry", ImGuiTableColumnFlags.WidthStretch, 1.45f);
                 ImGui.TableSetupColumn("Pin", ImGuiTableColumnFlags.WidthFixed, pinColW);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 8f);
                 if (_expandIndividualVms)

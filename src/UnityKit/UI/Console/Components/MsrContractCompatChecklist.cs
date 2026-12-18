@@ -45,13 +45,13 @@ namespace ModularServerRack.UI
             float refCpuGhz = MsrComputePhysics.GetRefCpuClockGhz(o.Tier);
             float refGpuGhz = MsrComputePhysics.GetRefGpuClockGhz(o.Tier);
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable($"##OfferRfpSpecTbl_{o.OfferId}", 2, flags))
             {
                 ImGui.TableSetupColumn("Requirement", ImGuiTableColumnFlags.WidthFixed, 175f);
                 ImGui.TableSetupColumn("Client Specification", ImGuiTableColumnFlags.WidthStretch, 1.0f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 10f);
 
@@ -255,14 +255,14 @@ namespace ModularServerRack.UI
                 TargetTelemetry = $"{secHave} | {vlanHave}"
             });
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable($"##DeployTelemetryTbl_{o.OfferId}", 3, flags))
             {
                 ImGui.TableSetupColumn("Metric", ImGuiTableColumnFlags.WidthFixed, 124f);
                 ImGui.TableSetupColumn("Client Spec", ImGuiTableColumnFlags.WidthStretch, 0.78f);
                 ImGui.TableSetupColumn($"Selected Target ({grp.GroupName})", ImGuiTableColumnFlags.WidthStretch, 1.28f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 7f);
                 for (int i = 0; i < rowBuffer.Count; i++)

@@ -63,20 +63,20 @@ namespace ModularServerRack.UI
             const string m1Lbl = "Fabric##OvTelM1";
             bool popOpen = ctx.TelemetryPopup != null && ctx.TelemetryPopup.IsOpen;
             string popLbl = popOpen ? "Close Popout##OvTelPop" : "Pop Out##OvTelPop";
-            float rightW = MsrImGuiWidgets.MeasureButtonWidth(m0Lbl) + sp +
-                           MsrImGuiWidgets.MeasureButtonWidth(m1Lbl) + sp +
-                           MsrImGuiWidgets.MeasureButtonWidth(popLbl) + 2f;
+            float rightW = MsrNav.MeasureFilterChip(m0Lbl) + sp +
+                           MsrNav.MeasureFilterChip(m1Lbl) + sp +
+                           MsrNav.MeasureGhostButton(popLbl) + 2f;
 
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "LIVE TELEMETRY (60s)");
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(rightW, minGap: 6f);
-            if (MsrImGuiWidgets.Button(m0Lbl, !_fabricTelemetryMode ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip(m0Lbl, !_fabricTelemetryMode))
                 _fabricTelemetryMode = false;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button(m1Lbl, _fabricTelemetryMode ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip(m1Lbl, _fabricTelemetryMode))
                 _fabricTelemetryMode = true;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button(popLbl, popOpen ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+            if (MsrNav.GhostButton(popLbl, popOpen))
                 ctx.TelemetryPopup?.Toggle();
 
             ImGui.Spacing();
@@ -279,7 +279,8 @@ namespace ModularServerRack.UI
             bool hovered = ImGui.IsItemHovered();
 
             Vector4 bg = hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.CardBg;
-            Vector4 bd = hovered ? dotCol : (isCritical ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.BorderSubtle);
+            // Severity lives in the left stripe + the right-hand text; outline only on hover
+            Vector4 bd = hovered ? dotCol : MsrImGuiStyle.BorderSubtle;
 
             dl.AddRectFilled(pMin, pMax, MsrImGuiStyle.ToU32(bg), 4f);
             if (isCritical || hasAction)

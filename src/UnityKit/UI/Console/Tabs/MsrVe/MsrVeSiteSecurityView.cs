@@ -165,9 +165,8 @@ namespace ModularServerRack.UI
                 ctx.SiteNetworkSubTab = activeSub;
             }
 
-            if (MsrImGuiWidgets.Button(
-                    $"VLANs & Traffic Lanes ({vlanCount})##VeNetSubVlan",
-                    activeSub == MsrSiteNetworkSubTab.VlansAndTraffic ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+            MsrNav.SubTabsBegin("##VeNetSubTabs");
+            if (MsrNav.SubTab($"VLANs & Traffic Lanes ({vlanCount})##VeNetSubVlan", activeSub == MsrSiteNetworkSubTab.VlansAndTraffic))
             {
                 ctx.SiteNetworkSubTab = MsrSiteNetworkSubTab.VlansAndTraffic;
                 ctx.FocusSiteTunnels = false;
@@ -175,11 +174,9 @@ namespace ModularServerRack.UI
             }
             ImGui.SameLine();
             string fwLbl = snap.IsBridgedAirGapBroken
-                ? "Firewall & Security (!)##VeNetSubFw"
+                ? "Firewall & Security (!FAULT)##VeNetSubFw"
                 : "Firewall & Security##VeNetSubFw";
-            if (MsrImGuiWidgets.Button(
-                    fwLbl,
-                    activeSub == MsrSiteNetworkSubTab.FirewallAndSecurity ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+            if (MsrNav.SubTab(fwLbl, activeSub == MsrSiteNetworkSubTab.FirewallAndSecurity))
             {
                 ctx.SiteNetworkSubTab = MsrSiteNetworkSubTab.FirewallAndSecurity;
                 ctx.FocusSiteTunnels = false;
@@ -188,17 +185,17 @@ namespace ModularServerRack.UI
             if (isLocalSite)
             {
                 ImGui.SameLine();
-                if (MsrImGuiWidgets.Button(
-                        $"Multi-Site Tunnels ({ctx.LinkedSites.Count})##VeNetSubTun",
-                        activeSub == MsrSiteNetworkSubTab.MultiSiteTunnels ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+                if (MsrNav.SubTab($"Multi-Site Tunnels ({ctx.LinkedSites.Count})##VeNetSubTun", activeSub == MsrSiteNetworkSubTab.MultiSiteTunnels))
                 {
                     ctx.SiteNetworkSubTab = MsrSiteNetworkSubTab.MultiSiteTunnels;
                     ctx.FocusSiteTunnels = true;
                     activeSub = MsrSiteNetworkSubTab.MultiSiteTunnels;
                 }
+                MsrNav.SubTabsEnd();
             }
             else
             {
+                MsrNav.SubTabsEnd();
                 MsrLinkedSiteSnapshot remoteLink = null;
                 for (int s = 0; s < ctx.LinkedSites.Count; s++)
                 {
@@ -664,7 +661,7 @@ namespace ModularServerRack.UI
                          MsrImGuiWidgets.MeasureButtonWidth("Keep") +
                          st.ItemSpacing.x * 2f + 12f;
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable("##VeActiveTunnelsTbl", 5, flags))
             {
@@ -673,7 +670,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Tunnel Security", ImGuiTableColumnFlags.WidthFixed, statW);
                 ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthStretch, 1.35f);
                 ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 10f);
                 for (int i = 0; i < ctx.LinkedSites.Count; i++)
@@ -1173,7 +1170,7 @@ namespace ModularServerRack.UI
             float stateW = Mathf.Max(94f, MsrImGuiWidgets.MeasureBadgeWidth("UNSECURED") + st.CellPadding.x * 2f + 6f);
             float actW = MsrImGuiWidgets.MeasureButtonWidth("Inspect") + MsrImGuiWidgets.MeasureButtonWidth("Locate") + st.ItemSpacing.x + st.CellPadding.x * 2f + 12f;
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable("##VeSecFwHwTbl", 4, flags))
             {
@@ -1181,7 +1178,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Rack & Chassis", ImGuiTableColumnFlags.WidthStretch, 1.4f);
                 ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stateW);
                 ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 long primaryId = snap.PrimaryFirewall != null ? snap.PrimaryFirewall.ReferenceId : 0L;
                 float rH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 8f);

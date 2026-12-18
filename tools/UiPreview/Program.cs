@@ -133,9 +133,13 @@ namespace ModularServerRack.UiPreview
             bool captureMode = false;
             string captureOutDir = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "preview_out", "ui"));
             PreviewScenarioKind scenarioKind = PreviewScenarioKind.MidGame_Blades_And_Labs;
-            int width = 1600;
-            int height = 920;
+            int width = 1920;
+            int height = 1080;
+            float fontSizePx = NativeGlWindow.StationeersBaseFontSizePx;
             bool creative = false;
+            bool simulateLaptop = false;
+            bool simulateViewOnly = false;
+            bool? windowedArg = null;
             bool explicitSize = false;
             string tabFilter = null;
 
@@ -168,6 +172,27 @@ namespace ModularServerRack.UiPreview
                     int.TryParse(args[++i], out height);
                     explicitSize = true;
                 }
+                else if (string.Equals(a, "--font-size", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    if (float.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out float parsedPx))
+                        fontSizePx = parsedPx;
+                }
+                else if (string.Equals(a, "--windowed", StringComparison.OrdinalIgnoreCase))
+                {
+                    windowedArg = true;
+                }
+                else if (string.Equals(a, "--full", StringComparison.OrdinalIgnoreCase))
+                {
+                    windowedArg = false;
+                }
+                else if (string.Equals(a, "--laptop", StringComparison.OrdinalIgnoreCase))
+                {
+                    simulateLaptop = true;
+                }
+                else if (string.Equals(a, "--view-only", StringComparison.OrdinalIgnoreCase))
+                {
+                    simulateViewOnly = true;
+                }
                 else if (string.Equals(a, "--creative", StringComparison.OrdinalIgnoreCase))
                 {
                     creative = true;
@@ -189,6 +214,10 @@ namespace ModularServerRack.UiPreview
                 height = 1080;
             }
 
+            // Default interactive mode to Stationeers' exact floating console rect; capture mode defaults to
+            // full-viewport unless --windowed is explicitly requested.
+            bool useInGameWindowedRect = windowedArg ?? !captureMode;
+
             var sw = Stopwatch.StartNew();
             int frameCount = 0;
             int exceptionCount = 0;
@@ -198,9 +227,10 @@ namespace ModularServerRack.UiPreview
             PreviewScenarioState scenario = null;
 
             using (var window = new NativeGlWindow(
-                "MSR Datacenter Console — Offline UI Simulator",
+                "MSR Datacenter Console — Offline UI Simulator (Stationeers Parity)",
                 width, height,
-                visible: !captureMode))
+                visible: !captureMode,
+                fontSizePx: fontSizePx))
             {
                 // Wire zero-Unity runtime seams
                 MsrUiRuntime.IsPreviewMode = true;
@@ -230,7 +260,10 @@ namespace ModularServerRack.UiPreview
 
                 if (captureMode)
                 {
-                    return RunCaptureMode(window, ctx, scenario, captureOutDir, tabFilter, ref frameCount, ref exceptionCount);
+                    return RunCaptureMode(
+                        window, ctx, scenario, captureOutDir, tabFilter,
+                        useInGameWindowedRect, simulateLaptop, simulateViewOnly,
+                        ref frameCount, ref exceptionCount);
                 }
 
                 // Interactive desktop simulator loop
@@ -251,15 +284,20 @@ namespace ModularServerRack.UiPreview
                     window.BeginFrame(dt);
 
                     bool takeManualShot = false;
-                    DrawPreviewTopBar(
-                        window, ctx, ref scenario, ref scenarioKind, ref creative, ref liveTick,
+                    float topBarH = DrawPreviewTopBar(
+                        window, ctx, ref scenario, ref scenarioKind,
+                        ref creative, ref liveTick, ref useInGameWindowedRect,
+                        ref simulateLaptop, ref simulateViewOnly,
                         smoothMs, toastText, toastExpireSec, (float)nowSec, ref takeManualShot);
 
                     MsrDatacenterConsole.DrawPreviewFrame(
                         scenario.PrimarySnapshot,
                         scenario.LinkedSites,
-                        topOffsetPx: 36f,
-                        padPx: 6f);
+                        topOffsetPx: topBarH,
+                        padPx: 6f,
+                        useInGameWindowedRect: useInGameWindowedRect,
+                        simulateLaptop: simulateLaptop,
+                        simulateViewOnly: simulateViewOnly);
 
                     if (takeManualShot)
                     {
@@ -272,9 +310,19 @@ namespace ModularServerRack.UiPreview
                         // Still present frame cleanly
                         window.BeginFrame(1f / 60f);
                         bool dummy = false;
-                        DrawPreviewTopBar(window, ctx, ref scenario, ref scenarioKind, ref creative, ref liveTick,
+                        float topBarH2 = DrawPreviewTopBar(
+                            window, ctx, ref scenario, ref scenarioKind,
+                            ref creative, ref liveTick, ref useInGameWindowedRect,
+                            ref simulateLaptop, ref simulateViewOnly,
                             smoothMs, toastText, toastExpireSec, (float)sw.Elapsed.TotalSeconds, ref dummy);
-                        MsrDatacenterConsole.DrawPreviewFrame(scenario.PrimarySnapshot, scenario.LinkedSites, topOffsetPx: 36f, padPx: 6f);
+                        MsrDatacenterConsole.DrawPreviewFrame(
+                            scenario.PrimarySnapshot,
+                            scenario.LinkedSites,
+                            topOffsetPx: topBarH2,
+                            padPx: 6f,
+                            useInGameWindowedRect: useInGameWindowedRect,
+                            simulateLaptop: simulateLaptop,
+                            simulateViewOnly: simulateViewOnly);
                         window.EndFrameAndRender(swapBuffers: true);
                     }
                     else
@@ -298,6 +346,9 @@ namespace ModularServerRack.UiPreview
             PreviewScenarioState scenario,
             string outDir,
             string tabFilter,
+            bool useInGameWindowedRect,
+            bool simulateLaptop,
+            bool simulateViewOnly,
             ref int frameCount,
             ref int exceptionCount)
         {
@@ -308,6 +359,10 @@ namespace ModularServerRack.UiPreview
 
             var shots = new List<CaptureShot>
             {
+                GalleryShot("00a_Gallery_Tokens.png", MsrComponentGalleryPopup.Page.Tokens),
+                GalleryShot("00b_Gallery_Typography.png", MsrComponentGalleryPopup.Page.Typography),
+                GalleryShot("00c_Gallery_Components.png", MsrComponentGalleryPopup.Page.Components),
+                GalleryShot("00d_Gallery_Display.png", MsrComponentGalleryPopup.Page.Display),
                 new CaptureShot
                 {
                     FileName = "01_Overview.png",
@@ -444,6 +499,51 @@ namespace ModularServerRack.UiPreview
                                     c.HostMigratePopup.Open(s.PrimarySnapshot, best.Rack, best.Unit);
                             }
                         }
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04d_MsrVe_VmMovePopup.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HostMigratePopup.Close();
+                        c.OpenMonitoringVms(MsrVmTriageFilter.All, string.Empty);
+                        List<MsrActiveContract> contracts = MsrHypervisorEngine.GetContractsForSnapshot(s.PrimarySnapshot);
+                        MsrActiveContract pickOwner = null;
+                        MsrVmInstance pickVm = null;
+                        int pickScore = -1;
+                        if (contracts != null)
+                        {
+                            for (int i = 0; i < contracts.Count; i++)
+                            {
+                                MsrActiveContract con = contracts[i];
+                                if (con == null || con.Vms == null) continue;
+                                MsrGroupSnapshot grp = MsrConsoleContext.FindGroup(s.PrimarySnapshot, con.GroupName);
+                                int computeCount = 0;
+                                if (grp != null)
+                                {
+                                    for (int m = 0; m < grp.Members.Count; m++)
+                                        if (grp.Members[m].Unit != null && grp.Members[m].Unit.IsCompute) computeCount++;
+                                }
+                                for (int v = 0; v < con.Vms.Count; v++)
+                                {
+                                    MsrVmInstance vm = con.Vms[v];
+                                    if (vm == null || vm.VmId <= 0) continue;
+                                    int score = (computeCount >= 3 ? 100 : computeCount * 10)
+                                              + con.Tier * 15
+                                              + (vm.HostComputeRefId != 0L ? 20 : 0)
+                                              + (vm.IsHostPinned ? 5 : 0);
+                                    if (score > pickScore)
+                                    {
+                                        pickScore = score;
+                                        pickOwner = con;
+                                        pickVm = vm;
+                                    }
+                                }
+                            }
+                        }
+                        if (pickVm != null)
+                            c.HostMigratePopup.OpenForVm(c, pickVm, pickOwner);
                     }
                 },
                 new CaptureShot
@@ -655,8 +755,21 @@ namespace ModularServerRack.UiPreview
             if (!string.IsNullOrWhiteSpace(tabFilter))
                 filterTokens = tabFilter.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
 
-            Console.WriteLine($"[UiPreview] Capturing scenario '{scenario.Label}' at {window.Width}x{window.Height} -> {outDir}");
+            string rectTag = useInGameWindowedRect ? "in-game windowed" : "full-viewport";
+            Console.WriteLine(
+                $"[UiPreview] Capturing scenario '{scenario.Label}' at {window.Width}x{window.Height} " +
+                $"({window.BaseFontSizePx:F0}px {window.LoadedRegularFontName}, Point, {rectTag}) -> {outDir}");
             int saved = 0;
+
+            // Truncation audit: every string TruncateToWidth cut on the settled frame, per shot -> truncations.txt
+            var auditLines = new List<string>();
+            var shotCuts = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            bool auditing = false;
+            MsrUiRuntime.OnTextTruncated = (orig, fitted) =>
+            {
+                if (auditing && !shotCuts.ContainsKey(orig))
+                    shotCuts[orig] = fitted;
+            };
 
             for (int i = 0; i < shots.Count; i++)
             {
@@ -668,11 +781,15 @@ namespace ModularServerRack.UiPreview
                 ctx.HardwareAssignPopup.Close();
                 ctx.ContractDeployPopup.Close();
                 ctx.HostMigratePopup.Close();
+                ctx.ComponentGallery.Close();
+                ctx.ComponentGallery.PinFullscreen = false;
                 shot.Configure(ctx, scenario);
 
                 // Warm up 4 frames so ImGui auto-sized tables, clippers, and child heights settle cleanly
+                shotCuts.Clear();
                 for (int f = 0; f < 4; f++)
                 {
+                    auditing = f == 3;
                     frameCount++;
                     window.PumpEvents();
                     window.BeginFrame(1f / 60f);
@@ -680,9 +797,17 @@ namespace ModularServerRack.UiPreview
                         scenario.PrimarySnapshot,
                         scenario.LinkedSites,
                         topOffsetPx: 0f,
-                        padPx: 4f);
+                        padPx: 4f,
+                        useInGameWindowedRect: useInGameWindowedRect,
+                        simulateLaptop: simulateLaptop,
+                        simulateViewOnly: simulateViewOnly);
                     window.EndFrameAndRender(swapBuffers: false);
                 }
+
+                auditing = false;
+                auditLines.Add($"== {shot.FileName} ({shotCuts.Count} truncated)");
+                foreach (KeyValuePair<string, string> kv in shotCuts)
+                    auditLines.Add($"   {kv.Value}   <=   {kv.Key}");
 
                 string path = Path.Combine(outDir, shot.FileName);
                 window.CaptureFramebufferPng(path);
@@ -690,8 +815,25 @@ namespace ModularServerRack.UiPreview
                 Console.WriteLine($"  [OK] {shot.FileName}");
             }
 
+            MsrUiRuntime.OnTextTruncated = null;
+            File.WriteAllLines(Path.Combine(outDir, "truncations.txt"), auditLines);
             Console.WriteLine($"[UiPreview] Done: {saved} PNG(s) written, {exceptionCount} exception(s).");
             return exceptionCount > 0 ? 1 : 0;
+        }
+
+        private static CaptureShot GalleryShot(string fileName, MsrComponentGalleryPopup.Page page)
+        {
+            return new CaptureShot
+            {
+                FileName = fileName,
+                Configure = (c, s) =>
+                {
+                    c.SwitchTab(MsrConsoleTabId.Overview);
+                    c.ComponentGallery.PinFullscreen = true;
+                    c.ComponentGallery.CurrentPage = page;
+                    c.ComponentGallery.Open();
+                }
+            };
         }
 
         private static bool MatchesFilter(string fileName, string[] tokens)
@@ -705,13 +847,35 @@ namespace ModularServerRack.UiPreview
             return false;
         }
 
-        private static void DrawPreviewTopBar(
+        private static readonly (string Label, int W, int H)[] ResolutionPresets =
+        {
+            ("720p  (1280x720)",  1280,  720),
+            ("920p  (1600x920)",  1600,  920),
+            ("1080p (1920x1080)", 1920, 1080),
+            ("1440p (2560x1440)", 2560, 1440),
+            ("4K    (3840x2160)", 3840, 2160)
+        };
+
+        private static string FormatResolutionTag(int w, int h)
+        {
+            if (w == 1280 && h == 720)  return "720p";
+            if (w == 1600 && h == 920)  return "920p";
+            if (w == 1920 && h == 1080) return "1080p";
+            if (w == 2560 && h == 1440) return "1440p";
+            if (w == 3840 && h == 2160) return "4K";
+            return $"{w}x{h}";
+        }
+
+        private static float DrawPreviewTopBar(
             NativeGlWindow window,
             MsrConsoleContext ctx,
             ref PreviewScenarioState scenario,
             ref PreviewScenarioKind scenarioKind,
             ref bool creative,
             ref bool liveTick,
+            ref bool useInGameWindowedRect,
+            ref bool simulateLaptop,
+            ref bool simulateViewOnly,
             float smoothMs,
             string toastText,
             float toastExpireSec,
@@ -720,8 +884,11 @@ namespace ModularServerRack.UiPreview
         {
             using (MsrImGuiStyle.PushConsoleStyle())
             {
+                // Compute dynamically from active font size so 24 px Stationeers fonts never clip toolbar buttons
+                float topBarH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 12f);
+
                 ImGui.SetNextWindowPos(new Vector2(0f, 0f), ImGuiCond.Always);
-                ImGui.SetNextWindowSize(new Vector2(window.Width, 36f), ImGuiCond.Always);
+                ImGui.SetNextWindowSize(new Vector2(window.Width, topBarH), ImGuiCond.Always);
                 ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(10f, 5f));
                 ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 0f);
                 ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0.05f, 0.065f, 0.085f, 1f));
@@ -753,26 +920,67 @@ namespace ModularServerRack.UiPreview
                             ImGui.EndCombo();
                         }
 
+                        // Viewport resolution preset combo (keeps toolbar single-row at 24px font!)
                         ImGui.SameLine(0f, 8f);
-                        if (MsrImGuiWidgets.Button("720p##Res720", MsrImGuiStyle.ToneDark)) window.SetClientSize(1280, 720);
-                        ImGui.SameLine(0f, 4f);
-                        if (MsrImGuiWidgets.Button("920p##Res920", MsrImGuiStyle.ToneDark)) window.SetClientSize(1600, 920);
-                        ImGui.SameLine(0f, 4f);
-                        if (MsrImGuiWidgets.Button("1080p##Res1080", MsrImGuiStyle.ToneDark)) window.SetClientSize(1920, 1080);
+                        ImGui.SetNextItemWidth(116f);
+                        if (ImGui.BeginCombo("##PreviewRes", FormatResolutionTag(window.Width, window.Height)))
+                        {
+                            for (int r = 0; r < ResolutionPresets.Length; r++)
+                            {
+                                var preset = ResolutionPresets[r];
+                                bool sel = window.Width == preset.W && window.Height == preset.H;
+                                if (ImGui.Selectable(preset.Label, sel))
+                                    window.SetClientSize(preset.W, preset.H);
+                            }
+                            ImGui.EndCombo();
+                        }
 
-                        ImGui.SameLine(0f, 10f);
-                        ImGui.Checkbox("Creative##PrevCre", ref creative);
+                        // In-Game Windowed (88%x86% clamped 1380..1680 x 820..1040) vs Full Viewport toggle
                         ImGui.SameLine(0f, 8f);
-                        ImGui.Checkbox("Live##PrevLive", ref liveTick);
+                        string rectBtnLabel = useInGameWindowedRect ? "In-Game##PrevRect" : "Full##PrevRect";
+                        if (MsrImGuiWidgets.Button(rectBtnLabel, useInGameWindowedRect ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                            useInGameWindowedRect = !useInGameWindowedRect;
 
-                        ImGui.SameLine(0f, 10f);
-                        if (MsrImGuiWidgets.Button("Telemetry##PrevTel", MsrImGuiStyle.TonePrimary))
-                            ctx.TelemetryPopup.Toggle();
-                        ImGui.SameLine(0f, 4f);
-                        if (MsrImGuiWidgets.Button("Perf##PrevPerf", MsrImGuiStyle.ToneDark))
-                            MsrDatacenterConsole.TogglePreviewPerfPopup();
-                        ImGui.SameLine(0f, 4f);
-                        if (MsrImGuiWidgets.Button("PNG Shot##PrevShot", MsrImGuiStyle.ToneOrange))
+                        ImGui.SameLine(0f, 6f);
+                        if (MsrImGuiWidgets.Button(liveTick ? "Live##PrevLive" : "Paused##PrevLive",
+                            liveTick ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark))
+                        {
+                            liveTick = !liveTick;
+                        }
+
+                        // Simulation flags & popups popover (Creative, View-Only, Laptop, Telemetry, Perf)
+                        int activeFlagCount = (creative ? 1 : 0) + (simulateViewOnly ? 1 : 0) + (simulateLaptop ? 1 : 0);
+                        string simBtnLabel = activeFlagCount > 0 ? $"Sim ({activeFlagCount})##PrevSim" : "Sim##PrevSim";
+                        ImGui.SameLine(0f, 6f);
+                        if (MsrImGuiWidgets.Button(simBtnLabel, activeFlagCount > 0 ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                            ImGui.OpenPopup("##MsrPreviewSimPopup");
+
+                        if (ImGui.BeginPopup("##MsrPreviewSimPopup"))
+                        {
+                            ImGui.Checkbox("Creative Mode (free ops)##PrevCre", ref creative);
+                            ImGui.Checkbox("Simulate View-Only Banner##PrevVO", ref simulateViewOnly);
+                            ImGui.Checkbox("Simulate Laptop Banner##PrevLap", ref simulateLaptop);
+                            ImGui.Separator();
+                            if (MsrImGuiWidgets.Button("Toggle Telemetry Popup##PrevTel", MsrImGuiStyle.TonePrimary))
+                            {
+                                ctx.TelemetryPopup.Toggle();
+                                ImGui.CloseCurrentPopup();
+                            }
+                            ImGui.SameLine(0f, 6f);
+                            if (MsrImGuiWidgets.Button("Toggle Perf Popup##PrevPerf", MsrImGuiStyle.ToneDark))
+                            {
+                                MsrDatacenterConsole.TogglePreviewPerfPopup();
+                                ImGui.CloseCurrentPopup();
+                            }
+                            ImGui.EndPopup();
+                        }
+
+                        ImGui.SameLine(0f, 6f);
+                        if (MsrImGuiWidgets.Button("UI Kit##PrevUiKit", ctx.ComponentGallery.IsOpen ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                            ctx.ComponentGallery.Toggle();
+
+                        ImGui.SameLine(0f, 6f);
+                        if (MsrImGuiWidgets.Button("PNG##PrevShot", MsrImGuiStyle.ToneOrange))
                             takeManualShot = true;
 
                         if (!string.IsNullOrEmpty(toastText) && nowSec < toastExpireSec)
@@ -782,7 +990,7 @@ namespace ModularServerRack.UiPreview
                         }
 
                         float fps = smoothMs > 0.05f ? 1000f / smoothMs : 60f;
-                        string perfStr = $"{window.Width}x{window.Height} · {fps:F0} FPS ({smoothMs:F1} ms)";
+                        string perfStr = $"{window.Width}x{window.Height} · {window.BaseFontSizePx:F0}px Point · {fps:F0} FPS";
                         float textW = ImGui.CalcTextSize(perfStr).x;
                         float rightX = window.Width - textW - 14f;
                         if (rightX > ImGui.GetCursorPosX() + 12f)
@@ -799,16 +1007,19 @@ namespace ModularServerRack.UiPreview
                     ImGui.PopStyleColor(1);
                     ImGui.PopStyleVar(2);
                 }
+
+                return topBarH;
             }
         }
 
         private static void PrintUsage()
         {
             Console.WriteLine("MSR Offline UI Simulator (tools/UiPreview)");
-            Console.WriteLine("  Interactive mode (default):");
-            Console.WriteLine("    dotnet run -c Release --project tools/UiPreview/UiPreview.csproj");
+            Console.WriteLine("  Defaults match live Stationeers: 24px RobotoMono-Regular + 24/28/31/40px Bold, Point atlas, DefaultStyle.asset.");
+            Console.WriteLine("  Interactive mode (default, 1920x1080 in-game windowed console):");
+            Console.WriteLine("    dotnet run -c Release --project tools/UiPreview/UiPreview.csproj [-- --font-size 24] [--full | --windowed] [--laptop] [--view-only]");
             Console.WriteLine("  Headless PNG capture mode:");
-            Console.WriteLine("    dotnet run -c Release --project tools/UiPreview/UiPreview.csproj -- --capture [--out <dir>] [--scenario <name>] [--width 1920] [--height 1080] [--tabs <csv>]");
+            Console.WriteLine("    dotnet run -c Release --project tools/UiPreview/UiPreview.csproj -- --capture [--out <dir>] [--scenario <name>] [--width 1920] [--height 1080] [--font-size 24] [--windowed] [--laptop] [--view-only] [--tabs <csv>]");
             Console.WriteLine("  Scenarios:");
             Console.WriteLine("    MidGame_Blades_And_Labs (default), Starter_Onboarding, Faults_And_Contention, Stress_50_Racks");
         }

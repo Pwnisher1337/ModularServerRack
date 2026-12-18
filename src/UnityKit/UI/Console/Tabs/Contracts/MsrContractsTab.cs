@@ -185,21 +185,23 @@ namespace ModularServerRack.UI
 
             // Sub-tab switcher bar + inline timed feedback banner
             string actLbl = pendingActionable > 0
-                ? $"Active Contracts ({netContracts.Count} · !{pendingActionable})"
-                : $"Active Contracts ({netContracts.Count})";
-            if (MsrImGuiWidgets.Button(actLbl, ctx.ContractsSubTab == MsrContractsSubTab.Active ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+                ? $"Active Contracts ({netContracts.Count}) [!{pendingActionable}]##ct_st0"
+                : $"Active Contracts ({netContracts.Count})##ct_st0";
+            MsrNav.SubTabsBegin("##ct_subtabs");
+            if (MsrNav.SubTab(actLbl, ctx.ContractsSubTab == MsrContractsSubTab.Active))
                 ctx.ContractsSubTab = MsrContractsSubTab.Active;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button($"Tender Board ({MsrHypervisorEngine.AvailableOffers.Count})", ctx.ContractsSubTab == MsrContractsSubTab.Offers ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+            if (MsrNav.SubTab($"Tender Board ({MsrHypervisorEngine.AvailableOffers.Count})##ct_st1", ctx.ContractsSubTab == MsrContractsSubTab.Offers))
                 ctx.ContractsSubTab = MsrContractsSubTab.Offers;
             ImGui.SameLine();
             int storyDone = MsrStoryArcService.GetTotalCompletedChapters();
             int storyTotal = MsrStoryArcService.GetTotalChapters();
             string mktBtnLbl = hasBoom
-                ? $"Market & Factions (BOOM · {storyDone}/{storyTotal})"
-                : $"Market & Factions ({storyDone}/{storyTotal})";
-            if (MsrImGuiWidgets.Button(mktBtnLbl, ctx.ContractsSubTab == MsrContractsSubTab.Reputation ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+                ? $"Market & Factions (BOOM · {storyDone}/{storyTotal})##ct_st2"
+                : $"Market & Factions ({storyDone}/{storyTotal})##ct_st2";
+            if (MsrNav.SubTab(mktBtnLbl, ctx.ContractsSubTab == MsrContractsSubTab.Reputation))
                 ctx.ContractsSubTab = MsrContractsSubTab.Reputation;
+            MsrNav.SubTabsEnd();
 
             if (_feedback.IsActive)
             {

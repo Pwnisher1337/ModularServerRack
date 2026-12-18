@@ -162,10 +162,10 @@ namespace ModularServerRack.UI
                     if (alertCount > 0)
                     {
                         float halfW = Mathf.Max(60f, Mathf.Floor((ImGui.GetContentRegionAvail().x - ImGui.GetStyle().ItemSpacing.x) * 0.5f));
-                        if (MsrImGuiWidgets.Button($"All ({contracts.Count})##ac_all", !_alertsOnlyFilter ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark, minWidth: halfW))
+                        if (MsrNav.FilterChip($"All ({contracts.Count})##ac_all", !_alertsOnlyFilter, minWidth: halfW))
                             _alertsOnlyFilter = false;
                         ImGui.SameLine();
-                        if (MsrImGuiWidgets.Button($"Alerts ({alertCount})##ac_alrt", _alertsOnlyFilter ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark, minWidth: halfW))
+                        if (MsrNav.FilterChip($"Alerts ({alertCount})##ac_alrt", _alertsOnlyFilter, minWidth: halfW))
                             _alertsOnlyFilter = true;
                         ImGui.Spacing();
                     }
@@ -755,11 +755,8 @@ namespace ModularServerRack.UI
                 rightW += MsrImGuiWidgets.MeasureButtonWidth($"{cancelLabel}##can_{c.ContractId}");
             rightW += 4f;
 
-            // Row 1: Title + Phase Badge + Right Actions
-            float titleBudget = Mathf.Max(120f, ImGui.GetContentRegionAvail().x - rightW - MsrImGuiWidgets.MeasureBadgeWidth(phTxt) - 24f);
-            MsrImGuiWidgets.Badge(phTxt, phCol);
-            ImGui.SameLine();
-            MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, c.Title, titleBudget, $"{c.Title} — {c.ClientName}");
+            // Row 1: phase pill + title, actions on the right
+            MsrKit.EntityTitle(c.Title, phTxt, phCol, rightW);
 
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
@@ -867,52 +864,80 @@ namespace ModularServerRack.UI
             if (canShowMigrate)
                 DrawLiveMigratePopup(ctx, migPopId, srcSnap, c, ref feedback);
 
-            // Row 2: Faction/Story/Tier/Size/Path/Site/Cluster/VLAN badges
-            MsrFactionBadge.DrawFactionPill(c.Faction, c.ClientName, c.Path);
-            ImGui.SameLine();
-            if (c.IsStoryArc)
+            // Row 2: quiet metadata tags (wrap on narrow panels). Colour only where the value matters:
+            // faction identity, tier, a latency-critical workload, and a remote hosting site.
+            ImGui.Dummy(new Vector2(0f, 2f));
+            MsrKit.BeginTagRow();
+
+            MsrFactionDef fDef = MsrFactionBadge.ResolveDef(c.Faction, c.ClientName, c.Path);
+            MsrKit.RowTag(fDef.ShortTag, fDef.AccentColor);
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint($"{fDef.DisplayName} — {fDef.Tagline}. {fDef.LoreSummary}", MsrHintTone.Info, fDef.ShortTag);
+
+            if (c.IsStoryArc && c.StoryStage > 0)
             {
-                MsrFactionBadge.DrawStoryStagePill(MsrFactionCatalog.ResolveFaction(c.Faction, c.ClientName, c.Path), c.StoryStage);
-                ImGui.SameLine();
+                int storyTotal = Math.Max(c.StoryStage, MsrStoryArcService.GetTotalCount(MsrFactionCatalog.ResolveFaction(c.Faction, c.ClientName, c.Path)));
+                MsrKit.RowTag($"Story {c.StoryStage}/{storyTotal}", MsrFactionBadge.StoryGold);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint(
+                        $"Faction Story Arc Chapter {c.StoryStage} of {storyTotal}. Completing this contract advances the faction's storyline and unlocks the next chapter.",
+                        MsrHintTone.Info, "STORY");
             }
-            MsrImGuiWidgets.Badge($"T{c.Tier}", MsrImGuiStyle.GetTierVec(c.Tier));
-            ImGui.SameLine();
-            MsrImGuiWidgets.Badge(sizeFull, c.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentCyan);
-            ImGui.SameLine();
-            MsrImGuiWidgets.Badge(pathShort, MsrImGuiStyle.TextSecondary);
-            ImGui.SameLine();
+
+            MsrKit.RowTag(TierTags[Mathf.Clamp(c.Tier, 1, 4) - 1], MsrImGuiStyle.GetTierVec(c.Tier));
+            MsrKit.RowTag(sizeFull);
+            MsrKit.RowTag(pathShort);
+
             (string archTxt, Vector4 archCol, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(c.Archetype);
-            MsrImGuiWidgets.Badge(archTxt, archCol);
+            MsrKit.RowTag(archTxt, c.Archetype == MsrWorkloadArchetype.LatencyCritical ? archCol : MsrImGuiStyle.TextSecondary);
             if (ImGui.IsItemHovered())
                 MsrImGuiWidgets.SetHoverHint(archTip, MsrHintTone.Info, archTxt);
-            ImGui.SameLine();
-            MsrConsoleFormatters.DrawDiurnalBadge(c.DiurnalProfile);
-            ImGui.SameLine();
+
+            (string diurTxt2, _, string diurTip) = MsrConsoleFormatters.GetDiurnalBadge(c.DiurnalProfile);
+            MsrKit.RowTag(diurTxt2);
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint(diurTip, MsrHintTone.Info, diurTxt2);
 
             if (srcSnap != null && ctx.Snapshot != null && srcSnap.ScopeId != ctx.Snapshot.ScopeId)
             {
-                MsrImGuiWidgets.Badge(srcSnap.NetworkName, MsrImGuiStyle.StatusOk);
-                ImGui.SameLine();
+                MsrKit.RowTag(srcSnap.NetworkName, MsrTone.Info);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint($"Hosted on linked site '{srcSnap.NetworkName}' (via tunnel).", MsrHintTone.Info, "SITE");
             }
 
             string groupBadge = c.Phase == MsrContractPhase.Migrating
                 ? $"{c.GroupName} -> {c.MigratingToGroup}"
-                : (c.IsDedicatedGroup ? $"Exclusive: {c.GroupName}" : $"Cluster: {c.GroupName}");
-            MsrImGuiWidgets.Badge(groupBadge, MsrImGuiStyle.AccentOrange);
-            if (ImGui.IsItemClicked())
+                : (c.IsDedicatedGroup ? $"Exclusive: {c.GroupName}" : c.GroupName);
+            if (MsrKit.RowTag(groupBadge, c.Phase == MsrContractPhase.Migrating ? MsrTone.Info : MsrTone.Neutral, clickable: true))
                 ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterRoot, srcScopeId);
-            ImGui.SameLine();
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint(c.IsDedicatedGroup
+                    ? "Exclusive (dedicated) cluster for this contract — click to open it in MSR-VE."
+                    : "Hosting cluster — click to open it in MSR-VE.", MsrHintTone.Info, "CLUSTER");
 
-            MsrImGuiWidgets.Badge($"VLAN {c.VlanId}", MsrImGuiStyle.UnitNetwork);
+            if (MsrKit.RowTag(VlanTag(c.VlanId), MsrTone.Neutral, clickable: true))
+                ctx.OpenSiteNetwork(srcScopeId, MsrSiteNetworkSubTab.VlansAndTraffic);
             if (ImGui.IsItemHovered())
             {
                 MsrVlanConfig vCfg = MsrHypervisorEngine.GetSiteVlan(srcScopeId, c.VlanId);
                 MsrImGuiWidgets.SetHoverHint($"Site VLAN {vCfg.VlanId} ({vCfg.Name}) · {MsrVeVlansView.FormatRoutingShort(vCfg.RoutingMode)} · WAN QoS {vCfg.WanQosCapPct}% — click to open Network & SDN", MsrHintTone.Info, "VLAN");
-                if (ImGui.IsItemClicked())
-                    ctx.OpenSiteNetwork(srcScopeId, MsrSiteNetworkSubTab.VlansAndTraffic);
             }
-            ImGui.SameLine();
-            MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, $"—  {c.ClientName}");
+
+            MsrKit.RowText(c.ClientName, MsrImGuiStyle.TextMuted);
+            MsrKit.EndTagRow();
+        }
+
+        private static readonly string[] TierTags = { "T1", "T2", "T3", "T4" };
+        private static readonly Dictionary<int, string> _vlanTags = new Dictionary<int, string>(16);
+
+        private static string VlanTag(int vlanId)
+        {
+            if (!_vlanTags.TryGetValue(vlanId, out string t))
+            {
+                t = "VLAN " + vlanId;
+                _vlanTags[vlanId] = t;
+            }
+            return t;
         }
 
         private static void DrawFixedTermProgressCard(MsrActiveContract c, float liveMktMult, float repYieldMult)
@@ -942,42 +967,48 @@ namespace ModularServerRack.UI
                 4.5f,
                 padR =>
                 {
-                    MsrImGuiWidgets.Badge($"TERM {c.TermDays}D", MsrImGuiStyle.AccentCyan);
+                    // Header tags, then one meter for the term, then a 2-column property grid
+                    // (was: badge row + three long ellipsised sentences).
+                    MsrKit.BeginTagRow();
+                    MsrKit.RowTag($"{c.TermDays}-day term", MsrTone.Info);
                     if (c.RenewalsCompleted > 0)
-                    {
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.Badge($"RENEWED x{c.RenewalsCompleted}", MsrImGuiStyle.StatusOk);
-                    }
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.Badge(MsrCalendarAndMarketMath.FormatCadenceLabel(c.BillingCadence).ToUpperInvariant(), MsrImGuiStyle.TextSecondary);
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.Badge($"LOCK {c.LockedMarketRateMultiplier:F2}x", lockCol);
-                    ImGui.SameLine();
+                        MsrKit.RowTag($"Renewed x{c.RenewalsCompleted}", MsrTone.Ok);
+                    MsrKit.RowTag(MsrCalendarAndMarketMath.FormatCadenceLabel(c.BillingCadence));
+                    MsrKit.RowTag($"Locked {c.LockedMarketRateMultiplier:F2}x", lockCol,
+                        "Payout multiplier locked when the contract was signed (compare with today's spot rate below).");
+                    MsrKit.EndTagRow();
+                    ImGui.Dummy(new Vector2(0f, 2f));
+
+                    float meterW = Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR);
+                    string termVal = $"{MsrCalendarAndMarketMath.FormatDaysShort(c.TermElapsedSeconds)} / {c.TermDays}d · {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} left";
+                    MsrKit.Meter("Term progress", c.TermFraction, termVal,
+                        c.EarlyBreakPenaltyApplied ? MsrTone.Danger : MsrTone.Info, meterW);
+                    ImGui.Dummy(new Vector2(0f, 2f));
+
                     float yieldPct = (repYieldMult - 1f) * 100f;
-                    MsrImGuiWidgets.TextEllipsis(
-                        MsrImGuiStyle.TextSecondary,
-                        $"vs Spot {liveMktMult:F2}x  ·  Standing Yield +{yieldPct:F0}% ({repYieldMult:F2}x)  ·  Total Earned {c.TotalEarnedCredits:N0} Cr",
-                        Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
-
-                    ImGui.Spacing();
-
-                    string bonusNote = liveBonusCr > 0
-                        ? $"+15% Maturity Bonus ~+{liveBonusCr:N0} Cr"
-                        : nomBonusCr > 0
-                            ? $"Maturity +{nomBonusCr:N0} Cr paused (needs >=80% SLA)"
-                            : string.Empty;
-                    string termBarTxt = $"Term Progress: {MsrCalendarAndMarketMath.FormatDaysShort(c.TermElapsedSeconds)} / {c.TermDays}d ({MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} left)" +
-                                        (string.IsNullOrEmpty(bonusNote) ? string.Empty : $" · {bonusNote}");
-                    MsrImGuiWidgets.UsageBar(c.TermFraction, termBarTxt, lockCol);
-
                     string stmtLabel = MsrCalendarAndMarketMath.FormatCadenceLabel(c.BillingCadence);
-                    Vector4 stmtCol = stmtUptimePct >= 95f ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn;
-                    string stmtText = $"Next {stmtLabel} Statement in {MsrConsoleFormatters.FormatTimeShort(stmtLeft)} · Accrued {c.StatementAccruedCr:N0} Cr · Clean Uptime {stmtUptimePct:F0}%";
-                    if (stmtUptimePct >= 95f)
-                        stmtText += $" (>=95% -> +5% ~+{estDividendCr:N0} Cr, +{stmtXp} XP)";
-                    else
-                        stmtText += " (below 95% dividend threshold)";
-                    MsrImGuiWidgets.TextEllipsis(stmtCol, stmtText, Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
+                    bool cleanStmt = stmtUptimePct >= 95f;
+                    if (MsrKit.BeginProps($"##termProps_{c.ContractId}", pairs: 2))
+                    {
+                        MsrKit.Prop("Spot rate", $"{liveMktMult:F2}x", lockDelta >= 0f ? MsrTone.Neutral : MsrTone.Warn,
+                            lockDelta >= 0f ? "Your locked rate is at or above today's market." : "Today's market pays more than your locked rate.");
+                        MsrKit.Prop("Standing yield", $"+{yieldPct:F0}% ({repYieldMult:F2}x)");
+                        MsrKit.Prop("Total earned", $"{c.TotalEarnedCredits:N0} Cr");
+                        if (liveBonusCr > 0)
+                            MsrKit.Prop("Maturity bonus", $"~+{liveBonusCr:N0} Cr", MsrTone.Ok, "+15% bonus paid when the full term completes.");
+                        else if (nomBonusCr > 0)
+                            MsrKit.Prop("Maturity bonus", $"+{nomBonusCr:N0} Cr paused", MsrTone.Warn, "Bonus is paused while SLA is below 80%.");
+                        else
+                            MsrKit.Prop("Maturity bonus", "—");
+                        MsrKit.Prop($"Next {stmtLabel.ToLowerInvariant()}", $"in {MsrConsoleFormatters.FormatTimeShort(stmtLeft)}");
+                        MsrKit.Prop("Accrued", $"{c.StatementAccruedCr:N0} Cr");
+                        MsrKit.Prop("Clean uptime", $"{stmtUptimePct:F0}%", cleanStmt ? MsrTone.Ok : MsrTone.Warn,
+                            cleanStmt ? $"At or above 95%: statement dividend +5% (~+{estDividendCr:N0} Cr, +{stmtXp} XP)."
+                                      : "Below the 95% dividend threshold for this statement.");
+                        MsrKit.Prop("Dividend", cleanStmt ? $"~+{estDividendCr:N0} Cr · +{stmtXp} XP" : "none (below 95%)",
+                            cleanStmt ? MsrTone.Ok : MsrTone.Neutral);
+                        MsrKit.EndProps();
+                    }
                 });
         }
 
@@ -1341,7 +1372,7 @@ namespace ModularServerRack.UI
             ImGuiStylePtr st = ImGui.GetStyle();
             float shareColW = Mathf.Max(110f, ImGui.CalcTextSize("80% x 100%").x + st.CellPadding.x * 2f + 10f);
             float rateColW = Mathf.Max(105f, ImGui.CalcTextSize("+99,999.9 Cr/hr").x + st.CellPadding.x * 2f + 10f);
-            ImGuiTableFlags tblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags tblFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                        ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
 
             if (ImGui.BeginTable($"##MeteredBillTbl_{c.ContractId}", 4, tblFlags))
@@ -1350,7 +1381,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Formula / Share", ImGuiTableColumnFlags.WidthFixed, shareColW);
                 ImGui.TableSetupColumn("Live vs Expected Baseline", ImGuiTableColumnFlags.WidthStretch, 1.75f);
                 ImGui.TableSetupColumn("Live Rate", ImGuiTableColumnFlags.WidthFixed, rateColW);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 10f);
 

@@ -112,7 +112,7 @@ namespace ModularServerRack.UI
                 {
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "SITE SCOPE");
                     bool localSel = snap == localSnap;
-                    if (MsrImGuiWidgets.Button($"Local: {localSnap.NetworkName}##HwSiteLocal", localSel ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                    if (MsrNav.FilterChip($"Local: {localSnap.NetworkName}##HwSiteLocal", localSel))
                     {
                         ctx.SelectedHardwareScopeId = localSnap.ScopeId;
                         ctx.EnsureValidSelections();
@@ -126,7 +126,7 @@ namespace ModularServerRack.UI
                         MsrLinkedSiteSnapshot ls = ctx.LinkedSites[s];
                         if (ls == null || !ls.IsUp || ls.Snapshot == null) continue;
                         bool remoteSel = snap.ScopeId == ls.ScopeId;
-                        if (MsrImGuiWidgets.Button($"Tunnel: {ls.SiteName}##HwSite_{ls.ScopeId}", remoteSel ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                        if (MsrNav.FilterChip($"Tunnel: {ls.SiteName}##HwSite_{ls.ScopeId}", remoteSel))
                         {
                             ctx.SelectedHardwareScopeId = ls.ScopeId;
                             ctx.EnsureValidSelections();
@@ -157,28 +157,28 @@ namespace ModularServerRack.UI
                 if (faultRacks > 0)
                 {
                     float thirdW = Mathf.Max(52f, Mathf.Floor((btnRowAvail - sp * 2f) / 3f));
-                    if (MsrImGuiWidgets.Button("Grouped##RackViewGrouped", _racksListGrouped && !_faultsOnly ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark, minWidth: thirdW))
+                    if (MsrNav.FilterChip("Grouped##RackViewGrouped", _racksListGrouped && !_faultsOnly, minWidth: thirdW))
                     {
                         _racksListGrouped = true;
                         _faultsOnly = false;
                     }
                     ImGui.SameLine();
-                    if (MsrImGuiWidgets.Button("Flat##RackViewFlat", !_racksListGrouped && !_faultsOnly ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark, minWidth: thirdW))
+                    if (MsrNav.FilterChip("Flat##RackViewFlat", !_racksListGrouped && !_faultsOnly, minWidth: thirdW))
                     {
                         _racksListGrouped = false;
                         _faultsOnly = false;
                     }
                     ImGui.SameLine();
-                    if (MsrImGuiWidgets.Button($"Faults ({faultRacks})##RackViewFaults", _faultsOnly ? MsrImGuiStyle.ToneDanger : MsrImGuiStyle.ToneDark, minWidth: thirdW))
+                    if (MsrNav.FilterChip($"Faults (!{faultRacks})##RackViewFaults", _faultsOnly, minWidth: thirdW))
                         _faultsOnly = !_faultsOnly;
                 }
                 else
                 {
                     float halfBtnW = Mathf.Max(60f, Mathf.Floor((btnRowAvail - sp) * 0.5f));
-                    if (MsrImGuiWidgets.Button("Grouped##RackViewGrouped", _racksListGrouped ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark, minWidth: halfBtnW))
+                    if (MsrNav.FilterChip("Grouped##RackViewGrouped", _racksListGrouped, minWidth: halfBtnW))
                         _racksListGrouped = true;
                     ImGui.SameLine();
-                    if (MsrImGuiWidgets.Button("Flat##RackViewFlat", !_racksListGrouped ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark, minWidth: halfBtnW))
+                    if (MsrNav.FilterChip("Flat##RackViewFlat", !_racksListGrouped, minWidth: halfBtnW))
                         _racksListGrouped = false;
                 }
 

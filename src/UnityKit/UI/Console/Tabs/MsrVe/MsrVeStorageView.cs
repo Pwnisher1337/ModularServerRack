@@ -82,7 +82,7 @@ namespace ModularServerRack.UI
             float removeW = MsrImGuiWidgets.MeasureButtonWidth("Remove");
             float colActW = locateW + inspectW + removeW + st.ItemSpacing.x * 2f + st.CellPadding.x * 2f + 12f;
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable($"##MsrVeStorageTbl_{grp.GroupName}", 6, flags))
             {
@@ -92,7 +92,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("SAN Capacity & I/O", ImGuiTableColumnFlags.WidthStretch, 1.35f);
                 ImGui.TableSetupColumn("Temp", ImGuiTableColumnFlags.WidthFixed, colTempW);
                 ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, colActW);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 10f);
                 for (int i = 0; i < _storageMembers.Count; i++)

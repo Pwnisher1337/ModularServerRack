@@ -30,9 +30,9 @@ namespace ModularServerRack.UI
             bool hovered = ImGui.IsItemHovered();
 
             Vector4 bg = hovered ? MsrImGuiStyle.CardHoverBg
-                       : faulted ? new Vector4(stCol.x * 0.16f + 0.06f, stCol.y * 0.16f + 0.06f, stCol.z * 0.16f + 0.07f, 1f)
+                       : faulted ? Vector4.Lerp(MsrImGuiStyle.CardBg, stCol, 0.07f)
                        : MsrImGuiStyle.CardBg;
-            Vector4 border = hovered ? accent : (faulted ? stCol : MsrImGuiStyle.BorderSubtle);
+            Vector4 border = hovered ? accent : MsrImGuiStyle.BorderSubtle;
 
             dl.AddRectFilled(pMin, pMax, MsrImGuiStyle.ToU32(bg), 4f);
             if (faulted)

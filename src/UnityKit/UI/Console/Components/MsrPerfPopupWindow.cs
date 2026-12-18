@@ -83,7 +83,8 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.Badge($"VMs {MsrPerfProfiler.LastVmCount}+{MsrPerfProfiler.LastRdVmCount}RD", MsrImGuiStyle.StatusOk);
 
                 float sp = ImGui.GetStyle().ItemSpacing.x;
-                float rightW = MsrImGuiWidgets.MeasureButtonWidth("Log Now") + sp +
+                float rightW = MsrImGuiWidgets.MeasureButtonWidth("UI Kit") + sp +
+                               MsrImGuiWidgets.MeasureButtonWidth("Log Now") + sp +
                                MsrImGuiWidgets.MeasureButtonWidth("Reset") + sp +
                                MsrImGuiWidgets.MeasureButtonWidth("Close") + 4f;
                 if (ImGui.GetContentRegionAvail().x >= rightW + 12f)
@@ -92,6 +93,12 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.AlignRight(rightW, minGap: 6f);
                 }
 
+                // Developer UI Kit gallery (design tokens + every shared component, for in-game font checks)
+                if (MsrImGuiWidgets.Button("UI Kit##PerfUiKit", ctx.ComponentGallery.IsOpen ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                    ctx.ComponentGallery.Toggle();
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint("Open the UI Kit gallery: design tokens, text roles, scaled-number test and all shared components.");
+                ImGui.SameLine();
                 if (MsrImGuiWidgets.Button("Log Now##PerfLogNow", MsrImGuiStyle.TonePrimary))
                 {
                     MsrPerfProfiler.LogSummaryNow("PerfSnapshot");

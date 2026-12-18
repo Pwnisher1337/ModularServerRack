@@ -130,22 +130,37 @@ namespace ModularServerRack.UI
             }
             else
             {
-                MsrImGuiWidgets.Badge(hasGroup ? unit.GroupName : "UNASSIGNED",
-                    hasGroup ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.StatusOff);
+                // Read-only / locked: the cluster name itself is the link, the lock is a quiet tag
+                MsrKit.CellAlignText();
+                if (hasGroup)
+                {
+                    if (MsrKit.LinkText(unit.GroupName, MsrImGuiStyle.TextPrimary))
+                        ctx.OpenCluster(unit.GroupName, MsrVeNodeKind.ClusterRoot, snap.ScopeId);
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint($"Open cluster '{unit.GroupName}' in MSR-VE.", MsrHintTone.Info, "CLUSTER");
+                }
+                else
+                {
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Unassigned");
+                }
                 if (liveCustVms > 0)
                 {
-                    ImGui.SameLine(0f, 4f);
-                    MsrImGuiWidgets.Badge($"{liveCustVms} VM LOCK", MsrImGuiStyle.StatusWarn);
+                    ImGui.SameLine(0f, 8f);
+                    MsrKit.CellAlignToFrame(MsrKit.PillHeight);
+                    MsrKit.Tag(liveCustVms == 1 ? "Locked · 1 VM" : $"Locked · {liveCustVms} VM", MsrImGuiStyle.TextSecondary);
                     if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.SetHoverHint($"Hosting {liveCustVms} live Customer VM(s) — enter Maintenance Mode (Drain) below before reassigning.", MsrHintTone.Warn, "LOCK");
+                        MsrImGuiWidgets.SetHoverHint($"Hosting {liveCustVms} live customer VM(s): enter Maintenance Mode (Drain) below before reassigning.", MsrHintTone.Info, "LOCK");
                 }
+                return;
             }
 
             if (hasGroup)
             {
-                ImGui.SameLine();
-                if (MsrImGuiWidgets.Button("Open Cluster##JumpUnitGroup", MsrImGuiStyle.TonePrimary))
+                ImGui.SameLine(0f, 4f);
+                if (MsrNav.GhostButton("Open##JumpUnitGroup", hoverTone: MsrTone.Info))
                     ctx.OpenCluster(unit.GroupName, MsrVeNodeKind.ClusterRoot, snap.ScopeId);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint($"Open cluster '{unit.GroupName}' in MSR-VE.", MsrHintTone.Info, "CLUSTER");
             }
         }
 

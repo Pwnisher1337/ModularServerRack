@@ -33,6 +33,7 @@ namespace ModularServerRack.UI
         internal static void ResetPreviewTabs()
         {
             MsrDatacenterConsole inst = Instance;
+            inst._isFullscreen = false;
             inst._previewLastFingerprint = 0;
             inst._previewLastSimRev = -1;
             inst._ctx.SelectedHardwareScopeId = 0L;
@@ -53,7 +54,10 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap,
             List<MsrLinkedSiteSnapshot> linkedSites,
             float topOffsetPx = 38f,
-            float padPx = 8f)
+            float padPx = 8f,
+            bool useInGameWindowedRect = false,
+            bool simulateLaptop = false,
+            bool simulateViewOnly = false)
         {
             if (snap == null) return;
             MsrDatacenterConsole inst = Instance;
@@ -61,8 +65,15 @@ namespace ModularServerRack.UI
             inst._isResumed = false;
             inst._ctx.Motherboard = null;
             inst._ctx.Snapshot = snap;
-            inst._ctx.ViewOnly = false;
-            inst._ctx.ViewOnlyReason = string.Empty;
+            inst._ctx.ViewOnly = simulateViewOnly;
+            inst._ctx.ViewOnlyReason = simulateViewOnly
+                ? "Preview View-Only simulation (read-only terminal / unauthenticated)"
+                : string.Empty;
+            if (simulateViewOnly)
+            {
+                for (int i = 0; i < inst._tabs.Length; i++)
+                    inst._tabs[i].OnViewOnlyEnforced(inst._ctx);
+            }
             inst._ctx.LinkedSites.Clear();
             if (linkedSites != null)
                 inst._ctx.LinkedSites.AddRange(linkedSites);
@@ -86,10 +97,38 @@ namespace ModularServerRack.UI
             {
                 float sw = MsrUiRuntime.ScreenWidth;
                 float sh = MsrUiRuntime.ScreenHeight;
-                float x = padPx;
-                float y = topOffsetPx + padPx;
-                float w = Mathf.Max(640f, sw - padPx * 2f);
-                float h = Mathf.Max(420f, sh - y - padPx);
+                float x, y, w, h;
+                if (useInGameWindowedRect)
+                {
+                    float regionH = Mathf.Max(420f, sh - topOffsetPx);
+                    float maxW = sw * 0.96f;
+                    float maxH = regionH * 0.96f;
+                    float minW = Mathf.Min(980f, maxW);
+                    float minH = Mathf.Min(600f, maxH);
+                    if (inst._isFullscreen)
+                    {
+                        float fsPadX = Mathf.Round(sw * FullscreenPadFrac);
+                        float fsPadY = Mathf.Round(regionH * FullscreenPadFrac);
+                        w = Mathf.Max(minW, sw - fsPadX * 2f);
+                        h = Mathf.Max(minH, regionH - fsPadY * 2f);
+                        x = fsPadX;
+                        y = topOffsetPx + fsPadY;
+                    }
+                    else
+                    {
+                        w = Mathf.Clamp(sw * 0.88f, Mathf.Min(1380f, maxW), Mathf.Min(1680f, maxW));
+                        h = Mathf.Clamp(regionH * 0.86f, Mathf.Min(820f, maxH), Mathf.Min(1040f, maxH));
+                        x = Mathf.Round((sw - w) * 0.5f);
+                        y = Mathf.Round(topOffsetPx + (regionH - h) * 0.5f);
+                    }
+                }
+                else
+                {
+                    x = padPx;
+                    y = topOffsetPx + padPx;
+                    w = Mathf.Max(640f, sw - padPx * 2f);
+                    h = Mathf.Max(420f, sh - y - padPx);
+                }
 
                 ImGui.SetNextWindowPos(new Vector2(x, y), ImGuiCond.Always);
                 ImGui.SetNextWindowSize(new Vector2(w, h), ImGuiCond.Always);
@@ -100,7 +139,11 @@ namespace ModularServerRack.UI
                 if (inst.HasAnyOpenPopup())
                     winFlags |= ImGuiWindowFlags.NoBringToFrontOnFocus;
 
-                string title = $"Datacenter Console  —  {snap.NetworkName}###MsrDatacenterConsoleV2";
+                string prefix = simulateLaptop ? "Laptop Datacenter Console" : "Datacenter Console";
+                string termSuffix = !simulateLaptop && !string.IsNullOrEmpty(snap.TerminalLabel)
+                    ? $"  ·  {snap.TerminalLabel}"
+                    : string.Empty;
+                string title = $"{prefix}  —  {snap.NetworkName}{termSuffix}###MsrDatacenterConsoleV2";
                 bool keepOpen = true;
                 bool expanded = ImGui.Begin(title, ref keepOpen, winFlags);
                 try
@@ -108,8 +151,23 @@ namespace ModularServerRack.UI
                     if (expanded)
                     {
                         MsrImGuiWidgets.BeginConsoleFrameHints();
-                        inst.DrawTopToolbar(isLaptop: false, showTabs: true);
-                        ImGui.Separator();
+                        inst.DrawTopToolbar(isLaptop: simulateLaptop, showTabs: true);
+
+                        if (inst._ctx.ViewOnly)
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"VIEW ONLY  —  {inst._ctx.ViewOnlyReason}");
+
+                        if (simulateLaptop)
+                        {
+                            ImGui.Separator();
+                            MsrImGuiWidgets.Badge("WIRELESS", MsrImGuiStyle.AccentCyan);
+                            ImGui.SameLine(0f, 8f);
+                            MsrImGuiWidgets.TextColored(
+                                MsrImGuiStyle.TextPrimary,
+                                $"{snap.NetworkName}  ·  Signal 94%  ·  18 m  ·  PIN Authorized (Preview)");
+                        }
+
+                        if (inst._ctx.ViewOnly || simulateLaptop)
+                            ImGui.Separator();
 
                         float footerReserve = MsrImGuiWidgets.LineHeight + 20f;
                         float availH = Mathf.Max(160f, ImGui.GetContentRegionAvail().y - footerReserve);
@@ -133,7 +191,7 @@ namespace ModularServerRack.UI
                         }
 
                         ImGui.Separator();
-                        inst.DrawBottomStatusBar(isLaptop: false, locked: false, unlinked: false, outOfRange: false);
+                        inst.DrawBottomStatusBar(isLaptop: simulateLaptop, locked: false, unlinked: false, outOfRange: false);
                     }
                 }
                 finally
@@ -199,6 +257,7 @@ namespace ModularServerRack.UI
             _popupWindows.Add(_ctx.HostMigratePopup);
             _popupWindows.Add(_ctx.NetworkMergePopup);
             _popupWindows.Add(_ctx.FreightOrderPopup);
+            _popupWindows.Add(_ctx.ComponentGallery);
         }
 
         public static void Open(
@@ -524,7 +583,9 @@ namespace ModularServerRack.UI
                                     MsrLocateButton.DrawBanner();
                                 }
 
-                                ImGui.Separator();
+                                // The tab row already ends in a baseline; only close off extra bars drawn under it.
+                                if (_ctx.ViewOnly || isLaptop || MsrLocateBeacon.IsActive)
+                                    ImGui.Separator();
 
                                 float footerReserve = MsrImGuiWidgets.LineHeight + 20f;
                                 float availH = Mathf.Max(160f, ImGui.GetContentRegionAvail().y - footerReserve);
@@ -627,6 +688,7 @@ namespace ModularServerRack.UI
 
         private void DrawTopToolbar(bool isLaptop, bool showTabs)
         {
+            MsrNav.TabRowBegin();
             if (showTabs)
             {
                 bool anyShown = false;
@@ -634,11 +696,11 @@ namespace ModularServerRack.UI
                 {
                     IMsrConsoleTab tab = _tabs[i];
                     if (!tab.IsVisible(_ctx)) continue;
-                    if (anyShown) ImGui.SameLine();
+                    if (anyShown) ImGui.SameLine(0f, 3f);
                     anyShown = true;
                     bool active = _ctx.ActiveTab == tab.Id;
                     string label = tab.GetTabLabel(_ctx);
-                    if (MsrImGuiWidgets.Button($"{label}##tab_{(int)tab.Id}", active ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+                    if (MsrNav.TabItem($"{label}##tab_{(int)tab.Id}", active))
                         _ctx.SwitchTab(tab.Id);
                 }
             }
@@ -647,35 +709,36 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.Badge(isLaptop ? "MOBILE NOC" : "DATACENTER NOC", MsrImGuiStyle.AccentCyan);
             }
 
+            // Window controls: quiet ghost buttons, so they never compete with the tabs
             bool showPerfBtn = MsrPerfProfiler.Enabled;
             string fsLabel = _isFullscreen ? "Windowed" : "Fullscreen";
             string resumeLabel = _isResumed ? "Interact" : "Resume";
-            float sp = ImGui.GetStyle().ItemSpacing.x;
-            float wPerf = showPerfBtn ? (MsrImGuiWidgets.MeasureButtonWidth("Perf") + sp) : 0f;
-            float wRefresh = MsrImGuiWidgets.MeasureButtonWidth("Refresh");
-            float wFs = MsrImGuiWidgets.MeasureButtonWidth(fsLabel);
-            float wResume = MsrImGuiWidgets.MeasureButtonWidth(resumeLabel);
-            float wClose = MsrImGuiWidgets.MeasureButtonWidth("Close");
-            float totalRightW = wPerf + wRefresh + sp + wFs + sp + wResume + sp + wClose + 4f;
+            const float sp = 2f;
+            float wPerf = showPerfBtn ? (MsrNav.MeasureGhostButton("Perf") + sp) : 0f;
+            float totalRightW = wPerf
+                + MsrNav.MeasureGhostButton("Refresh") + sp
+                + MsrNav.MeasureGhostButton(fsLabel) + sp
+                + MsrNav.MeasureGhostButton(resumeLabel) + sp
+                + MsrNav.MeasureGhostButton("Close") + 4f;
 
             ImGui.SameLine();
-            MsrImGuiWidgets.AlignRight(totalRightW);
+            MsrNav.AlignTabRowButtons(totalRightW);
 
             if (showPerfBtn)
             {
-                if (MsrImGuiWidgets.Button("Perf##ToolbarPerfBtn", _perfPopup.IsOpen ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                if (MsrNav.GhostButton("Perf##ToolbarPerfBtn", _perfPopup.IsOpen))
                     _perfPopup.Toggle();
-                ImGui.SameLine();
+                MsrNav.SameLineInTabRow(sp);
             }
 
-            if (MsrImGuiWidgets.Button("Refresh", MsrImGuiStyle.ToneDark))
+            if (MsrNav.GhostButton("Refresh"))
             {
                 _laptopView.RefreshWirelessScan(_ctx, force: true);
                 RefreshSnapshot(force: true);
             }
 
-            ImGui.SameLine();
-            if (MsrImGuiWidgets.Button(fsLabel, _isFullscreen ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+            MsrNav.SameLineInTabRow(sp);
+            if (MsrNav.GhostButton(fsLabel, _isFullscreen))
             {
                 if (_isFullscreen)
                 {
@@ -688,8 +751,8 @@ namespace ModularServerRack.UI
                 }
             }
 
-            ImGui.SameLine();
-            if (MsrImGuiWidgets.Button(resumeLabel, _isResumed ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+            MsrNav.SameLineInTabRow(sp);
+            if (MsrNav.GhostButton(resumeLabel, _isResumed))
                 SetResumedMode(!_isResumed);
             if (ImGui.IsItemHovered())
             {
@@ -701,9 +764,11 @@ namespace ModularServerRack.UI
                     "PIN");
             }
 
-            ImGui.SameLine();
-            if (MsrImGuiWidgets.Button("Close", MsrImGuiStyle.ToneDanger))
+            MsrNav.SameLineInTabRow(sp);
+            if (MsrNav.GhostButton("Close", hoverTone: MsrTone.Danger))
                 CloseInternal();
+
+            MsrNav.TabRowEnd();
         }
 
         private void DrawBottomStatusBar(bool isLaptop, bool locked, bool unlinked, bool outOfRange)
@@ -732,11 +797,12 @@ namespace ModularServerRack.UI
             }
 
             const float gap = 12f;
+            const string tierCaption = "Parts";
             string[] tierStrs = new string[4];
-            float tierTotalW = 0f;
+            float tierTotalW = ImGui.CalcTextSize(tierCaption).x + MsrImGuiStyle.Space2;
             for (int t = 0; t < 4; t++)
             {
-                tierStrs[t] = $"T{t + 1}:{snap.HardwareByTier[t]}";
+                tierStrs[t] = $"T{t + 1} {snap.HardwareByTier[t]}";
                 tierTotalW += ImGui.CalcTextSize(tierStrs[t]).x;
                 if (t > 0) tierTotalW += gap;
             }
@@ -746,28 +812,27 @@ namespace ModularServerRack.UI
             string secTag;
             if (!snap.HasFirewall)
             {
-                secTag = "Air-Gapped";
+                secTag = "Air-gapped";
             }
             else if (string.Equals(snap.SecurityNetworkId, snap.NetworkName, StringComparison.OrdinalIgnoreCase))
             {
-                secTag = snap.HasPin ? "FW: PIN" : "FW: Open";
+                secTag = snap.HasPin ? "Firewall · PIN" : "Firewall · open";
             }
             else
             {
-                secTag = snap.HasPin ? $"FW:{snap.SecurityNetworkId} (PIN)" : $"FW:{snap.SecurityNetworkId}";
+                secTag = snap.HasPin ? $"{snap.SecurityNetworkId} · PIN" : snap.SecurityNetworkId;
             }
-            List<MsrActiveContract> barContracts = MsrHypervisorEngine.GetContractsForSnapshot(snap);
-            int barVms = MsrHypervisorEngine.GetRdVmsForSnapshot(snap).Count;
-            for (int i = 0; i < barContracts.Count; i++) barVms += barContracts[i].Vms.Count;
-            string crBarLbl = MsrHypervisorEngine.AccountCredits < 0L
-                ? $"SLA Debt: {MsrHypervisorEngine.AccountCredits:N0} Cr"
-                : $"Credits: {MsrHypervisorEngine.AccountCredits:N0} Cr";
-            string leftFull = $"{(isLaptop ? "Laptop" : "Network")}: {snap.NetworkName}   |   {secTag}   |   Racks: {snap.OnlineRacks}/{snap.TotalRacks}   |   VMs: {barVms}   |   {crBarLbl}   |   Power: {MsrHardwareSpecs.FormatPower(snap.TotalWatts)}";
+            // Global status line: label/value pairs, items drop off the end when space runs out.
+            // Racks and VMs are left to the Overview / Monitoring KPI rows.
+            bool inDebt = MsrHypervisorEngine.AccountCredits < 0L;
+            string credits = $"{MsrHypervisorEngine.AccountCredits:N0} Cr";
+            string power = MsrHardwareSpecs.FormatPower(snap.TotalWatts);
 
             float availW = ImGui.GetContentRegionAvail().x;
-            float leftBudget = Mathf.Max(140f, availW - rightBlockW - 20f);
-            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, MsrImGuiWidgets.TruncateToWidth(leftFull, leftBudget));
-            if (ImGui.IsItemHovered() && snap.CableNetworkId > 0L)
+            float leftEndX = ImGui.GetCursorPosX() + Mathf.Max(140f, availW - rightBlockW - 20f);
+            bool first = true;
+            if (StatusPair(ref first, leftEndX, isLaptop ? "Laptop" : "Network", snap.NetworkName, MsrImGuiStyle.TextPrimary)
+                && ImGui.IsItemHovered() && snap.CableNetworkId > 0L)
             {
                 string defCode = snap.SiteNumber > 0 ? $" ({MsrSiteNetworkConfig.FormatDefaultNetworkCode(snap.SiteNumber)})" : string.Empty;
                 MsrImGuiWidgets.SetHoverHint(
@@ -775,15 +840,41 @@ namespace ModularServerRack.UI
                     MsrHintTone.Info,
                     "NET");
             }
+            StatusPair(ref first, leftEndX, "Security", secTag, snap.HasFirewall ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.StatusWarn);
+            StatusPair(ref first, leftEndX, inDebt ? "SLA debt" : "Credits", credits, inDebt ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextPrimary);
+            StatusPair(ref first, leftEndX, "Power", power, MsrImGuiStyle.TextPrimary);
 
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(rightBlockW, minGap: 12f);
             MsrFactionBadge.DrawDifficultyPill();
+            ImGui.SameLine(0f, gap);
+            MsrImGuiWidgets.Text(MsrTextRole.Label, tierCaption);
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint("Installed hardware parts on this network by tier (T1 black · T2 gray · T3 bronze · T4 gold).", MsrHintTone.Info, "PARTS");
             for (int t = 0; t < 4; t++)
             {
-                ImGui.SameLine(0f, gap);
+                ImGui.SameLine(0f, t == 0 ? MsrImGuiStyle.Space2 : gap);
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.GetTierVec(t + 1), tierStrs[t]);
             }
+        }
+
+        /// <summary>
+        /// Draws one "Label value" pair of the bottom status line if it fits before <paramref name="endX"/>
+        /// (window-local). Returns true if drawn; the last drawn item is the value text.
+        /// </summary>
+        private static bool StatusPair(ref bool first, float endX, string label, string value, Vector4 valueColor)
+        {
+            float gapBefore = first ? 0f : MsrImGuiStyle.Space5;
+            float need = gapBefore + ImGui.CalcTextSize(label).x + MsrImGuiStyle.Space1 + 2f + ImGui.CalcTextSize(value).x;
+            float startX = first ? ImGui.GetCursorPosX() : ImGui.GetItemRectMax().x - ImGui.GetWindowPos().x + ImGui.GetScrollX();
+            if (startX + need > endX) return false;
+
+            if (!first) ImGui.SameLine(0f, gapBefore);
+            first = false;
+            MsrImGuiWidgets.Text(MsrTextRole.Label, label);
+            ImGui.SameLine(0f, MsrImGuiStyle.Space1 + 2f);
+            MsrImGuiWidgets.TextColored(valueColor, value);
+            return true;
         }
     }
 }

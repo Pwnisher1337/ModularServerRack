@@ -32,16 +32,17 @@ namespace ModularServerRack.UI
 
             if (_activeNodesBuf.Count > 0)
             {
+                // Tab badge shows one thing: what needs attention, else live progress.
+                // Unlocked count lives in the Research KPI row ("TECH UNLOCKED").
                 MsrResearchNode primary = _activeNodesBuf[0];
-                string tag = MsrResearchEngine.AnyActiveStorageStalled()
-                    ? "SAN FULL"
-                    : (_activeNodesBuf.Count > 1
-                        ? "2 ACTIVE"
-                        : $"{primary.OverallFraction * 100f:F0}%");
-                return $"Research ({tag} · {unlockedCnt}/{totalNodes})";
+                if (MsrResearchEngine.AnyActiveStorageStalled())
+                    return "Research (!SAN FULL)";
+                return _activeNodesBuf.Count > 1
+                    ? "Research (2 active)"
+                    : $"Research ({primary.OverallFraction * 100f:F0}%)";
             }
             if (verifyingCnt > 0)
-                return $"Research (LAB {verifyingCnt} · {unlockedCnt}/{totalNodes})";
+                return $"Research (lab {verifyingCnt})";
             return $"Research ({unlockedCnt}/{totalNodes})";
         }
 
@@ -186,16 +187,17 @@ namespace ModularServerRack.UI
 
             // Sub-Tab Switcher + Account Credits + Lab WAN Cap inline control + Creative Actions
             string treeLbl = $"Tech Tree ({unlockedCount}/{totalNodes})##RdSubTree";
-            if (MsrImGuiWidgets.Button(treeLbl, ctx.ResearchSubTab == MsrResearchSubTab.TechTree ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            MsrNav.SubTabsBegin("##RdSubTabs");
+            if (MsrNav.SubTab(treeLbl, ctx.ResearchSubTab == MsrResearchSubTab.TechTree))
                 ctx.ResearchSubTab = MsrResearchSubTab.TechTree;
 
             ImGui.SameLine();
-            string clusLbl = $"R&D Lab Clusters ({labClusters}/{totalClusters})##RdSubClusters";
-            MsrButtonTone clusTone = ctx.ResearchSubTab == MsrResearchSubTab.Clusters
-                ? MsrImGuiStyle.ToneOrange
-                : (labClusters == 0 && totalClusters > 0 ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark);
-            if (MsrImGuiWidgets.Button(clusLbl, clusTone))
+            string clusLbl = labClusters == 0 && totalClusters > 0
+                ? $"R&D Lab Clusters ({labClusters}/{totalClusters}) [!no lab]##RdSubClusters"
+                : $"R&D Lab Clusters ({labClusters}/{totalClusters})##RdSubClusters";
+            if (MsrNav.SubTab(clusLbl, ctx.ResearchSubTab == MsrResearchSubTab.Clusters))
                 ctx.ResearchSubTab = MsrResearchSubTab.Clusters;
+            MsrNav.SubTabsEnd();
 
             // Inline Lab WAN Cap control & Credits display
             ImGui.SameLine();

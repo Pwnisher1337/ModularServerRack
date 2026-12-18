@@ -319,24 +319,22 @@ namespace ModularServerRack.UI
             }
 
             // Status filter pills
-            if (MsrImGuiWidgets.Button($"Unassigned ({unCount})##AssFUn",
-                    _statusFilter == MsrAssignStatusFilter.Unassigned ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip($"Unassigned ({unCount})##AssFUn", _statusFilter == MsrAssignStatusFilter.Unassigned))
                 _statusFilter = MsrAssignStatusFilter.Unassigned;
             ImGui.SameLine(0f, 4f);
-            if (MsrImGuiWidgets.Button($"All Hardware ({allCount})##AssFAll",
-                    _statusFilter == MsrAssignStatusFilter.AllHardware ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip($"All Hardware ({allCount})##AssFAll", _statusFilter == MsrAssignStatusFilter.AllHardware))
                 _statusFilter = MsrAssignStatusFilter.AllHardware;
 
             ImGui.SameLine(0f, 10f);
 
             // Type filter pills
-            if (MsrImGuiWidgets.Button("All##AssT0", _typeFilter == MsrAssignTypeFilter.All ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("All##AssT0", _typeFilter == MsrAssignTypeFilter.All))
                 _typeFilter = MsrAssignTypeFilter.All;
             ImGui.SameLine(0f, 3f);
-            if (MsrImGuiWidgets.Button("Compute##AssT1", _typeFilter == MsrAssignTypeFilter.Compute ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Compute##AssT1", _typeFilter == MsrAssignTypeFilter.Compute))
                 _typeFilter = MsrAssignTypeFilter.Compute;
             ImGui.SameLine(0f, 3f);
-            if (MsrImGuiWidgets.Button("SAN##AssT2", _typeFilter == MsrAssignTypeFilter.Storage ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("SAN##AssT2", _typeFilter == MsrAssignTypeFilter.Storage))
                 _typeFilter = MsrAssignTypeFilter.Storage;
 
             // Optional Rack dropdown when site has multiple racks and isn't locked to one
@@ -428,7 +426,7 @@ namespace ModularServerRack.UI
             float workW = Mathf.Max(96f, MsrImGuiWidgets.MeasureBadgeWidth("SAN IN USE") + st.CellPadding.x * 2f + 4f);
             float locW = MsrImGuiWidgets.MeasureButtonWidth("Locate") + st.CellPadding.x * 2f + 4f;
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
 
             if (ImGui.BeginTable("##MsrHwAssignTbl", 7, flags, new Vector2(0f, height)))
@@ -443,7 +441,7 @@ namespace ModularServerRack.UI
                     ImGui.TableSetupColumn("Current Pool", ImGuiTableColumnFlags.WidthFixed, poolW);
                     ImGui.TableSetupColumn("Workload", ImGuiTableColumnFlags.WidthFixed, workW);
                     ImGui.TableSetupColumn("3D", ImGuiTableColumnFlags.WidthFixed, locW);
-                    ImGui.TableHeadersRow();
+                    MsrKit.TableHeaders();
 
                     float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 8f);
                     for (int i = 0; i < _filteredRows.Count; i++)

@@ -132,27 +132,27 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             // 2. Sub-Tab Bar + Right-Aligned Pop-Out Telemetry Toggle
-            if (MsrImGuiWidgets.Button($"{_subTabHealthLabel}##mon_st0",
-                    ctx.MonitoringSubTab == MsrMonitoringSubTab.HealthAndTriage ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            MsrNav.SubTabsBegin("##mon_subtabs");
+            if (MsrNav.SubTab($"{_subTabHealthLabel}##mon_st0", ctx.MonitoringSubTab == MsrMonitoringSubTab.HealthAndTriage))
                 ctx.MonitoringSubTab = MsrMonitoringSubTab.HealthAndTriage;
 
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button($"{_subTabVmsLabel}##mon_st1",
-                    ctx.MonitoringSubTab == MsrMonitoringSubTab.AllVms ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.SubTab($"{_subTabVmsLabel}##mon_st1", ctx.MonitoringSubTab == MsrMonitoringSubTab.AllVms))
                 ctx.MonitoringSubTab = MsrMonitoringSubTab.AllVms;
 
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button("Telemetry & Capacity##mon_st2",
-                    ctx.MonitoringSubTab == MsrMonitoringSubTab.TelemetryAndCapacity ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.SubTab("Telemetry & Capacity##mon_st2", ctx.MonitoringSubTab == MsrMonitoringSubTab.TelemetryAndCapacity))
                 ctx.MonitoringSubTab = MsrMonitoringSubTab.TelemetryAndCapacity;
+            MsrNav.SubTabsEnd();
 
             if (ctx.LinkedSites.Count > 0)
             {
                 int upLinked = CountUpLinkedSites(ctx);
-                ImGui.SameLine(0f, 14f);
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Scope:");
-                ImGui.SameLine(0f, 4f);
-                if (MsrImGuiWidgets.Button("Local Site##mon_sc_loc", !_allLinkedSites ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                ImGui.SameLine(0f, MsrImGuiStyle.Space5);
+                ImGui.AlignTextToFramePadding();
+                MsrImGuiWidgets.Text(MsrTextRole.Label, "Scope");
+                ImGui.SameLine(0f, MsrImGuiStyle.Space2);
+                if (MsrNav.FilterChip("Local Site##mon_sc_loc", !_allLinkedSites))
                 {
                     if (_allLinkedSites)
                     {
@@ -163,7 +163,7 @@ namespace ModularServerRack.UI
                 ImGui.SameLine(0f, 4f);
                 bool canAll = upLinked > 0;
                 string allLbl = $"All Linked Sites ({upLinked + 1})##mon_sc_all";
-                if (MsrImGuiWidgets.ControlButton(allLbl, _allLinkedSites && canAll ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark, !canAll))
+                if (MsrNav.FilterChip(allLbl, _allLinkedSites && canAll, disabled: !canAll))
                 {
                     if (!_allLinkedSites)
                     {
@@ -176,10 +176,10 @@ namespace ModularServerRack.UI
             }
 
             string popLbl = ctx.TelemetryPopup.IsOpen ? "Close Telemetry Popup##MonPopOut" : "Pop Out Telemetry##MonPopOut";
-            float popW = MsrImGuiWidgets.MeasureButtonWidth(popLbl) + 4f;
+            float popW = MsrNav.MeasureGhostButton(popLbl) + 4f;
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(popW, minGap: 8f);
-            if (MsrImGuiWidgets.Button(popLbl, ctx.TelemetryPopup.IsOpen ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+            if (MsrNav.GhostButton(popLbl, ctx.TelemetryPopup.IsOpen))
                 ctx.TelemetryPopup.Toggle();
 
             ImGui.Spacing();

@@ -166,6 +166,7 @@ namespace ModularServerRack.UI
         }
 
         private readonly List<VlanUsageSlice> _wanSlices = new List<VlanUsageSlice>(16);
+        private readonly MsrTableColumn[] _vlanCols = new MsrTableColumn[7];
 
         public void Reset()
         {
@@ -484,6 +485,18 @@ namespace ModularServerRack.UI
             ImGui.Dummy(new Vector2(12f + txtW, lh));
         }
 
+        private static readonly Dictionary<int, string> _vlanLabels = new Dictionary<int, string>(16);
+
+        private static string VlanLabel(int vlanId)
+        {
+            if (!_vlanLabels.TryGetValue(vlanId, out string s))
+            {
+                s = "VLAN " + vlanId;
+                _vlanLabels[vlanId] = s;
+            }
+            return s;
+        }
+
         private void DrawVlansTable(
             MsrConsoleContext ctx,
             MsrNetworkSnapshot snap,
@@ -493,28 +506,21 @@ namespace ModularServerRack.UI
             ref MsrTimedBanner feedback)
         {
             ImGuiStylePtr st = ImGui.GetStyle();
-            float idW = Mathf.Max(82f, MsrImGuiWidgets.MeasureBadgeWidth("VLAN 4094") + st.CellPadding.x * 2f);
-            float qosW = Mathf.Max(76f, ImGui.CalcTextSize("100% WAN").x + st.CellPadding.x * 2f + 4f);
-            float wanW = Mathf.Max(86f, ImGui.CalcTextSize("99.9 / 99.9G").x + st.CellPadding.x * 2f + 4f);
-            float conW = Mathf.Max(56f, ImGui.CalcTextSize("99 Con").x + st.CellPadding.x * 2f + 4f);
-            float actW = MsrImGuiWidgets.MeasureButtonWidth("Edit") + MsrImGuiWidgets.MeasureButtonWidth("Del") + st.ItemSpacing.x + st.CellPadding.x * 2f + 10f;
+            float idW = Mathf.Max(70f, MsrKit.MeasureCellStatus("VLAN 4094") + st.CellPadding.x * 2f);
+            float conW = ImGui.CalcTextSize("Contracts").x + st.CellPadding.x * 2f + 4f;
+            float actW = MsrKit.MeasureRowActionsWidth("Edit", "Delete") + st.CellPadding.x * 2f + 6f;
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
-                                    ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable($"##MsrSiteVlansTbl_{snap.ScopeId}", 8, flags))
+            _vlanCols[0] = MsrTableColumn.Fixed("VLAN", idW);
+            _vlanCols[1] = MsrTableColumn.Stretch("Name", 1.0f);
+            _vlanCols[2] = MsrTableColumn.Stretch("Routing", 1.0f);
+            _vlanCols[3] = MsrTableColumn.Stretch("Tenancy", 0.7f);
+            _vlanCols[4] = MsrTableColumn.Stretch("Live WAN", 1.3f);
+            _vlanCols[5] = MsrTableColumn.Fixed("Contracts", conW);
+            _vlanCols[6] = MsrTableColumn.Actions(actW, "##actions");
+
+            if (MsrKit.BeginDataTable($"##MsrSiteVlansTbl_{snap.ScopeId}", _vlanCols))
             {
-                ImGui.TableSetupColumn("VLAN", ImGuiTableColumnFlags.WidthFixed, idW);
-                ImGui.TableSetupColumn("Name", ImGuiTableColumnFlags.WidthStretch, 0.90f);
-                ImGui.TableSetupColumn("Routing & Security", ImGuiTableColumnFlags.WidthStretch, 1.05f);
-                ImGui.TableSetupColumn("Tenancy", ImGuiTableColumnFlags.WidthStretch, 0.85f);
-                ImGui.TableSetupColumn("WAN QoS", ImGuiTableColumnFlags.WidthFixed, qosW);
-                ImGui.TableSetupColumn("Live WAN", ImGuiTableColumnFlags.WidthFixed, wanW);
-                ImGui.TableSetupColumn("Load", ImGuiTableColumnFlags.WidthFixed, conW);
-                ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
-                ImGui.TableHeadersRow();
-
                 int count = vlans != null && vlans.Count > 0 ? vlans.Count : 1;
-                float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 10f);
                 int pendingDeleteVlanId = 0;
 
                 for (int i = 0; i < count; i++)
@@ -534,65 +540,64 @@ namespace ModularServerRack.UI
                         ? 0f
                         : snap.TotalWanBandwidthGbps * (v.WanQosCapPct / 100f);
 
-                    ImGui.PushID(v.VlanId);
-                    ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
+                    bool isSel = _selectedVlanId == v.VlanId;
+                    MsrKit.DataRow(v.VlanId, selected: isSel);
 
-                    ImGui.TableSetColumnIndex(0);
-                    MsrImGuiWidgets.Badge($"VLAN {v.VlanId}", _selectedVlanId == v.VlanId ? MsrImGuiStyle.AccentOrange : GetVlanBarColor(v, i));
+                    // VLAN id with its traffic-bar colour as the dot, so rows match the bars above
+                    ImGui.TableNextColumn();
+                    Vector4 vlanCol = GetVlanBarColor(v, i);
+                    ImGui.GetWindowDrawList().AddCircleFilled(
+                        ImGui.GetCursorScreenPos() + new Vector2(4.5f, MsrImGuiWidgets.LineHeight * 0.5f), 3.5f, MsrImGuiStyle.ToU32(vlanCol), 10);
+                    ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 13f);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, VlanLabel(v.VlanId));
 
-                    ImGui.TableSetColumnIndex(1);
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, v.Name);
+                    MsrKit.CellText(v.Name, MsrImGuiStyle.TextPrimary);
+                    MsrKit.CellText(
+                        FormatRoutingShort(v.RoutingMode),
+                        v.RoutingMode == MsrVlanRoutingMode.InternalSanOnly ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextSecondary);
+                    MsrKit.CellText(
+                        v.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated ? "Isolated · 1 client" : "Shared",
+                        v.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextSecondary);
 
-                    ImGui.TableSetColumnIndex(2);
-                    MsrImGuiWidgets.TextEllipsis(GetRoutingColor(v.RoutingMode), FormatRoutingShort(v.RoutingMode));
-
-                    ImGui.TableSetColumnIndex(3);
-                    MsrImGuiWidgets.TextEllipsis(
-                        v.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.TextSecondary,
-                        v.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated ? "Isolated (1)" : "Shared");
-
-                    ImGui.TableSetColumnIndex(4);
-                    MsrImGuiWidgets.TextColored(
-                        v.RoutingMode == MsrVlanRoutingMode.InternalSanOnly ? MsrImGuiStyle.StatusWarn
-                        : v.WanQosCapPct < 100 ? MsrImGuiStyle.AccentOrange
-                        : MsrImGuiStyle.TextSecondary,
-                        v.RoutingMode == MsrVlanRoutingMode.InternalSanOnly ? "0% (LAN)" : $"{v.WanQosCapPct}% WAN");
-
-                    ImGui.TableSetColumnIndex(5);
+                    // Live WAN against this VLAN's QoS cap (the cap % itself is in the editor and the hint)
                     bool atCap = v.WanQosCapPct < 100 && capGbps > 0.01f && liveWanGbps >= capGbps * 0.96f;
-                    string wanTxt = v.RoutingMode == MsrVlanRoutingMode.InternalSanOnly
-                        ? "LAN Only"
-                        : liveWanGbps > 0.005f
-                            ? $"{liveWanGbps:F1} / {capGbps:F1}G"
-                            : "Idle";
-                    MsrImGuiWidgets.TextColored(
-                        atCap ? MsrImGuiStyle.StatusWarn : liveWanGbps > 0.005f ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted,
-                        wanTxt);
+                    if (v.RoutingMode == MsrVlanRoutingMode.InternalSanOnly)
+                        MsrKit.CellMuted("LAN only");
+                    else if (liveWanGbps > 0.005f && capGbps > 0.01f)
+                        MsrKit.CellMeterCol(liveWanGbps / capGbps, $"{liveWanGbps:F1} / {capGbps:F1} Gbps", atCap ? MsrTone.Warn : MsrTone.Info,
+                            atCap ? $"VLAN {v.VlanId} is at its WAN QoS cap ({v.WanQosCapPct}%): transfers on it are throttled."
+                                  : $"VLAN {v.VlanId}: {liveWanGbps:F2} Gbps live of {capGbps:F1} Gbps ({v.WanQosCapPct}% WAN QoS cap).");
+                    else
+                        MsrKit.CellMuted("Idle", $"VLAN {v.VlanId}: idle · WAN QoS cap {v.WanQosCapPct}% ({capGbps:F1} Gbps).", "VLAN");
 
-                    ImGui.TableSetColumnIndex(6);
-                    MsrImGuiWidgets.TextColored(
+                    MsrKit.CellText(
+                        conCount > 0 ? $"{conCount}" : "—",
                         conCount > 0 ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextMuted,
-                        conCount > 0 ? $"{conCount} Con" : "0 Con");
-                    if (conCount > 0 && !string.IsNullOrEmpty(clusterNote) && ImGui.IsItemHovered())
-                        MsrImGuiWidgets.SetHoverHint($"VLAN {v.VlanId} hosts {conCount} active contract(s) across {clusterNote}.", MsrHintTone.Info, "VLAN");
+                        conCount > 0 && !string.IsNullOrEmpty(clusterNote) ? $"VLAN {v.VlanId} hosts {conCount} active contract(s) across {clusterNote}." : null,
+                        "VLAN");
 
-                    ImGui.TableSetColumnIndex(7);
-                    if (MsrImGuiWidgets.Button($"Edit##vlEd_{v.VlanId}", _selectedVlanId == v.VlanId ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+                    bool canDelete = v.VlanId > 1 && conCount == 0 && !ctx.ViewOnly;
+                    int act = MsrKit.CellActions(
+                        "##vlAct",
+                        MsrAction.Ghost("##vlEd", "Edit", MsrTone.Brand, active: isSel),
+                        MsrAction.Danger("##vlDel", "Delete",
+                            hint: $"Delete Site VLAN {v.VlanId} (no contracts use it).",
+                            hintTag: "VLAN",
+                            hidden: !canDelete));
+                    if (act == 0)
                     {
                         _selectedVlanId = v.VlanId;
                         _loadedVlanId = 0;
                     }
-                    if (v.VlanId > 1 && conCount == 0 && !ctx.ViewOnly)
+                    else if (act == 1 && !ctx.GuardPreviewMutation($"Delete VLAN {v.VlanId}"))
                     {
-                        ImGui.SameLine();
-                        if (ctx.ControlButton($"Del##vlDel_{v.VlanId}", MsrImGuiStyle.ToneDanger))
-                            pendingDeleteVlanId = v.VlanId;
+                        pendingDeleteVlanId = v.VlanId;
                     }
 
-                    ImGui.PopID();
+                    MsrKit.EndDataRow();
                 }
 
-                ImGui.EndTable();
+                MsrKit.EndDataTable();
 
                 // Defer deletion until after iterating the live siteCfg.Vlans list so singleplayer/host
                 // synchronous removal never mutates the list mid-loop or shifts remaining row indices.
@@ -664,7 +669,7 @@ namespace ModularServerRack.UI
                     for (int p = 0; p < presets.Length; p++)
                     {
                         if (p > 0) ImGui.SameLine();
-                        if (MsrImGuiWidgets.Button($"{presets[p]}%##vlQosP_{presets[p]}", _editQosPct == presets[p] ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                        if (MsrNav.FilterChip($"{presets[p]}%##vlQosP_{presets[p]}", _editQosPct == presets[p]))
                             _editQosPct = presets[p];
                     }
                     ImGui.SameLine();

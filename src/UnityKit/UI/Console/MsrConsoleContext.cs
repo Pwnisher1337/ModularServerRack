@@ -43,6 +43,7 @@ namespace ModularServerRack.UI
         public MsrHostMigratePopup HostMigratePopup { get; } = new MsrHostMigratePopup();
         public MsrNetworkMergePopup NetworkMergePopup { get; } = new MsrNetworkMergePopup();
         public MsrFreightOrderPopup FreightOrderPopup { get; } = new MsrFreightOrderPopup();
+        public MsrComponentGalleryPopup ComponentGallery { get; } = new MsrComponentGalleryPopup();
 
         public MsrRackControlMotherboard Motherboard { get; internal set; }
         public MsrNetworkSnapshot Snapshot { get; internal set; }

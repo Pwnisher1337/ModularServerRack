@@ -144,7 +144,7 @@ namespace ModularServerRack.UI
                     "Click a Cluster to inspect in MSR-VE or click VMs to triage in All VMs", MsrImGuiStyle.AccentCyan);
                 ImGui.Spacing();
 
-                ImGuiTableFlags grpFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                ImGuiTableFlags grpFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                            ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
                 if (ImGui.BeginTable("##MonGroupMatrix", 7, grpFlags))
                 {
@@ -155,7 +155,7 @@ namespace ModularServerRack.UI
                     ImGui.TableSetupColumn("GPU Demand / Pool", ImGuiTableColumnFlags.WidthStretch, 1.15f);
                     ImGui.TableSetupColumn("Worst Host Delay", ImGuiTableColumnFlags.WidthStretch, 0.90f);
                     ImGui.TableSetupColumn("SAN I/O & Pool", ImGuiTableColumnFlags.WidthStretch, 1.25f);
-                    ImGui.TableHeadersRow();
+                    MsrKit.TableHeaders();
 
                     float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 10f);
                     for (int si = 0; si < scopeSnaps.Count; si++)

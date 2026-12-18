@@ -14,6 +14,7 @@ namespace ModularServerRack.UI
     internal sealed class MsrVeNodesView
     {
         private readonly List<MsrGroupMemberSnapshot> _computeMembers = new List<MsrGroupMemberSnapshot>();
+        private readonly MsrTableColumn[] _cols = new MsrTableColumn[9];
 
         public void Draw(
             MsrConsoleContext ctx,
@@ -67,40 +68,43 @@ namespace ModularServerRack.UI
                 }
             }
 
-            float stW = Mathf.Max(74f, MsrImGuiWidgets.MeasureBadgeWidth("THROTTLE") + 2f);
+            float stW = MsrKit.MeasureCellStatus("DRAIN 100%") + 4f;
             float roleW = Mathf.Max(82f, MsrImGuiWidgets.MeasureComboWidth("Compute", minWidth: 80f) - 10f);
-            float delayW = Mathf.Max(46f, ImGui.CalcTextSize("+99ms").x + 4f);
-            float vmsW = Mathf.Max(56f, ImGui.CalcTextSize("99 VM·9P").x + 4f);
-            float moveW = MsrImGuiWidgets.MeasureChipButtonWidth("Move");
-            float maintW = Mathf.Max(MsrImGuiWidgets.MeasureChipButtonWidth("Resume"), MsrImGuiWidgets.MeasureChipButtonWidth("Drain"));
-            float locW = Mathf.Max(MsrImGuiWidgets.MeasureChipButtonWidth("Loc"), MsrImGuiWidgets.MeasureChipButtonWidth("Stop"));
-            float remW = MsrImGuiWidgets.MeasureChipButtonWidth("X");
-            float actW = moveW + maintW + locW + remW + 14f;
+            float delayW = Mathf.Max(46f, ImGui.CalcTextSize("+99 ms").x + 4f);
+            float vmsW = Mathf.Max(56f, ImGui.CalcTextSize("99 VM · 9P").x + 4f);
+            // Keep the 2 primary actions inline ('Move', 'Drain'/'Resume') and fold secondary/destructive
+            // actions ('Locate', 'Remove') into '...' so wide tables stay clean and GPU/CPU meters breathe.
+            float actW = MsrKit.MeasureRowActionsWidth("Move", "Resume", "...") + 10f;
 
             int colCount = hasAnyGpu ? 9 : 8;
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
-                                    ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable($"##MsrVeNodesTbl_{grp.GroupName}", colCount, flags))
-            {
-                ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stW);
-                ImGui.TableSetupColumn("Compute Host & Rack", ImGuiTableColumnFlags.WidthStretch, 2.0f);
-                ImGui.TableSetupColumn("Role", ImGuiTableColumnFlags.WidthFixed, roleW);
-                ImGui.TableSetupColumn("VMs", ImGuiTableColumnFlags.WidthFixed, vmsW);
-                ImGui.TableSetupColumn("CPU Load", ImGuiTableColumnFlags.WidthStretch, 1.0f);
-                ImGui.TableSetupColumn("RAM (1:1)", ImGuiTableColumnFlags.WidthStretch, 0.95f);
-                if (hasAnyGpu)
-                    ImGui.TableSetupColumn("GPU Pool", ImGuiTableColumnFlags.WidthStretch, 0.85f);
-                ImGui.TableSetupColumn("Delay", ImGuiTableColumnFlags.WidthFixed, delayW);
-                ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
-                ImGui.TableHeadersRow();
 
+            // Narrow layout (720p, explorer open): fold all row actions into one 'Actions' menu and use short meter values.
+            float cellPadX = ImGui.GetStyle().CellPadding.x * 2f * colCount;
+            float stretchMin = hasAnyGpu ? 520f : 420f;
+            bool compact = ImGui.GetContentRegionAvail().x - (stW + roleW + delayW + vmsW + actW + cellPadX) < stretchMin;
+            if (compact)
+                actW = MsrKit.MeasureRowActionsMenuWidth("Actions") + 8f;
+
+            int ci = 0;
+            _cols[ci++] = MsrTableColumn.Status(stW);
+            _cols[ci++] = MsrTableColumn.Stretch("Host", compact ? 1.05f : 1.55f);
+            _cols[ci++] = MsrTableColumn.Fixed("Role", roleW);
+            _cols[ci++] = MsrTableColumn.Fixed("VMs", vmsW);
+            _cols[ci++] = MsrTableColumn.Stretch("CPU", compact ? 1.15f : 1.0f);
+            _cols[ci++] = MsrTableColumn.Stretch(compact ? "RAM" : "RAM (1:1)", compact ? 1.05f : 0.95f);
+            if (hasAnyGpu)
+                _cols[ci++] = MsrTableColumn.Stretch("GPU", 1.15f);
+            _cols[ci++] = MsrTableColumn.Fixed("Delay", delayW);
+            _cols[ci++] = MsrTableColumn.Actions(actW, "##actions");
+
+            if (MsrKit.BeginDataTable($"##MsrVeNodesTbl_{grp.GroupName}", _cols, ci, alignToFrame: true))
+            {
                 float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 8f);
                 for (int i = 0; i < _computeMembers.Count; i++)
                 {
                     MsrGroupMemberSnapshot m = _computeMembers[i];
                     MsrUnitSnapshot u = m.Unit;
-                    ImGui.PushID((int)(u.ReferenceId & 0x7FFFFFFF));
-                    ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
+                    MsrKit.DataRow((int)(u.ReferenceId & 0x7FFFFFFF), minHeight: rowH);
 
                     MsrHostVmStats hs = MsrConsoleFormatters.GetHostVmStats(u.ReferenceId);
                     float cpuFrac = u.Specs.CpuMhz > 1f ? hs.LiveCpuMhz / u.Specs.CpuMhz : 0f;
@@ -118,37 +122,46 @@ namespace ModularServerRack.UI
                         }
                     }
 
-                    int col = 0;
-                    ImGui.TableSetColumnIndex(col++);
                     if (u.IsDraining)
-                        MsrImGuiWidgets.Badge($"DRAIN {u.MaintenanceDrainProgress01 * 100f:F0}%", MsrImGuiStyle.AccentCyan);
+                        MsrKit.CellStatusCol($"DRAIN {u.MaintenanceDrainProgress01 * 100f:F0}%", MsrTone.Info);
                     else if (u.IsInMaintenance)
-                        MsrImGuiWidgets.Badge("MAINT", MsrImGuiStyle.StatusWarn);
+                        MsrKit.CellStatusCol("MAINT", MsrTone.Warn);
                     else
                     {
                         (string mst, Vector4 mcol) = MsrConsoleFormatters.GetRackStatus(m.Rack);
-                        MsrImGuiWidgets.Badge(mst, mcol);
+                        MsrKit.CellStatusCol(mst, mcol);
                     }
 
-                    ImGui.TableSetColumnIndex(col++);
-                    string hostFull = $"{u.DisplayName} ({m.Rack.DisplayName} {MsrConsoleFormatters.FormatUnitURange(u, "-")} · {m.Rack.ChassisTempC:F0}°C)";
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.UnitCompute, hostFull);
+                    // Host: name as a link, rack position + temperature in muted text
+                    ImGui.TableNextColumn();
+                    MsrKit.CellAlignText();
+                    // The name gets the cell first; the rack/temperature note only shows when it fits whole
+                    // (otherwise it lives in the hint bar), so a narrow column never shows "SRV-A... RA...".
+                    float hostCellW = ImGui.GetContentRegionAvail().x;
+                    float nameW = ImGui.CalcTextSize(u.DisplayName).x;
+                    bool hot = m.Rack.ChassisTempC >= 45f;
+                    string hostWhere = $"{m.Rack.DisplayName} {MsrConsoleFormatters.FormatUnitURange(u, "-")} · {m.Rack.ChassisTempC:F0}°C";
+                    bool whereFits = nameW + 8f + ImGui.CalcTextSize(hostWhere).x <= hostCellW;
+                    if (MsrKit.LinkText(u.DisplayName, MsrImGuiStyle.UnitCompute, Mathf.Min(nameW, hostCellW)))
+                        ctx.InspectRack(m.Rack.ReferenceId, u.ReferenceId);
                     if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint(whereFits ? "Click to inspect this server & its hosted VMs in Hardware"
+                            : $"{hostWhere} · click to inspect this server & its hosted VMs in Hardware", MsrHintTone.Info, "HOST");
+                    if (whereFits)
                     {
-                        Vector2 rMin = ImGui.GetItemRectMin();
-                        Vector2 rMax = ImGui.GetItemRectMax();
-                        ImGui.GetWindowDrawList().AddLine(
-                            new Vector2(rMin.x, rMax.y),
-                            new Vector2(rMax.x, rMax.y),
-                            MsrImGuiStyle.WithAlpha(MsrImGuiStyle.UnitCompute, 0.85f), 1f);
-                        MsrImGuiWidgets.SetHoverHint($"{hostFull} · Click to inspect server & hosted VMs in Hardware", MsrHintTone.Info, "HOST");
-                        if (ImGui.IsItemClicked(ImGuiMouseButton.Left))
-                            ctx.InspectRack(m.Rack.ReferenceId, u.ReferenceId);
+                        ImGui.SameLine(0f, 8f);
+                        MsrImGuiWidgets.TextColored(hot ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextMuted, hostWhere);
+                    }
+                    else if (hot && nameW + 8f + ImGui.CalcTextSize("99°C").x <= hostCellW)
+                    {
+                        // Keep the one part that is an alert
+                        ImGui.SameLine(0f, 8f);
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"{m.Rack.ChassisTempC:F0}°C");
                     }
 
                     MsrRack12U hostAnchor = m.Rack?.RackRef ?? anchorRack;
 
-                    ImGui.TableSetColumnIndex(col++);
+                    ImGui.TableNextColumn();
                     MsrHostAffinityRole curAff = u.AffinityRole;
                     string affShort = MsrHostAffinityHelper.FormatShort(curAff);
                     Vector4 affCol = curAff == MsrHostAffinityRole.ControlAndLatency ? MsrImGuiStyle.AccentCyan
@@ -157,7 +170,8 @@ namespace ModularServerRack.UI
                                    : MsrImGuiStyle.TextSecondary;
                     if (ctx.ViewOnly)
                     {
-                        MsrImGuiWidgets.Badge(affShort, affCol);
+                        MsrKit.CellAlignToFrame(MsrKit.PillHeight);
+                        MsrKit.Tag(affShort, affCol);
                     }
                     else
                     {
@@ -186,120 +200,141 @@ namespace ModularServerRack.UI
                     if (ImGui.IsItemHovered())
                         MsrImGuiWidgets.SetHoverHint("Guides VM & Lab placement without locking capacity: Control=[CTL/NET/LAT] · Data=[MEM/STO] · Compute=[CMP/GPU/Batch]", MsrHintTone.Info, "AFFINITY");
 
-                    ImGui.TableSetColumnIndex(col++);
                     string vmCellTxt = hs.VmCount == 0
                         ? "Idle"
-                        : (pinnedOnHost > 0 ? $"{hs.VmCount} VM·{pinnedOnHost}P" : $"{hs.VmCount} VM");
+                        : (pinnedOnHost > 0 ? $"{hs.VmCount} VM · {pinnedOnHost}P" : $"{hs.VmCount} VM");
                     Vector4 vmCellCol = hs.AnyDegradedVm ? MsrImGuiStyle.StatusWarn
-                                      : pinnedOnHost > 0 ? MsrImGuiStyle.AccentCyan
                                       : hs.VmCount > 0 ? MsrImGuiStyle.TextPrimary
                                       : MsrImGuiStyle.TextMuted;
-                    MsrImGuiWidgets.TextColored(vmCellCol, vmCellTxt);
-                    if (pinnedOnHost > 0 && ImGui.IsItemHovered())
-                        MsrImGuiWidgets.SetHoverHint($"{hs.VmCount} VM(s) hosted ({pinnedOnHost} host-pinned) — click 'Move' to migrate VMs off or bulk-unpin.", MsrHintTone.Info, "PIN");
+                    MsrKit.CellText(vmCellTxt, vmCellCol,
+                        pinnedOnHost > 0 ? $"{hs.VmCount} VM(s) hosted ({pinnedOnHost} host-pinned) — use 'Move' to migrate VMs off or bulk-unpin." : null,
+                        pinnedOnHost > 0 ? "PIN" : null);
 
-                    ImGui.TableSetColumnIndex(col++);
-                    MsrImGuiWidgets.UsageBar(cpuFrac,
-                        u.Specs.CpuMhz > 1f ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveCpuMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(u.Specs.CpuMhz)}" : "No CPU",
-                        hs.AnyDegradedVm ? MsrImGuiStyle.StatusErr : cpuFrac > 0.85f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute);
+                    if (u.Specs.CpuMhz > 1f)
+                    {
+                        MsrKit.CellMeterCol(cpuFrac, FormatMhzPair(hs.LiveCpuMhz, u.Specs.CpuMhz, compact),
+                            hs.AnyDegradedVm ? MsrTone.Danger : cpuFrac > 0.85f ? MsrTone.Warn : MsrTone.Info,
+                            compact ? $"CPU {FormatMhzPair(hs.LiveCpuMhz, u.Specs.CpuMhz, false)} live" : null);
+                    }
+                    else
+                        MsrKit.CellMuted("No CPU");
 
-                    ImGui.TableSetColumnIndex(col++);
-                    MsrImGuiWidgets.UsageBar(ramFrac,
-                        u.Specs.RamGb > 0 ? $"{MsrHardwareSpecs.FormatCapacityGb(hs.AllocRamGb)} / {MsrHardwareSpecs.FormatCapacityGb(u.Specs.RamGb)}" : "No RAM",
-                        ramFrac > 0.92f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentCyan);
+                    if (u.Specs.RamGb > 0)
+                    {
+                        MsrKit.CellMeterCol(ramFrac, FormatGbPair(hs.AllocRamGb, u.Specs.RamGb, compact),
+                            ramFrac > 0.92f ? MsrTone.Warn : MsrTone.Info,
+                            compact ? $"RAM {FormatGbPair(hs.AllocRamGb, u.Specs.RamGb, false)} reserved (strict 1:1)" : null);
+                    }
+                    else
+                        MsrKit.CellMuted("No RAM");
 
                     if (hasAnyGpu)
                     {
-                        ImGui.TableSetColumnIndex(col++);
                         if (u.Specs.GpuCores > 0)
-                            MsrImGuiWidgets.UsageBar(gpuFrac, $"{MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveGpuMhz)} · {hs.AllocVgpu}/{maxVgpu}v", gpuFrac > 0.92f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentOrange);
+                        {
+                            MsrKit.CellMeterCol(gpuFrac,
+                                compact ? $"{hs.AllocVgpu}/{maxVgpu}v" : $"{MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveGpuMhz)} · {hs.AllocVgpu}/{maxVgpu} vGPU",
+                                gpuFrac > 0.92f ? MsrTone.Warn : MsrTone.Info,
+                                compact ? $"GPU {MsrHardwareSpecs.FormatCpuFreqMhz(hs.LiveGpuMhz)} live · {hs.AllocVgpu}/{maxVgpu} vGPU" : null);
+                        }
                         else
-                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "—");
+                            MsrKit.CellMuted("—");
                     }
 
-                    ImGui.TableSetColumnIndex(col++);
                     float worstDelay = Math.Max(hs.HostCpuDelayMs, hs.HostGpuDelayMs);
                     Vector4 dCol = worstDelay > 25f ? MsrImGuiStyle.StatusErr : worstDelay > 10f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextSecondary;
-                    MsrImGuiWidgets.TextColored(dCol, worstDelay > 0.1f ? $"+{worstDelay:F0}ms" : "0ms");
+                    MsrKit.CellText(worstDelay > 0.1f ? $"+{worstDelay:F0} ms" : "0 ms", dCol);
 
-                    ImGui.TableSetColumnIndex(col++);
                     int custVms = Math.Max(u.HostedLiveCustVms, MsrHypervisorEngine.GetHostedLiveCustVms(u.ReferenceId));
                     bool canMoveOff = !ctx.ViewOnly && !u.IsDraining && !u.IsInMaintenance && custVms > 0;
-                    if (MsrImGuiWidgets.ChipButton("##nmove", "Move", canMoveOff ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted, disabled: !canMoveOff))
-                        ctx.HostMigratePopup.Open(snap, m.Rack, u);
-                    if (ImGui.IsItemHovered())
-                    {
-                        MsrImGuiWidgets.SetHoverHint(
-                            canMoveOff
-                                ? $"Live-migrate {custVms} Customer VM(s) off '{u.DisplayName}' onto peer hosts (keeps host Online & Active) or bulk-unpin."
-                                : (u.IsDraining || u.IsInMaintenance
-                                    ? "Host is already Draining or in Maintenance Mode."
-                                    : "No active Customer VMs hosted on this server to migrate."),
-                            MsrHintTone.Info,
-                            "MOVE");
-                    }
-                    ImGui.SameLine(0f, 4f);
-
-                    if (u.IsDraining || u.IsInMaintenance)
-                    {
-                        string lbl = u.IsDraining ? "Cancel" : "Resume";
-                        if (MsrImGuiWidgets.ChipButton("##nmaint", lbl, MsrImGuiStyle.StatusOk, disabled: ctx.ViewOnly) &&
-                            !ctx.GuardPreviewMutation($"{lbl} Maintenance on {u.DisplayName}"))
-                        {
-                            ctx.Motherboard.SendSetHostMaintenance(hostAnchor, u.ReferenceId, enter: false);
-                            feedback.Show(u.IsDraining ? $"Cancelled drain on '{u.DisplayName}'." : $"Exited Maintenance Mode on '{u.DisplayName}'.", 3.5f, MsrImGuiStyle.StatusOk);
-                            ctx.RequestRefresh();
-                        }
-                    }
-                    else
-                    {
-                        if (MsrImGuiWidgets.ChipButton("##nmaint", "Drain", MsrImGuiStyle.AccentOrange, disabled: ctx.ViewOnly) &&
-                            !ctx.GuardPreviewMutation($"Enter Maintenance on {u.DisplayName}"))
-                        {
-                            ctx.Motherboard.SendSetHostMaintenance(hostAnchor, u.ReferenceId, enter: true);
-                            feedback.Show($"Started graceful Maintenance Mode on '{u.DisplayName}'.", 4.0f, MsrImGuiStyle.AccentCyan);
-                            ctx.RequestRefresh();
-                        }
-                    }
-                    if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.SetHoverHint(u.IsDraining ? "Cancel Maintenance drain." : (u.IsInMaintenance ? "Exit Maintenance Mode and return host to active pool." : "Enter Maintenance Mode (Amber LED) to drain all VMs for safe hardware removal."), MsrHintTone.Info, "MAINT");
-                    ImGui.SameLine(0f, 4f);
-
+                    bool inMaint = u.IsDraining || u.IsInMaintenance;
+                    string maintLbl = u.IsDraining ? "Cancel" : (u.IsInMaintenance ? "Resume" : "Drain");
                     bool locating = MsrLocateBeacon.IsTargetUnit(u.ReferenceId);
-                    if (MsrImGuiWidgets.ChipButton("##nloc", locating ? "Stop" : "Loc", locating ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextSecondary))
-                    {
-                        if (locating)
-                            MsrLocateBeacon.Stop();
-                        else if (m.Rack != null)
-                            MsrLocateBeacon.StartLocateUnit(m.Rack.ReferenceId, u.ReferenceId,
-                                $"{u.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(u)} on {m.Rack.DisplayName})");
-                    }
-                    if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.SetHoverHint(locating ? "Stop 3D UID Locator Beacon." : "Locate this Compute Host in 3D with the UID Beacon.", MsrHintTone.Info, "LOCATE");
-                    ImGui.SameLine(0f, 4f);
-
                     bool remLocked = custVms > 0;
-                    if (MsrImGuiWidgets.ChipButton("##nrem", "X", MsrImGuiStyle.StatusErr, disabled: ctx.ViewOnly || remLocked) &&
-                        !ctx.GuardPreviewMutation($"Unassign {u.DisplayName}"))
+
+                    int act = MsrKit.CellActions(
+                        "##nact",
+                        MsrAction.Ghost("##nmove", "Move", MsrTone.Info,
+                            hint: canMoveOff
+                                ? $"Live-migrate {custVms} Customer VM(s) off '{u.DisplayName}' onto peer hosts (keeps host Online & Active) or bulk-unpin."
+                                : (inMaint ? "Host is already Draining or in Maintenance Mode." : "No active Customer VMs hosted on this server to migrate."),
+                            hintTag: "MOVE",
+                            disabled: !canMoveOff),
+                        MsrAction.Ghost("##nmaint", maintLbl, inMaint ? MsrTone.Ok : MsrTone.Warn,
+                            hint: u.IsDraining ? "Cancel Maintenance drain." : (u.IsInMaintenance ? "Exit Maintenance Mode and return host to active pool." : "Enter Maintenance Mode (Amber LED) to drain all VMs for safe hardware removal."),
+                            hintTag: "MAINT",
+                            disabled: ctx.ViewOnly,
+                            active: inMaint),
+                        MsrAction.Ghost("##nloc", locating ? "Stop locating" : "Locate in 3D", MsrTone.Brand,
+                            hint: locating ? "Stop 3D UID Locator Beacon." : "Locate this Compute Host in 3D with the UID Beacon.",
+                            hintTag: "LOCATE",
+                            active: locating),
+                        MsrAction.Danger("##nrem", "Remove from cluster",
+                            hint: remLocked
+                                ? $"Locked: hosting {custVms} live Customer VM(s) — use 'Move' or 'Drain' first before removing from cluster."
+                                : $"Remove '{u.DisplayName}' from '{grp.GroupName}' (back to unassigned hardware).",
+                            hintTag: remLocked ? "LOCK" : "UNASSIGN",
+                            disabled: ctx.ViewOnly || remLocked,
+                            separatorBefore: true,
+                            hintTone: remLocked ? MsrHintTone.Warn : MsrHintTone.Info),
+                        maxInline: compact ? 0 : 2,
+                        foldToMenu: compact,
+                        overflowLabel: compact ? "Actions" : "...",
+                        overflowHint: $"More actions for '{u.DisplayName}' (Locate, Remove).");
+
+                    switch (act)
                     {
-                        ctx.Motherboard.SendSetUnitGroup(u.TargetThing, string.Empty);
-                        ctx.RequestRefresh();
-                    }
-                    if (ImGui.IsItemHovered())
-                    {
-                        MsrImGuiWidgets.SetHoverHint(
-                            remLocked
-                                ? $"Locked: hosting {custVms} live Customer VM(s) — click 'Move' or 'Drain' first before removing from cluster."
-                                : $"Unassign '{u.DisplayName}' from '{grp.GroupName}'.",
-                            remLocked ? MsrHintTone.Warn : MsrHintTone.Info,
-                            remLocked ? "LOCK" : "UNASSIGN");
+                        case 0:
+                            ctx.HostMigratePopup.Open(snap, m.Rack, u);
+                            break;
+                        case 1:
+                            if (!ctx.GuardPreviewMutation($"{maintLbl} Maintenance on {u.DisplayName}"))
+                            {
+                                ctx.Motherboard.SendSetHostMaintenance(hostAnchor, u.ReferenceId, enter: !inMaint);
+                                feedback.Show(
+                                    inMaint
+                                        ? (u.IsDraining ? $"Cancelled drain on '{u.DisplayName}'." : $"Exited Maintenance Mode on '{u.DisplayName}'.")
+                                        : $"Started graceful Maintenance Mode on '{u.DisplayName}'.",
+                                    inMaint ? 3.5f : 4.0f,
+                                    inMaint ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.AccentCyan);
+                                ctx.RequestRefresh();
+                            }
+                            break;
+                        case 2:
+                            if (locating)
+                                MsrLocateBeacon.Stop();
+                            else if (m.Rack != null)
+                                MsrLocateBeacon.StartLocateUnit(m.Rack.ReferenceId, u.ReferenceId,
+                                    $"{u.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(u)} on {m.Rack.DisplayName})");
+                            break;
+                        case 3:
+                            if (!ctx.GuardPreviewMutation($"Unassign {u.DisplayName}"))
+                            {
+                                ctx.Motherboard.SendSetUnitGroup(u.TargetThing, string.Empty);
+                                ctx.RequestRefresh();
+                            }
+                            break;
                     }
 
-                    ImGui.PopID();
+                    MsrKit.EndDataRow();
                 }
 
-                ImGui.EndTable();
+                MsrKit.EndDataTable();
             }
+        }
+
+        private static string FormatMhzPair(float liveMhz, float capMhz, bool compact = false)
+        {
+            if (capMhz >= 1000f)
+                return compact ? $"{liveMhz / 1000f:F1}/{capMhz / 1000f:F0}G" : $"{liveMhz / 1000f:F1} / {capMhz / 1000f:F0} GHz";
+            return compact ? $"{liveMhz:F0}/{capMhz:F0}M" : $"{liveMhz:F0} / {capMhz:F0} MHz";
+        }
+
+        private static string FormatGbPair(int allocGb, int capGb, bool compact = false)
+        {
+            if (capGb >= 1024)
+                return compact ? $"{allocGb / 1024f:F1}/{capGb / 1024f:F1}T" : $"{allocGb / 1024f:F1} / {capGb / 1024f:F1} TB";
+            return compact ? $"{allocGb}/{capGb}G" : $"{allocGb} / {capGb} GB";
         }
     }
 }

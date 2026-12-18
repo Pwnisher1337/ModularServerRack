@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Unified UI Kit, Declarative Tables, Action Bars & Interactive Gallery (`MsrImGuiKit`, `MsrImGuiKitActions`, `MsrImGuiKitTables`, `MsrImGuiNav`, `MsrComponentGalleryPopup`):**
+  - Introduced semantic design tokens (`MsrTone`, `MsrTextRole`, spacing/radius ladder) and shared primitives (`EntityTitle`, `StatusPill`, `Tag` / `BeginTagRow`, `Meter`, `StatTile`, `BeginProps`, `Callout`, `EmptyState`).
+  - Added declarative **Table** (`BeginDataTable` / `MsrTableColumn` / typed auto-aligned cells) and zero-GC **Action** (`MsrAction`, `RowActions`, `ActionBar` with smart `...` / `Actions` overflow menus) components across `MSR-VE` Nodes/VLANs/Datacenter, Trading Catalog, Freight Order Popup, and Unit Inspector.
+  - Added a 3-tier navigation hierarchy (`MsrNav`): **Connected Folder Tabs** (`28 px` native Regular/Bold top-rounded tabs on a recessed rail with orange top accent cap and open baseline merge), segmented steel-blue **Sub-Tabs**, and outlined cyan **Filter Chips**, plus an interactive **UI Kit Gallery** popup (`Tokens`, `Typography`, `Navigation & Controls`, `Data Display`).
+- **Native Baked Multi-Size ImGui Fonts & Smooth Pill Tessellation (`MsrImGuiFonts`, `MsrImGuiFontAtlasPatch`):**
+  - Added a one-shot pre-frame Harmony hook on `ImGuiNET.Unity.TextureManager.PrepareFrame` that appends 5 native-pixel rasterized fonts (`RobotoMono-Bold.ttf` at `24/28/31/40 px` + `RobotoMono-Regular.ttf` at `28 px`) after Stationeers' existing fonts so Titles, Headings, KPI Metrics, Hero numbers, and Main Tabs stay razor-sharp at 1:1 native pixels under Stationeers' `FilterMode.Point` atlas.
+  - Upgraded Stationeers' serialized `DefaultStyle.asset` `CircleTessellationMaxError` (`1.6f -> 0.30f`) via shared `MsrImGuiFonts.ApplyInGameStyleFixups`, eliminating chunky octagonal pill caps and rounded badges.
+- **1:1 Stationeers-Parity Offline UI Simulator (`tools/UiPreview/NativeGlWindow`, `Program`):**
+  - Synced `UiPreview` to Stationeers' exact `24 px` `RobotoMono-Regular.ttf` (`Oversample=(3,1)`, `PixelSnapH=false`, `FontGlobalScale=1.0`), `GL_NEAREST` (`FilterMode.Point`) font atlas filtering, exact `DefaultStyle.asset` baseline + shared runtime fixups, borderless `WS_POPUP` native `1440p`/`4K` headless PNG capture, dynamic `24 px`-safe toolbar height, resolution presets (`720p`–`4K`), exact in-game floating console window toggle (`--windowed` / `--full`), and `--laptop` / `--view-only` banner toggles.
+
+### Changed
+- **Orbital Supply Route Progression Tree (`MsrTradingCommissioningView`):**
+  - Replaced the vertical scrolling Route Commissioning card wall with a visual **3-Track / 4-Column Progression Tree** (`1. Ores & Gas Tankers`, `2. Clinic & Black-Box`, `3. Logistics & Bio-Cultivars`) with non-crossing orthogonal prerequisite pipes and a paired `MsrKit` Route Commissioning & Shuttle Dispatch Gate inspector (all 8 routes visible at once on `1080p` in-game windowed with zero scrollbars).
+- **Research Tech Tree & Lab Inspector Overhaul (`MsrResearchTreeView`, `MsrResearchProgressView`):**
+  - Replaced the `180 px` left track rail with inline horizontal track headers so all 4 tier columns (`T2 Entry` → `T4 Flagship`) fit on `1080p` in-game windowed with zero horizontal scrolling, added native Bold card titles and `24 px`-safe Endgame teaser spacing, and upgraded the Lab Inspector to `MsrKit.EntityTitle`, clickable Prerequisite jump tags, `MsrKit.Callout`, `MsrKit.BeginProps`, `1080p`-safe 4-phase stepper labels (`1. Ingest`, `2. Lab`, `3. Upload`, `4. Verify`), and `MsrKit.Meter` bars.
+- **Solid Opaque Console & Popup Surfaces (`MsrImGuiStyle`, `MsrImGuiNav`, `MsrDatacenterConsole`):**
+  - Removed background transparency from the main Datacenter Console, child scroll panes, tables, dropdowns, tab rail, locked tree cards, and console popups (`alpha = 1.00f`) while keeping floating debug HUD overlays (`MsrAudioDebugOverlay`) and accent-tinted pills/callouts translucent.
+- **Unified VM Live Migration & Host Migration Workbench (`MsrHostMigratePopup`, `MsrVmTableView`, `tools/UiPreview`):**
+  - Overhauled the host-level migration modal into a roomy 2-pane solid-opaque workbench with compact `EntityTitle` + telemetry tags, a 1-row Auto-Migrate bar with live fit & clock-tier verdict pill, selectable per-VM checkboxes (`All` / `Unpinned` / `None`, `T1–T4`/`PIN`/`CAP` tags) for partial or full host evacuation, search & `Only fitting` filters, full-height sorted peer table (`ACTIVE` / `LOW CLK` / `DRAIN` / `MAINT` / `OFFLINE`), and bottom-docked Maintenance Mode footer.
+  - Replaced the legacy unaligned single-VM corner popup (`##vmHostPinPopup`) with a centered `MsrHostMigratePopup.OpenForVm` modal featuring quick Pin/Unpin + 3D Locate controls, `Full Clock & Fits` filtering, full-clock peer ranking (`BEST FIT` / `READY` / `LOW CLK` / `CURRENT`), and clock-cap warnings across all `Move`, `Assign...`, and right-click host triggers (plus `04d_MsrVe_VmMovePopup` capture coverage in `UiPreview`).
+
+### Fixed
+- **Clock-Tier-Aware Auto-DRS & Mixed-Tier Cluster Placement (`MsrVmPlacementScheduler`, `MsrWorkloadSlaEvaluator`, `MsrContractCommandService`):**
+  - Added a hard clock-tier guard in `TickClusterAutoDrs` so Auto-DRS never migrates a VM off a host meeting its tier CPU/GPU clock onto slower hardware that would clock-cap it (nor downgrades an already clock-capped VM onto even slower silicon).
+  - Included thermally-scaled effective clocks (`AvgCpuClockGhz * PerformanceScale`) and single-thread clock overrun (`EstimateClockOverrunMs`) in Auto-DRS delay comparisons, switched DRS to evaluate all feasible `(troubled VM -> peer)` pairs so co-hosted lower-tier noisy neighbors get evicted instead of downgrading high-tier VMs, and added clean `clock-tier upgrade` promotion without 15 s ping-ponging.
+  - Wired shared clock-tier scoring (`ComputeClockTierScoreDelta`) and tier-priority packing into `PlaceGroupVmsStrict`, `CanGroupStrictBinPack`, `SuggestLatencyAwareInitialHosts`, and `ExecuteOrSimulateHostVmMigration` so higher-tier VMs claim full-speed silicon first while lower-tier VMs naturally right-size onto matching-tier hosts on mixed clusters.
+- **UI Kit & Widget Fixes (`MsrImGuiWidgets`, `MsrFreightOrderPopup`, `MsrComponentGalleryPopup`, `MsrVmTableView`):**
+  - Fixed `SearchInput` placeholder overflow, `UsageBar` / `DualUsageBar` hover-bleed & vertical baseline alignment, `FreightOrderPopup` manifest hold bar height, `ComponentGalleryPopup` close-when-collapsed & `24 px` Typography column alignment, and bounded UI measurement caches.
+
+---
+
 ## [0.7.0] — 2026-12-18
 
 ### Added

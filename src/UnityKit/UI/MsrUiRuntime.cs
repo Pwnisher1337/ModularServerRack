@@ -27,6 +27,8 @@ namespace ModularServerRack.UI
         internal static Func<List<MsrCarriedCreditCard>> CarriedCreditCardsProvider;
         internal static Action<string> OnPreviewControlAction;
         internal static Action<Exception> ExceptionLogger;
+        /// <summary>UiPreview audit hook: receives (original, fitted) whenever TruncateToWidth cuts text. Null in-game.</summary>
+        internal static Action<string, string> OnTextTruncated;
 
         public static float UnscaledTime => UnscaledTimeProvider != null ? UnscaledTimeProvider() : UnityUnscaledTime();
         public static int FrameCount => FrameCountProvider != null ? FrameCountProvider() : UnityFrameCount();

@@ -239,7 +239,7 @@ namespace ModularServerRack.UI
 
         private static void DrawBridgedSidesTable(MsrBridgeMergePlan plan)
         {
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable("##NmSidesTbl", 6, flags))
             {
@@ -249,7 +249,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Custom VLANs", ImGuiTableColumnFlags.WidthStretch, 0.90f);
                 ImGui.TableSetupColumn("Contracts", ImGuiTableColumnFlags.WidthFixed, 76f);
                 ImGui.TableSetupColumn("Firewalls", ImGuiTableColumnFlags.WidthStretch, 0.85f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 10f);
                 for (int i = 0; i < plan.Sides.Count; i++)
@@ -315,7 +315,7 @@ namespace ModularServerRack.UI
                     if (!hasCol) return;
                     ImGui.Spacing();
 
-                    ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                    ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                             ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
                     if (ImGui.BeginTable("##NmVlanColTbl", 4, flags))
                     {
@@ -323,7 +323,7 @@ namespace ModularServerRack.UI
                         ImGui.TableSetupColumn("Kept As-Is", ImGuiTableColumnFlags.WidthStretch, 1.15f);
                         ImGui.TableSetupColumn("Auto-Remapped", ImGuiTableColumnFlags.WidthStretch, 1.35f);
                         ImGui.TableSetupColumn("Contracts", ImGuiTableColumnFlags.WidthFixed, 108f);
-                        ImGui.TableHeadersRow();
+                        MsrKit.TableHeaders();
 
                         float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 8f);
                         for (int i = 0; i < plan.VlanCollisions.Count; i++)
@@ -388,7 +388,7 @@ namespace ModularServerRack.UI
 
                     ImGui.Spacing();
 
-                    ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                    ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                             ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
                     if (ImGui.BeginTable("##NmClColTbl", 4, flags))
                     {
@@ -396,7 +396,7 @@ namespace ModularServerRack.UI
                         ImGui.TableSetupColumn("Primary Side", ImGuiTableColumnFlags.WidthStretch, 1.05f);
                         ImGui.TableSetupColumn("Secondary Side", ImGuiTableColumnFlags.WidthStretch, 1.05f);
                         ImGui.TableSetupColumn("Resolution", ImGuiTableColumnFlags.WidthStretch, 1.25f);
-                        ImGui.TableHeadersRow();
+                        MsrKit.TableHeaders();
 
                         float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 8f);
                         for (int i = 0; i < plan.ClusterCollisions.Count; i++)

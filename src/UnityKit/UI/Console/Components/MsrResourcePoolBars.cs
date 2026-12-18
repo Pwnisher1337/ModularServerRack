@@ -23,7 +23,7 @@ namespace ModularServerRack.UI
 
             bool hasGpu = unit.Specs.GpuCores > 0;
             int cols = hasGpu ? 3 : 2;
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable(tableId, cols, flags))
             {
@@ -31,7 +31,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Host RAM (Live / Reserved)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 if (hasGpu)
                     ImGui.TableSetupColumn("Host GPU Clock & vGPU", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float cpuFrac = unit.Specs.CpuMhz > 1f ? hostLiveMhz / unit.Specs.CpuMhz : 0f;
                 Vector4 cpuCol = anyDegradedVm ? MsrImGuiStyle.StatusErr
@@ -78,7 +78,7 @@ namespace ModularServerRack.UI
         {
             if (grp == null) return;
 
-            ImGuiTableFlags allocFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags allocFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                          ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable(tableId, 4, allocFlags))
             {
@@ -86,7 +86,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("RAM Pool (Live / Res)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableSetupColumn("GPU Clock & vGPU Pool", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableSetupColumn("SAN Storage (Live / Virt)", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float cpuLiveFrac = grp.OnlineCpuMhz > 1f ? grpAlloc.TotalDemandCpuMhz / grp.OnlineCpuMhz : 0f;
                 float cpuPeakFrac = grp.OnlineCpuMhz > 1f ? grpAlloc.EstimatedPeakCpuMhz / grp.OnlineCpuMhz : 0f;
@@ -143,13 +143,13 @@ namespace ModularServerRack.UI
         {
             if (grp == null) return;
 
-            ImGuiTableFlags sanFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags sanFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                        ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable(tableId, 2, sanFlags))
             {
                 ImGui.TableSetupColumn("Pooled SAN Capacity (Live / Res)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableSetupColumn("Pooled SAN I/O (Live / Res)", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float physFrac = grp.OnlineStorageTb > 0.01f ? alloc.LiveTotalStorageTb / grp.OnlineStorageTb : 0f;
                 float resFrac = grp.OnlineStorageTb > 0.01f ? Mathf.Clamp01(alloc.CommittedStorageTb / grp.OnlineStorageTb) : 0f;
@@ -191,14 +191,14 @@ namespace ModularServerRack.UI
         {
             if (snapshot == null) return;
 
-            ImGuiTableFlags netTblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags netTblFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                           ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable(tableId, 3, netTblFlags))
             {
                 ImGui.TableSetupColumn("LAN Port Subscription", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableSetupColumn("LAN Fabric Throughput (Live)", ImGuiTableColumnFlags.WidthStretch, 1f);
                 ImGui.TableSetupColumn("Network WAN (Live / Reserved)", ImGuiTableColumnFlags.WidthStretch, 1f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 bool zeroLanFault = snapshot.ManagedServers > 0 && snapshot.TotalLanMaxServers == 0;
                 float lanFrac = snapshot.TotalLanMaxServers > 0
@@ -277,14 +277,14 @@ namespace ModularServerRack.UI
             ImGuiStylePtr stPool = ImGui.GetStyle();
             float poolNameColW = Mathf.Max(190f, ImGui.CalcTextSize("All-Flash SAN Storage").x + stPool.CellPadding.x * 2f + 18f);
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable(tableId, 3, flags))
             {
                 ImGui.TableSetupColumn("Resource Pool", ImGuiTableColumnFlags.WidthFixed, poolNameColW);
                 ImGui.TableSetupColumn("Live / Reserved / Capacity", ImGuiTableColumnFlags.WidthStretch, 1.0f);
                 ImGui.TableSetupColumn("Details & Bottleneck Status", ImGuiTableColumnFlags.WidthStretch, 1.85f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 string cpuBarText = netCpuContention
                     ? $"{MsrHardwareSpecs.FormatCpuFreqMhz(demandContractMhz)} / {MsrHardwareSpecs.FormatCpuFreqMhz(snapshot.TotalCpuMhz)} (OVER!)"

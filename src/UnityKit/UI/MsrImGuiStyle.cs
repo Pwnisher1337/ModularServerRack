@@ -22,6 +22,37 @@ namespace ModularServerRack.UI
     }
 
     /// <summary>
+    /// Semantic color role. Pick by meaning, not by look; see <see cref="MsrImGuiStyle.ToneColor"/>.
+    /// </summary>
+    internal enum MsrTone
+    {
+        Neutral = 0,
+        Info = 1,
+        Ok = 2,
+        Warn = 3,
+        Danger = 4,
+        Brand = 5,
+        Special = 6
+    }
+
+    /// <summary>
+    /// What a piece of text is, which decides its color and size.
+    /// Label = field/column/KPI captions (muted). Body = descriptive sentences. Value = data.
+    /// Title = panel or card heading. Metric/Hero = scaled-up numbers. Hint = how-to text
+    /// (prefer the bottom hint bar over drawing these inline).
+    /// </summary>
+    internal enum MsrTextRole
+    {
+        Label = 0,
+        Body = 1,
+        Value = 2,
+        Title = 3,
+        Metric = 4,
+        Hero = 5,
+        Hint = 6
+    }
+
+    /// <summary>
     /// Scoped Dear ImGui dark-charcoal NOC design tokens &amp; palette.
     /// Strictly pushes/pops every overridden color and style var (including TableRowBg,
     /// TableRowBgAlt, TableBorderStrong/Light, and CellPadding) so Stationeers' light
@@ -29,23 +60,23 @@ namespace ModularServerRack.UI
     /// </summary>
     internal static class MsrImGuiStyle
     {
-        // Window, Card & Surface Colors (deep high-contrast charcoal glass)
-        public static readonly Vector4 WindowBg       = new Vector4(0.075f, 0.084f, 0.098f, 0.96f);
-        public static readonly Vector4 ChildBg        = new Vector4(0.056f, 0.064f, 0.076f, 0.96f);
+        // Window, Card & Surface Colors (solid opaque dark-charcoal surfaces — zero world bleed-through)
+        public static readonly Vector4 WindowBg       = new Vector4(0.075f, 0.084f, 0.098f, 1.00f);
+        public static readonly Vector4 ChildBg        = new Vector4(0.056f, 0.064f, 0.076f, 1.00f);
         public static readonly Vector4 CardBg         = new Vector4(0.098f, 0.112f, 0.132f, 1.00f);
         public static readonly Vector4 CardHoverBg    = new Vector4(0.132f, 0.156f, 0.188f, 1.00f);
         public static readonly Vector4 CardSelectedBg = new Vector4(0.155f, 0.228f, 0.320f, 1.00f);
-        public static readonly Vector4 PopupBg        = new Vector4(0.068f, 0.078f, 0.092f, 0.98f);
-        public static readonly Vector4 TitleBg        = new Vector4(0.050f, 0.058f, 0.068f, 0.99f);
-        public static readonly Vector4 TitleBgActive  = new Vector4(0.064f, 0.076f, 0.092f, 0.99f);
+        public static readonly Vector4 PopupBg        = new Vector4(0.068f, 0.078f, 0.092f, 1.00f);
+        public static readonly Vector4 TitleBg        = new Vector4(0.050f, 0.058f, 0.068f, 1.00f);
+        public static readonly Vector4 TitleBgActive  = new Vector4(0.064f, 0.076f, 0.092f, 1.00f);
         public static readonly Vector4 Border         = new Vector4(0.225f, 0.262f, 0.312f, 0.92f);
         public static readonly Vector4 BorderSubtle   = new Vector4(0.165f, 0.195f, 0.235f, 0.85f);
         public static readonly Vector4 Separator      = new Vector4(0.200f, 0.235f, 0.285f, 0.85f);
 
         // Table Colors (explicitly push BOTH TableRowBg & TableRowBgAlt so light defaults never bleed in!)
         public static readonly Vector4 TableHdrBg        = new Vector4(0.118f, 0.138f, 0.166f, 1.00f);
-        public static readonly Vector4 TableRowBg        = new Vector4(0.070f, 0.080f, 0.094f, 0.98f);
-        public static readonly Vector4 TableRowBgAlt     = new Vector4(0.096f, 0.110f, 0.130f, 0.98f);
+        public static readonly Vector4 TableRowBg        = new Vector4(0.070f, 0.080f, 0.094f, 1.00f);
+        public static readonly Vector4 TableRowBgAlt     = new Vector4(0.096f, 0.110f, 0.130f, 1.00f);
         public static readonly Vector4 TableBorderStrong = new Vector4(0.240f, 0.280f, 0.335f, 0.95f);
         public static readonly Vector4 TableBorderLight  = new Vector4(0.155f, 0.184f, 0.222f, 0.80f);
 
@@ -89,10 +120,10 @@ namespace ModularServerRack.UI
         // Input / Frame / Scrollbar
         public static readonly Vector4 FrameBg        = new Vector4(0.115f, 0.132f, 0.156f, 1.00f);
         public static readonly Vector4 FrameBgHover   = new Vector4(0.165f, 0.192f, 0.228f, 1.00f);
-        public static readonly Vector4 Header         = new Vector4(0.165f, 0.215f, 0.280f, 0.88f);
-        public static readonly Vector4 HeaderHover    = new Vector4(0.220f, 0.305f, 0.415f, 0.96f);
+        public static readonly Vector4 Header         = new Vector4(0.165f, 0.215f, 0.280f, 1.00f);
+        public static readonly Vector4 HeaderHover    = new Vector4(0.220f, 0.305f, 0.415f, 1.00f);
         public static readonly Vector4 HeaderActive   = new Vector4(0.250f, 0.365f, 0.500f, 1.00f);
-        public static readonly Vector4 ScrollBg       = new Vector4(0.052f, 0.059f, 0.070f, 0.92f);
+        public static readonly Vector4 ScrollBg       = new Vector4(0.052f, 0.059f, 0.070f, 1.00f);
         public static readonly Vector4 ScrollGrab     = new Vector4(0.240f, 0.280f, 0.335f, 1.00f);
         public static readonly Vector4 ScrollHover    = new Vector4(0.320f, 0.380f, 0.455f, 1.00f);
         public static readonly Vector4 TextSelectedBg = new Vector4(0.240f, 0.480f, 0.780f, 0.45f);
@@ -114,6 +145,98 @@ namespace ModularServerRack.UI
         public static readonly Vector2 FramePadding  = new Vector2(10f, 5f);
         public static readonly Vector2 ItemSpacing   = new Vector2(8f, 6f);
         public static readonly Vector2 CellPadding   = new Vector2(10f, 6f);
+
+        // =====================================================================
+        // DESIGN TOKENS (UI readability pass, Phase 0)
+        // New and reworked components use only these. Older code keeps its literals
+        // until each tab is migrated. Preview them all in MsrComponentGalleryPopup.
+        // =====================================================================
+
+        // Spacing scale (px). Pick the nearest step instead of a one-off literal.
+        public const float Space1 = 4f;   // icon/text gap, pill padding
+        public const float Space2 = 8f;   // between related items (default ItemSpacing.x)
+        public const float Space3 = 12f;  // card inner padding, between groups in a row
+        public const float Space4 = 16f;  // between cards / sections
+        public const float Space5 = 24f;  // between major page regions
+
+        // Corner radius scale
+        public const float RadiusSm = 3f; // pills, tags, bar tracks
+        public const float RadiusMd = 5f; // buttons, inputs, cards
+        public const float RadiusLg = 7f; // windows, large panels
+
+        // Left status stripe on cards / callouts
+        public const float StripeWidth = 4f;
+
+        // Type scale, as a multiple of the base font size. The game ships one baked font,
+        // so anything other than 1.0 is drawn by scaling glyphs (see MsrImGuiWidgets.TextScaled).
+        // Only scale UP, and only for numbers that should be read first.
+        public const float TypeBase   = 1.00f;
+        public const float TypeMetric = 1.30f; // KPI tile values
+        public const float TypeHero   = 1.65f; // one headline number per view, at most
+
+        /// <summary>
+        /// Resolves a semantic tone to its foreground color. Color carries meaning only through tone:
+        /// <list type="bullet">
+        /// <item><b>Neutral</b>: metadata tags, inactive things. The default for anything that is not a status.</item>
+        /// <item><b>Info</b>: links, informational notes, primary data series.</item>
+        /// <item><b>Ok / Warn / Danger</b>: health and status only.</item>
+        /// <item><b>Brand</b>: selected tab or item, the one primary action in a view. Never a warning.</item>
+        /// <item><b>Special</b>: R&amp;D and other rare categories.</item>
+        /// </list>
+        /// </summary>
+        public static Vector4 ToneColor(MsrTone tone)
+        {
+            switch (tone)
+            {
+                case MsrTone.Info:    return AccentCyan;
+                case MsrTone.Ok:      return StatusOk;
+                case MsrTone.Warn:    return StatusWarn;
+                case MsrTone.Danger:  return StatusErr;
+                case MsrTone.Brand:   return AccentOrange;
+                case MsrTone.Special: return AccentViolet;
+                default:              return StatusOff;
+            }
+        }
+
+        /// <summary>Matching filled-button colors for a tone (Neutral maps to the dark button).</summary>
+        public static MsrButtonTone ToneButton(MsrTone tone)
+        {
+            switch (tone)
+            {
+                case MsrTone.Info:   return TonePrimary;
+                case MsrTone.Ok:     return ToneOk;
+                case MsrTone.Danger: return ToneDanger;
+                case MsrTone.Brand:  return ToneOrange;
+                case MsrTone.Warn:   return ToneOrange;
+                default:             return ToneDark;
+            }
+        }
+
+        /// <summary>Default color for each text role (see <see cref="MsrTextRole"/>).</summary>
+        public static Vector4 TextRoleColor(MsrTextRole role)
+        {
+            switch (role)
+            {
+                case MsrTextRole.Label:  return TextMuted;
+                case MsrTextRole.Body:   return TextSecondary;
+                case MsrTextRole.Hint:   return TextMuted;
+                default:                 return TextPrimary; // Title, Value, Metric, Hero
+            }
+        }
+
+        /// <summary>Glyph scale for each text role (see <see cref="TypeMetric"/>).</summary>
+        public static float TextRoleScale(MsrTextRole role)
+        {
+            switch (role)
+            {
+                case MsrTextRole.Metric: return TypeMetric;
+                case MsrTextRole.Hero:   return TypeHero;
+                default:                 return TypeBase;
+            }
+        }
+
+        // Violet accent for R&D / special categories (already used ad hoc across tabs)
+        public static readonly Vector4 AccentViolet = new Vector4(0.66f, 0.50f, 0.95f, 1.00f);
 
         public static Vector4 GetTierVec(int tier)
         {

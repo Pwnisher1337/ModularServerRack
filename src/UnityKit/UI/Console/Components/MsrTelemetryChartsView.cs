@@ -36,19 +36,19 @@ namespace ModularServerRack.UI
         {
             if (snap == null || sampler == null) return;
 
-            if (MsrImGuiWidgets.Button($"All (6)##{idPrefix}Cat0", category == MsrTelemetryChartCategory.All ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip($"All (6)##{idPrefix}Cat0", category == MsrTelemetryChartCategory.All))
                 category = MsrTelemetryChartCategory.All;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button($"Compute & SAN##{idPrefix}Cat1", category == MsrTelemetryChartCategory.ComputeAndSan ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip($"Compute & SAN##{idPrefix}Cat1", category == MsrTelemetryChartCategory.ComputeAndSan))
                 category = MsrTelemetryChartCategory.ComputeAndSan;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button($"Network & SLA##{idPrefix}Cat2", category == MsrTelemetryChartCategory.NetworkAndSla ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip($"Network & SLA##{idPrefix}Cat2", category == MsrTelemetryChartCategory.NetworkAndSla))
                 category = MsrTelemetryChartCategory.NetworkAndSla;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button($"Power & Thermal##{idPrefix}Cat3", category == MsrTelemetryChartCategory.PowerAndThermal ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip($"Power & Thermal##{idPrefix}Cat3", category == MsrTelemetryChartCategory.PowerAndThermal))
                 category = MsrTelemetryChartCategory.PowerAndThermal;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button($"Market & Yield##{idPrefix}Cat4", category == MsrTelemetryChartCategory.MarketAndReputation ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip($"Market & Yield##{idPrefix}Cat4", category == MsrTelemetryChartCategory.MarketAndReputation))
                 category = MsrTelemetryChartCategory.MarketAndReputation;
 
             if (drawTrailingToolbarControls != null)

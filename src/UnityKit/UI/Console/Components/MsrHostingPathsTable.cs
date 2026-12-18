@@ -18,7 +18,7 @@ namespace ModularServerRack.UI
             float colModeW  = Mathf.Max(118f, ImGui.CalcTextSize("Hardened SLA").x + st.CellPadding.x * 2f + 12f);
             float colReadyW = Mathf.Max(124f, MsrImGuiWidgets.MeasureBadgeWidth("SET POLICY") + st.CellPadding.x * 2f + 8f);
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable(tableId, 4, flags))
             {
@@ -26,7 +26,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("Mode", ImGuiTableColumnFlags.WidthFixed, colModeW);
                 ImGui.TableSetupColumn("Readiness", ImGuiTableColumnFlags.WidthFixed, colReadyW);
                 ImGui.TableSetupColumn("Hardware Focus & Missing Requirements", ImGuiTableColumnFlags.WidthStretch, 2.0f);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 12f);
                 for (int i = 0; i < paths.Count; i++)

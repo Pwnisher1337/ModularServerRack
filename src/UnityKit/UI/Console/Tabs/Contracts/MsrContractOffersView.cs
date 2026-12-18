@@ -406,36 +406,61 @@ namespace ModularServerRack.UI
             // =================================================================
             // 1. CLIENT RFP HEADER + FACTION & BIDDING WINDOW
             // =================================================================
-            MsrFactionBadge.DrawFactionPill(o.Faction, o.ClientName, o.Path);
-            ImGui.SameLine(0f, 6f);
-            if (o.IsStoryArc)
+            // Row 1: bidding-window state + title. Row 2: quiet metadata tags that wrap.
+            string winTxt;
+            MsrTone winTone;
+            if (o.IsClearanceTrial || o.TotalWindowSec <= 1f)
             {
-                MsrFactionBadge.DrawStoryStagePill(MsrFactionCatalog.ResolveFaction(o.Faction, o.ClientName, o.Path), o.StoryStage);
-                ImGui.SameLine(0f, 6f);
+                winTxt = o.IsFreshTender ? "NEW" : null;
+                winTone = MsrTone.Ok;
             }
-            MsrImGuiWidgets.Badge(modeTag, o.Mode == MsrWorkloadMode.SlaContinuous ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.UnitCompute);
-            ImGui.SameLine(0f, 6f);
-            MsrImGuiWidgets.Badge($"T{o.Tier}", MsrImGuiStyle.GetTierVec(o.Tier));
-            ImGui.SameLine(0f, 8f);
-            MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, o.Title, Mathf.Max(120f, ImGui.GetContentRegionAvail().x));
+            else if (o.IsExpiringSoon)
+            {
+                winTxt = $"EXPIRING {MsrTenderBoardService.FormatCountdown(o.RemainingWindowSec)}";
+                winTone = MsrTone.Warn;
+            }
+            else
+            {
+                winTxt = $"OPEN {MsrTenderBoardService.FormatCountdown(o.RemainingWindowSec)}";
+                winTone = o.IsFreshTender ? MsrTone.Ok : MsrTone.Neutral;
+            }
+            MsrKit.EntityTitle(o.Title, winTxt, winTone);
+            if (winTxt != null && ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint(o.IsExpiringSoon
+                    ? "Bidding window closing soon — after 0:00 this client awards the tender elsewhere."
+                    : "Time remaining to accept this tender before it rotates off the market.", o.IsExpiringSoon ? MsrHintTone.Warn : MsrHintTone.Info, "TENDER");
 
-            MsrImGuiWidgets.Badge(sizeFull, o.IsDedicatedGroup ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentCyan);
-            ImGui.SameLine();
-            if (o.Mode == MsrWorkloadMode.SlaContinuous)
+            ImGui.Dummy(new Vector2(0f, 2f));
+            MsrKit.BeginTagRow();
+            MsrFactionDef fDef = MsrFactionBadge.ResolveDef(o.Faction, o.ClientName, o.Path);
+            MsrKit.RowTag(fDef.ShortTag, fDef.AccentColor);
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint($"{fDef.DisplayName} — {fDef.Tagline}. {fDef.LoreSummary}", MsrHintTone.Info, fDef.ShortTag);
+            if (o.IsStoryArc && o.StoryStage > 0)
             {
-                MsrImGuiWidgets.Badge($"{o.TermDays}D · {MsrCalendarAndMarketMath.FormatCadenceLabel(o.BillingCadence).ToUpperInvariant()}", MsrImGuiStyle.AccentCyan);
-                ImGui.SameLine();
+                int storyTotal = Math.Max(o.StoryStage, MsrStoryArcService.GetTotalCount(MsrFactionCatalog.ResolveFaction(o.Faction, o.ClientName, o.Path)));
+                MsrKit.RowTag($"Story {o.StoryStage}/{storyTotal}", MsrFactionBadge.StoryGold);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint($"Faction Story Arc Chapter {o.StoryStage} of {storyTotal}. Completing it advances the faction's storyline.", MsrHintTone.Info, "STORY");
             }
-            MsrImGuiWidgets.Badge(pathShort, MsrImGuiStyle.TextSecondary);
-            ImGui.SameLine();
+            MsrKit.RowTag($"T{o.Tier}", MsrImGuiStyle.GetTierVec(o.Tier));
+            MsrKit.RowTag(modeTag);
+            MsrKit.RowTag(sizeFull);
+            if (o.Mode == MsrWorkloadMode.SlaContinuous)
+                MsrKit.RowTag($"{o.TermDays}d · {MsrCalendarAndMarketMath.FormatCadenceLabel(o.BillingCadence)}");
+            MsrKit.RowTag(pathShort);
             (string archTxt, Vector4 archCol, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(o.Archetype);
-            MsrImGuiWidgets.Badge(archTxt, archCol);
+            MsrKit.RowTag(archTxt, o.Archetype == MsrWorkloadArchetype.LatencyCritical ? archCol : MsrImGuiStyle.TextSecondary);
             if (ImGui.IsItemHovered())
                 MsrImGuiWidgets.SetHoverHint(archTip, MsrHintTone.Info, archTxt);
-            ImGui.SameLine();
-            MsrConsoleFormatters.DrawDiurnalBadge(o.DiurnalProfile);
-            ImGui.SameLine();
-            MsrFactionBadge.DrawTenderWindowPill(o);
+            (string diurTxt, _, string diurTip) = MsrConsoleFormatters.GetDiurnalBadge(o.DiurnalProfile);
+            MsrKit.RowTag(diurTxt);
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint(diurTip, MsrHintTone.Info, diurTxt);
+            if (o.IsFreshTender && winTxt != null && !winTxt.Equals("NEW"))
+                MsrKit.RowTag("New", MsrTone.Ok, "Freshly posted tender.");
+            MsrKit.RowText(o.ClientName, MsrImGuiStyle.TextMuted);
+            MsrKit.EndTagRow();
 
             ImGui.Spacing();
 

@@ -4,6 +4,7 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using ImGuiNET;
+using ModularServerRack.UI;
 using UnityEngine;
 
 namespace ModularServerRack.UiPreview
@@ -20,20 +21,27 @@ namespace ModularServerRack.UiPreview
         private IntPtr _hglrc;
         private IntPtr _imguiCtx;
         private uint _fontTextureId;
+        private GCHandle _glyphRangesPin;
+        private bool _glyphRangesPinned;
         private WndProcDelegate _wndProcKeepAlive;
         private bool _closing;
         private bool _disposed;
         private string _className;
 
+        public const float StationeersBaseFontSizePx = 24f;
+
         public int Width { get; private set; }
         public int Height { get; private set; }
+        public float BaseFontSizePx { get; }
+        public string LoadedRegularFontName { get; private set; } = "Default";
         public bool IsClosing => _closing;
 
-        public NativeGlWindow(string title, int width, int height, bool visible)
+        public NativeGlWindow(string title, int width, int height, bool visible, float fontSizePx = StationeersBaseFontSizePx)
         {
             SetProcessDPIAware();
             Width = Math.Max(640, width);
             Height = Math.Max(420, height);
+            BaseFontSizePx = fontSizePx >= 10f && fontSizePx <= 48f ? fontSizePx : StationeersBaseFontSizePx;
             _className = "MsrUiPreviewWnd_" + Guid.NewGuid().ToString("N");
             _wndProcKeepAlive = WndProc;
 
@@ -50,7 +58,8 @@ namespace ModularServerRack.UiPreview
             if (RegisterClassEx(ref wc) == 0)
                 throw new InvalidOperationException($"RegisterClassEx failed (err={Marshal.GetLastWin32Error()}).");
 
-            uint style = WS_OVERLAPPEDWINDOW | (visible ? WS_VISIBLE : 0u);
+            // Use borderless WS_POPUP when hidden (--capture) so 1440p/4K captures aren't clipped to the desktop work area.
+            uint style = visible ? (WS_OVERLAPPEDWINDOW | WS_VISIBLE) : WS_POPUP;
             var rc = new RECT { Left = 0, Top = 0, Right = Width, Bottom = Height };
             AdjustWindowRectEx(ref rc, style, false, 0);
             int winW = rc.Right - rc.Left;
@@ -58,7 +67,7 @@ namespace ModularServerRack.UiPreview
 
             _hwnd = CreateWindowEx(
                 0, _className, title, style,
-                CW_USEDEFAULT, CW_USEDEFAULT, winW, winH,
+                visible ? CW_USEDEFAULT : 0, visible ? CW_USEDEFAULT : 0, winW, winH,
                 IntPtr.Zero, IntPtr.Zero, hInstance, IntPtr.Zero);
             if (_hwnd == IntPtr.Zero)
                 throw new InvalidOperationException($"CreateWindowEx failed (err={Marshal.GetLastWin32Error()}).");
@@ -100,6 +109,15 @@ namespace ModularServerRack.UiPreview
             io.DisplaySize = new Vector2(Width, Height);
             io.DisplayFramebufferScale = new Vector2(1f, 1f);
             io.DeltaTime = 1f / 60f;
+            // Match Stationeers Base.unity ImGuiManager config
+            io.FontGlobalScale = 1f;
+            io.FontAllowUserScaling = false;
+
+            // Mirror Stationeers' DefaultStyle.asset baseline, then run the exact same runtime fixups
+            // that MsrImGuiFontAtlasPatch applies in live Stationeers before ImGui.NewFrame().
+            ImGuiStylePtr style = ImGui.GetStyle();
+            ApplyStationeersDefaultStyle(style);
+            MsrImGuiFonts.ApplyInGameStyleFixups(style);
 
             // Extended glyph ranges so em-dash (—), en-dash (–), middle dot (·), degree (°),
             // arrows (→), smart quotes (’), and math glyphs (>=, <=) render crisp instead of '?'.
@@ -112,35 +130,137 @@ namespace ModularServerRack.UiPreview
                 0
             };
 
-            // Load crisp Windows monospace font matching Stationeers' ImGui look, falling back cleanly
-            string[] fontCandidates =
+            // Match Stationeers' real StreamingAssets/Fonts/RobotoMono TTFs when available,
+            // falling back cleanly to Windows monospace fonts (Consolas / Cascadia Mono).
+            string stationeersDir = ResolveStationeersDirMetadata();
+            string saFontsDir = !string.IsNullOrEmpty(stationeersDir)
+                ? Path.Combine(stationeersDir, "rocketstation_Data", "StreamingAssets", "Fonts")
+                : null;
+            string winFontsDir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+
+            string[] regularCandidates =
             {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "consola.ttf"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "CascadiaMono.ttf"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "lucon.ttf")
+                saFontsDir != null ? Path.Combine(saFontsDir, "RobotoMono-Regular.ttf") : null,
+                Path.Combine(winFontsDir, "consola.ttf"),
+                Path.Combine(winFontsDir, "CascadiaMono.ttf"),
+                Path.Combine(winFontsDir, "lucon.ttf")
             };
-            GCHandle rangePin = GCHandle.Alloc(glyphRanges, GCHandleType.Pinned);
+            string[] boldCandidates =
+            {
+                saFontsDir != null ? Path.Combine(saFontsDir, "RobotoMono-Bold.ttf") : null,
+                Path.Combine(winFontsDir, "consolab.ttf"),
+                Path.Combine(winFontsDir, "CascadiaMono.ttf"),
+                Path.Combine(winFontsDir, "consola.ttf")
+            };
+
+            _glyphRangesPin = GCHandle.Alloc(glyphRanges, GCHandleType.Pinned);
+            _glyphRangesPinned = true;
+
+            // Match Stationeers ProggyFont.asset font[0]: SizeInPixels=24, Oversample=(3,1), PixelSnapH=false, RasterizerMultiply=1
+            string loadedRegularPath = null;
+            ImFontConfig* fontCfg = ImGuiNative.ImFontConfig_ImFontConfig();
             try
             {
-                bool loadedFont = false;
-                for (int i = 0; i < fontCandidates.Length; i++)
+                var cfgPtr = new ImFontConfigPtr(fontCfg);
+                cfgPtr.OversampleH = 3;
+                cfgPtr.OversampleV = 1;
+                cfgPtr.PixelSnapH = false;
+                cfgPtr.RasterizerMultiply = 1f;
+
+                for (int i = 0; i < regularCandidates.Length; i++)
                 {
-                    if (File.Exists(fontCandidates[i]))
+                    if (!string.IsNullOrEmpty(regularCandidates[i]) && File.Exists(regularCandidates[i]))
                     {
-                        io.Fonts.AddFontFromFileTTF(fontCandidates[i], 14.5f, null, ref glyphRanges[0]);
-                        loadedFont = true;
+                        io.Fonts.AddFontFromFileTTF(regularCandidates[i], BaseFontSizePx, cfgPtr, ref glyphRanges[0]);
+                        loadedRegularPath = regularCandidates[i];
+                        LoadedRegularFontName = Path.GetFileName(regularCandidates[i]);
                         break;
                     }
                 }
-                if (!loadedFont)
-                    io.Fonts.AddFontDefault();
-
-                UploadFontTexture(io);
             }
             finally
             {
-                rangePin.Free();
+                ImGuiNative.ImFontConfig_destroy(fontCfg);
             }
+
+            if (loadedRegularPath == null)
+                io.Fonts.AddFontDefault();
+
+            for (int i = 0; i < boldCandidates.Length; i++)
+            {
+                if (!string.IsNullOrEmpty(boldCandidates[i]) && File.Exists(boldCandidates[i]))
+                {
+                    if (MsrImGuiFonts.AppendNativeFonts(io, boldCandidates[i], BaseFontSizePx, loadedRegularPath))
+                        break;
+                }
+            }
+
+            UploadFontTexture(io);
+        }
+
+        /// <summary>
+        /// Mirrors Stationeers' serialized <c>DefaultStyle.asset</c> non-color style baseline so any style field
+        /// not explicitly overridden by <see cref="MsrImGuiStyle.PushConsoleStyle"/> matches live Stationeers 1:1.
+        /// </summary>
+        private static void ApplyStationeersDefaultStyle(ImGuiStylePtr style)
+        {
+            style.Alpha = 1f;
+            style.DisabledAlpha = 0.5f;
+            style.WindowPadding = new Vector2(8f, 8f);
+            style.WindowRounding = 7f;
+            style.WindowBorderSize = 1f;
+            style.WindowMinSize = new Vector2(32f, 32f);
+            style.WindowTitleAlign = new Vector2(0f, 0.5f);
+            style.WindowMenuButtonPosition = ImGuiDir.Left;
+            style.ChildRounding = 0f;
+            style.ChildBorderSize = 1f;
+            style.PopupRounding = 0f;
+            style.PopupBorderSize = 1f;
+            style.FramePadding = new Vector2(4f, 3f);
+            style.FrameRounding = 0f;
+            style.FrameBorderSize = 0f;
+            style.ItemSpacing = new Vector2(8f, 4f);
+            style.ItemInnerSpacing = new Vector2(4f, 4f);
+            style.CellPadding = Vector2.zero;
+            style.TouchExtraPadding = Vector2.zero;
+            style.IndentSpacing = 21f;
+            style.ColumnsMinSpacing = 6f;
+            style.ScrollbarSize = 14f;
+            style.ScrollbarRounding = 9f;
+            style.GrabMinSize = 10f;
+            style.GrabRounding = 0f;
+            style.LogSliderDeadzone = 0f;
+            style.TabRounding = 4f;
+            style.TabBorderSize = 0f;
+            style.TabMinWidthForCloseButton = 0f;
+            style.ColorButtonPosition = ImGuiDir.Right;
+            style.ButtonTextAlign = new Vector2(0.5f, 0.5f);
+            style.SelectableTextAlign = Vector2.zero;
+            style.DisplayWindowPadding = new Vector2(19f, 19f);
+            style.DisplaySafeAreaPadding = new Vector2(3f, 3f);
+            style.MouseCursorScale = 1f;
+            style.AntiAliasedLines = true;
+            style.AntiAliasedLinesUseTex = false;
+            style.AntiAliasedFill = true;
+            style.CurveTessellationTol = 1.25f;
+            style.CircleTessellationMaxError = 1.6f;
+        }
+
+        private static string ResolveStationeersDirMetadata()
+        {
+            try
+            {
+                object[] attrs = typeof(NativeGlWindow).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false);
+                for (int i = 0; i < attrs.Length; i++)
+                {
+                    if (attrs[i] is System.Reflection.AssemblyMetadataAttribute m &&
+                        string.Equals(m.Key, "StationeersDir", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrEmpty(m.Value))
+                        return m.Value;
+                }
+            }
+            catch { }
+            return null;
         }
 
         private unsafe void UploadFontTexture(ImGuiIOPtr io)
@@ -152,8 +272,10 @@ namespace ModularServerRack.UiPreview
             uint texId = 0;
             glGenTextures(1, &texId);
             glBindTexture(GL_TEXTURE_2D, texId);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            // Match Stationeers TextureManager.CreateAtlasTexture (FilterMode.Point) so any accidental
+            // bitmap font stretching is immediately obvious in UiPreview just like in live Stationeers.
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, texW, texH, 0, GL_RGBA, GL_UNSIGNED_BYTE, (IntPtr)pixels);
             glBindTexture(GL_TEXTURE_2D, 0);
@@ -420,6 +542,15 @@ namespace ModularServerRack.UiPreview
                 }
             }
 
+            if (msg == WM_GETMINMAXINFO && lParam != IntPtr.Zero)
+            {
+                MINMAXINFO mmi = Marshal.PtrToStructure<MINMAXINFO>(lParam);
+                mmi.ptMaxTrackSize.X = Math.Max(mmi.ptMaxTrackSize.X, 4200);
+                mmi.ptMaxTrackSize.Y = Math.Max(mmi.ptMaxTrackSize.Y, 2400);
+                Marshal.StructureToPtr(mmi, lParam, false);
+                return IntPtr.Zero;
+            }
+
             if (msg == WM_CLOSE)
             {
                 _closing = true;
@@ -490,6 +621,11 @@ namespace ModularServerRack.UiPreview
                 ImGui.DestroyContext(_imguiCtx);
                 _imguiCtx = IntPtr.Zero;
             }
+            if (_glyphRangesPinned)
+            {
+                _glyphRangesPin.Free();
+                _glyphRangesPinned = false;
+            }
             if (_hglrc != IntPtr.Zero)
             {
                 wglMakeCurrent(IntPtr.Zero, IntPtr.Zero);
@@ -517,6 +653,7 @@ namespace ModularServerRack.UiPreview
         private const uint CS_HREDRAW = 0x0002;
         private const uint CS_OWNDC = 0x0020;
         private const uint WS_OVERLAPPEDWINDOW = 0x00CF0000;
+        private const uint WS_POPUP = 0x80000000;
         private const uint WS_VISIBLE = 0x10000000;
         private const int CW_USEDEFAULT = unchecked((int)0x80000000);
         private const int SW_SHOW = 5;
@@ -533,6 +670,7 @@ namespace ModularServerRack.UiPreview
         private const uint WM_KILLFOCUS = 0x0008;
         private const uint WM_CLOSE = 0x0010;
         private const uint WM_QUIT = 0x0012;
+        private const uint WM_GETMINMAXINFO = 0x0024;
         private const uint WM_KEYDOWN = 0x0100;
         private const uint WM_KEYUP = 0x0101;
         private const uint WM_CHAR = 0x0102;
@@ -583,6 +721,7 @@ namespace ModularServerRack.UiPreview
         private const int GL_MODULATE = 0x2100;
         private const uint GL_TEXTURE_MAG_FILTER = 0x2800;
         private const uint GL_TEXTURE_MIN_FILTER = 0x2801;
+        private const int GL_NEAREST = 0x2600;
         private const int GL_LINEAR = 0x2601;
         private const uint GL_UNPACK_ROW_LENGTH = 0x0CF2;
         private const uint GL_PACK_ALIGNMENT = 0x0D05;
@@ -614,6 +753,16 @@ namespace ModularServerRack.UiPreview
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT { public int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MINMAXINFO
+        {
+            public POINT ptReserved;
+            public POINT ptMaxSize;
+            public POINT ptMaxPosition;
+            public POINT ptMinTrackSize;
+            public POINT ptMaxTrackSize;
+        }
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MSG

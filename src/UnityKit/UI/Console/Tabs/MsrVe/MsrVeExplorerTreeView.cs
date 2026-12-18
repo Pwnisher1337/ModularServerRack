@@ -626,8 +626,15 @@ namespace ModularServerRack.UI
             float dotX = leftX + (hasChildren ? chevronZoneW : 2f) + 3f;
             dl.AddCircleFilled(new Vector2(dotX, cy), dotRadius, MsrImGuiStyle.ToU32(dotColor), 10);
 
-            // Right-aligned metadata: crisp bordered pill ONLY for high-signal badges, calm text everywhere else
+            // Right-aligned metadata: crisp bordered pill ONLY for high-signal badges, calm text everywhere else.
+            // Plain metadata yields to the label: it is shortened (or dropped) before the label is cut.
+            float txtX = dotX + (style == TreeRowStyle.Leaf ? 8f : 9f);
             float rightReserveW = 0f;
+            if (!string.IsNullOrEmpty(rightText) && !useBorderedPill)
+            {
+                float roomForRight = (max.x - 6f - txtX) - ImGui.CalcTextSize(label ?? string.Empty).x - 14f;
+                rightText = roomForRight >= 28f ? MsrImGuiWidgets.TruncateToWidth(rightText, roomForRight) : null;
+            }
             if (!string.IsNullOrEmpty(rightText))
             {
                 Vector2 rSize = ImGui.CalcTextSize(rightText);
@@ -656,7 +663,6 @@ namespace ModularServerRack.UI
                 }
             }
 
-            float txtX = dotX + (style == TreeRowStyle.Leaf ? 8f : 9f);
             float txtBudget = Mathf.Max(40f, (max.x - rightReserveW - 6f) - txtX);
             float txtY = pos.y + (rowH - lh) * 0.5f;
             Vector4 labelCol = selected || style == TreeRowStyle.SiteHeader || style == TreeRowStyle.ClusterHeader || style == TreeRowStyle.Primary

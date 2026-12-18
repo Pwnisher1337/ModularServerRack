@@ -136,7 +136,7 @@ namespace ModularServerRack.UI
             void Pill(string label, MsrVmTriageFilter f, MsrButtonTone activeTone)
             {
                 bool active = ctx.MonitoringVmFilter == f;
-                if (MsrImGuiWidgets.Button(label, active ? activeTone : MsrImGuiStyle.ToneDark))
+                if (MsrNav.FilterChip(label, active))
                 {
                     ctx.MonitoringVmFilter = f;
                     changed = true;
@@ -145,7 +145,7 @@ namespace ModularServerRack.UI
 
             Pill($"All ({_countAll})##mvt_0", MsrVmTriageFilter.All, MsrImGuiStyle.ToneOrange);
             ImGui.SameLine(0f, 4f);
-            Pill($"Issues ({_countIssues})##mvt_1", MsrVmTriageFilter.IssuesOnly, _countIssues > 0 ? MsrImGuiStyle.ToneDanger : MsrImGuiStyle.ToneOrange);
+            Pill(_countIssues > 0 ? $"Issues (!{_countIssues})##mvt_1" : "Issues (0)##mvt_1", MsrVmTriageFilter.IssuesOnly, _countIssues > 0 ? MsrImGuiStyle.ToneDanger : MsrImGuiStyle.ToneOrange);
             ImGui.SameLine(0f, 4f);
             Pill($"High Delay ({_countHighDelay})##mvt_2", MsrVmTriageFilter.HighDelay, MsrImGuiStyle.ToneOrange);
             ImGui.SameLine(0f, 4f);
@@ -154,13 +154,13 @@ namespace ModularServerRack.UI
             Pill($"Pinned ({_countPinned})##mvt_4", MsrVmTriageFilter.Pinned, MsrImGuiStyle.TonePrimary);
 
             float sp = ImGui.GetStyle().ItemSpacing.x;
-            float toggleW = MsrImGuiWidgets.MeasureButtonWidth("Flat Triage") + MsrImGuiWidgets.MeasureButtonWidth("By Contract") + sp;
+            float toggleW = MsrNav.MeasureFilterChip("Flat Triage") + MsrNav.MeasureFilterChip("By Contract") + sp;
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(toggleW, minGap: 8f);
-            if (MsrImGuiWidgets.Button("Flat Triage##mv_flat", !_groupedByContract ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Flat Triage##mv_flat", !_groupedByContract))
                 _groupedByContract = false;
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button("By Contract##mv_grp", _groupedByContract ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("By Contract##mv_grp", _groupedByContract))
                 _groupedByContract = true;
 
             if (changed)
@@ -260,22 +260,20 @@ namespace ModularServerRack.UI
 
                 ImGuiStylePtr st = ImGui.GetStyle();
                 float padY = st.CellPadding.y;
-                float stColW = Mathf.Max(110f, MsrImGuiWidgets.MeasureBadgeWidth("DOWNLOADING") + st.CellPadding.x * 2f + 6f);
-                ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
-                                        ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+                float stColW = MsrKit.MeasureCellStatus("DOWNLOADING") + st.CellPadding.x * 2f + 4f;
 
-                if (ImGui.BeginTable("##MonAllVmsTbl", 7, flags))
+                if (ImGui.BeginTable("##MonAllVmsTbl", 7, MsrKit.DataTableFlags))
                 {
                     ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stColW);
-                    ImGui.TableSetupColumn("VM & Role", ImGuiTableColumnFlags.WidthStretch, 1.00f);
-                    ImGui.TableSetupColumn("Archetype & Workload", ImGuiTableColumnFlags.WidthStretch, 1.35f);
-                    ImGui.TableSetupColumn("Physical Host", ImGuiTableColumnFlags.WidthStretch, 1.20f);
-                    ImGui.TableSetupColumn("Compute & RAM", ImGuiTableColumnFlags.WidthStretch, 1.20f);
-                    ImGui.TableSetupColumn("Delay & Clock", ImGuiTableColumnFlags.WidthStretch, 0.88f);
-                    ImGui.TableSetupColumn("Activity / SLA", ImGuiTableColumnFlags.WidthStretch, 0.95f);
-                    ImGui.TableHeadersRow();
+                    ImGui.TableSetupColumn("VM", ImGuiTableColumnFlags.WidthStretch, 1.00f);
+                    ImGui.TableSetupColumn("Workload", ImGuiTableColumnFlags.WidthStretch, 1.35f);
+                    ImGui.TableSetupColumn("Host", ImGuiTableColumnFlags.WidthStretch, 1.20f);
+                    ImGui.TableSetupColumn("Allocated", ImGuiTableColumnFlags.WidthStretch, 1.20f);
+                    ImGui.TableSetupColumn("Delay / Clock", ImGuiTableColumnFlags.WidthStretch, 0.80f);
+                    ImGui.TableSetupColumn("Activity", ImGuiTableColumnFlags.WidthStretch, 0.95f);
+                    MsrKit.TableHeaders();
 
-                    float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 12f);
+                    float rowH = MsrKit.DataRowHeight;
                     using (var clipper = MsrListClipper.Begin(_filteredRows.Count, -1f))
                     {
                         while (clipper.Step())
@@ -321,37 +319,15 @@ namespace ModularServerRack.UI
             // Col 0: Status
             ImGui.TableSetColumnIndex(0);
             float rowTop = ImGui.GetCursorScreenPos().y - padY;
-            MsrImGuiWidgets.Badge(vst, vcol);
+            MsrKit.CellStatus(vst, vcol);
 
             // Col 1: VM & Role
             ImGui.TableSetColumnIndex(1);
-            MsrVmTableView.DrawVmNameWithClassBadge(vm, row.IsRdWorker ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextPrimary);
+            MsrVmTableView.DrawVmNameWithClassBadge(vm, MsrImGuiStyle.TextPrimary);
 
             // Col 2: Archetype & Workload
             ImGui.TableSetColumnIndex(2);
-            if (row.IsRdWorker || row.OwnerContract == null)
-            {
-                MsrImGuiWidgets.Badge("R&D", MsrImGuiStyle.AccentOrange);
-                ImGui.SameLine(0f, 4f);
-                MsrVmTableView.DrawClickableGroupPrefix(ctx, row.GroupName, $"[{row.GroupName}]");
-                ImGui.SameLine(0f, 4f);
-                MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, row.RdProjectTitle);
-            }
-            else
-            {
-                string archTag = MsrComputePhysics.GetArchetypeShortTag(row.OwnerContract.Archetype);
-                Vector4 archCol = GetArchetypeColor(row.OwnerContract.Archetype);
-                MsrImGuiWidgets.Badge(archTag, archCol);
-                if (ImGui.IsItemHovered())
-                {
-                    (_, _, string archTip) = MsrConsoleFormatters.GetArchetypeBadge(row.OwnerContract.Archetype);
-                    MsrImGuiWidgets.SetHoverHint(archTip, MsrHintTone.Info, archTag);
-                }
-                ImGui.SameLine(0f, 4f);
-                MsrVmTableView.DrawClickableGroupPrefix(ctx, row.GroupName, $"[{row.GroupName}]");
-                ImGui.SameLine(0f, 4f);
-                MsrVmTableView.DrawClickableContractTitle(ctx, row.OwnerContract);
-            }
+            MsrVmTableView.DrawWorkloadCell(ctx, row.OwnerContract, row.GroupName, row.IsRdWorker, row.RdProjectTitle);
 
             // Col 3: Physical Host (PIN x unpin chip, inspect host on left-click, Move chip + right-click popup)
             ImGui.TableSetColumnIndex(3);
@@ -359,7 +335,7 @@ namespace ModularServerRack.UI
 
             // Col 4: Compute & RAM
             ImGui.TableSetColumnIndex(4);
-            MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, MsrConsoleFormatters.FormatVmFootprint(vm));
+            MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, MsrConsoleFormatters.FormatVmFootprint(vm));
 
             // Col 5: Delay & Clock
             ImGui.TableSetColumnIndex(5);
@@ -393,8 +369,8 @@ namespace ModularServerRack.UI
 
                 if (vm.IsCpuClockCapped || vm.IsGpuClockCapped)
                 {
-                    ImGui.SameLine(0f, 5f);
-                    MsrImGuiWidgets.Badge("CAP", MsrImGuiStyle.StatusWarn);
+                    ImGui.SameLine(0f, 6f);
+                    MsrKit.Tag("CAP", MsrImGuiStyle.StatusWarn);
                 }
                 return;
             }
@@ -417,8 +393,12 @@ namespace ModularServerRack.UI
 
             if (capped)
             {
-                ImGui.SameLine(0f, 5f);
-                MsrImGuiWidgets.Badge("CAP", con.StrictZeroThrottle ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn);
+                ImGui.SameLine(0f, 6f);
+                MsrKit.Tag("CAP", con.StrictZeroThrottle ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint(con.StrictZeroThrottle
+                        ? "Clock-capped on a zero-throttle contract: SLA penalty while capped."
+                        : "Host clock is below the contract's tier reference: throughput clipped, delay added.", MsrHintTone.Warn, "CAP");
             }
         }
 
@@ -646,15 +626,5 @@ namespace ModularServerRack.UI
             }
         }
 
-        private static Vector4 GetArchetypeColor(MsrWorkloadArchetype arch)
-        {
-            switch (arch)
-            {
-                case MsrWorkloadArchetype.LatencyCritical: return MsrImGuiStyle.StatusErr;
-                case MsrWorkloadArchetype.ThroughputBatch: return MsrImGuiStyle.AccentCyan;
-                case MsrWorkloadArchetype.StorageArchival: return MsrImGuiStyle.UnitStorage;
-                default: return MsrImGuiStyle.AccentOrange;
-            }
-        }
     }
 }

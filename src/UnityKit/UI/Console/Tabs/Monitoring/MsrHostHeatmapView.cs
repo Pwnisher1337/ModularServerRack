@@ -210,31 +210,31 @@ namespace ModularServerRack.UI
             }
 
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button("Overall##hm_c0", _colorMode == MsrHeatmapColorMode.OverallHealth ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Overall##hm_c0", _colorMode == MsrHeatmapColorMode.OverallHealth))
                 _colorMode = MsrHeatmapColorMode.OverallHealth;
             ImGui.SameLine(0f, 4f);
-            if (MsrImGuiWidgets.Button("Delay ms##hm_c1", _colorMode == MsrHeatmapColorMode.DelayMs ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Delay ms##hm_c1", _colorMode == MsrHeatmapColorMode.DelayMs))
                 _colorMode = MsrHeatmapColorMode.DelayMs;
             ImGui.SameLine(0f, 4f);
-            if (MsrImGuiWidgets.Button("Load %##hm_c2", _colorMode == MsrHeatmapColorMode.ComputeLoad ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Load %##hm_c2", _colorMode == MsrHeatmapColorMode.ComputeLoad))
                 _colorMode = MsrHeatmapColorMode.ComputeLoad;
             ImGui.SameLine(0f, 4f);
-            if (MsrImGuiWidgets.Button("Temp °C##hm_c3", _colorMode == MsrHeatmapColorMode.RackTemp ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip("Temp °C##hm_c3", _colorMode == MsrHeatmapColorMode.RackTemp))
                 _colorMode = MsrHeatmapColorMode.RackTemp;
 
             float sp = ImGui.GetStyle().ItemSpacing.x;
-            string issLbl = _issuesOnly ? "Issues Only [ON]##hm_iss" : "Issues Only##hm_iss";
-            string sanLbl = _includeStorage ? "+ SAN Storage [ON]##hm_san" : "+ SAN Storage##hm_san";
-            float rightW = MsrImGuiWidgets.MeasureButtonWidth(issLbl) + MsrImGuiWidgets.MeasureButtonWidth(sanLbl) + sp;
+            const string issLbl = "Issues Only##hm_iss";
+            const string sanLbl = "Include SAN##hm_san";
+            float rightW = MsrNav.MeasureFilterChip(issLbl) + MsrNav.MeasureFilterChip(sanLbl) + sp;
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
-            if (MsrImGuiWidgets.Button(issLbl, _issuesOnly ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip(issLbl, _issuesOnly))
             {
                 _issuesOnly = !_issuesOnly;
                 ApplyFilter();
             }
             ImGui.SameLine();
-            if (MsrImGuiWidgets.Button(sanLbl, _includeStorage ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+            if (MsrNav.FilterChip(sanLbl, _includeStorage))
             {
                 _includeStorage = !_includeStorage;
                 _dirty = true;
@@ -255,7 +255,8 @@ namespace ModularServerRack.UI
 
             Vector4 heatCol = EvaluateTileHeatColor(tile);
             bool locating = MsrLocateBeacon.IsTargetUnit(tile.UnitRefId);
-            float fillAlpha = hovered ? 0.28f : 0.16f;
+            // Tint scales with severity so healthy hosts stay neutral and faults still pop in a 50-rack grid
+            float fillAlpha = (tile.OverallSeverity >= 3 ? 0.13f : tile.OverallSeverity >= 2 ? 0.08f : 0.03f) + (hovered ? 0.10f : 0f);
             Vector4 fillCol = new Vector4(
                 Mathf.Lerp(MsrImGuiStyle.CardBg.x, heatCol.x, fillAlpha),
                 Mathf.Lerp(MsrImGuiStyle.CardBg.y, heatCol.y, fillAlpha),
@@ -276,7 +277,7 @@ namespace ModularServerRack.UI
 
             dl.AddText(
                 pos + new Vector2(10f, 5f),
-                MsrImGuiStyle.ToU32(tile.IsRackFaultedOrOffline ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextPrimary),
+                MsrImGuiStyle.ToU32(tile.IsRackFaultedOrOffline ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextPrimary),
                 MsrImGuiWidgets.TruncateToWidth(tile.ShortTitle, titleBudget));
 
             if (pillW > 0f)
@@ -589,8 +590,8 @@ namespace ModularServerRack.UI
                 ? $"B{unit.BladeBayIndex + 1} · {unit.DisplayName}"
                 : unit.DisplayName;
             string rackSlotTag = multiSite && !string.IsNullOrEmpty(siteId)
-                ? $"[{siteId}] {rack.DisplayName} · {posStr} · [{grpShort}]"
-                : $"{rack.DisplayName} · {posStr} · [{grpShort}]";
+                ? $"{siteId} · {rack.DisplayName} · {posStr} · {grpShort}"
+                : $"{rack.DisplayName} · {posStr} · {grpShort}";
             string locateLabel = $"{unit.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(unit)} on {rack.DisplayName})";
 
             if (!unit.IsCompute)

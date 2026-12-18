@@ -245,13 +245,15 @@ namespace ModularServerRack.UI
                 MsrVeNodeKind.ClusterWorkloads
             };
 
+            MsrNav.SubTabsBegin("##msr_cluster_subtabs");
             for (int i = 0; i < kinds.Length; i++)
             {
                 if (i > 0) ImGui.SameLine();
                 bool isCur = activeKind == kinds[i];
-                if (MsrImGuiWidgets.Button(labels[i], isCur ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary))
+                if (MsrNav.SubTab(labels[i], isCur))
                     ctx.OpenCluster(grp.GroupName, kinds[i], scopeId);
             }
+            MsrNav.SubTabsEnd();
 
             if (!ctx.ViewOnly)
             {
@@ -432,7 +434,7 @@ namespace ModularServerRack.UI
             float inspW = MsrImGuiWidgets.MeasureButtonWidth("Inspect");
             float actW = migW + st.ItemSpacing.x + inspW + st.CellPadding.x * 2f + 12f;
 
-            ImGuiTableFlags flags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+            ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
             if (ImGui.BeginTable($"##VeContractsTbl_{grp.GroupName}", 7, flags))
             {
@@ -443,7 +445,7 @@ namespace ModularServerRack.UI
                 ImGui.TableSetupColumn("SLA / Progress", ImGuiTableColumnFlags.WidthStretch, 0.9f);
                 ImGui.TableSetupColumn("Footprint", ImGuiTableColumnFlags.WidthStretch, 1.05f);
                 ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
-                ImGui.TableHeadersRow();
+                MsrKit.TableHeaders();
 
                 float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 10f);
                 for (int i = 0; i < _clusterContracts.Count; i++)

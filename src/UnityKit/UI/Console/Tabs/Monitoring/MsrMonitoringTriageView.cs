@@ -89,20 +89,18 @@ namespace ModularServerRack.UI
 
                 // Top-level 4-column ImGui table outside FramedCard (never nest BeginTable inside FramedCard!)
                 ImGuiStylePtr st = ImGui.GetStyle();
-                float badgeW = Mathf.Max(114f, MsrImGuiWidgets.MeasureBadgeWidth("SPLIT QUORUM") + st.CellPadding.x * 2f + 4f);
-                float actW = Mathf.Max(158f, MsrImGuiWidgets.MeasureButtonWidth("Inspect Rack") + MsrImGuiWidgets.MeasureButtonWidth("Locate") + st.ItemSpacing.x + st.CellPadding.x * 2f + 8f);
+                float badgeW = MsrKit.MeasureCellStatus("SPLIT QUORUM") + st.CellPadding.x * 2f + 4f;
+                float actW = MsrKit.MeasureRowAction("Inspect Rack") + MsrKit.MeasureRowAction("Locate") + st.CellPadding.x * 2f + 8f;
 
-                ImGuiTableFlags tblFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.RowBg |
-                                           ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-                if (ImGui.BeginTable("##MonBottlenecksTbl", 4, tblFlags))
+                if (ImGui.BeginTable("##MonBottlenecksTbl", 4, MsrKit.DataTableFlags))
                 {
                     ImGui.TableSetupColumn("Severity", ImGuiTableColumnFlags.WidthFixed, badgeW);
-                    ImGui.TableSetupColumn("Physical Target", ImGuiTableColumnFlags.WidthStretch, 0.85f);
-                    ImGui.TableSetupColumn("Root-Cause Diagnosis", ImGuiTableColumnFlags.WidthStretch, 1.85f);
-                    ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
-                    ImGui.TableHeadersRow();
+                    ImGui.TableSetupColumn("Target", ImGuiTableColumnFlags.WidthStretch, 0.85f);
+                    ImGui.TableSetupColumn("Diagnosis", ImGuiTableColumnFlags.WidthStretch, 1.85f);
+                    ImGui.TableSetupColumn("##actions", ImGuiTableColumnFlags.WidthFixed, actW);
+                    MsrKit.TableHeaders();
 
-                    float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 6f);
+                    float rowH = MsrKit.DataRowHeight;
                     int limit = _showAllBottlenecks ? items.Count : System.Math.Min(DefaultVisibleRows, items.Count);
                     for (int i = 0; i < limit; i++)
                     {
@@ -111,32 +109,37 @@ namespace ModularServerRack.UI
                         ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
 
                         ImGui.TableSetColumnIndex(0);
-                        MsrImGuiWidgets.Badge(item.BadgeText, item.BadgeColor);
+                        MsrKit.CellAlignToFrame();
+                        MsrKit.CellStatus(item.BadgeText, item.BadgeColor);
 
                         ImGui.TableSetColumnIndex(1);
+                        MsrKit.CellAlignText();
                         MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, item.TargetLabel);
 
                         ImGui.TableSetColumnIndex(2);
+                        MsrKit.CellAlignText();
                         MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary, item.Diagnosis);
+                        if (ImGui.IsItemHovered())
+                            MsrImGuiWidgets.SetHoverHint(item.Diagnosis, MsrHintTone.Warn, item.BadgeText);
 
                         ImGui.TableSetColumnIndex(3);
+                        MsrKit.CellAlignToFrame(MsrKit.PillHeight);
                         bool drewPrimary = false;
                         if (item.JumpKind != MsrBottleneckJumpKind.None && !string.IsNullOrEmpty(item.PrimaryActionLabel))
                         {
-                            MsrButtonTone tone = item.Severity == MsrBottleneckSeverity.Critical ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.TonePrimary;
-                            if (MsrImGuiWidgets.Button($"{item.PrimaryActionLabel}##bnj_{i}", tone))
+                            if (MsrKit.RowAction($"##bnj_{i}", item.PrimaryActionLabel, MsrTone.Info))
                                 MsrBottleneckCollector.ExecuteJump(ctx, item);
                             drewPrimary = true;
                         }
 
                         if (item.LocateRackRefId != 0L)
                         {
-                            if (drewPrimary) ImGui.SameLine(0f, 4f);
+                            if (drewPrimary) ImGui.SameLine(0f, 2f);
                             bool isLocating = item.LocateUnitRefId != 0L
                                 ? MsrLocateBeacon.IsTargetUnit(item.LocateUnitRefId)
                                 : (MsrLocateBeacon.IsTargetRack(item.LocateRackRefId) && MsrLocateBeacon.TargetUnitRefId == 0L);
                             string locLbl = isLocating ? "Stop" : "Locate";
-                            if (MsrImGuiWidgets.Button($"{locLbl}##bnl_{i}", isLocating ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                            if (MsrKit.RowAction($"##bnl_{i}", locLbl, MsrTone.Brand, active: isLocating))
                             {
                                 if (isLocating)
                                 {

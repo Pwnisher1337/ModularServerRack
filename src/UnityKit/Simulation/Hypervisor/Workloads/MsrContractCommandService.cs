@@ -795,6 +795,7 @@ namespace ModularServerRack.Simulation
             public int FreeVram;
             public bool HasGpuHardware;
             public float AvgCpuClockGhz;
+            public float AvgGpuClockGhz;
             public float HostDelayMs;
             public MsrHostAffinityRole AffinityRole;
         }
@@ -929,6 +930,7 @@ namespace ModularServerRack.Simulation
                     FreeVram = u.Specs.GpuVramGb,
                     HasGpuHardware = u.Specs.GpuCores > 0,
                     AvgCpuClockGhz = u.Specs.AvgCpuClockGhz,
+                    AvgGpuClockGhz = u.Specs.AvgGpuClockGhz,
                     HostDelayMs = Math.Max(u.HostCpuDelayMs, u.HostGpuDelayMs),
                     AffinityRole = u.AffinityRole
                 });
@@ -1007,7 +1009,10 @@ namespace ModularServerRack.Simulation
 
                     float gpuPenalty = (vm.GpuCores == 0 && peer.HasGpuHardware) ? -500f : 0f;
                     float affBonus = MsrHostAffinityHelper.ComputeAffinityScoreDelta(peer.AffinityRole, vmRole) * 8f;
-                    float sc = peer.FreeRam * 2f + peer.FreeCpu + affBonus + gpuPenalty - peer.HostDelayMs * 4f + peer.AvgCpuClockGhz * 6f;
+                    int vmTier = cand.Contract != null ? cand.Contract.Tier : 0;
+                    float clockDelta = MsrVmPlacementScheduler.ComputeClockTierScoreDelta(
+                        vmTier, vm.GpuCores > 0, peer.AvgCpuClockGhz, peer.AvgGpuClockGhz) * 2f;
+                    float sc = peer.FreeRam * 2f + peer.FreeCpu + affBonus + gpuPenalty + clockDelta - peer.HostDelayMs * 4f;
                     if (sc > bestScore)
                     {
                         bestScore = sc;
