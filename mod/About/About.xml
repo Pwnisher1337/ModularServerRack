@@ -7,91 +7,86 @@
   <WorkshopHandle>3855871126</WorkshopHandle>
   <ModSide>Both</ModSide>
   <Description>[h1]Modular Server Rack — Early Alpha (v0.7.0)[/h1]
-[i]Active Early Alpha — deterministic orbital freight, 12-faction story contracts, living R&amp;D labs, live telemetry, and spatial acoustics are live. Feedback and screenshots are always welcome![/i]
+[i]Active Early Alpha — feedback and screenshots are always welcome![/i]
 
-Give your power grids, cooling loops, and landing pads a new purpose. [b]Modular Server Rack[/b] lets you assemble, wire, cool, and operate living off-world datacenters in Stationeers — turning compute uptime into credits, technology, and [b]zero-RNG Orbital Freight supply lines[/b].
+Give your power grids, cooling loops, and landing pads a new purpose. [b]Modular Server Rack[/b] lets you assemble, wire, cool, and operate living off-world datacenters in Stationeers — scaling from a single starter rack into full multi-screen control rooms and orbital supply networks.
 
-[h2]Deterministic Orbital Freight &amp; Trading (New in v0.7.0!)[/h2]
-Tired of satellite-dish RNG and alien traders? Connect your Datacenter directly to Stationeers' real 3D [b]Landing Pads, Cargo Shuttles, Breathable Hangars, Vending Machines, and Pad Gas Pipes[/b] via the new [b]Trading[/b] tab:
+[h2]Orbital Freight &amp; Faction Trading[/h2]
+Connect your datacenter directly to your base's [b]Landing Pads, Hangars, Vending Machines, and Gas Pipes[/b] through the new [b]Trading[/b] tab:
 [list]
-[*][b]Earn Routes via Qualification Trials:[/b] Complete [b]8 lore-driven Route Commissioning Trials[/b] (T1–T4) across [b]7 official Stationeers Factions[/b] ([i]Recurso Espaciais, ExMin, TK Systems &amp; Xigo, Agrizero, Asura Biomedia, Sinotai, Norsec[/i]) on your Production clusters — no Landing Pad needed upfront.
-[*][b]Exact Single-Unit Ordering (Zero Alloys):[/b] Build custom manifests per individual unit: Raw Ores &amp; Ices, Automation &amp; Base Kits, [b]all 15 Seed Packs plus Exotic &amp; Super-Cultivar Plants[/b], Medical Injectors, [b]Bulk Gas &amp; Cryo Tankers[/b] (pumped into your Pad Gas Pipe), and [b]Classified Gear[/b] (Infinite Filters, Nuclear Cells, Heavy Rocket Engines). Zero pre-smelted alloys, keeping smelting core.
-[*][b]Real Automated Shuttles &amp; Pad Engineering:[/b] Shuttles run [b]Orbital Transfer Burns[/b] (45–110 s) before landing on [b]3×3 / 5×5 / 6×6[/b] Pads, unloading into Vending Machines or Pad Gas Pipes with [b]VENDING FULL / HANGAR ATMOS / PIPE FULL[/b] alerts and zero alien NPCs.
+[*][b]Faction Trade Clearances:[/b] Complete qualification contracts for Stationeers' corporations on your servers to commission dedicated orbital freight routes.
+[*][b]On-Demand Cargo Shuttles:[/b] Order exact supplies — from raw ores and base kits to rare botanicals, bulk gases, and specialized gear — delivered by automated shuttles directly into your pad's vending machines or gas network.
+[*][b]Pad &amp; Hangar Engineering:[/b] Expand from small landing pads to pressurized hangars and heavy pads as you unlock higher-tier faction routes.
 [/list]
 
 [h2]Racks &amp; Workbenches[/h2]
 [img]https://raw.githubusercontent.com/Pwnisher1337/ModularServerRack/main/docs/images/banner_workbenches_racks.png[/img]
 [list]
-[*][b]12U Server Rack[/b] — Flexible 1U/2U/4U rails, built-in [b]3.0 s PSU Hold-Up[/b] (cable-edit blip immunity), status LEDs, 3D fan acoustics, and IC10 telemetry pins.
-[*][b]Server Assembly Workbench[/b] — 14-slot ESD station for 1U &amp; 2U Compute Servers (pack with [b]Wrench[/b]).
-[*][b]Blade Assembly Workbench[/b] [i](T2 R&amp;D)[/i] — 19-slot ESD station for hot-swap Compute Blades (pack/eject with [b]Screwdriver[/b]).
+[*][b]12U Server Rack[/b] — Modular 1U/2U/4U rails, power &amp; data backplane, status LEDs, 3D fan acoustics, and IC10 telemetry pins.
+[*][b]Server &amp; Blade Assembly Workbenches[/b] — ESD stations for building 1U/2U Compute Servers and high-density hot-swap Compute Blades.
 [/list]
 
 [h2]Servers &amp; Compute Blades[/h2]
 [img]https://raw.githubusercontent.com/Pwnisher1337/ModularServerRack/main/docs/images/banner_servers_blades.png[/img]
 [list]
-[*][b]1U &amp; 2U Compute Servers[/b] — Starter 1U host &amp; dual-CPU, quad-GPU 2U compute workhorse.
+[*][b]1U &amp; 2U Compute Servers[/b] — Starter 1U hosts and dual-CPU, quad-GPU 2U workhorses.
 [*][b]2U Storage Server[/b] — 8-bay hot-swap Enterprise SSD array for pooled SAN storage.
-[*][b]1U Modular Network Chassis &amp; Blanking Plate[/b] — 4-bay chassis for LAN, WAN, and Firewall modules + airflow filler.
-[*][b]4U Twin-Node Blade Enclosure[/b] [i](T2 R&amp;D)[/i] — 8-bay enclosure (up to 24 nodes/rack) with integrated LAN switch.
-[*][b]Hot-Swap Blades:[/b] [b]Blade S1 (1C / 8R)[/b] [i](T2)[/i] · [b]Blade G1 (1C / 4R / 1G)[/b] [i](T2)[/i] · [b]Blade H2 (2C / 16R)[/b] [i](T3)[/i].
+[*][b]1U Modular Network Chassis &amp; Blanking Plate[/b] — 4-bay chassis for LAN, WAN, and Firewall modules.
+[*][b]4U Blade Enclosure &amp; Compute Blades[/b] [i](R&amp;D Unlock)[/i] — High-density 8-bay enclosures (up to 24 nodes per rack) with hot-swap S1, G1, and H2 blades.
 [/list]
 
-[h2]Modular Parts, Multi-Screen NOC &amp; Diagnostics (T1 → T4)[/h2]
+[h2]Modular Parts, Control Room &amp; Diagnostics (Tier 1 → Tier 4)[/h2]
 [img]https://raw.githubusercontent.com/Pwnisher1337/ModularServerRack/main/docs/images/banner_tiered_parts.png[/img]
-Tiered parts follow [b]T1 Black → T2 Gray → T3 Copper → T4 Gold[/b] unlocked live via R&amp;D:
+Unlock higher hardware tiers live in the Electronics Printer through R&amp;D ([b]T1 Black → T2 Gray → T3 Copper → T4 Gold[/b]):
 [list]
-[*][b]Compute, Storage &amp; Network:[/b] [b]CPU (T1–4)[/b] · [b]RAM (T1–4)[/b] · [b]GPU (T1–4)[/b] · [b]SSD (T1–4)[/b] · [b]LAN Switch (T1–4)[/b] · [b]WAN Uplink (T1–4)[/b] · [b]Firewall &amp; Mgmt[/b]
-[*][b]3-Motherboard NOC Wallboards:[/b] Build multi-screen control rooms with [b]Rack Control[/b] (Orange · Command &amp; Alerts), [b]Datacenter Monitoring[/b] (Cyan · Telemetry &amp; Thermal), and [b]Operations &amp; R&amp;D[/b] (Violet · Economy, Contracts &amp; Labs) — opening the 7-tab Console on Computers or wireless Laptops.
-[*][b]Handheld Diagnostics:[/b] [b]Server Diagnostic Cartridge[/b] — aim-to-inspect Telemetry &amp; UID Locate rangefinder for Tablets.
+[*][b]Parts:[/b] Server CPUs, ECC RAM, Compute GPUs, Enterprise SSDs, LAN Switches, WAN Uplinks, and Firewall Modules.
+[*][b]3-Motherboard Control Room Suite:[/b] Mount dedicated [b]Rack Control[/b], [b]Datacenter Monitoring[/b], and [b]Operations &amp; R&amp;D[/b] motherboards in Computers or wireless Laptops to build live multi-screen wallboards and open the Datacenter Console.
+[*][b]Server Diagnostic Cartridge:[/b] Handheld Tablet cartridge to aim-inspect racks, servers, and individual blades right on the floor.
 [/list]
 
 [h2]Core Gameplay[/h2]
 [list]
-[*][b]12 Factions, 200 XML Contracts &amp; 36 Story Arcs:[/b] Serve all 12 official Stationeers Factions across an organic [b]Rolling Tender Board[/b] (no refresh cheese), 3-stage Story Arcs, 24 Stationeers-humor satire tenders, and [b]Strict Dual-Gate T1–T4 Progression[/b] (Hardware R&amp;D + Standing). Supports custom player &amp; Workshop [b]XML contract packs[/b]!
-[*][b]Native World Difficulty Scaling:[/b] Automatically scales R&amp;D, payouts, batch times, SLA windows, rep, and freight prices to [b]Creative / Easy / Normal / Stationeer[/b] — stackable with Mod Config sliders.
-[*][b]Real Physics &amp; Safe Networking:[/b] Sealed-room cooling (Power = Heat), CPU/GPU clock scaling &amp; scheduling delay, 3D spatial acoustics, auto-numbered [b]NET-01 / NET-02[/b] identities, and lossless [b]Bridged Network Hold &amp; Merge Wizard[/b].
-[*][b]MSR-VE, Site VLANs &amp; Living R&amp;D Labs:[/b] Site-wide 802.1Q VLANs &amp; WAN QoS, 3-node Quorum HA, Host Affinity, Maintenance Mode, encrypted multi-site tunnels, and dedicated [b]R&amp;D Lab[/b] clusters across a 4-track, 17-node Tech Tree.
-[*][b]Solo or Multiplayer:[/b] Full Multiplayer &amp; save sync, low-GC sim ticks, and live [b]Mod Config[/b] tuning.
+[*][b]12 Stationeers Factions &amp; Story Contracts:[/b] Take on live faction tenders, multi-stage Story Arcs, continuous SLAs, and compute batch campaigns across 8 hosting specialties. Players can even add custom XML contract packs.
+[*][b]Real Stationeers Engineering:[/b] Pressurized cooling rooms (Power = Heat), real CPU/GPU clock scaling, 3D server room acoustics, IC10 pins, and native World Difficulty scaling (plus live Mod Config tuning).
+[*][b]Virtualization &amp; Living R&amp;D Labs:[/b] Group hardware into [b]MSR-VE[/b] clusters with VLANs, WAN QoS, 3-node HA, Maintenance Mode, and multi-site tunnels — or dedicate clusters as [b]R&amp;D Labs[/b] to unlock new firmware and Tier 2–4 hardware.
+[*][b]Solo &amp; Multiplayer Ready:[/b] Full Multiplayer support and persistent world saves.
 [/list]
 
 [h2]Quick Start[/h2]
 [olist]
-[*][b]Pressurize &amp; Wire:[/b] Place a [b]12U Server Rack[/b] in a sealed room (80+ kPa ideal), wire Power &amp; Data, and flip power ON.
+[*][b]Pressurize &amp; Wire:[/b] Place a [b]12U Server Rack[/b] in a sealed room, wire Power &amp; Data, and switch it ON.
 [*][b]Assemble &amp; Rack:[/b] Build a Compute Server on the Workbench and add a [b]2U Storage Server[/b] + [b]1U Network Chassis[/b].
-[*][b]Connect Console:[/b] Put any [b]NOC Motherboard[/b] in a wired Computer or Laptop and follow the Overview Checklist.
-[*][b]Host, Research &amp; Trade:[/b] Pool hardware in [b]MSR-VE[/b], sign faction tenders in [b]Contracts[/b], run [b]R&amp;D Labs[/b] in [b]Research[/b] for T2–T4 gear, and complete [b]Route Commissioning Trials[/b] in [b]Trading[/b] to call automated cargo shuttles!
+[*][b]Open the Console:[/b] Insert a [b]Rack Control Motherboard[/b] into a wired Computer or Laptop and follow the Overview Checklist.
+[*][b]Grow Your Datacenter:[/b] Host faction contracts, run R&amp;D Labs for higher tiers, and commission orbital freight routes to supply your base.
 [/olist]
 
 [h2]Required Mods[/h2]
 [list]
-[*][b]BepInEx 5 + StationeersLaunchPad[/b] — Mod loader &amp; recipe registration.
-[*][b]LibConstructReloaded[/b] (Workshop ID [b]3751750326[/b]) — Modular rack &amp; workbench mounting.
+[*][b]BepInEx 5 + StationeersLaunchPad[/b]
+[*][b]LibConstructReloaded[/b] (Workshop ID [b]3751750326[/b])
 [/list]
 
-[h2]In-Game Wiki &amp; Custom XML Packs[/h2]
-Press [b]F1[/b] in-game for full hardware specs &amp; recipes in [b]Stationpedia[/b]. Drop custom XML contract packs in [i]BepInEx/config/ModularServerRack/Contracts/[/i] ([i]docs/CUSTOM_CONTRACTS.md[/i] on GitHub).
-
-[h2]Source Code &amp; Contributions[/h2]
-Open source on GitHub: [url=https://github.com/Pwnisher1337/ModularServerRack]https://github.com/Pwnisher1337/ModularServerRack[/url]</Description>
+[h2]In-Game Guide &amp; Source[/h2]
+Press [b]F1[/b] in-game to browse full hardware specs and recipes in [b]Stationpedia[/b].
+Open source on GitHub (including custom XML contract docs): [url=https://github.com/Pwnisher1337/ModularServerRack]https://github.com/Pwnisher1337/ModularServerRack[/url]</Description>
   <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.7.0)</color></b>
-<i>Active Early Alpha — deterministic orbital freight, 12-faction story contracts, and living R&D labs are live!</i>
+<i>Active Early Alpha — feedback and screenshots are always welcome!</i>
 
-Turn a sealed wing of your base into a working off-world datacenter — earning credits, unlocking T2–T4 hardware, and running zero-RNG automated cargo shuttles straight to your Landing Pads.
+Turn a sealed wing of your base into a living off-world datacenter — hosting faction contracts, running R&D labs, and operating orbital freight shuttles straight to your landing pads.
 
 <b><color=#66D9FF>Highlights</color></b>
-• <b>Deterministic Orbital Freight & Trading (New!):</b> Complete 8 Faction Route Commissioning Trials to unlock zero-RNG automated Cargo Shuttles delivering exact unit counts of Ores, Ices, Base Kits, all 15 Seed Packs & Exotic Plants, Medical Gear, Bulk Gas/Cryo Tankers, and Classified Gear right to your 3D Landing Pads, Vending Machines, and Pad Gas Pipes.
-• <b>12 Official Factions, 200 XML Contracts & World Difficulty:</b> Rolling Tender Board, 36 Story Arc chapters, 24 Stationeers-humor contracts, Strict Dual-Gate T1–T4 progression, custom player XML contract packs, and automatic Creative/Easy/Normal/Stationeer world difficulty scaling.
-• <b>3-Motherboard NOC Wallboards & Modular Hardware:</b> Build multi-screen control rooms (Command, Monitoring, Operations) and assemble 1U/2U Compute, Storage, Network, and T2–T3 4U Blades across T1–T4 tiers with 3.0 s PSU Hold-Up and safe Bridged Network Hold/Merge.
-• <b>Real Physics, MSR-VE & Living R&D Labs:</b> Pressurized cooling (Power = Heat), Site-wide 802.1Q VLANs & WAN QoS, 3-node HA, Host Affinity, multi-site tunnels, 4-track/17-node R&D Lab clusters, 7-tab Console, and Diagnostic Tablet Cartridge.
-• <b>Multiplayer Ready:</b> Persistent world saves, low-GC sim ticks, and full Multiplayer sync, tunable live in <b>StationeersLaunchPad Mod Config</b>.
+• <b>Orbital Freight & Faction Trading:</b> Earn trade clearances on your servers and dispatch automated cargo shuttles directly to your Landing Pads, Vending Machines, and Pad Gas Pipes.
+• <b>12 Factions & Story Contracts:</b> Dynamic faction tender board, multi-stage Story Arcs, continuous SLAs, compute batch jobs, native World Difficulty scaling, and custom XML contract pack support.
+• <b>Modular Hardware & Control Rooms:</b> Build 1U/2U servers, storage arrays, network chassis, 4U blade enclosures, 3-Motherboard NOC wallboards, and a handheld Diagnostic Tablet Cartridge.
+• <b>Real Engineering & MSR-VE:</b> Pressurized room cooling (Power = Heat), 3D rack acoustics, Site VLANs, 3-node HA, multi-site tunnels, and Living R&D Lab clusters unlocking Tier 2–4 parts.
+• <b>Multiplayer Ready:</b> Persistent world saves, Multiplayer sync, and live Mod Config tuning.
 
 <b><color=#66D9FF>Required Mods</color></b>
 • <b>BepInEx 5 + StationeersLaunchPad</b>
 • <b>LibConstructReloaded</b> (Workshop ID: 3751750326)
 
 <b><color=#66D9FF>In-Game Wiki (Stationpedia)</color></b>
-Press <b>F1</b> in-game to view full hardware specs, recipes, power draw, and tier stats in the built-in <b>Stationpedia</b>.
+Press <b>F1</b> in-game for full hardware specs and recipes.
 
 <b><color=#66D9FF>Source Code & Issues</color></b>
 https://github.com/Pwnisher1337/ModularServerRack]]></InGameDescription>
