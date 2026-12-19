@@ -53,8 +53,11 @@ namespace ModularServerRack.UI
             else if (grp.ComputeCount == 1)   { statusTag = "1 HOST";       statusCol = MsrImGuiStyle.TextSecondary; }
             else                              { statusTag = $"{grp.OnlineComputeCount}/{grp.ComputeCount} NODES"; statusCol = MsrImGuiStyle.TextSecondary; }
 
+            int clstColIdx = MsrHypervisorEngine.GetClusterColorIndex(snap.ScopeId, grp.GroupName);
+            bool hasClstCol = MsrPaintColors.IsValid(clstColIdx);
             Vector4 stripeCol = hasCritical ? MsrImGuiStyle.StatusErr
                               : hasWarn ? MsrImGuiStyle.StatusWarn
+                              : hasClstCol ? MsrPaintColors.GetReadableAccent(clstColIdx)
                               : isLab ? MsrImGuiStyle.AccentCyan
                               : dedLease != null ? MsrImGuiStyle.GetTierVec(4)
                               : MsrImGuiStyle.AccentOrange;
@@ -83,14 +86,29 @@ namespace ModularServerRack.UI
             dl.AddRectFilled(pMin, pMax, MsrImGuiStyle.ToU32(bgCol), 5f);
             dl.AddRectFilled(pMin, new Vector2(pMin.x + 3.5f, pMax.y), MsrImGuiStyle.ToU32(stripeCol), 5f);
             dl.AddRect(pMin, pMax, MsrImGuiStyle.ToU32(borderCol), 5f, ImDrawFlags.None, 1f);
+            if (hasClstCol)
+                MsrPaintColors.DrawTopPaintRail(dl, pMin, pMax, clstColIdx, insetLeft: 10f, insetRight: 10f, height: 2f);
 
             const float padL = 13f;
             const float padR = 10f;
             float lh = MsrImGuiWidgets.LineHeight;
             float y1 = pMin.y + 8f;
 
-            // Row 1: Health dot + Cluster Name (+ Remote Site tag) + Right Status Pill
-            dl.AddCircleFilled(new Vector2(pMin.x + padL + 3f, y1 + lh * 0.5f), 3.5f, MsrImGuiStyle.ToU32(dotCol));
+            // Row 1: Cluster swatch (or health dot) + Cluster Name (+ Remote Site tag) + Right Status Pill
+            float nameX;
+            if (hasClstCol && !hasCritical)
+            {
+                float chipSz = Mathf.Clamp(Mathf.Floor(lh * 0.44f), 8f, 11f);
+                float chipX = pMin.x + padL;
+                float chipY = y1 + Mathf.Floor((lh - chipSz) * 0.5f);
+                MsrPaintColors.DrawSwatchChip(dl, new Vector2(chipX, chipY), new Vector2(chipX + chipSz, chipY + chipSz), clstColIdx, 2f);
+                nameX = chipX + chipSz + 6f;
+            }
+            else
+            {
+                dl.AddCircleFilled(new Vector2(pMin.x + padL + 3f, y1 + lh * 0.5f), 3.5f, MsrImGuiStyle.ToU32(dotCol));
+                nameX = pMin.x + padL + 12f;
+            }
 
             Vector2 pillTxtSz = ImGui.CalcTextSize(statusTag);
             float pillW = pillTxtSz.x + 12f;
@@ -104,7 +122,6 @@ namespace ModularServerRack.UI
             dl.AddRect(new Vector2(pillX, pillY), new Vector2(pillX + pillW, pillY + pillH), MsrImGuiStyle.ToU32(pillBd), 3f, ImDrawFlags.None, 1f);
             dl.AddText(new Vector2(pillX + 6f, y1), MsrImGuiStyle.ToU32(statusCol), statusTag);
 
-            float nameX = pMin.x + padL + 12f;
             string titleStr = isRemote && !string.IsNullOrEmpty(siteLabel) ? $"{grp.GroupName}  ({siteLabel})" : grp.GroupName;
             float nameBudget = Mathf.Max(60f, pillX - nameX - 8f);
             dl.AddText(new Vector2(nameX, y1), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), MsrImGuiWidgets.TruncateToWidth(titleStr, nameBudget));

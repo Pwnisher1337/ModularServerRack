@@ -162,8 +162,8 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap = ctx.Snapshot;
             float sw = MsrUiRuntime.ScreenWidth;
             float sh = MsrUiRuntime.ScreenHeight;
-            float w = Mathf.Clamp(980f, 680f, sw * 0.90f);
-            float h = Mathf.Clamp(560f, 430f, sh * 0.88f);
+            float w = Mathf.Clamp(1180f, 760f, sw * 0.92f);
+            float h = Mathf.Clamp(740f, 500f, sh * 0.88f);
 
             ImGui.SetNextWindowSize(new Vector2(w, h), ImGuiCond.Appearing);
             ImGui.SetNextWindowPos(new Vector2((sw - w) * 0.5f, (sh - h) * 0.5f), ImGuiCond.Appearing);
@@ -507,8 +507,10 @@ namespace ModularServerRack.UI
                         if (route.RequiresBreathableHangar || selectedPad.IsBreathableHangar)
                         {
                             MsrImGuiWidgets.Badge(
-                                selectedPad.IsBreathableHangar ? "BREATHABLE OK" : "NOT BREATHABLE",
-                                selectedPad.IsBreathableHangar ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusErr);
+                                selectedPad.IsBreathableHangar ? "BREATHABLE OK" : "PRESSURIZE ON ARRIVAL",
+                                selectedPad.IsBreathableHangar ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn);
+                            if (ImGui.IsItemHovered() && !selectedPad.IsBreathableHangar)
+                                MsrImGuiWidgets.SetHoverHint("Vacuum hangar is ready to open doors for landing. After touchdown, seal and pressurize to breathable O2 so the shuttle opens its cargo bay.", MsrHintTone.Info, "HANGAR");
                             ImGui.SameLine(0f, 5f);
                         }
 
@@ -541,6 +543,32 @@ namespace ModularServerRack.UI
                         MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary,
                             $"{selectedPad.AtmosphereNote}  ·  Std Vending: {selectedPad.StandardFreeSlots}/{selectedPad.StandardTotalSlots}  ·  Refrig: {selectedPad.RefrigeratedFreeSlots}/{selectedPad.RefrigeratedTotalSlots}  ·  Est. Transit {FormatEta(transitSec)} + ~{FormatEta(estUnloadSec)} unload",
                             Mathf.Max(180f, ImGui.GetContentRegionAvail().x - padR));
+
+                        ImGui.Spacing();
+                        bool defaultHold = route.RequiresBreathableHangar || selectedPad.HasTaxiThreshold || selectedPad.IsBreathableHangar;
+                        bool hangarCtrl = MsrTradingEngine.GetPadHangarControl(selectedPad.PadCenterRefId, defaultIfUnset: defaultHold);
+                        if (ctx.ViewOnly) ImGui.BeginDisabled(true);
+                        if (ImGui.Checkbox("Hangar Control — Hold in Orbit & Before Liftoff##PopupHangarCtrl", ref hangarCtrl) &&
+                            !ctx.GuardPreviewMutation("Toggle Hangar Control"))
+                        {
+                            selectedPad.HangarControlEnabled = hangarCtrl;
+                            if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
+                                ctx.Motherboard.SendSetPadHangarControl(selectedPad.PadCenterRefId, hangarCtrl);
+                            else
+                                MsrTradingEngine.SetPadHangarControl(selectedPad.PadCenterRefId, hangarCtrl);
+                            ctx.RequestRefresh();
+                        }
+                        if (ctx.ViewOnly) ImGui.EndDisabled();
+                        if (ImGui.IsItemHovered())
+                        {
+                            MsrImGuiWidgets.SetHoverHint(
+                                "When checked, shuttles hold in orbit before landing and on-pad after unloading so you can depressurize/pressurize your hangar. Release via Console or IC10 Activate = 1 (Landing Pad Mode: 3 = Holding, 2 = Moving, 4 = Landed).",
+                                MsrHintTone.Info, "HANGAR / IC10");
+                        }
+                        ImGui.SameLine(0f, 10f);
+                        MsrImGuiWidgets.TextColored(
+                            hangarCtrl ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted,
+                            hangarCtrl ? "Console or IC10 Activate=1" : "Auto Land & Depart (Open Pad)");
                     }
                 });
         }

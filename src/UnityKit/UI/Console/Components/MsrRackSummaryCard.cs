@@ -35,6 +35,8 @@ namespace ModularServerRack.UI
             Vector4 border = hovered ? accent : MsrImGuiStyle.BorderSubtle;
 
             dl.AddRectFilled(pMin, pMax, MsrImGuiStyle.ToU32(bg), 4f);
+            if (MsrPaintColors.IsCustomPainted(rack.PaintColorIndex))
+                MsrPaintColors.DrawTopPaintRail(dl, pMin, pMax, rack.PaintColorIndex, insetLeft: 10f, insetRight: 10f, height: 2f);
             if (faulted)
                 dl.AddRectFilled(pMin, new Vector2(pMin.x + 3f, pMax.y), MsrImGuiStyle.ToU32(stCol), 4f);
             dl.AddRect(pMin, pMax, MsrImGuiStyle.ToU32(border), 4f, ImDrawFlags.None, 1f);
@@ -134,7 +136,8 @@ namespace ModularServerRack.UI
                 rightTagColor: faulted ? MsrImGuiStyle.StatusErr : MsrConsoleFormatters.GetThermalColor(rack.ThermalStatus),
                 borderColor: borderTint,
                 progressFrac: rack.IsOnline || faulted ? (float?)barFrac : null,
-                progressColor: barCol);
+                progressColor: barCol,
+                paintColorIndex: rack.PaintColorIndex);
         }
     }
 }

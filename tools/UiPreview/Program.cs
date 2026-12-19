@@ -475,6 +475,28 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
+                    FileName = "02e_Hardware_RackOrder.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HardwareAssignPopup.Close();
+                        c.SwitchTab(MsrConsoleTabId.Hardware);
+                        MsrDatacenterConsole.SetPreviewRackOrderMode(true);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "02f_Hardware_AutoNameRacks.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HardwareAssignPopup.Close();
+                        c.SwitchTab(MsrConsoleTabId.Hardware);
+                        MsrDatacenterConsole.SetPreviewRackOrderMode(true);
+                        c.AutoNamePopup.OpenForSiteRacks(s.PrimarySnapshot);
+                        c.AutoNamePopup.PreviewSelectRange(s.PrimarySnapshot, startIdx: 1, count: 2);
+                    }
+                },
+                new CaptureShot
+                {
                     FileName = "03_MsrVe_Datacenter.png",
                     Configure = (c, s) =>
                     {
@@ -490,14 +512,95 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
-                    FileName = "04_MsrVe_Cluster.png",
+                    FileName = "04a_MsrVe_ClusterSummary.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HostMigratePopup.Close();
+                        c.ClusterCreatePopup.Close();
+                        if (!string.IsNullOrEmpty(firstCluster))
+                            c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterRoot, s.PrimarySnapshot.ScopeId);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04f_MsrVe_ClusterPolicies.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HostMigratePopup.Close();
+                        c.ClusterCreatePopup.Close();
+                        if (!string.IsNullOrEmpty(firstCluster))
+                            c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterPolicies, s.PrimarySnapshot.ScopeId);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04g_MsrVe_CreateStep1.png",
                     Configure = (c, s) =>
                     {
                         c.HostMigratePopup.Close();
                         if (!string.IsNullOrEmpty(firstCluster))
+                            c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterRoot, s.PrimarySnapshot.ScopeId);
+                        c.ClusterCreatePopup.Open(s.PrimarySnapshot, initialStep: 0);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04h_MsrVe_CreateStep2.png",
+                    Configure = (c, s) =>
+                    {
+                        c.ClusterCreatePopup.Open(s.PrimarySnapshot, initialStep: 1);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04i_MsrVe_CreateStep3.png",
+                    Configure = (c, s) =>
+                    {
+                        c.ClusterCreatePopup.Open(s.PrimarySnapshot, initialStep: 2);
+                        c.ClusterCreatePopup.PreviewSelectAllWithAutoName(s.PrimarySnapshot, useClusterPrefix: true);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04_MsrVe_Cluster.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HostMigratePopup.Close();
+                        c.ClusterCreatePopup.Close();
+                        MsrDatacenterConsole.SetPreviewNodesGroupByRack(false);
+                        if (!string.IsNullOrEmpty(firstCluster))
                             c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterNodes, s.PrimarySnapshot.ScopeId);
                         else
                             c.OpenCluster(string.Empty, MsrVeNodeKind.SiteUnassigned, s.PrimarySnapshot.ScopeId);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04j_MsrVe_NodesByRack.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HostMigratePopup.Close();
+                        c.ClusterCreatePopup.Close();
+                        MsrDatacenterConsole.SetPreviewNodesGroupByRack(true);
+                        if (!string.IsNullOrEmpty(firstCluster))
+                            c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterNodes, s.PrimarySnapshot.ScopeId);
+                        else
+                            c.OpenCluster(string.Empty, MsrVeNodeKind.SiteUnassigned, s.PrimarySnapshot.ScopeId);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04k_MsrVe_AutoNamePopover.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HostMigratePopup.Close();
+                        c.ClusterCreatePopup.Close();
+                        MsrDatacenterConsole.SetPreviewNodesGroupByRack(false);
+                        if (!string.IsNullOrEmpty(firstCluster))
+                        {
+                            c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterPolicies, s.PrimarySnapshot.ScopeId);
+                            c.AutoNamePopup.OpenForCluster(s.PrimarySnapshot, firstCluster);
+                        }
                     }
                 },
                 new CaptureShot
@@ -831,10 +934,13 @@ namespace ModularServerRack.UiPreview
 
                 ctx.Snapshot = scenario.PrimarySnapshot;
                 ctx.HardwareAssignPopup.Close();
+                ctx.ClusterCreatePopup.Close();
+                ctx.AutoNamePopup.Close();
                 ctx.ContractDeployPopup.Close();
                 ctx.HostMigratePopup.Close();
                 ctx.ComponentGallery.Close();
                 ctx.ComponentGallery.PinFullscreen = false;
+                MsrDatacenterConsole.SetPreviewRackOrderMode(false);
                 shot.Configure(ctx, scenario);
 
                 // Warm up 4 frames so ImGui auto-sized tables, clippers, and child heights settle cleanly

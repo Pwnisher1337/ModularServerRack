@@ -262,14 +262,15 @@ namespace ModularServerRack.Simulation
             {
                 MsrVeClusterConfig cfg = kv.Value;
                 if (cfg == null) continue;
-                sb.AppendLine(string.Format(inv, "CLST|{0}|{1}|{2}|{3:R}|{4}|{5}|{6}",
+                sb.AppendLine(string.Format(inv, "CLST|{0}|{1}|{2}|{3:R}|{4}|{5}|{6}|{7}",
                     Esc(kv.Key),
                     MsrHypervisorContext.NormalizeOvercommitRatio(cfg.OvercommitRatio),
                     (int)cfg.PlacementPolicy,
                     MsrHypervisorContext.NormalizeSanThinRatio(cfg.SanThinRatio),
                     (int)cfg.HaPolicy,
                     (int)cfg.DrsMode,
-                    (int)cfg.Role));
+                    (int)cfg.Role,
+                    MsrHypervisorContext.NormalizeClusterColorIndex(cfg.ColorIndex)));
             }
 
             foreach (var kv in MsrHypervisorContext.SiteNetworkConfigs)
@@ -287,6 +288,18 @@ namespace ModularServerRack.Simulation
                     if (vlan == null) continue;
                     sb.AppendLine(string.Format(inv, "SVLAN|{0}|{1}|{2}|{3}|{4}|{5}",
                         kv.Key, vlan.VlanId, Esc(vlan.Name), (int)vlan.RoutingMode, (int)vlan.TenancyMode, vlan.WanQosCapPct));
+                }
+                if (kv.Key > 0L && siteCfg.RackOrder.Count > 0)
+                {
+                    sb.Append("RORD|");
+                    sb.Append(kv.Key.ToString(inv));
+                    sb.Append('|');
+                    for (int ri = 0; ri < siteCfg.RackOrder.Count; ri++)
+                    {
+                        if (ri > 0) sb.Append(',');
+                        sb.Append(siteCfg.RackOrder[ri].ToString(inv));
+                    }
+                    sb.AppendLine();
                 }
             }
 
@@ -910,6 +923,9 @@ namespace ModularServerRack.Simulation
                                 cfg.Role = (p.Length >= 8 && ParseInt(p[7]) == (int)MsrClusterRole.ResearchLab)
                                     ? MsrClusterRole.ResearchLab
                                     : MsrClusterRole.Production;
+                                cfg.ColorIndex = p.Length >= 9
+                                    ? MsrHypervisorContext.NormalizeClusterColorIndex(ParseInt(p[8], -1))
+                                    : -1;
                             }
                         }
                         break;
@@ -929,6 +945,29 @@ namespace ModularServerRack.Simulation
                                         MsrHypervisorContext.NextSiteNumber = siteNum + 1;
                                 }
                                 siteCfg.CustomSiteName = MsrSiteNetworkConfig.SanitizeSiteName(Unesc(p[3]));
+                            }
+                        }
+                        break;
+
+                    case "RORD":
+                        if (p.Length >= 3)
+                        {
+                            long rordScope = ParseLong(p[1]);
+                            MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(rordScope);
+                            if (siteCfg != null)
+                            {
+                                string rawIds = p[2];
+                                var parsedIds = new List<long>();
+                                if (!string.IsNullOrWhiteSpace(rawIds))
+                                {
+                                    string[] tokens = rawIds.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                                    for (int ti = 0; ti < tokens.Length; ti++)
+                                    {
+                                        long rid = ParseLong(tokens[ti]);
+                                        if (rid != 0L) parsedIds.Add(rid);
+                                    }
+                                }
+                                siteCfg.SetRackOrder(parsedIds);
                             }
                         }
                         break;
@@ -1214,6 +1253,7 @@ namespace ModularServerRack.Simulation
                         break;
 
                     case "TRUN":
+                    case "TRPD":
                     case "TRDL":
                     case "TRLN":
                     case "TRHS":

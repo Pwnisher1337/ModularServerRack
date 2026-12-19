@@ -93,6 +93,11 @@ namespace ModularServerRack.UI
         private const int CmdDispatchFreightOrder    = 1046;
         private const int CmdRecallFreightShuttle    = 1047;
         private const int CmdCreativeSetRoute        = 1048;
+        private const int CmdGrantShuttleClearance   = 1049;
+        private const int CmdSetPadHangarControl     = 1050;
+        private const int CmdSetClusterColor         = 1051;
+        private const int CmdCreateClusterConfigured = 1052;
+        private const int CmdSetSiteRackOrder        = 1053;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -669,6 +674,64 @@ namespace ModularServerRack.UI
             UseComputer(CmdSetClusterHaAndDrs, ReferenceId, anchorId, packed, sendToAll: true, text: cleanCluster);
         }
 
+        internal void SendSetClusterColor(MsrRack12U anchorRack, string clusterName, int colorIndex)
+        {
+            if (!CanControl(out _)) return;
+            string cleanCluster = MsrServerGroups.SanitizeGroupName(clusterName);
+            if (string.IsNullOrEmpty(cleanCluster)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            UseComputer(CmdSetClusterColor, ReferenceId, anchorId, MsrPaintColors.Normalize(colorIndex), sendToAll: true, text: cleanCluster);
+        }
+
+        internal void SendCreateClusterConfigured(
+            MsrRack12U anchorRack,
+            string clusterName,
+            int colorIndex,
+            MsrClusterRole role,
+            MsrClusterHaPolicy haPolicy,
+            MsrClusterDrsMode drsMode,
+            int overcommitRatio,
+            MsrPlacementPolicy placementPolicy,
+            float sanThinRatio)
+        {
+            if (!CanControl(out _)) return;
+            string clean = MsrServerGroups.SanitizeGroupName(clusterName);
+            if (string.IsNullOrEmpty(clean)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            int thinX10 = Mathf.RoundToInt(MsrHypervisorEngine.NormalizeSanThinRatio(sanThinRatio) * 10f);
+            string payload = string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                "{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}",
+                clean,
+                MsrPaintColors.Normalize(colorIndex),
+                (int)role,
+                (int)haPolicy,
+                (int)drsMode,
+                MsrHypervisorEngine.NormalizeOvercommitRatio(overcommitRatio),
+                (int)placementPolicy,
+                thinX10);
+            UseComputer(CmdCreateClusterConfigured, ReferenceId, anchorId, 0, sendToAll: true, text: payload);
+        }
+
+        internal void SendSetSiteRackOrder(MsrRack12U anchorRack, IReadOnlyList<long> orderedRackIds)
+        {
+            if (!CanControl(out _)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            string payload = string.Empty;
+            if (orderedRackIds != null && orderedRackIds.Count > 0)
+            {
+                var sb = new System.Text.StringBuilder(orderedRackIds.Count * 12);
+                for (int i = 0; i < orderedRackIds.Count; i++)
+                {
+                    if (orderedRackIds[i] == 0L) continue;
+                    if (sb.Length > 0) sb.Append(',');
+                    sb.Append(orderedRackIds[i].ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+                payload = sb.ToString();
+            }
+            UseComputer(CmdSetSiteRackOrder, ReferenceId, anchorId, 0, sendToAll: true, text: payload);
+        }
+
         internal void SendForceRecoverSplitQuorum(MsrRack12U anchorRack, string clusterName)
         {
             if (!CanControl(out _)) return;
@@ -855,6 +918,19 @@ namespace ModularServerRack.UI
             UseComputer(CmdRecallFreightShuttle, ReferenceId, 0L, deliveryId, sendToAll: true, text: string.Empty);
         }
 
+        internal void SendGrantShuttleClearance(int deliveryId)
+        {
+            if (deliveryId <= 0 || !CanControl(out _)) return;
+            UseComputer(CmdGrantShuttleClearance, ReferenceId, 0L, deliveryId, sendToAll: true, text: string.Empty);
+        }
+
+        internal void SendSetPadHangarControl(long padCenterRefId, bool enabled)
+        {
+            if (padCenterRefId == 0L || !CanControl(out _)) return;
+            UseComputer(CmdSetPadHangarControl, ReferenceId, 0L, enabled ? 1 : 0, sendToAll: true,
+                text: padCenterRefId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         internal void SendCreativeSetRouteCommissioned(string routeId, bool unlocked)
         {
             if (string.IsNullOrEmpty(routeId) || !CanControl(out _) || !WorldManager.IsCreative()) return;
@@ -888,7 +964,7 @@ namespace ModularServerRack.UI
         /// empty string resets to default display name; syncs in both Singleplayer and Multiplayer AND updates
         /// the physical 3D MsrLabellerNameplate on the rack/server in-world!).
         /// </summary>
-        internal void SendRenameThing(Thing target, string rawName)
+        internal void SendRenameThing(Thing target, string rawName, bool refreshNow = true)
         {
             if (target == null || target.IsBeingDestroyed || !CanControl(out _)) return;
 
@@ -913,7 +989,8 @@ namespace ModularServerRack.UI
             else
                 NetworkClient.RenameThing(target.ReferenceId, cleaned);
 
-            RefreshMonitorNow(force: true);
+            if (refreshNow)
+                RefreshMonitorNow(force: true);
         }
 
         public override void MotherboardCommand(int command, Thing reference, int referenceInt, string text)
@@ -1782,6 +1859,113 @@ namespace ModularServerRack.UI
                 {
                     if (GameManager.RunSimulation && WorldManager.IsCreative() && !string.IsNullOrEmpty(text))
                         MsrTradingEngine.CreativeSetRouteCommissioned(text, referenceInt != 0, out _);
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdSetClusterColor:
+                {
+                    if (GameManager.RunSimulation && !string.IsNullOrEmpty(text))
+                    {
+                        if (reference is MsrRack12U anchor && !IsAuthorizedTargetRack(anchor)) return;
+                        ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
+                        string cluster = MsrServerGroups.SanitizeGroupName(text);
+                        if (!string.IsNullOrEmpty(cluster))
+                        {
+                            MsrHypervisorEngine.SetClusterColorIndex(scopeId, cluster, referenceInt);
+                            MsrHypervisorEngine.RequestImmediateNetworkSync();
+                        }
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdCreateClusterConfigured:
+                {
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        if (reference is MsrRack12U anchor && !IsAuthorizedTargetRack(anchor)) return;
+                        string[] parts = text.Split('|');
+                        string clean = parts.Length >= 1 ? MsrServerGroups.SanitizeGroupName(parts[0]) : string.Empty;
+                        if (!string.IsNullOrEmpty(clean))
+                        {
+                            AddDefinedGroupLocal(clean);
+                            if (GameManager.RunSimulation)
+                            {
+                                ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
+                                int colorIdx = parts.Length >= 2 && int.TryParse(parts[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int cVal) ? cVal : -1;
+                                int roleInt = parts.Length >= 3 && int.TryParse(parts[2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int rVal) ? rVal : 0;
+                                int haInt = parts.Length >= 4 && int.TryParse(parts[3], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int hVal) ? hVal : 0;
+                                int drsInt = parts.Length >= 5 && int.TryParse(parts[4], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int dVal) ? dVal : 0;
+                                int ovcInt = parts.Length >= 6 && int.TryParse(parts[5], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int oVal) ? oVal : MsrHypervisorEngine.DefaultOvercommitRatio;
+                                int polInt = parts.Length >= 7 && int.TryParse(parts[6], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int pVal) ? pVal : 0;
+                                int thinX10 = parts.Length >= 8 && int.TryParse(parts[7], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int tVal) ? tVal : 10;
+
+                                MsrClusterHaPolicy ha = haInt == (int)MsrClusterHaPolicy.Disabled
+                                    ? MsrClusterHaPolicy.Disabled
+                                    : MsrClusterHaPolicy.AutoQuorum;
+                                MsrClusterDrsMode drs = drsInt == (int)MsrClusterDrsMode.AutoLatencyAware &&
+                                                        MsrResearchEngine.IsUnlocked(MsrResearchNodeId.AutoDrs)
+                                    ? MsrClusterDrsMode.AutoLatencyAware
+                                    : MsrClusterDrsMode.Manual;
+
+                                MsrHypervisorEngine.SetClusterColorIndex(scopeId, clean, colorIdx);
+                                MsrHypervisorEngine.SetClusterHaPolicy(scopeId, clean, ha);
+                                MsrHypervisorEngine.SetClusterDrsMode(scopeId, clean, drs);
+                                MsrHypervisorEngine.SetGroupOvercommitRatio(scopeId, clean, ovcInt);
+                                MsrHypervisorEngine.SetGroupPlacementPolicy(scopeId, clean, MsrHypervisorEngine.NormalizePlacementPolicy(polInt));
+                                MsrHypervisorEngine.SetGroupSanThinRatio(scopeId, clean, thinX10 / 10f);
+                                if (roleInt == (int)MsrClusterRole.ResearchLab)
+                                    MsrHypervisorEngine.SetClusterRole(scopeId, clean, MsrClusterRole.ResearchLab, out _);
+                                else
+                                    MsrHypervisorEngine.SetClusterRole(scopeId, clean, MsrClusterRole.Production, out _);
+                                MsrHypervisorEngine.RequestImmediateNetworkSync();
+                            }
+                        }
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdSetSiteRackOrder:
+                {
+                    if (reference is MsrRack12U anchor && !IsAuthorizedTargetRack(anchor)) return;
+                    if (GameManager.RunSimulation)
+                    {
+                        ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
+                        var ordered = new List<long>();
+                        if (!string.IsNullOrWhiteSpace(text))
+                        {
+                            string[] tokens = text.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                            for (int ti = 0; ti < tokens.Length; ti++)
+                            {
+                                if (long.TryParse(tokens[ti].Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long rid) && rid != 0L)
+                                    ordered.Add(rid);
+                            }
+                        }
+                        if (MsrHypervisorEngine.SetSiteRackOrder(scopeId, ordered))
+                            MsrHypervisorEngine.RequestImmediateNetworkSync();
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdGrantShuttleClearance:
+                {
+                    if (GameManager.RunSimulation)
+                        MsrTradingEngine.GrantShuttleClearance(referenceInt, out _);
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdSetPadHangarControl:
+                {
+                    if (GameManager.RunSimulation && !string.IsNullOrEmpty(text) &&
+                        long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long padRefId) &&
+                        padRefId != 0L)
+                    {
+                        MsrTradingEngine.SetPadHangarControl(padRefId, referenceInt != 0);
+                    }
                     RefreshMonitorNow(force: true);
                     return;
                 }

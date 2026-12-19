@@ -26,6 +26,8 @@ namespace ModularServerRack
         private static readonly Dictionary<MaterialRole, Material> RoleMaterials = new Dictionary<MaterialRole, Material>();
         private static readonly Dictionary<MaterialRole, Material> UnlitLedMaterials = new Dictionary<MaterialRole, Material>();
         private static readonly Dictionary<Material, Material> MattePaintCache = new Dictionary<Material, Material>();
+        private static readonly Dictionary<Material, Material> MatteSourceCache = new Dictionary<Material, Material>();
+        private static MaterialPropertyBlock _paintSyncMpb;
         private static readonly Dictionary<string, (Mesh mesh, Material[] materials)> CroppedLugCache =
             new Dictionary<string, (Mesh, Material[])>();
 
@@ -49,6 +51,7 @@ namespace ModularServerRack
             RoleMaterials.Clear();
             UnlitLedMaterials.Clear();
             MattePaintCache.Clear();
+            MatteSourceCache.Clear();
             CroppedLugCache.Clear();
 
             // 1. Live native PaintableMaterial — match vanilla StructureBatteryLarge / APC / Locker (ColorWhite!)
@@ -127,12 +130,74 @@ namespace ModularServerRack
         }
 
         /// <summary>
-        /// Returns a cached dead-matte powder-coat copy of any Stationeers paint material (ColorWhite, ColorBlue, etc.),
+        /// Returns true when a standalone (non-Texture2DArray) Stationeers paint material is metallic
+        /// (e.g. ColorYellowMetallic, ColorWhiteMetallic, ColorBrownMetallic, ColorBlackMetallic).
+        /// </summary>
+        public static bool IsMetallicMaterial(Material mat)
+        {
+            if (mat == null || mat.mainTexture is Texture2DArray) return false;
+            if (!string.IsNullOrEmpty(mat.name) &&
+                (mat.name.IndexOf("Metallic", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 mat.name.IndexOf("Metalic", StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return true;
+            }
+            if (mat.IsKeywordEnabled("_METALLICGLOSSMAP"))
+                return true;
+            if (mat.HasProperty("_MetallicGlossMap") && mat.GetTexture("_MetallicGlossMap") != null)
+                return true;
+            if (mat.HasProperty("_Metallic") && mat.GetFloat("_Metallic") > 0.25f)
+                return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Returns true when the active Stationeers ColorSwatch is a metallic spray paint
+        /// (Obsidian, Silver, Bronze, Gold — marked PaintOnly in GameManager.CustomColors).
+        /// </summary>
+        public static bool IsMetallicPaint(ColorSwatch swatch)
+        {
+            if (swatch == null) return false;
+            if (swatch.PaintOnly) return true;
+            if (!string.IsNullOrEmpty(swatch.Name) &&
+                swatch.Name.IndexOf("Metal", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+            return swatch.Normal != null && IsMetallicMaterial(swatch.Normal);
+        }
+
+        /// <summary>
+        /// Resolves the appropriate hull paint material for a given active swatch:
+        ///   - Metallic spray paints: preserves Stationeers' native reflective metallic shader (TextureArrayColorSwatch / Normal)
+        ///   - Standard 12 paints: returns the cached dead-matte powder-coat copy to prevent plastic glare on flat chassis panels
+        /// </summary>
+        public static Material GetPaintMaterial(Material source, ColorSwatch swatch)
+        {
+            if (source == null || IsHeadless) return source;
+            if (IsMetallicPaint(swatch))
+            {
+                if (source.mainTexture is Texture2DArray)
+                {
+                    Material nativeTexArray = GameManager.GetTextureArrayColorMaterial();
+                    if (nativeTexArray != null) return nativeTexArray;
+                }
+                if (MatteSourceCache.TryGetValue(source, out Material orig) && orig != null)
+                    return orig;
+                return source;
+            }
+            return GetMattePaintMaterial(source);
+        }
+
+        /// <summary>
+        /// Returns a cached dead-matte powder-coat copy of any standard Stationeers paint material (ColorWhite, ColorBlue, etc.),
         /// eliminating harsh plastic specular glare on large flat chassis panels while keeping full Spray Can color fidelity.
+        /// Standalone metallic materials are returned untouched.
         /// </summary>
         public static Material GetMattePaintMaterial(Material source)
         {
             if (source == null || IsHeadless) return source;
+            if (IsMetallicMaterial(source)) return source;
             if (MattePaintCache.TryGetValue(source, out Material cached) && cached != null)
                 return cached;
 
@@ -154,17 +219,22 @@ namespace ModularServerRack
             matte.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
 
             MattePaintCache[source] = matte;
+            MatteSourceCache[matte] = source;
             return matte;
         }
 
         /// <summary>
-        /// Replaces any vanilla glossy Color* paint material slot on a procedural MeshRenderer with its cached matte copy.
-        /// Safely ignores cloned vanilla parts (SwitchOnOff, PowerLug, DataLug) and TextMesh labels.
+        /// Syncs paintable hull submeshes on a procedural MeshRenderer to match the Thing's active ColorSwatch:
+        ///   - Standard non-metallic paints: dead-matte powder-coat copy (MSR_Matte_*)
+        ///   - Metallic spray paints (PaintOnly / Metallic*): restores Stationeers' native TextureArrayColorSwatch
+        ///     (or native metallic swatch material) so _MetallicArray, smoothness, and reflection probes render authentically.
+        /// Safely ignores cloned vanilla parts (SwitchOnOff, PowerLug, DataLug), NotPaintable renderers, and TextMesh labels.
         /// </summary>
-        public static void ApplyMatteHull(MeshRenderer mr)
+        public static void ApplyPaintFinish(MeshRenderer mr, ColorSwatch swatch)
         {
             if (mr == null || IsHeadless) return;
             if (mr.GetComponent<TextMesh>() != null) return;
+            if (mr.gameObject.CompareTag("NotPaintable")) return;
             string n = mr.gameObject.name;
             if (n.StartsWith("Vanilla", StringComparison.Ordinal) || n == "SwitchOnOff" || n == "Switch" || n == "DynamicLeds")
                 return;
@@ -172,36 +242,100 @@ namespace ModularServerRack
             Material[] mats = mr.sharedMaterials;
             if (mats == null || mats.Length == 0) return;
 
+            bool isMetallic = IsMetallicPaint(swatch);
+            Material nativeTexArray = GameManager.GetTextureArrayColorMaterial();
+            int colorIndex = swatch != null ? swatch.Index : -1;
+
             bool changed = false;
+            int changedTexArrayMask = 0;
+
             for (int i = 0; i < mats.Length; i++)
             {
                 Material m = mats[i];
                 if (m == null) continue;
+
+                bool hasTrackedSource = MatteSourceCache.TryGetValue(m, out Material origSource);
+                bool isMatteWrapper = hasTrackedSource ||
+                    (m.name != null && m.name.StartsWith("MSR_Matte_", StringComparison.Ordinal));
+                bool isTexArray = m.mainTexture is Texture2DArray;
                 bool isStationeersPaint =
+                    isMatteWrapper ||
+                    isTexArray ||
                     m == PaintableMaterial ||
-                    m.mainTexture is Texture2DArray ||
                     (m.name != null && m.name.StartsWith("Color", StringComparison.Ordinal) && m.name.IndexOf("Emissive", StringComparison.OrdinalIgnoreCase) < 0);
-                if (isStationeersPaint)
+
+                if (!isStationeersPaint) continue;
+
+                Material desired;
+                if (isMetallic)
                 {
-                    Material matte = GetMattePaintMaterial(m);
-                    if (matte != m)
-                    {
-                        mats[i] = matte;
-                        changed = true;
-                    }
+                    if (isTexArray)
+                        desired = nativeTexArray != null ? nativeTexArray : (origSource ?? m);
+                    else if (origSource != null)
+                        desired = (swatch != null && swatch.Normal != null) ? swatch.Normal : origSource;
+                    else if (isMatteWrapper)
+                        desired = (swatch != null && swatch.Normal != null) ? swatch.Normal : (nativeTexArray ?? PaintableMaterial ?? m);
+                    else
+                        desired = m;
+                }
+                else
+                {
+                    Material baseMat = origSource ?? m;
+                    desired = GetMattePaintMaterial(baseMat);
+                }
+
+                if (desired != null && desired != m)
+                {
+                    mats[i] = desired;
+                    changed = true;
+                    if (desired.mainTexture is Texture2DArray && i < 31)
+                        changedTexArrayMask |= (1 << i);
                 }
             }
 
             if (changed)
+            {
                 mr.sharedMaterials = mats;
+
+                // Ensure _DiffuseIndex on the per-submesh MaterialPropertyBlock stays synced after material swaps
+                if (changedTexArrayMask != 0 && colorIndex >= 0)
+                {
+                    if (_paintSyncMpb == null)
+                        _paintSyncMpb = new MaterialPropertyBlock();
+                    for (int i = 0; i < mats.Length && i < 31; i++)
+                    {
+                        if ((changedTexArrayMask & (1 << i)) == 0) continue;
+                        mr.GetPropertyBlock(_paintSyncMpb, i);
+                        _paintSyncMpb.SetFloat(Thing.DiffuseIndexPropertyID, colorIndex);
+                        mr.SetPropertyBlock(_paintSyncMpb, i);
+                    }
+                }
+            }
         }
 
+        public static void ApplyMatteHull(MeshRenderer mr)
+        {
+            ApplyPaintFinish(mr, null);
+        }
+
+        /// <summary>
+        /// Syncs the hull paint finish (matte for standard paints, native reflective metallic for metallic spray paints)
+        /// across all MeshRenderers owned directly by <paramref name="thing"/>, without clobbering slotted child Things.
+        /// </summary>
         public static void ApplyMatteHullToThing(Thing thing)
         {
             if (thing == null || IsHeadless) return;
+            ColorSwatch swatch = thing.CustomColor;
             MeshRenderer[] renderers = thing.GetComponentsInChildren<MeshRenderer>(includeInactive: true);
             for (int i = 0; i < renderers.Length; i++)
-                ApplyMatteHull(renderers[i]);
+            {
+                MeshRenderer mr = renderers[i];
+                if (mr == null) continue;
+                Thing owner = mr.GetComponentInParent<Thing>();
+                if (owner != null && owner != thing)
+                    continue;
+                ApplyPaintFinish(mr, swatch);
+            }
         }
 
         public static Thing FindPrefab(IReadOnlyList<Thing> sourcePrefabs, string prefabName)

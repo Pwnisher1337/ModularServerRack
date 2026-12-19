@@ -38,6 +38,8 @@ namespace ModularServerRack.Simulation
 
         private static readonly HashSet<string> _commissionedRoutes =
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<long, bool> _padHangarControl =
+            new Dictionary<long, bool>();
         private static readonly List<MsrFreightDelivery> _activeDeliveries =
             new List<MsrFreightDelivery>(4);
         private static readonly List<MsrFreightHistoryEntry> _recentDeliveries =
@@ -111,6 +113,102 @@ namespace ModularServerRack.Simulation
             return false;
         }
 
+        public static bool HasShuttleAwaitingClearance(long scopeId = 0L)
+        {
+            for (int i = 0; i < _activeDeliveries.Count; i++)
+            {
+                MsrFreightDelivery d = _activeDeliveries[i];
+                if (d != null && d.IsActive && d.IsAwaitingClearance && (scopeId == 0L || d.NetworkScopeId == scopeId))
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool GetPadHangarControl(long padCenterRefId, bool defaultIfUnset = false)
+        {
+            if (padCenterRefId != 0L && _padHangarControl.TryGetValue(padCenterRefId, out bool saved))
+                return saved;
+            return defaultIfUnset;
+        }
+
+        public static void SetPadHangarControl(long padCenterRefId, bool enabled)
+        {
+            if (padCenterRefId == 0L) return;
+            _padHangarControl[padCenterRefId] = enabled;
+
+            MsrFreightDelivery active = FindActiveDeliveryForPad(padCenterRefId);
+            if (active != null && active.IsActive)
+            {
+                active.HoldForClearance = enabled;
+                if (!enabled)
+                {
+                    if (active.Phase == MsrFreightDeliveryPhase.HoldingOrbit)
+                        active.LandingCleared = true;
+                    else if (active.Phase == MsrFreightDeliveryPhase.AwaitingDeparture)
+                        active.DepartureCleared = true;
+                }
+            }
+
+            TradingRevision++;
+            MsrHypervisorContext.StateRevision++;
+            MsrHypervisorContext.RequestImmediateNetworkSync();
+        }
+
+        public static bool GrantShuttleClearance(int deliveryId, out string feedback)
+        {
+            for (int i = 0; i < _activeDeliveries.Count; i++)
+            {
+                MsrFreightDelivery d = _activeDeliveries[i];
+                if (d == null || d.DeliveryId != deliveryId || !d.IsActive) continue;
+
+                if (d.HoldingAtTaxiTile)
+                {
+                    d.TaxiClearanceGranted = true;
+                    d.StatusNote = "Taxi hold cleared — proceeding through hangar threshold...";
+                    TradingRevision++;
+                    MsrHypervisorContext.StateRevision++;
+                    MsrHypervisorContext.RequestImmediateNetworkSync();
+                    feedback = $"Cleared {d.FactionName} shuttle through taxi hold on '{d.PadName}'.";
+                    return true;
+                }
+
+                if (d.Phase == MsrFreightDeliveryPhase.HoldingOrbit)
+                {
+                    d.LandingCleared = true;
+                    d.StatusNote = "Landing clearance granted — starting atmospheric de-orbit...";
+                    TradingRevision++;
+                    MsrHypervisorContext.StateRevision++;
+                    MsrHypervisorContext.RequestImmediateNetworkSync();
+                    feedback = $"Cleared {d.FactionName} shuttle to land on '{d.PadName}'.";
+                    return true;
+                }
+
+                if (d.Phase == MsrFreightDeliveryPhase.AwaitingDeparture)
+                {
+                    d.DepartureCleared = true;
+                    d.StatusNote = "Liftoff clearance granted — departing to orbit...";
+                    TradingRevision++;
+                    MsrHypervisorContext.StateRevision++;
+                    MsrHypervisorContext.RequestImmediateNetworkSync();
+                    feedback = $"Cleared {d.FactionName} shuttle for liftoff from '{d.PadName}'.";
+                    return true;
+                }
+
+                feedback = "Shuttle is not currently holding for clearance.";
+                return false;
+            }
+
+            feedback = "Active freight shuttle not found.";
+            return false;
+        }
+
+        internal static void OnPadActivatePulsed(long padCenterRefId)
+        {
+            MsrFreightDelivery d = FindActiveDeliveryForPad(padCenterRefId);
+            if (d != null && d.IsActive && d.IsAwaitingClearance)
+                GrantShuttleClearance(d.DeliveryId, out _);
+        }
+
         public static void ResetAll()
         {
             for (int i = 0; i < _activeDeliveries.Count; i++)
@@ -123,6 +221,7 @@ namespace ModularServerRack.Simulation
                 }
             }
             _commissionedRoutes.Clear();
+            _padHangarControl.Clear();
             _activeDeliveries.Clear();
             _recentDeliveries.Clear();
             _nextDeliveryId = 1;
@@ -314,11 +413,8 @@ namespace ModularServerRack.Simulation
                 blockReason = $"Manifest ({totalStacks} {unitWord}) exceeds {MsrTradingCatalog.FormatPadSize(padSnap.MaxPadSize)} shuttle hold ({maxForPad} max).";
                 return false;
             }
-            if (route.RequiresBreathableHangar && !padSnap.IsBreathableHangar)
-            {
-                blockReason = $"Requires Pressurized Breathable Hangar — current pad: {padSnap.AtmosphereNote}.";
-                return false;
-            }
+            // Note: Breathable Hangar atmosphere is NOT required before dispatch so players can keep their
+            // Hangar depressurized for door opening & landing, then seal and pressurize once landed to unload!
             if (route.IsGasTankerRoute)
             {
                 if (!padSnap.HasGasConnector)
@@ -392,6 +488,8 @@ namespace ModularServerRack.Simulation
 
             float transitSec = MsrTradingCatalog.GetTransitDurationSeconds(reqPadSize);
             bool anyRefrig = route.RequiresRefrigeratedVending;
+            bool defaultHangarHold = route.RequiresBreathableHangar || padSnap.HasTaxiThreshold || padSnap.IsBreathableHangar;
+            bool holdForClearance = GetPadHangarControl(padSnap.PadCenterRefId, defaultIfUnset: defaultHangarHold);
             var delivery = new MsrFreightDelivery
             {
                 DeliveryId = _nextDeliveryId++,
@@ -405,6 +503,7 @@ namespace ModularServerRack.Simulation
                 RequiresRefrigeratedVending = anyRefrig,
                 IsGasTanker = route.IsGasTankerRoute,
                 Phase = MsrFreightDeliveryPhase.InTransit,
+                HoldForClearance = holdForClearance,
                 TransitTotalSec = transitSec,
                 TransitRemainingSec = transitSec,
                 StatusNote = $"{route.FactionName} {shuttleType} in orbital transit — ETA {FormatEta(transitSec)}",
@@ -446,6 +545,9 @@ namespace ModularServerRack.Simulation
             {
                 MsrFreightDelivery d = _activeDeliveries[i];
                 if (d == null || d.DeliveryId != deliveryId) continue;
+
+                if (d.Phase == MsrFreightDeliveryPhase.AwaitingDeparture)
+                    return GrantShuttleClearance(deliveryId, out feedback);
 
                 if (!d.IsActive || d.Phase == MsrFreightDeliveryPhase.Departing || d.Phase == MsrFreightDeliveryPhase.ClosingDoors)
                 {
@@ -507,6 +609,7 @@ namespace ModularServerRack.Simulation
                 {
                     if (del.RecallRequested)
                     {
+                        SetPadContactMode(pad, ContactStatus.NoContact);
                         AbortDeliveryWithRefund(del, pad: null, "Recalled during orbital transit");
                         _activeDeliveries.RemoveAt(i);
                         changed = true;
@@ -521,31 +624,44 @@ namespace ModularServerRack.Simulation
                         continue;
                     }
 
-                    // Transit complete — check pad clear & weather before starting atmospheric de-orbit
-                    bool hasThresh = pad.GetTaxiThresholdPiece(out _);
-                    if (!pad.OnOff || pad.Error != 0)
+                    // Hangar Control: hold cleanly in orbit until player clicks 'Clear to Land' or pulses Activate = 1
+                    if (del.HoldForClearance && !del.LandingCleared)
                     {
-                        del.StatusNote = $"Holding in high orbit — pad '{del.PadName}' is offline/error";
-                        changed = true;
-                        continue;
-                    }
-                    if (Weather.WeatherManager.IsWeatherEventRunning && !hasThresh)
-                    {
-                        del.StatusNote = "Holding in high orbit — waiting for storm to clear";
-                        changed = true;
-                        continue;
-                    }
-                    if (pad.CurrentTradingContact != null || (pad.Shuttle != null && !OwnsShuttle(pad.Shuttle)))
-                    {
-                        del.StatusNote = "Holding in high orbit — waiting for landing pad to clear";
+                        del.Phase = MsrFreightDeliveryPhase.HoldingOrbit;
+                        SetPadContactMode(pad, ContactStatus.Holding);
+                        del.StatusNote = "Holding in orbit — depressurize & open hangar door, then Clear to Land (or Activate = 1)";
                         changed = true;
                         continue;
                     }
 
-                    del.Phase = MsrFreightDeliveryPhase.Approaching;
-                    del.StatusNote = $"{del.FactionName} {del.ShuttleType} starting atmospheric de-orbit...";
-                    RunShuttleApproachAsync(del, pad).Forget();
+                    // Auto Open-Pad arrival: check pad clear & weather before starting atmospheric de-orbit
+                    if (!TryStartShuttleApproach(del, pad))
+                    {
+                        changed = true;
+                        continue;
+                    }
                     changed = true;
+                    continue;
+                }
+
+                // Phase 12: Holding in High Orbit awaiting operator / IC10 Landing Clearance
+                if (del.Phase == MsrFreightDeliveryPhase.HoldingOrbit)
+                {
+                    if (del.RecallRequested)
+                    {
+                        SetPadContactMode(pad, ContactStatus.NoContact);
+                        AbortDeliveryWithRefund(del, pad: null, "Recalled while holding in orbit");
+                        _activeDeliveries.RemoveAt(i);
+                        changed = true;
+                        continue;
+                    }
+
+                    SetPadContactMode(pad, ContactStatus.Holding);
+                    if (del.HoldForClearance && !del.LandingCleared)
+                        continue;
+
+                    if (TryStartShuttleApproach(del, pad))
+                        changed = true;
                     continue;
                 }
 
@@ -561,18 +677,32 @@ namespace ModularServerRack.Simulation
                     else if (del.Phase == MsrFreightDeliveryPhase.Unloading ||
                              del.Phase == MsrFreightDeliveryPhase.PausedVendingFull ||
                              del.Phase == MsrFreightDeliveryPhase.PausedAtmosphere ||
-                             del.Phase == MsrFreightDeliveryPhase.PausedPipeFull)
+                             del.Phase == MsrFreightDeliveryPhase.PausedPipeFull ||
+                             del.Phase == MsrFreightDeliveryPhase.AwaitingDeparture)
                     {
                         SpawnShuttleParkedOnPad(del, pad);
                     }
                     else if (del.Phase == MsrFreightDeliveryPhase.ClosingDoors ||
                              del.Phase == MsrFreightDeliveryPhase.Departing)
                     {
+                        SetPadContactMode(pad, ContactStatus.NoContact);
                         del.Phase = del.RecallRequested ? MsrFreightDeliveryPhase.Aborted : MsrFreightDeliveryPhase.Completed;
                         _activeDeliveries.RemoveAt(i);
                         changed = true;
                         continue;
                     }
+                }
+
+                // Phase 13: Unload complete (bay doors closed) — waiting on pad for Depressurize + Door Open + Liftoff Clearance
+                if (del.Phase == MsrFreightDeliveryPhase.AwaitingDeparture)
+                {
+                    SetPadContactMode(pad, ContactStatus.Holding);
+                    if (del.DepartureCleared || !del.HoldForClearance || del.RecallRequested)
+                    {
+                        CompleteDeliveryAndDepart(del, pad);
+                        changed = true;
+                    }
+                    continue;
                 }
 
                 // Only unload once landed & doors open
@@ -581,6 +711,8 @@ namespace ModularServerRack.Simulation
                                      del.Phase == MsrFreightDeliveryPhase.PausedAtmosphere ||
                                      del.Phase == MsrFreightDeliveryPhase.PausedPipeFull;
                 if (!inUnloadPhase) continue;
+
+                SetPadContactMode(pad, ContactStatus.Landed);
 
                 // Player Recall check
                 if (del.RecallRequested)
@@ -612,6 +744,14 @@ namespace ModularServerRack.Simulation
                             del.Phase = MsrFreightDeliveryPhase.PausedAtmosphere;
                             CloseShuttleDoorsQuietly(del);
                         }
+                        if (del.HoldForClearance)
+                        {
+                            // Under Hangar Control, never auto-abort while the player seals & pressurizes their hangar!
+                            del.StallTimerSec = 0f;
+                            del.StatusNote = $"Awaiting breathable hangar ({atmNote}) — seal door & pressurize to unload";
+                            changed = true;
+                            continue;
+                        }
                         del.StallTimerSec += dt;
                         int remSec = Mathf.CeilToInt(Mathf.Max(0f, StallTimeoutSec - del.StallTimerSec));
                         del.StatusNote = $"HANGAR ATMOS LOST ({atmNote}) — doors sealed ({remSec}s timeout)";
@@ -624,7 +764,7 @@ namespace ModularServerRack.Simulation
                     {
                         del.Phase = MsrFreightDeliveryPhase.Unloading;
                         del.StallTimerSec = 0f;
-                        del.StatusNote = "Breathable atmosphere restored — resuming unload...";
+                        del.StatusNote = "Breathable atmosphere ready — opening bay doors & unloading...";
                         OpenShuttleDoorsQuietly(del);
                         changed = true;
                     }
@@ -639,7 +779,7 @@ namespace ModularServerRack.Simulation
                 MsrFreightManifestLine nextLine = FindNextUndeliveredLine(del);
                 if (nextLine == null)
                 {
-                    CompleteDeliveryAndDepart(del, pad);
+                    FinishUnloadOrHoldForDeparture(del, pad);
                     changed = true;
                     continue;
                 }
@@ -715,7 +855,7 @@ namespace ModularServerRack.Simulation
 
                 if (del.RemainingUnits == 0)
                 {
-                    CompleteDeliveryAndDepart(del, pad);
+                    FinishUnloadOrHoldForDeparture(del, pad);
                     changed = true;
                 }
             }
@@ -799,18 +939,83 @@ namespace ModularServerRack.Simulation
             AtmosphericEventInstance.CreateAdd(padAtmos, mix);
         }
 
+        private static bool TryStartShuttleApproach(MsrFreightDelivery del, LandingPadCenter pad)
+        {
+            bool hasThresh = pad.GetTaxiThresholdPiece(out _);
+            if (!pad.OnOff || pad.Error != 0)
+            {
+                del.StatusNote = $"Holding in high orbit — pad '{del.PadName}' is offline/error";
+                return false;
+            }
+            if (Weather.WeatherManager.IsWeatherEventRunning && !hasThresh)
+            {
+                del.StatusNote = "Holding in high orbit — waiting for storm to clear";
+                return false;
+            }
+            if (pad.CurrentTradingContact != null || (pad.Shuttle != null && !OwnsShuttle(pad.Shuttle)))
+            {
+                del.StatusNote = "Holding in high orbit — waiting for landing pad to clear";
+                return false;
+            }
+
+            del.Phase = MsrFreightDeliveryPhase.Approaching;
+            SetPadContactMode(pad, ContactStatus.Moving);
+            del.StatusNote = $"{del.FactionName} {del.ShuttleType} starting atmospheric de-orbit...";
+            RunShuttleApproachAsync(del, pad).Forget();
+            return true;
+        }
+
+        private static void SetPadContactMode(LandingPadCenter pad, ContactStatus status)
+        {
+            if (pad == null || pad.IsBeingDestroyed || !GameManager.RunSimulation) return;
+            if (pad.CurrentTradingContact != null) return;
+            int target = (int)status;
+            if (pad.Mode != target && pad.InteractMode != null)
+                OnServer.Interact(pad.InteractMode, target);
+        }
+
+        private static void FinishUnloadOrHoldForDeparture(MsrFreightDelivery del, LandingPadCenter pad)
+        {
+            if (!del.HistoryRecorded)
+            {
+                RecordHistory(
+                    del,
+                    completedFull: true,
+                    $"Delivered {del.DeliveredUnits}/{del.TotalUnits} lots ({del.TotalCostCr:N0} Cr)");
+                del.HistoryRecorded = true;
+            }
+
+            if (del.HoldForClearance && !del.DepartureCleared)
+            {
+                CloseShuttleDoorsQuietly(del);
+                del.Phase = MsrFreightDeliveryPhase.AwaitingDeparture;
+                SetPadContactMode(pad, ContactStatus.Holding);
+                del.StatusNote = "Unload complete — depressurize hangar, open door & Clear for Liftoff (or Activate = 1)";
+                return;
+            }
+
+            CompleteDeliveryAndDepart(del, pad);
+        }
+
         private static void CompleteDeliveryAndDepart(MsrFreightDelivery del, LandingPadCenter pad)
         {
-            RecordHistory(
-                del,
-                completedFull: true,
-                $"Delivered {del.DeliveredUnits}/{del.TotalUnits} lots ({del.TotalCostCr:N0} Cr)");
+            if (!del.HistoryRecorded)
+            {
+                RecordHistory(
+                    del,
+                    completedFull: true,
+                    $"Delivered {del.DeliveredUnits}/{del.TotalUnits} lots ({del.TotalCostCr:N0} Cr)");
+                del.HistoryRecorded = true;
+            }
             del.Phase = MsrFreightDeliveryPhase.ClosingDoors;
-            del.StatusNote = "Manifest complete — closing bay doors & departing to orbit...";
+            del.StatusNote = "Departing to orbit...";
             if (pad != null && del.ActiveShuttle != null)
                 RunShuttleDepartAsync(del, pad, aborted: false).Forget();
             else
+            {
+                SetPadContactMode(pad, ContactStatus.NoContact);
                 del.Phase = MsrFreightDeliveryPhase.Completed;
+            }
         }
 
         private static void AbortDeliveryWithRefund(MsrFreightDelivery del, LandingPadCenter pad, string reason)
@@ -833,6 +1038,16 @@ namespace ModularServerRack.Simulation
                 del,
                 completedFull: false,
                 $"{reason} — {del.DeliveredUnits}/{del.TotalUnits} delivered · +{refundCr:N0} Cr refunded (85%)");
+            del.HistoryRecorded = true;
+
+            if (pad != null && del.ActiveShuttle != null && del.HoldForClearance && !del.DepartureCleared && !del.RecallRequested)
+            {
+                CloseShuttleDoorsQuietly(del);
+                del.Phase = MsrFreightDeliveryPhase.AwaitingDeparture;
+                SetPadContactMode(pad, ContactStatus.Holding);
+                del.StatusNote = $"{reason} (+{refundCr:N0} Cr refunded) — depressurize hangar, open door & Clear for Liftoff (or Activate = 1)";
+                return;
+            }
 
             del.Phase = MsrFreightDeliveryPhase.ClosingDoors;
             del.StatusNote = $"Departing early (+{refundCr:N0} Cr refunded on undelivered cargo)...";
@@ -840,7 +1055,10 @@ namespace ModularServerRack.Simulation
             if (pad != null && del.ActiveShuttle != null)
                 RunShuttleDepartAsync(del, pad, aborted: true).Forget();
             else
+            {
+                SetPadContactMode(pad, ContactStatus.NoContact);
                 del.Phase = MsrFreightDeliveryPhase.Aborted;
+            }
         }
 
         private static void RecordHistory(MsrFreightDelivery del, bool completedFull, string summary)
@@ -905,7 +1123,8 @@ namespace ModularServerRack.Simulation
                 Vector3 rot = Quaternion.LookRotation(pad.WaypointForward).eulerAngles;
                 sh.AnimationHandler.SetShuttlePositionAndRotation(pad.WaypointPosition, rot);
                 sh.AnimationHandler.LandImmediate(pad);
-                if (del.Phase != MsrFreightDeliveryPhase.PausedAtmosphere)
+                if (del.Phase != MsrFreightDeliveryPhase.PausedAtmosphere &&
+                    del.Phase != MsrFreightDeliveryPhase.AwaitingDeparture)
                     sh.AnimationHandler.SetAnimationState(ShuttleAnimationState.OpenDoors);
             }
             catch (Exception ex)
@@ -973,6 +1192,7 @@ namespace ModularServerRack.Simulation
                     ?? Quaternion.LookRotation(firstWp.WaypointForward).eulerAngles;
 
                 del.Phase = MsrFreightDeliveryPhase.Approaching;
+                SetPadContactMode(pad, ContactStatus.Moving);
                 del.StatusNote = $"{del.FactionName} shuttle entering atmosphere...";
                 TradingRevision++;
 
@@ -1019,13 +1239,19 @@ namespace ModularServerRack.Simulation
                         return;
                     }
 
-                    // Respect Hangar Taxi Hold doors! Wait for pad.Activate == 1 just like vanilla
+                    // Respect Hangar Taxi Hold doors! Wait for pad.Activate == 1 or UI clearance
                     if (toWp.WaypointType == WaypointType.TaxiHold)
                     {
-                        del.StatusNote = "Holding at hangar threshold (awaiting Activate = 1)...";
+                        del.HoldingAtTaxiTile = true;
+                        del.TaxiClearanceGranted = false;
+                        SetPadContactMode(pad, ContactStatus.Holding);
+                        del.StatusNote = "Holding at hangar threshold — open door & Clear Taxi Hold (or Activate = 1)";
                         TradingRevision++;
-                        while (pad != null && !pad.IsBeingDestroyed && pad.Activate == 0 && IsShuttleAlive(del, pad) && !del.RecallRequested)
+                        MsrHypervisorContext.RequestImmediateNetworkSync();
+                        while (pad != null && !pad.IsBeingDestroyed && pad.Activate == 0 && !del.TaxiClearanceGranted && IsShuttleAlive(del, pad) && !del.RecallRequested)
                             await UniTask.Yield(PlayerLoopTiming.LastPostLateUpdate);
+                        del.HoldingAtTaxiTile = false;
+                        del.TaxiClearanceGranted = false;
                         if (!IsShuttleAlive(del, pad))
                         {
                             del.CoroutineRunning = false;
@@ -1037,6 +1263,7 @@ namespace ModularServerRack.Simulation
                             del.CoroutineRunning = false;
                             return;
                         }
+                        SetPadContactMode(pad, ContactStatus.Moving);
                     }
 
                     fromWp = toWp;
@@ -1058,6 +1285,25 @@ namespace ModularServerRack.Simulation
 
                 await shuttle.AnimationHandler.TouchDown();
                 if (!IsShuttleAlive(del, pad)) { del.CoroutineRunning = false; return; }
+
+                SetPadContactMode(pad, ContactStatus.Landed);
+
+                // If route requires breathable atmosphere and the hangar is still depressurized from landing,
+                // keep cargo doors sealed until the player closes the hangar door & pressurizes the room!
+                if (del.RequiresBreathableHangar)
+                {
+                    MsrLandingPadScanner.EvaluateAtmosphere(pad, out bool breathOk, out _, out _, out _, out _, out string atmNote);
+                    if (!breathOk)
+                    {
+                        del.Phase = MsrFreightDeliveryPhase.PausedAtmosphere;
+                        del.UnloadTimerSec = 0f;
+                        del.StallTimerSec = 0f;
+                        del.StatusNote = $"Landed (doors sealed) — seal hangar & pressurize to breathable O2 ({atmNote})";
+                        TradingRevision++;
+                        MsrHypervisorContext.RequestImmediateNetworkSync();
+                        return;
+                    }
+                }
 
                 del.Phase = MsrFreightDeliveryPhase.OpeningDoors;
                 del.StatusNote = "Opening automated cargo bay doors...";
@@ -1103,7 +1349,11 @@ namespace ModularServerRack.Simulation
                 if (shuttle != null && !shuttle.IsBeingDestroyed && pad != null && !pad.IsBeingDestroyed)
                 {
                     del.Phase = MsrFreightDeliveryPhase.Departing;
+                    SetPadContactMode(pad, ContactStatus.Moving);
                     TradingRevision++;
+
+                    try { await shuttle.AnimationHandler.CloseDoors(); } catch { }
+                    if (!IsShuttleAlive(del, pad)) return;
 
                     await shuttle.AnimationHandler.LiftUp();
 
@@ -1127,6 +1377,20 @@ namespace ModularServerRack.Simulation
                                 continue;
                             }
                             await shuttle.AnimationHandler.MoveTo(toWp, toWp.NextWaypoint);
+                            if (toWp.WaypointType == WaypointType.TaxiHold && IsShuttleAlive(del, pad))
+                            {
+                                del.HoldingAtTaxiTile = true;
+                                del.TaxiClearanceGranted = false;
+                                SetPadContactMode(pad, ContactStatus.Holding);
+                                del.StatusNote = "Holding at hangar exit threshold — open door & Clear Taxi Hold (or Activate = 1)";
+                                TradingRevision++;
+                                MsrHypervisorContext.RequestImmediateNetworkSync();
+                                while (pad != null && !pad.IsBeingDestroyed && pad.Activate == 0 && !del.TaxiClearanceGranted && IsShuttleAlive(del, pad))
+                                    await UniTask.Yield(PlayerLoopTiming.LastPostLateUpdate);
+                                del.HoldingAtTaxiTile = false;
+                                del.TaxiClearanceGranted = false;
+                                SetPadContactMode(pad, ContactStatus.Moving);
+                            }
                             fromWp = toWp;
                             toWp = toWp.PreviousWaypoint;
                         }
@@ -1160,6 +1424,9 @@ namespace ModularServerRack.Simulation
             }
             finally
             {
+                SetPadContactMode(pad, ContactStatus.NoContact);
+                del.HoldingAtTaxiTile = false;
+                del.TaxiClearanceGranted = false;
                 del.ActiveShuttle = null;
                 del.Phase = aborted ? MsrFreightDeliveryPhase.Aborted : MsrFreightDeliveryPhase.Completed;
                 del.CoroutineRunning = false;
@@ -1199,12 +1466,15 @@ namespace ModularServerRack.Simulation
             foreach (string routeId in _commissionedRoutes)
                 sb.AppendLine($"TRUN|{Esc(routeId)}");
 
+            foreach (var kv in _padHangarControl)
+                sb.AppendLine(string.Format(inv, "TRPD|{0}|{1}", kv.Key, kv.Value ? 1 : 0));
+
             for (int i = 0; i < _activeDeliveries.Count; i++)
             {
                 MsrFreightDelivery d = _activeDeliveries[i];
                 if (d == null || !d.IsActive) continue;
                 sb.AppendLine(string.Format(inv,
-                    "TRDL|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14:R}|{15}|{16:R}|{17:R}",
+                    "TRDL|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14:R}|{15}|{16:R}|{17:R}|{18}|{19}|{20}|{21}",
                     d.DeliveryId, d.NetworkScopeId, d.PadCenterRefId, Esc(d.PadName),
                     Esc(d.RouteId), Esc(d.FactionName), (int)d.ShuttleType,
                     d.RequiresBreathableHangar ? 1 : 0,
@@ -1212,7 +1482,11 @@ namespace ModularServerRack.Simulation
                     d.IsGasTanker ? 1 : 0,
                     (int)d.Phase, Esc(d.StatusNote), d.TotalCostCr, d.RefundedCr,
                     d.StallTimerSec, d.RecallRequested ? 1 : 0,
-                    d.TransitTotalSec, d.TransitRemainingSec));
+                    d.TransitTotalSec, d.TransitRemainingSec,
+                    d.HoldForClearance ? 1 : 0,
+                    d.LandingCleared ? 1 : 0,
+                    d.DepartureCleared ? 1 : 0,
+                    d.HistoryRecorded ? 1 : 0));
 
                 for (int k = 0; k < d.Lines.Count; k++)
                 {
@@ -1247,6 +1521,15 @@ namespace ModularServerRack.Simulation
                         _commissionedRoutes.Add(rid);
                     break;
 
+                case "TRPD":
+                    if (p.Length >= 3)
+                    {
+                        long padId = ParseLong(p[1]);
+                        if (padId != 0L)
+                            _padHangarControl[padId] = ParseInt(p[2]) != 0;
+                    }
+                    break;
+
                 case "TRDL":
                     if (p.Length >= 16)
                     {
@@ -1264,14 +1547,18 @@ namespace ModularServerRack.Simulation
                             RequiresBreathableHangar = ParseInt(p[8]) != 0,
                             RequiresRefrigeratedVending = ParseInt(p[9]) != 0,
                             IsGasTanker = ParseInt(p[10]) != 0,
-                            Phase = (MsrFreightDeliveryPhase)Mathf.Clamp(ParseInt(p[11]), 0, 11),
+                            Phase = (MsrFreightDeliveryPhase)Mathf.Clamp(ParseInt(p[11]), 0, 13),
                             StatusNote = Unesc(p[12]),
                             TotalCostCr = ParseInt(p[13]),
                             RefundedCr = ParseInt(p[14]),
                             StallTimerSec = ParseFloat(p[15]),
                             RecallRequested = p.Length >= 17 && ParseInt(p[16]) != 0,
                             TransitTotalSec = p.Length >= 18 ? Math.Max(0f, ParseFloat(p[17])) : 0f,
-                            TransitRemainingSec = p.Length >= 19 ? Math.Max(0f, ParseFloat(p[18])) : 0f
+                            TransitRemainingSec = p.Length >= 19 ? Math.Max(0f, ParseFloat(p[18])) : 0f,
+                            HoldForClearance = p.Length >= 20 && ParseInt(p[19]) != 0,
+                            LandingCleared = p.Length >= 21 && ParseInt(p[20]) != 0,
+                            DepartureCleared = p.Length >= 22 && ParseInt(p[21]) != 0,
+                            HistoryRecorded = p.Length >= 23 && ParseInt(p[22]) != 0
                         };
                         _activeDeliveries.Add(del);
                     }

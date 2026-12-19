@@ -151,8 +151,10 @@ namespace ModularServerRack.UI
                 if (d.NetworkScopeId != 0L && snap.ScopeId != 0L && d.NetworkScopeId != snap.ScopeId) continue;
                 shown++;
 
-                // In transit is the normal state (Info); only a stalled shuttle is coloured as a problem
-                Vector4 stripeCol = d.IsStalled ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentCyan;
+                bool awaitingClear = d.IsAwaitingClearance;
+                Vector4 stripeCol = d.IsStalled ? MsrImGuiStyle.StatusErr
+                                  : awaitingClear ? MsrImGuiStyle.AccentOrange
+                                  : MsrImGuiStyle.AccentCyan;
 
                 MsrImGuiWidgets.FramedCard(
                     $"ActiveShuttle_{d.DeliveryId}",
@@ -162,37 +164,117 @@ namespace ModularServerRack.UI
                     4f,
                     padR =>
                     {
-                        string phaseBadge = FormatDeliveryPhaseBadge(d.Phase);
-                        string recallLbl = $"Recall (85% Refund)##Recall_{d.DeliveryId}";
+                        string phaseBadge = d.HoldingAtTaxiTile
+                            ? "TAXI HOLD"
+                            : FormatDeliveryPhaseBadge(d.Phase, d.HoldForClearance);
+                        MsrTone badgeTone = d.IsStalled ? MsrTone.Danger
+                                          : d.Phase == MsrFreightDeliveryPhase.AwaitingDeparture ? MsrTone.Ok
+                                          : awaitingClear ? MsrTone.Brand
+                                          : MsrTone.Info;
+
+                        string clearBtnText = d.HoldingAtTaxiTile ? "Clear Taxi Hold"
+                                            : d.Phase == MsrFreightDeliveryPhase.HoldingOrbit ? "Clear to Land"
+                                            : d.Phase == MsrFreightDeliveryPhase.AwaitingDeparture ? "Clear for Liftoff"
+                                            : null;
+                        bool canClear = !ctx.ViewOnly && clearBtnText != null && !d.RecallRequested;
+
+                        bool canToggleHold = !ctx.ViewOnly && !d.RecallRequested &&
+                                             d.Phase != MsrFreightDeliveryPhase.ClosingDoors &&
+                                             d.Phase != MsrFreightDeliveryPhase.Departing &&
+                                             !awaitingClear;
+                        string holdToggleTxt = d.HoldForClearance ? "Hangar Hold: ON" : "Hangar Hold: OFF";
+
                         bool canRecall = !ctx.ViewOnly && !d.RecallRequested &&
+                                         d.Phase != MsrFreightDeliveryPhase.AwaitingDeparture &&
                                          d.Phase != MsrFreightDeliveryPhase.ClosingDoors &&
                                          d.Phase != MsrFreightDeliveryPhase.Departing;
-                        float rightW = (canRecall ? MsrNav.MeasureGhostButton("Recall") + 8f : 0f) + padR + 6f;
 
-                        string countInfo = d.Phase == MsrFreightDeliveryPhase.InTransit
+                        float rightW = padR + 6f;
+                        if (canClear) rightW += MsrImGuiWidgets.MeasureButtonWidth(clearBtnText) + 8f;
+                        if (canToggleHold) rightW += MsrNav.MeasureGhostButton(holdToggleTxt) + 8f;
+                        if (canRecall) rightW += MsrNav.MeasureGhostButton("Recall") + 8f;
+
+                        string countInfo = (d.Phase == MsrFreightDeliveryPhase.InTransit || d.Phase == MsrFreightDeliveryPhase.HoldingOrbit)
                             ? $"{d.TotalUnits:N0} units inbound"
                             : $"{d.DeliveredUnits:N0}/{d.TotalUnits:N0} delivered";
-                        MsrKit.EntityTitle($"{d.FactionName} -> {d.PadName}", phaseBadge, d.IsStalled ? MsrTone.Danger : MsrTone.Info, rightW);
+                        MsrKit.EntityTitle($"{d.FactionName} -> {d.PadName}", phaseBadge, badgeTone, rightW);
 
-                        if (canRecall)
+                        if (canClear || canToggleHold || canRecall)
                         {
                             ImGui.SameLine();
                             MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
-                            if (MsrNav.GhostButton($"Recall##Recall_{d.DeliveryId}", hoverTone: MsrTone.Danger) && !ctx.GuardPreviewMutation("Recall shuttle"))
-                            {
-                                if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
-                                    ctx.Motherboard.SendRecallFreightShuttle(d.DeliveryId);
-                                else
-                                    MsrTradingEngine.RecallDelivery(d.DeliveryId, out _);
-                                localFb.Show($"Recalling {d.FactionName} shuttle from '{d.PadName}' (85% refund on remaining cargo)...", 4.5f, MsrImGuiStyle.StatusWarn);
-                                ctx.RequestRefresh();
-                            }
-                            if (ImGui.IsItemHovered())
-                                MsrImGuiWidgets.SetHoverHint("Recall the shuttle: 85% refund on cargo not yet delivered.", MsrHintTone.Warn, "RECALL");
-                        }
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"{d.ShuttleType} shuttle  ·  {countInfo}");
+                            bool drewAny = false;
 
-                        float barFrac = d.Phase == MsrFreightDeliveryPhase.InTransit ? d.TransitFraction : d.ProgressFraction;
+                            if (canClear)
+                            {
+                                if (MsrImGuiWidgets.Button($"{clearBtnText}##Clear_{d.DeliveryId}", MsrImGuiStyle.ToneOrange) &&
+                                    !ctx.GuardPreviewMutation(clearBtnText))
+                                {
+                                    if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
+                                        ctx.Motherboard.SendGrantShuttleClearance(d.DeliveryId);
+                                    else
+                                        MsrTradingEngine.GrantShuttleClearance(d.DeliveryId, out _);
+                                    localFb.Show($"{clearBtnText} sent for {d.FactionName} shuttle on '{d.PadName}'.", 4.0f, MsrImGuiStyle.StatusOk);
+                                    ctx.RequestRefresh();
+                                }
+                                if (ImGui.IsItemHovered())
+                                {
+                                    string tip = d.Phase == MsrFreightDeliveryPhase.HoldingOrbit
+                                        ? "Grant landing clearance once your hangar is depressurized and doors are open (or pulse Activate = 1 on the Landing Pad Data Connection)."
+                                        : d.Phase == MsrFreightDeliveryPhase.AwaitingDeparture
+                                            ? "Grant liftoff clearance once your hangar is depressurized and doors are open (or pulse Activate = 1 on the Landing Pad Data Connection)."
+                                            : "Release the shuttle through the Taxi Hold hangar threshold (or pulse Activate = 1).";
+                                    MsrImGuiWidgets.SetHoverHint(tip, MsrHintTone.Info, "CLEARANCE");
+                                }
+                                drewAny = true;
+                            }
+
+                            if (canToggleHold)
+                            {
+                                if (drewAny) ImGui.SameLine(0f, 6f);
+                                if (MsrNav.GhostButton($"{holdToggleTxt}##Hold_{d.DeliveryId}", hoverTone: MsrTone.Info) &&
+                                    !ctx.GuardPreviewMutation("Toggle Hangar Hold"))
+                                {
+                                    bool nextHold = !d.HoldForClearance;
+                                    if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
+                                        ctx.Motherboard.SendSetPadHangarControl(d.PadCenterRefId, nextHold);
+                                    else
+                                        MsrTradingEngine.SetPadHangarControl(d.PadCenterRefId, nextHold);
+                                    localFb.Show(
+                                        nextHold
+                                            ? $"Hangar Control ON for '{d.PadName}' — shuttle will hold for landing/liftoff clearance."
+                                            : $"Hangar Control OFF for '{d.PadName}' — shuttle will land & depart automatically.",
+                                        4.0f, MsrImGuiStyle.AccentCyan);
+                                    ctx.RequestRefresh();
+                                }
+                                if (ImGui.IsItemHovered())
+                                    MsrImGuiWidgets.SetHoverHint("Toggle manual Hangar Clearance holds for this pad (saved per pad; compatible with IC10 Mode & Activate).", MsrHintTone.Info, "HANGAR");
+                                drewAny = true;
+                            }
+
+                            if (canRecall)
+                            {
+                                if (drewAny) ImGui.SameLine(0f, 6f);
+                                if (MsrNav.GhostButton($"Recall##Recall_{d.DeliveryId}", hoverTone: MsrTone.Danger) && !ctx.GuardPreviewMutation("Recall shuttle"))
+                                {
+                                    if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
+                                        ctx.Motherboard.SendRecallFreightShuttle(d.DeliveryId);
+                                    else
+                                        MsrTradingEngine.RecallDelivery(d.DeliveryId, out _);
+                                    localFb.Show($"Recalling {d.FactionName} shuttle from '{d.PadName}' (85% refund on remaining cargo)...", 4.5f, MsrImGuiStyle.StatusWarn);
+                                    ctx.RequestRefresh();
+                                }
+                                if (ImGui.IsItemHovered())
+                                    MsrImGuiWidgets.SetHoverHint("Recall the shuttle: 85% refund on cargo not yet delivered.", MsrHintTone.Warn, "RECALL");
+                            }
+                        }
+
+                        string ctrlTag = d.HoldForClearance ? "Hangar Control (Manual Clearance)" : "Open Pad (Auto)";
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"{d.ShuttleType} shuttle  ·  {countInfo}  ·  {ctrlTag}");
+
+                        float barFrac = d.Phase == MsrFreightDeliveryPhase.InTransit ? d.TransitFraction
+                                      : (d.Phase == MsrFreightDeliveryPhase.HoldingOrbit || d.Phase == MsrFreightDeliveryPhase.AwaitingDeparture) ? 1f
+                                      : d.ProgressFraction;
                         string barOverlay = string.IsNullOrEmpty(d.StatusNote)
                             ? $"{d.DeliveredUnits:N0}/{d.TotalUnits:N0}"
                             : d.StatusNote;
@@ -441,18 +523,20 @@ namespace ModularServerRack.UI
             return $"TRIAL {c.TermFraction * 100f:F0}%";
         }
 
-        private static string FormatDeliveryPhaseBadge(MsrFreightDeliveryPhase phase)
+        private static string FormatDeliveryPhaseBadge(MsrFreightDeliveryPhase phase, bool holdForClearance)
         {
             switch (phase)
             {
                 case MsrFreightDeliveryPhase.InTransit:         return "IN TRANSIT";
+                case MsrFreightDeliveryPhase.HoldingOrbit:      return "ORBIT HOLD";
                 case MsrFreightDeliveryPhase.Approaching:       return "APPROACHING";
                 case MsrFreightDeliveryPhase.Landing:           return "LANDING";
                 case MsrFreightDeliveryPhase.OpeningDoors:      return "DOCKING";
                 case MsrFreightDeliveryPhase.Unloading:         return "UNLOADING";
                 case MsrFreightDeliveryPhase.PausedVendingFull: return "VENDING FULL";
-                case MsrFreightDeliveryPhase.PausedAtmosphere:  return "ATMOS LOST";
+                case MsrFreightDeliveryPhase.PausedAtmosphere:  return holdForClearance ? "AWAIT ATMOS" : "ATMOS LOST";
                 case MsrFreightDeliveryPhase.PausedPipeFull:    return "PIPE FULL";
+                case MsrFreightDeliveryPhase.AwaitingDeparture: return "READY LIFTOFF";
                 case MsrFreightDeliveryPhase.ClosingDoors:      return "SEALING";
                 case MsrFreightDeliveryPhase.Departing:         return "DEPARTING";
                 default:                                        return "COMPLETE";

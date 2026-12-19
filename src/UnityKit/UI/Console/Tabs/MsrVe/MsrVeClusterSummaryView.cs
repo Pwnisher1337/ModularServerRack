@@ -7,43 +7,16 @@ using UnityEngine;
 namespace ModularServerRack.UI
 {
     /// <summary>
-    /// Cluster Root Inspector inside Tab 3 (MSR-VE):
-    /// Cluster Header (HA Quorum + DRS badges, Rename/Delete), Split-Quorum recovery, Single-Rack
-    /// Failure-Domain warning, KPIs, Pool Bars, HA/Auto-DRS/Overcommit/Thin-SAN/R&amp;D Policies, and 8-Path Readiness.
+    /// Cluster Summary Dashboard inside Tab 3 (MSR-VE):
+    /// Clean read-at-a-glance operational overview — Header with UI color swatch &amp; policy tags,
+    /// active alerts, 4 KPI cards, live pool utilization bars, Dedicated Floor (if leased),
+    /// and 8-Path Hosting Eligibility. Deep configuration lives cleanly in <see cref="MsrVeClusterPoliciesView"/>.
     /// </summary>
     internal sealed class MsrVeClusterSummaryView
     {
-        private const string ClusterRenameKey = "msrve_cluster";
-
-        private readonly MsrInlineRenameState _renameState = new MsrInlineRenameState();
-        private MsrInlineConfirmState _confirmDelete;
-        private MsrInlineConfirmState _confirmUnassignAll;
-        private bool _advancedExpanded;
-        private bool _advancedUserToggled;
-
-        public void Reset()
-        {
-            _renameState.Cancel();
-            _confirmDelete.Clear();
-            _confirmUnassignAll.Clear();
-            _advancedExpanded = false;
-            _advancedUserToggled = false;
-        }
-
-        public void OnViewOnlyEnforced()
-        {
-            _renameState.Cancel();
-            _confirmDelete.Clear();
-            _confirmUnassignAll.Clear();
-        }
-
-        public bool TryHandleEscape()
-        {
-            if (_renameState.IsActive) { _renameState.Cancel(); return true; }
-            if (_confirmDelete.IsActive) { _confirmDelete.Clear(); return true; }
-            if (_confirmUnassignAll.IsActive) { _confirmUnassignAll.Clear(); return true; }
-            return false;
-        }
+        public void Reset() { }
+        public void OnViewOnlyEnforced() { }
+        public bool TryHandleEscape() => false;
 
         public void Draw(
             MsrConsoleContext ctx,
@@ -53,8 +26,6 @@ namespace ModularServerRack.UI
             ref MsrTimedBanner feedback)
         {
             if (snap == null || grp == null) return;
-            _confirmDelete.TickExpiry();
-            _confirmUnassignAll.TickExpiry();
 
             long scopeId = snap.ScopeId;
             int curOvc = MsrHypervisorEngine.GetGroupOvercommitRatio(scopeId, grp.GroupName);
@@ -66,9 +37,7 @@ namespace ModularServerRack.UI
             MsrActiveContract dedLease = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, grp.GroupName);
             MsrGroupAllocation grpAlloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName);
 
-            if (!DrawHeaderCard(ctx, snap, anchorRack, grp, curOvc, curPol, curSanThin, grpAlloc, rdOn && !rdLocked, dedLease, ref feedback))
-                return;
-
+            DrawHeaderCard(ctx, snap, anchorRack, grp, curOvc, curPol, curSanThin, rdOn && !rdLocked, dedLease, ref feedback);
             ImGui.Spacing();
             DrawAlerts(ctx, snap, anchorRack, grp, grpAlloc, dedLease, ref feedback);
 
@@ -89,7 +58,7 @@ namespace ModularServerRack.UI
                 new MsrKpiItem("POOLED GPU", $"{grp.OnlineGpuCores} pGPU · {MsrHardwareSpecs.FormatCpuFreqMhz(grp.OnlineGpuMhz)}", $"{grp.OnlineGpuVramGb} GB VRAM", MsrImGuiStyle.AccentOrange),
                 new MsrKpiItem("POOLED SAN", MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb), storSub, MsrImGuiStyle.UnitStorage),
                 new MsrKpiItem("POWER & THERMAL", MsrHardwareSpecs.FormatPower(liveWatts),
-                    grp.MemberCount > 0 ? $"Peak {MsrHardwareSpecs.FormatPower(grp.PeakWatts)} · Max {grp.MaxTempC:F0}°C" : "Assign servers in Nodes/Storage",
+                    grp.MemberCount > 0 ? $"Peak {MsrHardwareSpecs.FormatPower(grp.PeakWatts)} · Max {grp.MaxTempC:F0}°C" : "Assign servers via + Assign Hardware",
                     pwrAccent));
 
             ImGui.Spacing();
@@ -109,14 +78,10 @@ namespace ModularServerRack.UI
                 ImGui.Spacing();
             }
 
-            DrawHaDrsAndSchedulingCard(ctx, snap, anchorRack, grp, grpAlloc, dedLease, curOvc, curPol, curSanThin, ref feedback);
-            ImGui.Spacing();
-            DrawRdAndOperationsCards(ctx, snap, anchorRack, grp, grpAlloc, rdOn, rdLocked, ref feedback);
-            ImGui.Spacing();
             DrawPathReadinessSection(ctx, snap, grp);
         }
 
-        private bool DrawHeaderCard(
+        private static void DrawHeaderCard(
             MsrConsoleContext ctx,
             MsrNetworkSnapshot snap,
             MsrRack12U anchorRack,
@@ -124,19 +89,22 @@ namespace ModularServerRack.UI
             int curOvc,
             MsrPlacementPolicy curPol,
             float curSanThin,
-            MsrGroupAllocation grpAlloc,
             bool rdActive,
             MsrActiveContract dedLease,
             ref MsrTimedBanner feedback)
         {
-            ImGuiStylePtr st = ImGui.GetStyle();
             (string stTxt, Vector4 stCol) = grp.HasOverheatMember ? ("OVERHEAT", MsrImGuiStyle.StatusErr)
                                           : grp.IsSplitQuorumFault ? ("SPLIT-QUORUM", MsrImGuiStyle.StatusErr)
                                           : grp.MemberCount == 0 ? ("EMPTY", MsrImGuiStyle.StatusOff)
                                           : grp.HasOfflineMember ? ("DEGRADED", MsrImGuiStyle.StatusWarn)
                                           : ("ONLINE", MsrImGuiStyle.StatusOk);
-            bool deletedThisFrame = false;
+
             MsrTimedBanner localFeedback = feedback;
+            int curColorIdx = MsrHypervisorEngine.GetClusterColorIndex(snap.ScopeId, grp.GroupName);
+            Vector4 clstNameCol = MsrPaintColors.IsValid(curColorIdx)
+                ? MsrPaintColors.GetReadableAccent(curColorIdx)
+                : MsrImGuiStyle.AccentOrange;
+            string colorPopupId = $"##VeClstColPop_{snap.ScopeId}_{grp.GroupName}";
 
             MsrImGuiWidgets.FramedCard(
                 $"VeClstHdrCard_{snap.ScopeId}_{grp.GroupName}",
@@ -147,102 +115,88 @@ namespace ModularServerRack.UI
                 padR =>
                 {
                     float availW = Mathf.Max(140f, ImGui.GetContentRegionAvail().x - padR);
-                    if (_renameState.IsEditing(ClusterRenameKey))
+                    bool canRebal = !ctx.ViewOnly && grp.OnlineActiveComputeHosts >= 2;
+                    float rebalW = canRebal ? (MsrImGuiWidgets.MeasureButtonWidth("Rebalance") + 6f) : 0f;
+                    float polBtnW = MsrImGuiWidgets.MeasureButtonWidth("Policies ->") + 4f;
+                    float rightW = rebalW + polBtnW + 4f;
+
+                    float swatchBtnW = ImGui.GetFrameHeight() + 8f;
+                    if (MsrPaintColors.DrawClusterSwatchButton($"VeClstColBtn_{snap.ScopeId}_{grp.GroupName}", curColorIdx, interactive: !ctx.ViewOnly))
+                        ImGui.OpenPopup(colorPopupId);
+
+                    if (MsrPaintColors.DrawClusterColorPickerPopup(colorPopupId, curColorIdx, out int pickedColor))
                     {
-                        if (_renameState.DrawBar(
-                                "RenameVeCluster",
-                                "Rename Cluster:",
-                                MsrImGuiStyle.AccentOrange,
-                                MsrServerGroups.MaxGroupNameLength,
-                                availW,
-                                ctx.ViewOnly,
-                                null,
-                                out string rawNewName))
+                        if (ctx.Motherboard == null)
                         {
-                            string cleanNew = MsrServerGroups.SanitizeGroupName(rawNewName);
-                            if (!string.IsNullOrEmpty(cleanNew) && !ctx.GuardPreviewMutation($"Rename Cluster -> {cleanNew}"))
-                            {
-                                ctx.Motherboard.SendRenameGroup(anchorRack, grp.GroupName, cleanNew);
-                                if (string.Equals(ctx.MonitoringGroupFilter, grp.GroupName, StringComparison.OrdinalIgnoreCase))
-                                    ctx.MonitoringGroupFilter = cleanNew;
-                                if (snap.ScopeId == ctx.Snapshot.ScopeId)
-                                    ctx.SelectGroupOptimistic(cleanNew, grp.GroupName);
-                                ctx.MsrVeSelection.ClusterName = cleanNew;
-                                _confirmDelete.Clear();
-                                localFeedback.Show($"Renamed cluster to '{cleanNew}'.", 4.0f, MsrImGuiStyle.StatusOk);
-                                ctx.RequestRefresh();
-                            }
+                            MsrHypervisorEngine.SetClusterColorIndex(snap.ScopeId, grp.GroupName, pickedColor);
+                            grp.ClusterColorIndex = pickedColor;
+                            localFeedback.Show(
+                                MsrPaintColors.IsValid(pickedColor)
+                                    ? $"Cluster color set to {MsrPaintColors.GetDisplayName(pickedColor)}."
+                                    : $"Cluster '{grp.GroupName}' reset to Default color.",
+                                3.5f, MsrPaintColors.IsValid(pickedColor) ? MsrPaintColors.GetReadableAccent(pickedColor) : MsrImGuiStyle.StatusOk);
                         }
-                        return;
+                        else if (!ctx.GuardPreviewMutation($"Cluster Color -> {MsrPaintColors.GetDisplayName(pickedColor)}"))
+                        {
+                            ctx.Motherboard.SendSetClusterColor(anchorRack, grp.GroupName, pickedColor);
+                            grp.ClusterColorIndex = pickedColor;
+                            localFeedback.Show(
+                                MsrPaintColors.IsValid(pickedColor)
+                                    ? $"Cluster color set to {MsrPaintColors.GetDisplayName(pickedColor)}."
+                                    : $"Cluster '{grp.GroupName}' reset to Default color.",
+                                3.5f, MsrPaintColors.IsValid(pickedColor) ? MsrPaintColors.GetReadableAccent(pickedColor) : MsrImGuiStyle.StatusOk);
+                            ctx.RequestRefresh();
+                        }
                     }
 
-                    bool confirmDel = _confirmDelete.IsPending(1) && !ctx.ViewOnly;
-                    float renameW = MsrImGuiWidgets.MeasureButtonWidth("Rename");
-                    float rightW = confirmDel
-                        ? renameW + st.ItemSpacing.x + MsrImGuiWidgets.MeasureButtonWidth("Confirm Delete?") + st.ItemSpacing.x + MsrImGuiWidgets.MeasureButtonWidth("Keep") + 6f
-                        : renameW + st.ItemSpacing.x + MsrImGuiWidgets.MeasureButtonWidth("Delete") + 6f;
-
-                    float stBadgeW = MsrImGuiWidgets.MeasureBadgeWidth(stTxt);
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.AccentOrange, grp.GroupName, Mathf.Max(90f, availW - stBadgeW - rightW - 22f));
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.Badge(stTxt, stCol);
+                    ImGui.SameLine(0f, 8f);
+                    float stPillW = MsrKit.MeasureStatusPill(stTxt) + 10f;
+                    MsrKit.CellAlignText();
+                    MsrImGuiWidgets.TextEllipsis(clstNameCol, grp.GroupName, Mathf.Max(80f, availW - swatchBtnW - stPillW - rightW - 18f));
+                    ImGui.SameLine(0f, 8f);
+                    MsrKit.CellAlignToFrame(MsrKit.PillHeight);
+                    MsrKit.StatusPill(stTxt, stCol);
 
                     ImGui.SameLine();
                     MsrImGuiWidgets.AlignRight(rightW + padR, minGap: 8f);
-                    if (ctx.ControlButton("Rename##VeClstRename", MsrImGuiStyle.ToneDark))
+                    if (canRebal)
                     {
-                        _confirmDelete.Clear();
-                        _renameState.Begin(ClusterRenameKey, grp.GroupName);
-                    }
-                    ImGui.SameLine();
-                    if (confirmDel)
-                    {
-                        if (ctx.ControlButton("Confirm Delete?##VeClstDelConf", MsrImGuiStyle.ToneDanger))
+                        if (ctx.ControlButton("Rebalance##VeSumRebal", MsrImGuiStyle.ToneDark))
                         {
-                            _confirmDelete.Clear();
-                            string deletedName = grp.GroupName;
-                            ctx.Motherboard.SendDeleteGroup(anchorRack, deletedName);
-                            ctx.OpenCluster(string.Empty, MsrVeNodeKind.SiteRoot, snap.ScopeId);
-                            localFeedback.Show($"Deleted '{deletedName}' — servers returned to Unassigned.", 4.0f);
+                            ctx.Motherboard.SendRebalanceGroup(anchorRack, grp.GroupName);
+                            localFeedback.Show($"Rebalanced '{grp.GroupName}' using {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)}.", 4.0f, MsrImGuiStyle.StatusOk);
                             ctx.RequestRefresh();
-                            deletedThisFrame = true;
-                            return;
                         }
-                        ImGui.SameLine();
-                        if (MsrImGuiWidgets.Button("Keep##VeClstDelKeep", MsrImGuiStyle.ToneDark))
-                            _confirmDelete.Clear();
+                        ImGui.SameLine(0f, 6f);
                     }
-                    else if (ctx.ControlButton("Delete##VeClstDel", MsrImGuiStyle.ToneDanger))
-                    {
-                        _confirmDelete.Arm(1, 6f);
-                    }
+                    if (MsrImGuiWidgets.Button("Policies ->##VeSumPol", MsrImGuiStyle.TonePrimary))
+                        ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterPolicies, snap.ScopeId);
 
-                    // Row 2 Badges: HA Quorum Tier + DRS Mode + OVC + SAN Thin + R&D
+                    // Row 2: Calm clickable summary tags (click any policy tag to jump straight to Policies!)
                     (string haTxt, Vector4 haCol) = FormatHaBadge(grp);
-                    MsrImGuiWidgets.Badge(haTxt, haCol);
-                    ImGui.SameLine();
                     bool drsAuto = grp.DrsMode == MsrClusterDrsMode.AutoLatencyAware &&
                                    MsrResearchEngine.IsUnlocked(MsrResearchNodeId.AutoDrs);
-                    MsrImGuiWidgets.Badge(drsAuto ? "DRS: AUTO" : "DRS: MANUAL",
-                        drsAuto ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextSecondary);
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.Badge(curOvc == 1 ? "1:1 DED" : $"{curOvc}:1 vCPU",
-                        curOvc >= 6 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute);
-                    if (curSanThin > 1.01f)
-                    {
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.Badge($"SAN {MsrHypervisorEngine.FormatSanThinRatioShort(curSanThin).ToUpperInvariant()}",
-                            grpAlloc.IsSanFull ? MsrImGuiStyle.StatusErr : grpAlloc.IsSanHigh ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.AccentOrange);
-                    }
-                    if (dedLease != null) { ImGui.SameLine(); MsrImGuiWidgets.Badge("LEASED", MsrImGuiStyle.GetTierVec(4)); }
-                    if (rdActive) { ImGui.SameLine(); MsrImGuiWidgets.Badge("R&D LAB", MsrImGuiStyle.AccentCyan); }
-                });
+                    bool openPolicies = false;
+
+                    MsrKit.BeginTagRow();
+                    if (MsrKit.RowTag(haTxt, haCol, "Click to configure HA Quorum policy.", clickable: true)) openPolicies = true;
+                    if (MsrKit.RowTag(drsAuto ? "DRS: AUTO" : "DRS: MANUAL", drsAuto ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextSecondary, "Click to configure Auto-DRS.", clickable: true)) openPolicies = true;
+                    if (MsrKit.RowTag(curOvc == 1 ? "1:1 DED" : $"{curOvc}:1 vCPU", curOvc >= 4 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute, "Click to adjust vCPU overcommit.", clickable: true)) openPolicies = true;
+                    if (curPol == MsrPlacementPolicy.Consolidated && MsrKit.RowTag("CONSOLIDATED", MsrImGuiStyle.TextSecondary, "Click to change Host Packing.", clickable: true)) openPolicies = true;
+                    if (curSanThin > 1.01f && MsrKit.RowTag($"SAN {MsrHypervisorEngine.FormatSanThinRatioShort(curSanThin).ToUpperInvariant()}", MsrImGuiStyle.AccentOrange, "Click to adjust SAN provisioning.", clickable: true)) openPolicies = true;
+                    if (dedLease != null) MsrKit.RowTag("LEASED", MsrImGuiStyle.GetTierVec(4));
+                    if (rdActive && MsrKit.RowTag("R&D LAB", MsrImGuiStyle.AccentCyan, "Click to manage Cluster Role.", clickable: true)) openPolicies = true;
+                    MsrKit.EndTagRow();
+
+                    if (openPolicies)
+                        ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterPolicies, snap.ScopeId);
+                },
+                topPaintColorIndex: curColorIdx);
 
             feedback = localFeedback;
-            return !deletedThisFrame;
         }
 
-        private void DrawAlerts(
+        private static void DrawAlerts(
             MsrConsoleContext ctx,
             MsrNetworkSnapshot snap,
             MsrRack12U anchorRack,
@@ -340,292 +294,6 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.TextColored(c, msg);
                 ImGui.Spacing();
             }
-        }
-
-        private void DrawHaDrsAndSchedulingCard(
-            MsrConsoleContext ctx,
-            MsrNetworkSnapshot snap,
-            MsrRack12U anchorRack,
-            MsrGroupSnapshot grp,
-            MsrGroupAllocation grpAlloc,
-            MsrActiveContract dedLease,
-            int curOvc,
-            MsrPlacementPolicy curPol,
-            float curSanThin,
-            ref MsrTimedBanner feedback)
-        {
-            MsrTimedBanner localFeedback = feedback;
-            bool drsUnlocked = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.AutoDrs);
-            bool hasActiveAdv = curOvc > 2 || curPol == MsrPlacementPolicy.Consolidated || curSanThin > 1.01f;
-            bool showAdv = _advancedUserToggled ? _advancedExpanded : hasActiveAdv;
-            bool ovcOverFloor = dedLease != null && dedLease.MaxGroupOvercommitRatio > 0 && curOvc > dedLease.MaxGroupOvercommitRatio;
-
-            MsrImGuiWidgets.FramedCard(
-                $"VeHaDrsCard_{grp.GroupName}",
-                MsrImGuiStyle.CardBg,
-                MsrImGuiStyle.Border,
-                ovcOverFloor ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitCompute,
-                4f,
-                padR =>
-                {
-                    MsrImGuiWidgets.Badge("HA QUORUM & AUTO-DRS", MsrImGuiStyle.UnitCompute);
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                        grp.TotalRegisteredComputeHosts >= 3
-                            ? $"3-Node Quorum Active ({grp.OnlineActiveComputeHosts + grp.PlannedMaintComputeHosts}/{grp.QuorumNeeded} votes)"
-                            : "Requires 3+ Compute Hosts for unattended HA Quorum failover");
-                    ImGui.Spacing();
-
-                    // HA Policy Combo
-                    string haPrev = grp.HaPolicy == MsrClusterHaPolicy.AutoQuorum ? "HA: Auto 3-Node Quorum" : "HA: Disabled";
-                    if (!ctx.ViewOnly && MsrImGuiWidgets.BeginAutoCombo("##VeHaCombo", haPrev, minWidth: 195f))
-                    {
-                        if (ImGui.Selectable("Auto 3-Node Quorum (Recommended)##ha_auto", grp.HaPolicy == MsrClusterHaPolicy.AutoQuorum))
-                        {
-                            ctx.Motherboard.SendSetClusterHaAndDrs(anchorRack, grp.GroupName, MsrClusterHaPolicy.AutoQuorum, grp.DrsMode);
-                            localFeedback.Show($"Enabled Auto 3-Node Quorum HA on '{grp.GroupName}'.", 4.0f, MsrImGuiStyle.StatusOk);
-                        }
-                        if (ImGui.Selectable("Disabled (Manual recovery only)##ha_dis", grp.HaPolicy == MsrClusterHaPolicy.Disabled))
-                        {
-                            ctx.Motherboard.SendSetClusterHaAndDrs(anchorRack, grp.GroupName, MsrClusterHaPolicy.Disabled, grp.DrsMode);
-                            localFeedback.Show($"Disabled automatic HA on '{grp.GroupName}'.", 4.0f, MsrImGuiStyle.StatusWarn);
-                        }
-                        ImGui.EndCombo();
-                    }
-                    else if (ctx.ViewOnly)
-                    {
-                        MsrImGuiWidgets.Badge(haPrev, MsrImGuiStyle.AccentCyan);
-                    }
-
-                    ImGui.SameLine();
-                    string drsPrev = !drsUnlocked
-                        ? "DRS: Manual (Research T2 Auto-DRS)"
-                        : grp.DrsMode == MsrClusterDrsMode.AutoLatencyAware ? "DRS: Auto-DRS (15s)" : "DRS: Manual";
-                    if (!ctx.ViewOnly && drsUnlocked)
-                    {
-                        if (MsrImGuiWidgets.BeginAutoCombo("##VeDrsCombo", drsPrev, minWidth: 210f))
-                        {
-                            if (ImGui.Selectable("Auto-DRS Latency-Aware (15s anti-thrash)##drs_auto", grp.DrsMode == MsrClusterDrsMode.AutoLatencyAware))
-                            {
-                                ctx.Motherboard.SendSetClusterHaAndDrs(anchorRack, grp.GroupName, grp.HaPolicy, MsrClusterDrsMode.AutoLatencyAware);
-                                localFeedback.Show($"Enabled Auto-DRS on '{grp.GroupName}'.", 4.0f, MsrImGuiStyle.StatusOk);
-                            }
-                            if (ImGui.Selectable("Manual Placement##drs_man", grp.DrsMode == MsrClusterDrsMode.Manual))
-                            {
-                                ctx.Motherboard.SendSetClusterHaAndDrs(anchorRack, grp.GroupName, grp.HaPolicy, MsrClusterDrsMode.Manual);
-                                localFeedback.Show($"Set DRS to Manual on '{grp.GroupName}'.", 4.0f);
-                            }
-                            ImGui.EndCombo();
-                        }
-                    }
-                    else
-                    {
-                        MsrImGuiWidgets.Badge(drsPrev, drsUnlocked ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.StatusWarn);
-                        if (!drsUnlocked)
-                        {
-                            ImGui.SameLine();
-                            if (MsrImGuiWidgets.Button("Research Auto-DRS ->##VeJumpAutoDrs", MsrImGuiStyle.ToneOrange))
-                                ctx.OpenResearch(MsrResearchSubTab.TechTree);
-                        }
-                    }
-
-                    ImGui.SameLine();
-                    if (ctx.ControlButton("Rebalance Now##VeRebal", MsrImGuiStyle.TonePrimary))
-                    {
-                        ctx.Motherboard.SendRebalanceGroup(anchorRack, grp.GroupName);
-                        localFeedback.Show($"Rebalanced '{grp.GroupName}' using {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)}.", 4.0f, MsrImGuiStyle.StatusOk);
-                        ctx.RequestRefresh();
-                    }
-
-                    ImGui.Spacing();
-                    ImGui.Separator();
-                    ImGui.Spacing();
-
-                    // Overcommit & Advanced policies
-                    string stOvcPrev = curOvc > 2 ? $"vCPU Cap: {curOvc}:1 (Advanced)" : $"vCPU Cap: {curOvc}:1";
-                    if (!ctx.ViewOnly && MsrImGuiWidgets.BeginAutoCombo("##VeStOvcCombo", stOvcPrev, minWidth: 165f))
-                    {
-                        if (ImGui.Selectable("1:1 Dedicated (Zero contention)##sov_1", curOvc == 1) && !ctx.GuardPreviewMutation("Set Overcommit 1:1"))
-                            ctx.Motherboard.SendSetGroupOvercommit(anchorRack, grp.GroupName, 1);
-                        if (ImGui.Selectable("2:1 Conservative (Recommended)##sov_2", curOvc == 2) && !ctx.GuardPreviewMutation("Set Overcommit 2:1"))
-                            ctx.Motherboard.SendSetGroupOvercommit(anchorRack, grp.GroupName, 2);
-                        ImGui.EndCombo();
-                    }
-
-                    ImGui.SameLine();
-                    if (MsrImGuiWidgets.Button(showAdv ? "[-] Hide Advanced##VeAdv" : "[+] Advanced Policies (4:1-6:1 / Thin SAN)##VeAdv",
-                            hasActiveAdv ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
-                    {
-                        _advancedUserToggled = true;
-                        _advancedExpanded = !showAdv;
-                        showAdv = _advancedExpanded;
-                    }
-
-                    if (showAdv && !ctx.ViewOnly)
-                    {
-                        ImGui.Spacing();
-                        if (MsrImGuiWidgets.BeginAutoCombo("##VeAdvOvcCombo", $"High-Density vCPU: {curOvc}:1", minWidth: 195f))
-                        {
-                            int[] ratios = { 1, 2, 4, 6 };
-                            for (int ri = 0; ri < ratios.Length; ri++)
-                            {
-                                if (ImGui.Selectable($"{ratios[ri]}:1 vCPU##aov_{ratios[ri]}", curOvc == ratios[ri]) && !ctx.GuardPreviewMutation($"Set Overcommit {ratios[ri]}:1"))
-                                    ctx.Motherboard.SendSetGroupOvercommit(anchorRack, grp.GroupName, ratios[ri]);
-                            }
-                            ImGui.EndCombo();
-                        }
-                        ImGui.SameLine();
-                        if (MsrImGuiWidgets.BeginAutoCombo("##VePolCombo", $"Packing: {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)}", minWidth: 195f))
-                        {
-                            if (ImGui.Selectable("Balanced (Spread load evenly)##vpol_0", curPol == MsrPlacementPolicy.Balanced) && !ctx.GuardPreviewMutation("Set Packing Balanced"))
-                                ctx.Motherboard.SendSetGroupPlacementPolicy(anchorRack, grp.GroupName, MsrPlacementPolicy.Balanced);
-                            if (ImGui.Selectable("Consolidated (Pack hosts up to ~80%)##vpol_1", curPol == MsrPlacementPolicy.Consolidated) && !ctx.GuardPreviewMutation("Set Packing Consolidated"))
-                                ctx.Motherboard.SendSetGroupPlacementPolicy(anchorRack, grp.GroupName, MsrPlacementPolicy.Consolidated);
-                            ImGui.EndCombo();
-                        }
-                        ImGui.SameLine();
-                        if (MsrImGuiWidgets.BeginAutoCombo("##VeSanCombo", $"SAN: {MsrHypervisorEngine.FormatSanThinRatioShort(curSanThin)}", minWidth: 185f))
-                        {
-                            float[] thinRatios = { 1.0f, 1.5f, 2.0f, 3.0f };
-                            for (int ti = 0; ti < thinRatios.Length; ti++)
-                            {
-                                if (ImGui.Selectable($"{MsrHypervisorEngine.FormatSanThinRatioShort(thinRatios[ti])}##vsan_{ti}", Mathf.Abs(curSanThin - thinRatios[ti]) < 0.1f) && !ctx.GuardPreviewMutation("Set SAN Thin Ratio"))
-                                    ctx.Motherboard.SendSetGroupSanThin(anchorRack, grp.GroupName, thinRatios[ti]);
-                            }
-                            ImGui.EndCombo();
-                        }
-                    }
-
-                    if (ovcOverFloor)
-                    {
-                        ImGui.Spacing();
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr,
-                            $"FLOOR VIOLATION: Active Dedicated lease requires <= {dedLease.MaxGroupOvercommitRatio}:1.");
-                    }
-                });
-            feedback = localFeedback;
-        }
-
-        private void DrawRdAndOperationsCards(
-            MsrConsoleContext ctx,
-            MsrNetworkSnapshot snap,
-            MsrRack12U anchorRack,
-            MsrGroupSnapshot grp,
-            MsrGroupAllocation grpAlloc,
-            bool rdOn,
-            bool rdLocked,
-            ref MsrTimedBanner feedback)
-        {
-            MsrTimedBanner localFeedback = feedback;
-            int blockingContracts = MsrHypervisorEngine.CountContractsBlockingResearchRole(snap.ScopeId, grp.GroupName);
-            Vector4 roleAccent = rdOn ? MsrImGuiStyle.AccentCyan : (rdLocked ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitCompute);
-
-            MsrImGuiWidgets.FramedCard(
-                $"VeRdCard_{grp.GroupName}",
-                MsrImGuiStyle.CardBg,
-                MsrImGuiStyle.Border,
-                roleAccent,
-                4f,
-                padR =>
-                {
-                    MsrImGuiWidgets.Badge("CLUSTER ROLE", MsrImGuiStyle.TextSecondary);
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.Badge(rdOn ? "R&D LAB" : "PRODUCTION", roleAccent);
-                    ImGui.SameLine();
-                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary,
-                        rdOn
-                            ? $"Dedicated Research Lab ({grpAlloc.RdVmCount} Lab VM(s) · {MsrHardwareSpecs.FormatStorageTb(grpAlloc.RdStorageTb)} SAN · Contracts disabled)"
-                            : (rdLocked
-                                ? $"Locked in Production ({blockingContracts} active/migrating contract(s) in cluster)."
-                                : "Hosts Production Contracts. Switch empty cluster to R&D Lab for Research."),
-                        Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
-                    ImGui.Spacing();
-
-                    bool canToProd = rdOn;
-                    bool canToLab = !rdOn && !rdLocked;
-                    if (ctx.ControlButton("Production##VeRoleProd", !rdOn ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark, !canToProd) && canToProd)
-                    {
-                        ctx.Motherboard.SendSetGroupRd(anchorRack, grp.GroupName, false);
-                        localFeedback.Show($"Switched '{grp.GroupName}' to Production Role.", 4.0f, MsrImGuiStyle.TextSecondary);
-                    }
-                    ImGui.SameLine();
-                    if (ctx.ControlButton("R&D Lab##VeRoleLab", rdOn ? MsrImGuiStyle.ToneOk : (canToLab ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark), !canToLab) && canToLab)
-                    {
-                        ctx.Motherboard.SendSetGroupRd(anchorRack, grp.GroupName, true);
-                        localFeedback.Show($"Dedicated '{grp.GroupName}' as an R&D Lab cluster.", 4.0f, MsrImGuiStyle.AccentCyan);
-                    }
-                    if (!canToLab && !rdOn && ImGui.IsItemHovered())
-                        MsrImGuiWidgets.SetHoverHint($"Locked in Production while {blockingContracts} active or migrating contract(s) exist on this cluster.", MsrHintTone.Warn, "LOCK");
-
-                    ImGui.SameLine();
-                    if (MsrImGuiWidgets.Button("Open Research Tab##VeToRes", MsrImGuiStyle.ToneDark))
-                        ctx.OpenResearch(rdOn ? MsrResearchSubTab.Clusters : MsrResearchSubTab.TechTree);
-                });
-
-            ImGui.Spacing();
-
-            MsrImGuiWidgets.FramedCard(
-                $"VeOpsCard_{grp.GroupName}",
-                MsrImGuiStyle.CardBg,
-                MsrImGuiStyle.Border,
-                MsrImGuiStyle.AccentCyan,
-                4f,
-                padR =>
-                {
-                    MsrImGuiWidgets.Badge("CLUSTER OPERATIONS", MsrImGuiStyle.AccentCyan);
-                    ImGui.Spacing();
-
-                    bool hasEvacuate = !ctx.ViewOnly && grpAlloc.ActiveContractCount > 0 && snap.Groups.Count > 1;
-                    if (hasEvacuate)
-                    {
-                        if (MsrGroupPicker.DrawAnnotatedGroupCombo(
-                                snap, "##VeOpsEvacCombo", "Evacuate All Contracts to...", selectedGroup: null,
-                                evaluateGroup: dst =>
-                                {
-                                    bool ok = MsrHypervisorEngine.FindDedicatedContractForGroup(snap, dst.GroupName) == null && dst.OnlineComputeCount > 0;
-                                    return (ok, ok ? $"{dst.GroupName} ({dst.OnlineComputeCount}C · {MsrHardwareSpecs.FormatCapacityGb(dst.OnlineRamGb)})" : $"{dst.GroupName} [Unavailable]");
-                                },
-                                out string destGroup, excludeGroup: grp.GroupName, disableNonReady: true, minWidth: 230f))
-                        {
-                            if (!ctx.GuardPreviewMutation($"Evacuate {grp.GroupName} -> {destGroup}"))
-                            {
-                                ctx.Motherboard.SendEvacuateGroup(anchorRack, grp.GroupName, destGroup);
-                                localFeedback.Show($"Started evacuating '{grp.GroupName}' -> '{destGroup}'.", 4.5f, MsrImGuiStyle.AccentOrange);
-                                ctx.RequestRefresh();
-                            }
-                        }
-                        ImGui.SameLine();
-                    }
-
-                    bool canUnassignAll = !ctx.ViewOnly && grp.Members.Count > 0 && grpAlloc.ActiveContractCount == 0;
-                    if (canUnassignAll)
-                    {
-                        if (_confirmUnassignAll.IsPending(1))
-                        {
-                            if (ctx.ControlButton($"Confirm Unassign {grp.Members.Count} Servers##VeUnallConf", MsrImGuiStyle.ToneDanger))
-                            {
-                                _confirmUnassignAll.Clear();
-                                for (int i = 0; i < grp.Members.Count; i++)
-                                    ctx.Motherboard.SendSetUnitGroup(grp.Members[i].Unit.TargetThing, string.Empty);
-                                localFeedback.Show($"Returned {grp.Members.Count} server(s) to Unassigned.", 4.5f);
-                                ctx.RequestRefresh();
-                            }
-                            ImGui.SameLine();
-                            if (MsrImGuiWidgets.Button("Keep##VeUnallKeep", MsrImGuiStyle.ToneDark))
-                                _confirmUnassignAll.Clear();
-                        }
-                        else if (ctx.ControlButton($"Unassign All Servers ({grp.Members.Count})##VeUnallBtn", MsrImGuiStyle.ToneDark))
-                        {
-                            _confirmUnassignAll.Arm(1, 5f);
-                        }
-                    }
-                    else if (!hasEvacuate)
-                    {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted,
-                            grpAlloc.ActiveContractCount > 0 ? "Create another cluster to evacuate active workloads." : "Assign Compute & Storage hosts to manage cluster.");
-                    }
-                });
-            feedback = localFeedback;
         }
 
         private static void DrawPathReadinessSection(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrGroupSnapshot grp)

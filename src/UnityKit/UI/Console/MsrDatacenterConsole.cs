@@ -44,11 +44,37 @@ namespace ModularServerRack.UI
             inst._ctx.HasExplicitGroupSelection = false;
             inst._ctx.MsrVeSelection = default;
             inst._ctx.HardwareAssignPopup.Close();
+            inst._ctx.ClusterCreatePopup.Close();
+            inst._ctx.AutoNamePopup.Close();
             for (int i = 0; i < inst._tabs.Length; i++)
                 inst._tabs[i].OnComputerChanged(inst._ctx);
         }
 
         internal static void TogglePreviewPerfPopup() => Instance._perfPopup.Toggle();
+
+        internal static void SetPreviewNodesGroupByRack(bool groupByRack)
+        {
+            for (int i = 0; i < Instance._tabs.Length; i++)
+            {
+                if (Instance._tabs[i] is MsrVeTab ve)
+                {
+                    ve.SetPreviewNodesGroupByRack(groupByRack);
+                    break;
+                }
+            }
+        }
+
+        internal static void SetPreviewRackOrderMode(bool enabled)
+        {
+            for (int i = 0; i < Instance._tabs.Length; i++)
+            {
+                if (Instance._tabs[i] is MsrRacksTab rt)
+                {
+                    rt.SetPreviewReorderMode(enabled);
+                    break;
+                }
+            }
+        }
 
         internal static void DrawPreviewFrame(
             MsrNetworkSnapshot snap,
@@ -257,6 +283,8 @@ namespace ModularServerRack.UI
             _popupWindows.Add(_ctx.HostMigratePopup);
             _popupWindows.Add(_ctx.NetworkMergePopup);
             _popupWindows.Add(_ctx.FreightOrderPopup);
+            _popupWindows.Add(_ctx.ClusterCreatePopup);
+            _popupWindows.Add(_ctx.AutoNamePopup);
             _popupWindows.Add(_ctx.ComponentGallery);
         }
 
@@ -284,6 +312,10 @@ namespace ModularServerRack.UI
         {
             if (!Instance._isOpen) return;
             if (Instance._ctx.FreightOrderPopup.TryHandleEscape())
+                return;
+            if (Instance._ctx.ClusterCreatePopup.TryHandleEscape())
+                return;
+            if (Instance._ctx.AutoNamePopup.TryHandleEscape())
                 return;
             if (Instance._ctx.NetworkMergePopup.TryHandleEscape())
                 return;
@@ -408,6 +440,8 @@ namespace ModularServerRack.UI
             _ctx.HostMigratePopup?.Close();
             _ctx.NetworkMergePopup?.Close();
             _ctx.FreightOrderPopup?.Close();
+            _ctx.ClusterCreatePopup?.Close();
+            _ctx.AutoNamePopup?.Close();
 
             for (int i = 0; i < _tabs.Length; i++)
                 _tabs[i].OnClose(_ctx);

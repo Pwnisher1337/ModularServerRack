@@ -762,6 +762,7 @@ namespace ModularServerRack.Simulation
                     mergedSite.UpsertVlan(v.VlanId, v.Name, v.RoutingMode, v.TenancyMode, v.WanQosCapPct);
                     usedVlans.Add(v.VlanId);
                 }
+                mergedSite.AppendRackOrder(primaryCfg.RackOrder);
             }
             // Reserve all non-colliding secondary VLAN IDs first so remaps never stomp on another side's VLAN
             for (int si = 1; si < scopes.Count; si++)
@@ -781,6 +782,7 @@ namespace ModularServerRack.Simulation
                 long secScope = scopes[si];
                 MsrSiteNetworkConfig secCfg = MsrHypervisorContext.FindSiteNetworkConfig(secScope);
                 if (secCfg == null) continue;
+                mergedSite.AppendRackOrder(secCfg.RackOrder);
 
                 for (int vi = 0; vi < secCfg.Vlans.Count; vi++)
                 {

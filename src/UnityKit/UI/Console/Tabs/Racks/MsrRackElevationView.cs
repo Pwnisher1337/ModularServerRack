@@ -114,6 +114,8 @@ namespace ModularServerRack.UI
             dl.AddRectFilled(boxMin, boxMax, MsrImGuiStyle.ToU32(bg), 4f);
             dl.AddRect(boxMin, boxMax, MsrImGuiStyle.ToU32(border), 4f, borderThick);
             dl.AddRectFilled(boxMin + new Vector2(1f, 3f), new Vector2(boxMin.x + 6f, boxMax.y - 3f), MsrImGuiStyle.ToU32(accent), 2f);
+            if (MsrPaintColors.IsCustomPainted(unit.PaintColorIndex))
+                MsrPaintColors.DrawTopPaintRail(dl, boxMin, boxMax, unit.PaintColorIndex, insetLeft: 9f, insetRight: 8f, height: 2.5f);
 
             bool is2U = unit.SpanU >= 2;
             bool isTall2U = is2U && blockH >= (lineH * 3.25f + 26f);
@@ -706,6 +708,8 @@ namespace ModularServerRack.UI
 
             if (hoveredPreviewSlotIdx >= 0 && hoveredPreviewSlotIdx < unit.Slots.Count)
                 MsrHardwareVisuals.SetHardwareSlotHint(unit.Slots[hoveredPreviewSlotIdx], unit.Kind);
+            else if (hovered && MsrPaintColors.IsCustomPainted(unit.PaintColorIndex))
+                MsrImGuiWidgets.SetHoverHint($"{unit.DisplayName} · Paint: {MsrPaintColors.GetDisplayName(unit.PaintColorIndex)}", MsrHintTone.Info, "PAINT");
 
             ImGui.PopID();
             return clicked;
@@ -754,6 +758,8 @@ namespace ModularServerRack.UI
             dl.AddRect(boxMin, boxMax, MsrImGuiStyle.ToU32(frameBorder), 4f, borderThick);
             dl.AddRectFilled(boxMin + new Vector2(1f, 3f), new Vector2(boxMin.x + 5f, boxMax.y - 3f),
                 MsrImGuiStyle.ToU32(MsrImGuiStyle.UnitCompute), 2f);
+            if (MsrPaintColors.IsCustomPainted(enclosure.PaintColorIndex))
+                MsrPaintColors.DrawTopPaintRail(dl, boxMin, boxMax, enclosure.PaintColorIndex, insetLeft: 8f, insetRight: 8f, height: 2.5f);
 
             // Compact clickable header strip selecting the 4U Enclosure itself
             float hdrH = Mathf.Ceil(lineH + 6f);
@@ -854,6 +860,8 @@ namespace ModularServerRack.UI
                     dl.AddRectFilled(tMin, tMax, MsrImGuiStyle.ToU32(tBg), 2.5f);
                     dl.AddRect(tMin, tMax, MsrImGuiStyle.ToU32(tBorder), 2.5f, (bSel || bLoc) ? 1.5f : 1f);
                     dl.AddRectFilled(tMin + new Vector2(1f, 2f), new Vector2(tMin.x + 4f, tMax.y - 2f), MsrImGuiStyle.ToU32(bCol), 1f);
+                    if (MsrPaintColors.IsCustomPainted(blade.PaintColorIndex))
+                        MsrPaintColors.DrawTopPaintRail(dl, tMin, tMax, blade.PaintColorIndex, insetLeft: 6f, insetRight: 6f, height: 2f);
 
                     // Live blade LED dot on right edge
                     byte bFlags = MsrHypervisorEngine.GetUnitLedFlags(blade.ReferenceId);

@@ -1,5 +1,6 @@
 using System;
 using Assets.Scripts;
+using Assets.Scripts.Objects;
 using HarmonyLib;
 using Objects.Electrical;
 using UnityEngine;
@@ -49,6 +50,27 @@ namespace ModularServerRack.Simulation
                 return false;
             }
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Captures instant rising-edge Activate = 1 pulses from physical LandingPadDataPowerConnection buttons
+    /// or Stationeers IC10 Hangar automation scripts (which auto-reset after 500 ms) so clearance pulses
+    /// are never missed between 0.5 s simulation ticks.
+    /// </summary>
+    [HarmonyPatch(typeof(LandingPadCenter), nameof(LandingPadCenter.OnInteractableUpdated))]
+    internal static class MsrLandingPadActivateClearancePatch
+    {
+        [HarmonyPostfix]
+        [HarmonyWrapSafe]
+        private static void Postfix(LandingPadCenter __instance, Interactable interactable)
+        {
+            if (!GameManager.RunSimulation || __instance == null || interactable == null)
+                return;
+            if (interactable.Action == InteractableType.Activate && __instance.Activate != 0)
+            {
+                MsrTradingEngine.OnPadActivatePulsed(__instance.ReferenceId);
+            }
         }
     }
 }

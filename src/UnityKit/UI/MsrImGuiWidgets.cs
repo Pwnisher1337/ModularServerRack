@@ -749,7 +749,8 @@ namespace ModularServerRack.UI
             Vector4? rightTagColor = null,
             Vector4? borderColor = null,
             float? progressFrac = null,
-            Vector4? progressColor = null)
+            Vector4? progressColor = null,
+            int paintColorIndex = -1)
         {
             ImGui.PushID(id);
             float lineH = LineHeight;
@@ -773,6 +774,8 @@ namespace ModularServerRack.UI
 
             dl.AddRectFilled(pos, pos + new Vector2(w, h), MsrImGuiStyle.ToU32(bg), 5f);
             dl.AddRect(pos, pos + new Vector2(w, h), MsrImGuiStyle.ToU32(bdr), 5f, selected ? 1.6f : 1f);
+            if (MsrPaintColors.IsCustomPainted(paintColorIndex))
+                MsrPaintColors.DrawTopPaintRail(dl, pos, pos + new Vector2(w, h), paintColorIndex, insetLeft: 10f, insetRight: 10f, height: 2f);
             if (borderColor.HasValue && !selected)
                 dl.AddRectFilled(pos + new Vector2(1f, 5f), new Vector2(pos.x + 1f + MsrImGuiStyle.StripeWidth, pos.y + h - 5f),
                     MsrImGuiStyle.WithAlpha(borderColor.Value, 0.9f), 1.5f);
@@ -1240,7 +1243,8 @@ namespace ModularServerRack.UI
             Vector4 borderCol,
             Vector4 stripeCol,
             float stripeWidth,
-            Action<float> drawBody)
+            Action<float> drawBody,
+            int topPaintColorIndex = -1)
         {
             ImGui.PushID(id);
             float totalW = ImGui.GetContentRegionAvail().x;
@@ -1280,6 +1284,8 @@ namespace ModularServerRack.UI
                     dl.AddRectFilled(outerStart, outerMax, MsrImGuiStyle.ToU32(bgCol), 6f);
                 }
                 dl.AddRect(outerStart, outerMax, MsrImGuiStyle.ToU32(borderCol), 6f, 1f);
+                if (MsrPaintColors.IsValid(topPaintColorIndex))
+                    MsrPaintColors.DrawTopPaintRail(dl, outerStart, outerMax, topPaintColorIndex, insetLeft: 10f, insetRight: 10f, height: 2.5f);
                 if (stripeWidth > 0.5f)
                 {
                     dl.AddRectFilled(
@@ -1471,7 +1477,8 @@ namespace ModularServerRack.UI
             ref bool isCollapsed,
             bool highlightWhenCollapsed = false,
             float widthOverride = 0f,
-            float heightOverride = 0f)
+            float heightOverride = 0f,
+            int swatchColorIndex = -1)
         {
             ImGui.PushID(id);
             float w = widthOverride > 0f ? widthOverride : ImGui.GetContentRegionAvail().x;
@@ -1495,9 +1502,29 @@ namespace ModularServerRack.UI
             string rightTxt = rightSummary ?? string.Empty;
             float rightW = string.IsNullOrEmpty(rightTxt) ? 0f : ImGui.CalcTextSize(rightTxt).x;
             float ty = pos.y + Mathf.Floor((h - lineH) * 0.5f);
-            string leftRaw = $"{(isCollapsed ? ">" : "v")}  {title}";
-            float leftBudget = Mathf.Max(40f, w - 24f - (rightW > 0f ? rightW + 8f : 0f));
-            dl.AddText(new Vector2(pos.x + 10f, ty), MsrImGuiStyle.ToU32(accent), TruncateToWidth(leftRaw, leftBudget));
+            bool hasSwatch = MsrPaintColors.IsValid(swatchColorIndex);
+            float chevX = pos.x + 10f;
+            if (hasSwatch)
+            {
+                string chevTxt = isCollapsed ? ">" : "v";
+                float chevW = ImGui.CalcTextSize(chevTxt).x;
+                dl.AddText(new Vector2(chevX, ty), MsrImGuiStyle.ToU32(accent), chevTxt);
+
+                float chipSz = Mathf.Clamp(Mathf.Floor(lineH * 0.46f), 8f, 11f);
+                float chipX = chevX + chevW + 6f;
+                float chipY = pos.y + Mathf.Floor((h - chipSz) * 0.5f);
+                MsrPaintColors.DrawSwatchChip(dl, new Vector2(chipX, chipY), new Vector2(chipX + chipSz, chipY + chipSz), swatchColorIndex, 2f);
+
+                float titleX = chipX + chipSz + 6f;
+                float leftBudget = Mathf.Max(40f, (pos.x + w - 10f - (rightW > 0f ? rightW + 8f : 0f)) - titleX);
+                dl.AddText(new Vector2(titleX, ty), MsrImGuiStyle.ToU32(accent), TruncateToWidth(title, leftBudget));
+            }
+            else
+            {
+                string leftRaw = $"{(isCollapsed ? ">" : "v")}  {title}";
+                float leftBudget = Mathf.Max(40f, w - 24f - (rightW > 0f ? rightW + 8f : 0f));
+                dl.AddText(new Vector2(chevX, ty), MsrImGuiStyle.ToU32(accent), TruncateToWidth(leftRaw, leftBudget));
+            }
             if (rightW > 0f)
                 dl.AddText(new Vector2(pos.x + w - rightW - 8f, ty), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), rightTxt);
             ImGui.PopID();

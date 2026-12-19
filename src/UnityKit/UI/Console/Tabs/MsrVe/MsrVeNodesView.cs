@@ -13,8 +13,33 @@ namespace ModularServerRack.UI
     /// </summary>
     internal sealed class MsrVeNodesView
     {
+        private sealed class RackBucket
+        {
+            public MsrRackSnapshot Rack;
+            public readonly List<MsrGroupMemberSnapshot> Members = new List<MsrGroupMemberSnapshot>(8);
+            public int VmCount;
+            public bool HasAlert;
+        }
+
         private readonly List<MsrGroupMemberSnapshot> _computeMembers = new List<MsrGroupMemberSnapshot>();
+        private readonly List<RackBucket> _rackBuckets = new List<RackBucket>(8);
+        private readonly List<RackBucket> _bucketPool = new List<RackBucket>(8);
+        private readonly Dictionary<long, RackBucket> _bucketLookup = new Dictionary<long, RackBucket>(8);
+        private readonly HashSet<long> _collapsedRackIds = new HashSet<long>();
         private readonly MsrTableColumn[] _cols = new MsrTableColumn[9];
+        private bool _groupByRack;
+
+        internal bool GroupByRack
+        {
+            get => _groupByRack;
+            set => _groupByRack = value;
+        }
+
+        public void Reset()
+        {
+            _groupByRack = false;
+            _collapsedRackIds.Clear();
+        }
 
         public void Draw(
             MsrConsoleContext ctx,
@@ -68,6 +93,168 @@ namespace ModularServerRack.UI
                 }
             }
 
+            // Group compute members by Rack (ordered by snap.Racks order for deterministic physical layout)
+            BuildRackBuckets(snap);
+
+            // Flat / By Rack grouping toolbar
+            float sp = ImGui.GetStyle().ItemSpacing.x;
+            if (MsrNav.FilterChip($"Flat ({_computeMembers.Count})##VeNodesFlat_{grp.GroupName}", !_groupByRack))
+                _groupByRack = false;
+            ImGui.SameLine(0f, sp);
+            if (MsrNav.FilterChip($"By Rack ({_rackBuckets.Count})##VeNodesByRack_{grp.GroupName}", _groupByRack))
+                _groupByRack = true;
+
+            if (_groupByRack && _rackBuckets.Count >= 2)
+            {
+                string expLbl = $"Expand All##VeNodesExp_{grp.GroupName}";
+                string colLbl = $"Collapse All##VeNodesCol_{grp.GroupName}";
+                float rightW = MsrImGuiWidgets.MeasureButtonWidth(expLbl) + sp + MsrImGuiWidgets.MeasureButtonWidth(colLbl) + 4f;
+                if (ImGui.GetContentRegionAvail().x >= rightW + 10f)
+                {
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.AlignRight(rightW, minGap: 8f);
+                }
+                if (MsrImGuiWidgets.Button(expLbl, MsrImGuiStyle.ToneDark))
+                    _collapsedRackIds.Clear();
+                ImGui.SameLine(0f, sp);
+                if (MsrImGuiWidgets.Button(colLbl, MsrImGuiStyle.ToneDark))
+                {
+                    for (int b = 0; b < _rackBuckets.Count; b++)
+                        _collapsedRackIds.Add(_rackBuckets[b].Rack.ReferenceId);
+                }
+            }
+
+            ImGui.Spacing();
+
+            if (!_groupByRack)
+            {
+                DrawNodesTable(ctx, snap, anchorRack, grp, ovc, _computeMembers, "flat", hideRackInHostLabel: false, hasAnyGpu, ref feedback);
+                return;
+            }
+
+            float inspectW = MsrImGuiWidgets.MeasureButtonWidth("Inspect");
+            float hdrH = Mathf.Max(MsrImGuiWidgets.FrameHeight, Mathf.Ceil(MsrImGuiWidgets.LineHeight + 10f));
+
+            for (int b = 0; b < _rackBuckets.Count; b++)
+            {
+                RackBucket bucket = _rackBuckets[b];
+                MsrRackSnapshot rack = bucket.Rack;
+                long rackId = rack.ReferenceId;
+                bool isCollapsed = _collapsedRackIds.Contains(rackId);
+
+                (string rst, Vector4 rcol) = MsrConsoleFormatters.GetRackStatus(rack);
+                string summary = $"{rst}  ·  {bucket.Members.Count} Host{(bucket.Members.Count == 1 ? "" : "s")}  ·  {bucket.VmCount} VM  ·  {rack.ChassisTempC:F0}°C";
+                int swatch = MsrPaintColors.IsCustomPainted(rack.PaintColorIndex) ? rack.PaintColorIndex : -1;
+
+                float hdrW = Mathf.Max(160f, ImGui.GetContentRegionAvail().x - inspectW - sp);
+                bool expanded = MsrImGuiWidgets.CollapsibleGroupHeader(
+                    $"venoderk_{grp.GroupName}_{rackId}",
+                    rack.DisplayName,
+                    summary,
+                    rcol,
+                    ref isCollapsed,
+                    highlightWhenCollapsed: bucket.HasAlert,
+                    widthOverride: hdrW,
+                    heightOverride: hdrH,
+                    swatchColorIndex: swatch);
+
+                if (isCollapsed) _collapsedRackIds.Add(rackId);
+                else _collapsedRackIds.Remove(rackId);
+
+                ImGui.SameLine(0f, sp);
+                if (MsrImGuiWidgets.Button($"Inspect##venrk_{rackId}", MsrImGuiStyle.ToneDark, minWidth: inspectW, fixedHeight: hdrH))
+                    ctx.InspectRack(rackId, 0L);
+
+                if (expanded)
+                {
+                    DrawNodesTable(ctx, snap, anchorRack, grp, ovc, bucket.Members, $"rk_{rackId}", hideRackInHostLabel: true, hasAnyGpu, ref feedback);
+                    ImGui.Spacing();
+                }
+            }
+        }
+
+        private void BuildRackBuckets(MsrNetworkSnapshot snap)
+        {
+            for (int i = 0; i < _rackBuckets.Count; i++)
+            {
+                _rackBuckets[i].Members.Clear();
+                _rackBuckets[i].Rack = null;
+                _rackBuckets[i].VmCount = 0;
+                _rackBuckets[i].HasAlert = false;
+                _bucketPool.Add(_rackBuckets[i]);
+            }
+            _rackBuckets.Clear();
+            _bucketLookup.Clear();
+
+            // Pre-seed bucket lookup in snap.Racks order so racks appear in consistent order
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                MsrRackSnapshot rk = snap.Racks[r];
+                bool hasAny = false;
+                for (int m = 0; m < _computeMembers.Count; m++)
+                {
+                    if (_computeMembers[m].Rack != null && _computeMembers[m].Rack.ReferenceId == rk.ReferenceId)
+                    {
+                        hasAny = true;
+                        break;
+                    }
+                }
+                if (!hasAny) continue;
+                RackBucket b = RentBucket(rk);
+                _rackBuckets.Add(b);
+                _bucketLookup[rk.ReferenceId] = b;
+            }
+
+            for (int i = 0; i < _computeMembers.Count; i++)
+            {
+                MsrGroupMemberSnapshot mem = _computeMembers[i];
+                if (mem.Rack == null) continue;
+                if (!_bucketLookup.TryGetValue(mem.Rack.ReferenceId, out RackBucket b))
+                {
+                    b = RentBucket(mem.Rack);
+                    _rackBuckets.Add(b);
+                    _bucketLookup[mem.Rack.ReferenceId] = b;
+                }
+                b.Members.Add(mem);
+                MsrHostVmStats hs = MsrConsoleFormatters.GetHostVmStats(mem.Unit.ReferenceId);
+                b.VmCount += hs.VmCount;
+                if (!mem.Rack.IsOnline || mem.Rack.ChassisTempC >= 45f || hs.AnyDegradedVm)
+                    b.HasAlert = true;
+            }
+        }
+
+        private RackBucket RentBucket(MsrRackSnapshot rack)
+        {
+            RackBucket b;
+            int last = _bucketPool.Count - 1;
+            if (last >= 0)
+            {
+                b = _bucketPool[last];
+                _bucketPool.RemoveAt(last);
+            }
+            else
+            {
+                b = new RackBucket();
+            }
+            b.Rack = rack;
+            b.Members.Clear();
+            b.VmCount = 0;
+            b.HasAlert = false;
+            return b;
+        }
+
+        private void DrawNodesTable(
+            MsrConsoleContext ctx,
+            MsrNetworkSnapshot snap,
+            MsrRack12U anchorRack,
+            MsrGroupSnapshot grp,
+            int ovc,
+            List<MsrGroupMemberSnapshot> members,
+            string tableIdSuffix,
+            bool hideRackInHostLabel,
+            bool hasAnyGpu,
+            ref MsrTimedBanner feedback)
+        {
             float stW = MsrKit.MeasureCellStatus("DRAIN 100%") + 4f;
             float roleW = Mathf.Max(82f, MsrImGuiWidgets.MeasureComboWidth("Compute", minWidth: 80f) - 10f);
             float delayW = Mathf.Max(46f, ImGui.CalcTextSize("+99 ms").x + 4f);
@@ -87,22 +274,22 @@ namespace ModularServerRack.UI
 
             int ci = 0;
             _cols[ci++] = MsrTableColumn.Status(stW);
-            _cols[ci++] = MsrTableColumn.Stretch("Host", compact ? 1.05f : 1.55f);
+            _cols[ci++] = MsrTableColumn.Stretch("Host", compact ? 1.45f : 1.55f);
             _cols[ci++] = MsrTableColumn.Fixed("Role", roleW);
             _cols[ci++] = MsrTableColumn.Fixed("VMs", vmsW);
-            _cols[ci++] = MsrTableColumn.Stretch("CPU", compact ? 1.15f : 1.0f);
-            _cols[ci++] = MsrTableColumn.Stretch(compact ? "RAM" : "RAM (1:1)", compact ? 1.05f : 0.95f);
+            _cols[ci++] = MsrTableColumn.Stretch("CPU", compact ? 0.95f : 1.0f);
+            _cols[ci++] = MsrTableColumn.Stretch(compact ? "RAM" : "RAM (1:1)", compact ? 0.90f : 0.95f);
             if (hasAnyGpu)
-                _cols[ci++] = MsrTableColumn.Stretch("GPU", 1.15f);
+                _cols[ci++] = MsrTableColumn.Stretch("GPU", compact ? 0.95f : 1.15f);
             _cols[ci++] = MsrTableColumn.Fixed("Delay", delayW);
             _cols[ci++] = MsrTableColumn.Actions(actW, "##actions");
 
-            if (MsrKit.BeginDataTable($"##MsrVeNodesTbl_{grp.GroupName}", _cols, ci, alignToFrame: true))
+            if (MsrKit.BeginDataTable($"##MsrVeNodesTbl_{grp.GroupName}_{tableIdSuffix}", _cols, ci, alignToFrame: true))
             {
                 float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 8f);
-                for (int i = 0; i < _computeMembers.Count; i++)
+                for (int i = 0; i < members.Count; i++)
                 {
-                    MsrGroupMemberSnapshot m = _computeMembers[i];
+                    MsrGroupMemberSnapshot m = members[i];
                     MsrUnitSnapshot u = m.Unit;
                     MsrKit.DataRow((int)(u.ReferenceId & 0x7FFFFFFF), minHeight: rowH);
 
@@ -132,27 +319,35 @@ namespace ModularServerRack.UI
                         MsrKit.CellStatusCol(mst, mcol);
                     }
 
-                    // Host: name as a link, rack position + temperature in muted text
+                    // Host: optional subtle server paint chip + name link + rack/U position in muted text
                     ImGui.TableNextColumn();
+                    if (MsrPaintColors.IsCustomPainted(u.PaintColorIndex))
+                    {
+                        MsrPaintColors.DrawInlinePaintChipOnly(u.PaintColorIndex, "Server Paint");
+                        ImGui.SameLine(0f, 5f);
+                    }
                     MsrKit.CellAlignText();
                     // The name gets the cell first; the rack/temperature note only shows when it fits whole
                     // (otherwise it lives in the hint bar), so a narrow column never shows "SRV-A... RA...".
                     float hostCellW = ImGui.GetContentRegionAvail().x;
                     float nameW = ImGui.CalcTextSize(u.DisplayName).x;
                     bool hot = m.Rack.ChassisTempC >= 45f;
-                    string hostWhere = $"{m.Rack.DisplayName} {MsrConsoleFormatters.FormatUnitURange(u, "-")} · {m.Rack.ChassisTempC:F0}°C";
+                    string uRange = MsrConsoleFormatters.FormatUnitURange(u, "-");
+                    string hostWhere = hideRackInHostLabel
+                        ? uRange
+                        : $"{m.Rack.DisplayName} {uRange} · {m.Rack.ChassisTempC:F0}°C";
                     bool whereFits = nameW + 8f + ImGui.CalcTextSize(hostWhere).x <= hostCellW;
                     if (MsrKit.LinkText(u.DisplayName, MsrImGuiStyle.UnitCompute, Mathf.Min(nameW, hostCellW)))
                         ctx.InspectRack(m.Rack.ReferenceId, u.ReferenceId);
                     if (ImGui.IsItemHovered())
                         MsrImGuiWidgets.SetHoverHint(whereFits ? "Click to inspect this server & its hosted VMs in Hardware"
-                            : $"{hostWhere} · click to inspect this server & its hosted VMs in Hardware", MsrHintTone.Info, "HOST");
+                            : $"{m.Rack.DisplayName} {uRange} · {m.Rack.ChassisTempC:F0}°C · click to inspect in Hardware", MsrHintTone.Info, "HOST");
                     if (whereFits)
                     {
                         ImGui.SameLine(0f, 8f);
-                        MsrImGuiWidgets.TextColored(hot ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextMuted, hostWhere);
+                        MsrImGuiWidgets.TextColored(!hideRackInHostLabel && hot ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextMuted, hostWhere);
                     }
-                    else if (hot && nameW + 8f + ImGui.CalcTextSize("99°C").x <= hostCellW)
+                    else if (!hideRackInHostLabel && hot && nameW + 8f + ImGui.CalcTextSize("99°C").x <= hostCellW)
                     {
                         // Keep the one part that is an alert
                         ImGui.SameLine(0f, 8f);
@@ -176,7 +371,7 @@ namespace ModularServerRack.UI
                     else
                     {
                         ImGui.SetNextItemWidth(-1f);
-                        if (ImGui.BeginCombo($"##nrole_{i}", affShort))
+                        if (ImGui.BeginCombo($"##nrole_{tableIdSuffix}_{i}", affShort))
                         {
                             try
                             {

@@ -73,6 +73,9 @@ namespace ModularServerRack.UI
         // Server Group / Cluster membership (Compute, Seated Blades & Storage Servers only; empty = Unassigned)
         public string GroupName = string.Empty;
 
+        // Physical Stationeers spray-paint ColorSwatch index (-1 = unknown, 6 = default unpainted White, 0..15)
+        public int PaintColorIndex = -1;
+
         // Live computed hardware specifications for this unit
         public MsrUnitCapacity Specs;
 
@@ -119,6 +122,7 @@ namespace ModularServerRack.UI
         public MsrClusterHaPolicy HaPolicy = MsrClusterHaPolicy.AutoQuorum;
         public MsrClusterDrsMode DrsMode = MsrClusterDrsMode.Manual;
         public MsrClusterRole Role = MsrClusterRole.Production;
+        public int ClusterColorIndex = -1;
 
         public int StorageCount;
         public int OnlineStorageCount;
@@ -164,6 +168,7 @@ namespace ModularServerRack.UI
         public long ReferenceId;
         public MsrRack12U RackRef;
         public string DisplayName;
+        public int PaintColorIndex = -1;
         public bool IsCompleted;
         public bool IsOn;
         public bool IsPowered;
@@ -348,6 +353,32 @@ namespace ModularServerRack.UI
             return snap;
         }
 
+        internal static void SortSnapshotRacks(MsrNetworkSnapshot snap)
+        {
+            if (snap == null || snap.Racks.Count <= 1) return;
+            long scopeId = snap.ScopeId;
+            snap.Racks.Sort((a, b) => MsrHypervisorEngine.CompareRacks(scopeId, a.ReferenceId, a.DisplayName, b.ReferenceId, b.DisplayName));
+            for (int g = 0; g < snap.Groups.Count; g++)
+            {
+                MsrGroupSnapshot grp = snap.Groups[g];
+                if (grp == null || grp.Members.Count <= 1) continue;
+                grp.Members.Sort((a, b) =>
+                {
+                    int rc = MsrHypervisorEngine.CompareRacks(
+                        scopeId,
+                        a.Rack != null ? a.Rack.ReferenceId : 0L, a.Rack?.DisplayName,
+                        b.Rack != null ? b.Rack.ReferenceId : 0L, b.Rack?.DisplayName);
+                    if (rc != 0) return rc;
+                    int slotA = a.Unit != null ? a.Unit.BottomU : 0;
+                    int slotB = b.Unit != null ? b.Unit.BottomU : 0;
+                    if (slotA != slotB) return slotB.CompareTo(slotA);
+                    int bayA = a.Unit != null ? a.Unit.BladeBayIndex : -1;
+                    int bayB = b.Unit != null ? b.Unit.BladeBayIndex : -1;
+                    return bayA.CompareTo(bayB);
+                });
+            }
+        }
+
         /// <summary>
         /// Offline UI Preview helper: rolls up all synthetic <see cref="MsrRackSnapshot"/> entries into
         /// network-wide capacity totals, cluster/quorum summaries, and state fingerprint without touching Unity.
@@ -355,7 +386,7 @@ namespace ModularServerRack.UI
         internal static void FinalizePreviewSnapshot(MsrNetworkSnapshot snap, IEnumerable<string> extraDefinedGroups = null)
         {
             if (snap == null) return;
-            snap.Racks.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
+            snap.Racks.Sort((a, b) => MsrSiteNetworkConfig.CompareNaturalNames(a.DisplayName, b.DisplayName));
 
             snap.OnlineRacks = 0;
             snap.StandbyRacks = 0;
@@ -519,6 +550,7 @@ namespace ModularServerRack.UI
 
             if (snap.ScopeId == 0L)
                 snap.ScopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            SortSnapshotRacks(snap);
 
             MsrNetworkBridgeMergeService.CollectBridgedEstablishedScopesFromSnapshot(snap, snap.SdnDiagnostics.BridgedEstablishedScopes);
             snap.SdnDiagnostics.BridgedNetworksSummary = MsrNetworkBridgeMergeService.BuildBridgedSummaryString(
@@ -715,7 +747,7 @@ namespace ModularServerRack.UI
         private static void FinalizeSnapshot(
             MsrNetworkSnapshot snap, bool preferFirewallName, IEnumerable<string> extraDefinedGroups = null)
         {
-            snap.Racks.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
+            snap.Racks.Sort((a, b) => MsrSiteNetworkConfig.CompareNaturalNames(a.DisplayName, b.DisplayName));
 
             // Pick deterministic PrimaryFirewall (prefer online seated Firewall with lowest ReferenceId)
             MsrFirewallModuleItem bestOnline = null;
@@ -806,6 +838,7 @@ namespace ModularServerRack.UI
             snap.ScopeId = MsrHypervisorContext.GetNetworkScopeId(snap.SourceCableNetwork, firstRack);
             if (snap.ScopeId == 0L)
                 snap.ScopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            SortSnapshotRacks(snap);
 
             MsrNetworkBridgeMergeService.CollectBridgedEstablishedScopesFromSnapshot(snap, snap.SdnDiagnostics.BridgedEstablishedScopes);
             snap.SdnDiagnostics.BridgedNetworksSummary = MsrNetworkBridgeMergeService.BuildBridgedSummaryString(
@@ -945,6 +978,7 @@ namespace ModularServerRack.UI
                 grp.HaPolicy = cfg != null ? cfg.HaPolicy : MsrClusterHaPolicy.AutoQuorum;
                 grp.DrsMode = cfg != null ? cfg.DrsMode : MsrClusterDrsMode.Manual;
                 grp.Role = cfg != null ? cfg.Role : MsrClusterRole.Production;
+                grp.ClusterColorIndex = cfg != null ? MsrHypervisorContext.NormalizeClusterColorIndex(cfg.ColorIndex) : -1;
 
                 _scratchRackIds.Clear();
                 _scratchRackCounts.Clear();
@@ -1130,7 +1164,7 @@ namespace ModularServerRack.UI
                     MsrGroupSnapshot gs = Groups[g];
                     h = h * 31 + (gs.GroupName != null ? StringComparer.Ordinal.GetHashCode(gs.GroupName) : 0);
                     h = h * 31 + ((int)gs.Role * 16 + (int)gs.HaPolicy * 8 + (int)gs.DrsMode * 4 + (gs.HasQuorum ? 2 : 0) + (gs.IsSplitQuorumFault ? 1 : 0));
-                    h = h * 31 + (gs.HasSingleRackQuorumRisk ? 64 : 0) + gs.PlannedMaintComputeHosts;
+                    h = h * 31 + (gs.HasSingleRackQuorumRisk ? 64 : 0) + gs.PlannedMaintComputeHosts + (gs.ClusterColorIndex + 2) * 1024;
                 }
                 for (int i = 0; i < InstalledFirewalls.Count; i++)
                 {
@@ -1151,6 +1185,7 @@ namespace ModularServerRack.UI
                     MsrRackSnapshot r = Racks[i];
                     h = h * 31 + r.ReferenceId.GetHashCode();
                     h = h * 31 + (r.DisplayName != null ? StringComparer.Ordinal.GetHashCode(r.DisplayName) : 0);
+                    h = h * 31 + r.PaintColorIndex;
                     h = h * 31 + ((r.IsCompleted ? 4 : 0) | (r.IsOn ? 2 : 0) | (r.IsPowered ? 1 : 0));
                     h = h * 31 + ((int)r.ThermalStatus * 128 + Mathf.RoundToInt(r.ChassisTempC));
                     h = h * 31 + Mathf.RoundToInt(r.Watts * 10f);
@@ -1164,6 +1199,7 @@ namespace ModularServerRack.UI
                         h = h * 31 + ((int)us.Kind * 32 + us.BottomU * 4 + us.SpanU);
                         h = h * 31 + ((int)us.MaintenanceState * 16 + (int)us.AffinityRole * 4 + (us.HostedLiveCustVms > 0 ? 1 : 0));
                         h = h * 31 + (us.WarnDriveCount * 16 + us.FailedDriveCount);
+                        h = h * 31 + us.PaintColorIndex;
                         for (int s = 0; s < us.Slots.Count; s++)
                         {
                             MsrSlotSnapshot ss = us.Slots[s];
@@ -1180,6 +1216,7 @@ namespace ModularServerRack.UI
                                 h = h * 31 + (bs.GroupName != null ? StringComparer.Ordinal.GetHashCode(bs.GroupName) : 0);
                                 h = h * 31 + ((int)bs.BladeKind * 16 + bs.PopulatedSlots);
                                 h = h * 31 + ((int)bs.MaintenanceState * 16 + (int)bs.AffinityRole * 4 + (bs.HostedLiveCustVms > 0 ? 1 : 0));
+                                h = h * 31 + bs.PaintColorIndex;
                             }
                         }
                     }
@@ -1202,6 +1239,7 @@ namespace ModularServerRack.UI
                 ReferenceId = rack.ReferenceId,
                 RackRef = rack,
                 DisplayName = ResolveFastDisplayName(rack, "12U Server Rack"),
+                PaintColorIndex = MsrPaintColors.GetThingPaintIndex(rack),
                 IsCompleted = rack.IsStructureCompleted,
                 IsOn = rack.OnOff,
                 IsPowered = rack.Powered || online,
@@ -1293,7 +1331,8 @@ namespace ModularServerRack.UI
                 SpanU = spanU,
                 GroupName = MsrServerGroups.CanBelongToGroup(unit)
                     ? MsrServerGroups.SanitizeGroupName(unit.GroupName)
-                    : string.Empty
+                    : string.Empty,
+                PaintColorIndex = MsrPaintColors.GetThingPaintIndex(unit)
             };
 
             if (unit is MsrComputeServer compute)
@@ -1380,6 +1419,7 @@ namespace ModularServerRack.UI
                     RamSlotCount = blade.RamSlotCount,
                     GpuSlotCount = blade.GpuSlotCount,
                     GroupName = MsrServerGroups.SanitizeGroupName(blade.GroupName),
+                    PaintColorIndex = MsrPaintColors.GetThingPaintIndex(blade),
                     Specs = bCap,
                     MaintenanceState = bladeMaint != null ? bladeMaint.State : MsrHostMaintenanceState.Active,
                     MaintenanceDrainProgress01 = bladeMaint != null ? bladeMaint.DrainFraction : 0f,

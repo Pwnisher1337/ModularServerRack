@@ -417,6 +417,12 @@ namespace ModularServerRack.Simulation
         public static MsrClusterRole GetClusterRole(long scopeId, string clusterName) =>
             MsrHypervisorContext.GetClusterRole(scopeId, clusterName);
 
+        public static int GetClusterColorIndex(long scopeId, string clusterName) =>
+            MsrHypervisorContext.GetClusterColorIndex(scopeId, clusterName);
+
+        public static void SetClusterColorIndex(long scopeId, string clusterName, int colorIndex) =>
+            MsrHypervisorContext.SetClusterColorIndex(scopeId, clusterName, colorIndex);
+
         public static bool IsClusterResearchLab(long scopeId, string clusterName) =>
             MsrHypervisorContext.GetClusterRole(scopeId, clusterName) == MsrClusterRole.ResearchLab;
 
@@ -437,6 +443,15 @@ namespace ModularServerRack.Simulation
 
         internal static bool RenameSiteNetwork(long scopeId, string newName) =>
             MsrHypervisorContext.RenameSiteNetwork(scopeId, newName);
+
+        internal static bool HasCustomRackOrder(long scopeId) =>
+            MsrHypervisorContext.HasCustomRackOrder(scopeId);
+
+        internal static bool SetSiteRackOrder(long scopeId, IReadOnlyList<long> orderedRackIds) =>
+            MsrHypervisorContext.SetSiteRackOrder(scopeId, orderedRackIds);
+
+        internal static int CompareRacks(long scopeId, long refIdA, string nameA, long refIdB, string nameB) =>
+            MsrHypervisorContext.CompareRacks(scopeId, refIdA, nameA, refIdB, nameB);
 
         internal static MsrVlanConfig GetSiteVlan(long scopeId, int vlanId) =>
             MsrHypervisorContext.GetSiteVlan(scopeId, vlanId);

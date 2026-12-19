@@ -190,6 +190,111 @@ namespace ModularServerRack.Simulation
             MsrVlanConfig.CreateDefault()
         };
 
+        /// <summary>
+        /// Optional player-defined physical display order of 12U Racks on this site (by Rack <c>ReferenceId</c>).
+        /// Empty means natural name order (<see cref="CompareNaturalNames"/>). Persisted via <c>RORD|</c>.
+        /// </summary>
+        public readonly List<long> RackOrder = new List<long>();
+
+        public int GetRackOrderIndex(long rackRefId)
+        {
+            if (rackRefId == 0L || RackOrder.Count == 0) return -1;
+            for (int i = 0; i < RackOrder.Count; i++)
+            {
+                if (RackOrder[i] == rackRefId)
+                    return i;
+            }
+            return -1;
+        }
+
+        public bool SetRackOrder(IReadOnlyList<long> orderedRackIds)
+        {
+            var next = new List<long>(orderedRackIds != null ? orderedRackIds.Count : 0);
+            if (orderedRackIds != null)
+            {
+                for (int i = 0; i < orderedRackIds.Count; i++)
+                {
+                    long id = orderedRackIds[i];
+                    if (id == 0L || next.Contains(id)) continue;
+                    next.Add(id);
+                }
+            }
+            if (next.Count == RackOrder.Count)
+            {
+                bool identical = true;
+                for (int i = 0; i < next.Count; i++)
+                {
+                    if (next[i] != RackOrder[i]) { identical = false; break; }
+                }
+                if (identical) return false;
+            }
+            RackOrder.Clear();
+            RackOrder.AddRange(next);
+            return true;
+        }
+
+        public void AppendRackOrder(IReadOnlyList<long> rackIds)
+        {
+            if (rackIds == null || rackIds.Count == 0) return;
+            for (int i = 0; i < rackIds.Count; i++)
+            {
+                long id = rackIds[i];
+                if (id != 0L && !RackOrder.Contains(id))
+                    RackOrder.Add(id);
+            }
+        }
+
+        /// <summary>
+        /// Case-insensitive natural numeric string comparator so <c>Rack 2</c> sorts before <c>Rack 10</c>.
+        /// </summary>
+        public static int CompareNaturalNames(string a, string b)
+        {
+            a = a ?? string.Empty;
+            b = b ?? string.Empty;
+            int ia = 0, ib = 0, la = a.Length, lb = b.Length;
+            while (ia < la && ib < lb)
+            {
+                char ca = a[ia];
+                char cb = b[ib];
+                bool da = ca >= '0' && ca <= '9';
+                bool db = cb >= '0' && cb <= '9';
+                if (da && db)
+                {
+                    int sa = ia;
+                    while (ia < la && a[ia] >= '0' && a[ia] <= '9') ia++;
+                    int sb = ib;
+                    while (ib < lb && b[ib] >= '0' && b[ib] <= '9') ib++;
+
+                    int za = sa;
+                    while (za < ia && a[za] == '0') za++;
+                    int zb = sb;
+                    while (zb < ib && b[zb] == '0') zb++;
+
+                    int sigA = ia - za;
+                    int sigB = ib - zb;
+                    if (sigA != sigB) return sigA.CompareTo(sigB);
+
+                    for (int k = 0; k < sigA; k++)
+                    {
+                        int cmp = a[za + k].CompareTo(b[zb + k]);
+                        if (cmp != 0) return cmp;
+                    }
+
+                    // Tie-break identical numeric values by digit length ("01" vs "1")
+                    int rawLenCmp = (ia - sa).CompareTo(ib - sb);
+                    if (rawLenCmp != 0) return rawLenCmp;
+                    continue;
+                }
+
+                char ua = char.ToUpperInvariant(ca);
+                char ub = char.ToUpperInvariant(cb);
+                if (ua != ub) return ua.CompareTo(ub);
+                ia++;
+                ib++;
+            }
+            return (la - ia).CompareTo(lb - ib);
+        }
+
         private static readonly string[] _cachedNetCodes = BuildCachedNetCodes(64);
 
         private static string[] BuildCachedNetCodes(int max)
@@ -317,6 +422,7 @@ namespace ModularServerRack.Simulation
         public MsrClusterHaPolicy HaPolicy = MsrClusterHaPolicy.AutoQuorum;
         public MsrClusterDrsMode DrsMode = MsrClusterDrsMode.Manual;
         public MsrClusterRole Role = MsrClusterRole.Production;
+        public int ColorIndex = -1; // -1 = Default/Auto; 0..15 = UI accent color (Stationeers 16-color palette)
         public float DrsCooldownRemainingSec;
     }
 

@@ -22,7 +22,8 @@ namespace ModularServerRack.UI
         ClusterStorage = 5,
         ClusterVlans = 6,
         ClusterWorkloads = 7,
-        SiteUnassigned = 8
+        SiteUnassigned = 8,
+        ClusterPolicies = 9
     }
 
     internal enum MsrSiteNetworkSubTab

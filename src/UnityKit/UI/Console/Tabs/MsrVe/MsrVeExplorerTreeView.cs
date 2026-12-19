@@ -13,14 +13,12 @@ namespace ModularServerRack.UI
     /// </summary>
     internal sealed class MsrVeExplorerTreeView
     {
-        private string _newClusterNameInput = string.Empty;
         private string _searchFilter = string.Empty;
         private bool _issuesOnly;
         private readonly HashSet<string> _collapsedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public void Reset()
         {
-            _newClusterNameInput = string.Empty;
             _searchFilter = string.Empty;
             _issuesOnly = false;
             _collapsedKeys.Clear();
@@ -42,7 +40,6 @@ namespace ModularServerRack.UI
             if (localSnap == null) return;
 
             MsrNetworkSnapshot targetSiteSnap = ctx.GetSiteSnapshot(ctx.MsrVeSelection.SiteScopeId, allowPaused: false) ?? localSnap;
-            string placeholder = MsrServerGroups.SuggestNextClusterName(targetSiteSnap);
 
             int totalClusters = localSnap.Groups.Count;
             for (int s = 0; s < ctx.LinkedSites.Count; s++)
@@ -57,36 +54,22 @@ namespace ModularServerRack.UI
             MsrImGuiWidgets.SectionHeader("MSR-VE EXPLORER", rightHint, MsrImGuiStyle.AccentOrange);
             ImGui.Spacing();
 
-            // Quick Cluster Creation Bar
-            float createBtnW = MsrImGuiWidgets.MeasureButtonWidth("+ Cluster");
-            float inputW = Mathf.Max(110f, ImGui.GetContentRegionAvail().x - createBtnW - MsrImGuiStyle.ItemSpacing.x);
-            bool enterCreate = MsrImGuiWidgets.InputTextWithPlaceholder(
-                "##NewVeClusterInput",
-                ref _newClusterNameInput,
-                MsrServerGroups.MaxGroupNameLength,
-                placeholder,
-                inputW,
-                ImGuiInputTextFlags.EnterReturnsTrue);
-
-            ImGui.SameLine();
-            if (ctx.ControlButton("+ Cluster##CreateVeClstBtn", MsrImGuiStyle.ToneOk) || (enterCreate && !ctx.ViewOnly))
+            // Guided Create Cluster Setup Wizard launch button
+            float createFullW = ImGui.GetContentRegionAvail().x;
+            if (!ctx.ViewOnly)
             {
-                string raw = string.IsNullOrWhiteSpace(_newClusterNameInput) ? placeholder : _newClusterNameInput;
-                string clean = MsrServerGroups.SanitizeGroupName(raw);
-                if (string.IsNullOrEmpty(clean))
-                {
-                    feedback.Show("Enter a cluster name (1-24 chars).", 4.0f, MsrImGuiStyle.StatusWarn);
-                }
-                else if (!ctx.GuardPreviewMutation($"+ Cluster '{clean}'"))
-                {
-                    bool existed = MsrConsoleContext.FindGroup(localSnap, clean) != null;
-                    ctx.Motherboard.SendDefineGroup(clean);
-                    ctx.SelectGroupOptimistic(clean);
-                    ctx.OpenCluster(clean, MsrVeNodeKind.ClusterRoot, localSnap.ScopeId);
-                    _newClusterNameInput = string.Empty;
-                    feedback.Show(existed ? $"Selected cluster '{clean}'." : $"Created cluster '{clean}'.", 4.0f, MsrImGuiStyle.StatusOk);
-                    ctx.RequestRefresh();
-                }
+                if (MsrImGuiWidgets.Button("+ New Cluster...##OpenCreateVeClstBtn", MsrImGuiStyle.ToneOk, minWidth: createFullW))
+                    ctx.ClusterCreatePopup.Open(targetSiteSnap);
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint(
+                        "Open the 3-step Cluster Setup Wizard (Identity & Color, Policies & Role, Optional Hardware).",
+                        MsrHintTone.Info, "CLUSTER");
+            }
+            else
+            {
+                ImGui.BeginDisabled(true);
+                MsrImGuiWidgets.Button("+ New Cluster...##OpenCreateVeClstDis", MsrImGuiStyle.ToneDark, minWidth: createFullW);
+                ImGui.EndDisabled();
             }
 
             // Compact filter / issues bar when >= 3 clusters or federated sites exist
@@ -362,6 +345,7 @@ namespace ModularServerRack.UI
                                    : $"{grp.TotalRegisteredComputeHosts} Host";
                 bool showClusterPill = isFault || isWarn || isLab || grp.HasQuorum;
 
+                int clstColorIdx = MsrHypervisorEngine.GetClusterColorIndex(siteSnap.ScopeId, grp.GroupName);
                 if (DrawNavRow(
                         $"ve_clst_{siteSnap.ScopeId}_{grp.GroupName}",
                         style: TreeRowStyle.ClusterHeader,
@@ -374,7 +358,8 @@ namespace ModularServerRack.UI
                         rightText: clstTag,
                         rightColor: showClusterPill ? clstCol : MsrImGuiStyle.TextMuted,
                         useBorderedPill: showClusterPill,
-                        out bool toggledClst))
+                        out bool toggledClst,
+                        swatchColorIndex: clstColorIdx))
                 {
                     if (toggledClst)
                     {
@@ -463,6 +448,26 @@ namespace ModularServerRack.UI
                 {
                     ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterWorkloads, siteSnap.ScopeId);
                 }
+
+                // Leaf: Policies
+                int polOvc = MsrHypervisorEngine.GetGroupOvercommitRatio(siteSnap.ScopeId, grp.GroupName);
+                string polRight = isLab ? $"R&D · {polOvc}:1" : $"{polOvc}:1 · {(grp.HaPolicy == MsrClusterHaPolicy.AutoQuorum ? "HA" : "NoHA")}";
+                if (DrawNavRow(
+                        $"ve_pol_{siteSnap.ScopeId}_{grp.GroupName}",
+                        style: TreeRowStyle.Leaf,
+                        indent: 1,
+                        hasChildren: false,
+                        isExpanded: false,
+                        selected: isClusterSelected && ctx.MsrVeSelection.Kind == MsrVeNodeKind.ClusterPolicies,
+                        dotColor: MsrImGuiStyle.TextMuted,
+                        label: "Policies",
+                        rightText: polRight,
+                        rightColor: MsrImGuiStyle.TextMuted,
+                        useBorderedPill: false,
+                        out _))
+                {
+                    ctx.OpenCluster(grp.GroupName, MsrVeNodeKind.ClusterPolicies, siteSnap.ScopeId);
+                }
             }
         }
 
@@ -537,7 +542,8 @@ namespace ModularServerRack.UI
             string rightText,
             Vector4 rightColor,
             bool useBorderedPill,
-            out bool chevronToggled)
+            out bool chevronToggled,
+            int swatchColorIndex = -1)
         {
             chevronToggled = false;
             float lh = MsrImGuiWidgets.LineHeight;
@@ -624,11 +630,23 @@ namespace ModularServerRack.UI
 
             float dotRadius = style == TreeRowStyle.Leaf ? 2.4f : 3.4f;
             float dotX = leftX + (hasChildren ? chevronZoneW : 2f) + 3f;
-            dl.AddCircleFilled(new Vector2(dotX, cy), dotRadius, MsrImGuiStyle.ToU32(dotColor), 10);
+            float txtX;
+            if (style == TreeRowStyle.ClusterHeader && MsrPaintColors.IsValid(swatchColorIndex))
+            {
+                float chipSz = Mathf.Clamp(Mathf.Floor(lh * 0.44f), 8f, 11f);
+                float chipX = leftX + chevronZoneW + 1f;
+                float chipY = pos.y + Mathf.Floor((rowH - chipSz) * 0.5f);
+                MsrPaintColors.DrawSwatchChip(dl, new Vector2(chipX, chipY), new Vector2(chipX + chipSz, chipY + chipSz), swatchColorIndex, 2f);
+                txtX = chipX + chipSz + 6f;
+            }
+            else
+            {
+                dl.AddCircleFilled(new Vector2(dotX, cy), dotRadius, MsrImGuiStyle.ToU32(dotColor), 10);
+                txtX = dotX + (style == TreeRowStyle.Leaf ? 8f : 9f);
+            }
 
             // Right-aligned metadata: crisp bordered pill ONLY for high-signal badges, calm text everywhere else.
             // Plain metadata yields to the label: it is shortened (or dropped) before the label is cut.
-            float txtX = dotX + (style == TreeRowStyle.Leaf ? 8f : 9f);
             float rightReserveW = 0f;
             if (!string.IsNullOrEmpty(rightText) && !useBorderedPill)
             {

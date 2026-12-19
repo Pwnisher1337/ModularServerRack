@@ -96,20 +96,55 @@ namespace ModularServerRack.UI
                     c => c.OpenContracts(MsrContractsSubTab.Active)));
             }
 
-            // 1B. Stalled Orbital Freight Shuttles (VENDING FULL / HANGAR ATMOS / PIPE FULL)
+            // 1B. Stalled or Clearance-Waiting Orbital Freight Shuttles
             var activeShuttles = MsrTradingEngine.ActiveDeliveries;
             for (int i = 0; i < activeShuttles.Count; i++)
             {
                 MsrFreightDelivery del = activeShuttles[i];
-                if (del == null || !del.IsActive || !del.IsStalled) continue;
+                if (del == null || !del.IsActive) continue;
                 if (del.NetworkScopeId != 0L && snap.ScopeId != 0L && del.NetworkScopeId != snap.ScopeId) continue;
-                string badge = del.Phase == MsrFreightDeliveryPhase.PausedVendingFull ? "VENDING FULL"
-                             : del.Phase == MsrFreightDeliveryPhase.PausedAtmosphere ? "HANGAR ATMOS"
-                             : "PIPE FULL";
+
                 string rid = del.RouteId;
+                int delId = del.DeliveryId;
+                if (del.IsAwaitingClearance)
+                {
+                    string badge = del.HoldingAtTaxiTile ? "TAXI HOLD"
+                                 : del.Phase == MsrFreightDeliveryPhase.HoldingOrbit ? "ORBIT HOLD"
+                                 : "READY LIFTOFF";
+                    string actLbl = del.Phase == MsrFreightDeliveryPhase.AwaitingDeparture ? "Clear Liftoff"
+                                  : (del.HoldingAtTaxiTile ? "Clear Hold" : "Clear Land");
+                    Add(new NocIncident(
+                        IncidentSeverity.Action,
+                        badge,
+                        MsrImGuiStyle.AccentOrange,
+                        $"Freight shuttle '{del.FactionName}' on '{del.PadName}': {del.StatusNote}",
+                        actLbl,
+                        c =>
+                        {
+                            if (c.ViewOnly)
+                            {
+                                c.OpenTrading(MsrTradingSubTab.SupplyCatalog, rid);
+                                return;
+                            }
+                            if (!c.GuardPreviewMutation(actLbl))
+                            {
+                                if (c.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
+                                    c.Motherboard.SendGrantShuttleClearance(delId);
+                                else
+                                    MsrTradingEngine.GrantShuttleClearance(delId, out _);
+                                c.RequestRefresh();
+                            }
+                        }));
+                    continue;
+                }
+
+                if (!del.IsStalled) continue;
+                string stallBadge = del.Phase == MsrFreightDeliveryPhase.PausedVendingFull ? "VENDING FULL"
+                                  : del.Phase == MsrFreightDeliveryPhase.PausedAtmosphere ? "HANGAR ATMOS"
+                                  : "PIPE FULL";
                 Add(new NocIncident(
                     IncidentSeverity.Warning,
-                    badge,
+                    stallBadge,
                     MsrImGuiStyle.StatusWarn,
                     $"Freight shuttle '{del.FactionName}' on '{del.PadName}' stalled ({del.DeliveredUnits}/{del.TotalUnits}): {del.StatusNote}",
                     "Trading",

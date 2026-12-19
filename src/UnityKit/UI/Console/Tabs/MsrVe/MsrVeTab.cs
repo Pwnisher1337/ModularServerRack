@@ -17,6 +17,7 @@ namespace ModularServerRack.UI
         private readonly MsrVeDatacenterView _datacenterView = new MsrVeDatacenterView();
         private readonly MsrVeSiteSecurityView _siteSecurityView = new MsrVeSiteSecurityView();
         private readonly MsrVeClusterSummaryView _clusterSummaryView = new MsrVeClusterSummaryView();
+        private readonly MsrVeClusterPoliciesView _clusterPoliciesView = new MsrVeClusterPoliciesView();
         private readonly MsrVeNodesView _nodesView = new MsrVeNodesView();
         private readonly MsrVeStorageView _storageView = new MsrVeStorageView();
         private readonly MsrHardwareAssignView _siteAssignView = new MsrHardwareAssignView();
@@ -77,12 +78,16 @@ namespace ModularServerRack.UI
             return count;
         }
 
+        internal void SetPreviewNodesGroupByRack(bool groupByRack) => _nodesView.GroupByRack = groupByRack;
+
         public void OnComputerChanged(MsrConsoleContext ctx)
         {
             _explorerView.Reset();
             _datacenterView.ClearConfirmations();
             _siteSecurityView.Reset(ctx);
             _clusterSummaryView.Reset();
+            _clusterPoliciesView.Reset();
+            _nodesView.Reset();
             _siteAssignView.Reset();
             _workloadVmViewState.Reset();
             _migContractId = 0;
@@ -99,6 +104,7 @@ namespace ModularServerRack.UI
             _datacenterView.ClearConfirmations();
             _siteSecurityView.ClearConfirmations();
             _clusterSummaryView.OnViewOnlyEnforced();
+            _clusterPoliciesView.OnViewOnlyEnforced();
             _siteAssignView.ClearConfirmations();
         }
 
@@ -108,6 +114,7 @@ namespace ModularServerRack.UI
             if (_siteAssignView.TryHandleEscape()) return true;
             if (_siteSecurityView.TryHandleEscape()) return true;
             if (_clusterSummaryView.TryHandleEscape()) return true;
+            if (_clusterPoliciesView.TryHandleEscape()) return true;
             if (_migContractId > 0)
             {
                 _migContractId = 0;
@@ -121,6 +128,7 @@ namespace ModularServerRack.UI
             _datacenterView.ClearConfirmations();
             _siteSecurityView.ClearConfirmations();
             _clusterSummaryView.OnViewOnlyEnforced();
+            _clusterPoliciesView.OnViewOnlyEnforced();
         }
 
         public void Draw(MsrConsoleContext ctx)
@@ -214,6 +222,9 @@ namespace ModularServerRack.UI
                 case MsrVeNodeKind.ClusterWorkloads:
                     DrawClusterWorkloadsSection(ctx, targetSnap, anchorRack, selGrp);
                     break;
+                case MsrVeNodeKind.ClusterPolicies:
+                    _clusterPoliciesView.Draw(ctx, targetSnap, anchorRack, selGrp, ref _feedback);
+                    break;
                 default:
                     _clusterSummaryView.Draw(ctx, targetSnap, anchorRack, selGrp, ref _feedback);
                     break;
@@ -235,14 +246,16 @@ namespace ModularServerRack.UI
                 $"Summary##msrs_{grp.GroupName}",
                 $"Nodes ({grp.OnlineActiveComputeHosts}/{grp.TotalRegisteredComputeHosts})##msrn_{grp.GroupName}",
                 $"Storage ({grp.OnlineStorageCount})##msrst_{grp.GroupName}",
-                vmCnt > 0 ? $"Workloads ({alloc.ActiveContractCount} · {vmCnt} VM)##msrwk_{grp.GroupName}" : $"Workloads ({alloc.ActiveContractCount})##msrwk_{grp.GroupName}"
+                vmCnt > 0 ? $"Workloads ({alloc.ActiveContractCount} · {vmCnt} VM)##msrwk_{grp.GroupName}" : $"Workloads ({alloc.ActiveContractCount})##msrwk_{grp.GroupName}",
+                $"Policies##msrpol_{grp.GroupName}"
             };
             MsrVeNodeKind[] kinds =
             {
                 MsrVeNodeKind.ClusterRoot,
                 MsrVeNodeKind.ClusterNodes,
                 MsrVeNodeKind.ClusterStorage,
-                MsrVeNodeKind.ClusterWorkloads
+                MsrVeNodeKind.ClusterWorkloads,
+                MsrVeNodeKind.ClusterPolicies
             };
 
             MsrNav.SubTabsBegin("##msr_cluster_subtabs");

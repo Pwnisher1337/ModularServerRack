@@ -83,7 +83,7 @@ namespace ModularServerRack
         public override Material SelectColorSwatchMaterial(bool emissive)
         {
             Material mat = base.SelectColorSwatchMaterial(emissive);
-            return emissive ? mat : VanillaKitbash.GetMattePaintMaterial(mat);
+            return emissive ? mat : VanillaKitbash.GetPaintMaterial(mat, CustomColor);
         }
 
         public override void SetCustomColor(int index, bool emissive = false)

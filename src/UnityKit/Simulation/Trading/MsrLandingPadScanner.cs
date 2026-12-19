@@ -144,6 +144,10 @@ namespace ModularServerRack.Simulation
                 out snap.ToxinsKpa,
                 out snap.AtmosphereNote);
 
+            snap.HangarControlEnabled = MsrTradingEngine.GetPadHangarControl(
+                center.ReferenceId,
+                defaultIfUnset: snap.HasTaxiThreshold || snap.IsBreathableHangar);
+
             // Count connected powered VendingMachine / VendingMachineRefrigerated free tradable slots
             if (padNet != null)
             {

@@ -325,7 +325,7 @@ namespace ModularServerRack.UI
                 bool fa = MsrConsoleFormatters.IsRackFaulted(a);
                 bool fb = MsrConsoleFormatters.IsRackFaulted(b);
                 if (fa != fb) return fa ? -1 : 1;
-                return string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+                return MsrHypervisorEngine.CompareRacks(snap.ScopeId, a.ReferenceId, a.DisplayName, b.ReferenceId, b.DisplayName);
             });
 
             string hwBtnLbl = "Hardware ->##OvHwJump";

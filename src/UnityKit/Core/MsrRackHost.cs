@@ -164,7 +164,7 @@ namespace ModularServerRack
         public override Material SelectColorSwatchMaterial(bool emissive)
         {
             Material mat = base.SelectColorSwatchMaterial(emissive);
-            return emissive ? mat : VanillaKitbash.GetMattePaintMaterial(mat);
+            return emissive ? mat : VanillaKitbash.GetPaintMaterial(mat, CustomColor);
         }
 
         public override void SetCustomColor(int index, bool emissive = false)
@@ -875,7 +875,7 @@ namespace ModularServerRack
         public override Material SelectColorSwatchMaterial(bool emissive)
         {
             Material mat = base.SelectColorSwatchMaterial(emissive);
-            return emissive ? mat : VanillaKitbash.GetMattePaintMaterial(mat);
+            return emissive ? mat : VanillaKitbash.GetPaintMaterial(mat, CustomColor);
         }
 
         public override void SetCustomColor(int index, bool emissive = false)
@@ -1055,8 +1055,12 @@ namespace ModularServerRack
         public override void OnFinishedLoad()
         {
             base.OnFinishedLoad();
-            if (!IsCursor && Board != null)
-                OnMountedToBoard(Board);
+            if (!IsCursor)
+            {
+                if (Board != null)
+                    OnMountedToBoard(Board);
+                VanillaKitbash.ApplyMatteHullToThing(this);
+            }
         }
 
         public virtual void OnMountedToBoard(PlacementBoard board)

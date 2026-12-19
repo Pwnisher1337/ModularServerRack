@@ -199,12 +199,15 @@ namespace ModularServerRack.UiPreview
 
             ConfigureCluster(localScopeId, "COM-NOGPU", ovc: 2, thin: 1.5f,
                 MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.AutoLatencyAware, MsrClusterRole.Production);
+            MsrHypervisorContext.SetClusterColorIndex(localScopeId, "COM-NOGPU", 15); // Metallic Gold
             ConfigureCluster(localScopeId, "msr-01", ovc: 2, thin: 1.0f,
                 MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.Manual, MsrClusterRole.Production);
             ConfigureCluster(localScopeId, "Research-Lab", ovc: 2, thin: 1.0f,
                 MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.AutoLatencyAware, MsrClusterRole.ResearchLab);
+            MsrHypervisorContext.SetClusterColorIndex(localScopeId, "Research-Lab", 0); // Blue
             ConfigureCluster(remoteScopeId, "VAULT-ENCLAVE", ovc: 1, thin: 1.0f,
                 MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.AutoLatencyAware, MsrClusterRole.Production);
+            MsrHypervisorContext.SetClusterColorIndex(remoteScopeId, "VAULT-ENCLAVE", 12); // Metallic Obsidian
 
             // Build Local Site Snapshot
             var localSnap = new MsrNetworkSnapshot
@@ -228,12 +231,19 @@ namespace ModularServerRack.UiPreview
 
             // RACK-A1: Core Production Compute + SAN + Network
             var rackA1 = CreateRack(localScopeId, "RACK-A1", tempC: 24.4f, ambientC: 19.2f, kpa: 101.4f, MsrThermalStatus.Nominal);
+            rackA1.PaintColorIndex = 15; // Metallic Gold
             AddUnit(rackA1, BuildNetwork1U("NET-CORE-01", 11, lanTiers: new[] { 3, 2 }, wanTiers: new[] { 3 }, hasFirewall: true));
-            AddUnit(rackA1, BuildStorage2U("SAN-PROD-01", 9, "COM-NOGPU", ssdTier: 2, ssdCount: 8));
+            var sanProd01 = BuildStorage2U("SAN-PROD-01", 9, "COM-NOGPU", ssdTier: 2, ssdCount: 8);
+            sanProd01.PaintColorIndex = 15; // Metallic Gold
+            AddUnit(rackA1, sanProd01);
             var srvApp01 = BuildCompute2U("SRV-APP-01", 7, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2, affinity: MsrHostAffinityRole.ControlAndLatency);
+            srvApp01.PaintColorIndex = 15; // Metallic Gold
             var srvApp02 = BuildCompute2U("SRV-APP-02", 5, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2, affinity: MsrHostAffinityRole.DataAndDb);
+            srvApp02.PaintColorIndex = 0;  // Blue
             var srvApp03 = BuildCompute2U("SRV-APP-03", 3, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 1, affinity: MsrHostAffinityRole.ComputeAndBatch);
+            srvApp03.PaintColorIndex = 4;  // Red
             var srvEdge01 = BuildCompute1U("SRV-EDGE-01", 2, "msr-01", cpuTier: 2, ramTier: 2, ramCount: 4);
+            srvEdge01.PaintColorIndex = 7; // Black
             AddUnit(rackA1, srvApp01);
             AddUnit(rackA1, srvApp02);
             AddUnit(rackA1, srvApp03);
@@ -245,15 +255,21 @@ namespace ModularServerRack.UiPreview
 
             // RACK-A2: 4U Blade Enclosure (Research-Lab) + SAN + Compute
             var rackA2 = CreateRack(localScopeId + 1, "RACK-A2", tempC: 27.6f, ambientC: 19.8f, kpa: 101.2f, MsrThermalStatus.Nominal);
+            rackA2.PaintColorIndex = 0; // Blue
             AddUnit(rackA2, BuildNetwork1U("NET-CORE-02", 11, lanTiers: new[] { 3 }, wanTiers: new[] { 2 }, hasFirewall: false));
             AddUnit(rackA2, BuildStorage2U("SAN-PROD-02", 9, "COM-NOGPU", ssdTier: 2, ssdCount: 8));
             var blEnc01 = BuildBladeEnclosure4U("4U Twin-Node Blade Enclosure", 5);
+            blEnc01.PaintColorIndex = 13; // Metallic Silver
             var blRd1 = SeatBlade(blEnc01, 0, "SRV-BL-01", BladeModelKind.Heavy, "Research-Lab", cpuTier: 2, ramTier: 2, gpuTier: 0, MsrHostAffinityRole.ControlAndLatency);
+            blRd1.PaintColorIndex = 0;  // Blue
             var blRd2 = SeatBlade(blEnc01, 1, "SRV-BL-02", BladeModelKind.Heavy, "Research-Lab", cpuTier: 2, ramTier: 2, gpuTier: 0, MsrHostAffinityRole.DataAndDb);
+            blRd2.PaintColorIndex = 0;  // Blue
             var blRd3 = SeatBlade(blEnc01, 2, "SRV-BL-03", BladeModelKind.Heavy, "Research-Lab", cpuTier: 2, ramTier: 2, gpuTier: 0, MsrHostAffinityRole.ComputeAndBatch);
             var blRd4 = SeatBlade(blEnc01, 3, "SRV-BL-04", BladeModelKind.Heavy, "Research-Lab", cpuTier: 2, ramTier: 2, gpuTier: 0, MsrHostAffinityRole.ComputeAndBatch);
             var blRd5 = SeatBlade(blEnc01, 4, "SRV-BL-05", BladeModelKind.Gpu, "Research-Lab", cpuTier: 2, ramTier: 2, gpuTier: 2, MsrHostAffinityRole.ComputeAndBatch);
+            blRd5.PaintColorIndex = 15; // Metallic Gold
             var blRd6 = SeatBlade(blEnc01, 5, "SRV-BL-06", BladeModelKind.Gpu, "Research-Lab", cpuTier: 2, ramTier: 2, gpuTier: 2, MsrHostAffinityRole.ComputeAndBatch);
+            blRd6.PaintColorIndex = 14; // Metallic Bronze
             AddUnit(rackA2, blEnc01);
             AddUnit(rackA2, BuildStorage2U("SAN-RD-01", 3, "Research-Lab", ssdTier: 3, ssdCount: 8));
             var srvRd01 = BuildCompute2U("SRV-RD-01", 1, "Research-Lab", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2);
@@ -264,6 +280,7 @@ namespace ModularServerRack.UiPreview
 
             // RACK-B1: Second Blade Enclosure (COM-NOGPU) + Research SAN + Edge SAN
             var rackB1 = CreateRack(localScopeId + 2, "RACK-B1", tempC: 23.1f, ambientC: 19.0f, kpa: 101.5f, MsrThermalStatus.Nominal);
+            rackB1.PaintColorIndex = 14; // Metallic Bronze
             var blEnc02 = BuildBladeEnclosure4U("4U Twin-Node Blade Enclosure", 8);
             var blProd1 = SeatBlade(blEnc02, 0, "SRV-BL-07", BladeModelKind.Standard, "COM-NOGPU", cpuTier: 2, ramTier: 2, gpuTier: 0);
             var blProd2 = SeatBlade(blEnc02, 1, "SRV-BL-08", BladeModelKind.Standard, "COM-NOGPU", cpuTier: 2, ramTier: 2, gpuTier: 0);
@@ -490,6 +507,7 @@ namespace ModularServerRack.UiPreview
                 MaxPadSize = MsrPadSizeTier.Medium,
                 HasTaxiThreshold = true,
                 IsStormBlocked = false,
+                HangarControlEnabled = true,
                 IsBreathableHangar = true,
                 PressureKpa = 101.4f,
                 TemperatureC = 21.2f,
@@ -517,6 +535,7 @@ namespace ModularServerRack.UiPreview
                 MaxPadSize = MsrPadSizeTier.Small,
                 HasTaxiThreshold = false,
                 IsStormBlocked = false,
+                HangarControlEnabled = false,
                 IsBreathableHangar = false,
                 PressureKpa = 0f,
                 TemperatureC = -68f,
@@ -542,10 +561,11 @@ namespace ModularServerRack.UiPreview
                 RouteId = "exmin_rare",
                 FactionName = "ExMin",
                 ShuttleType = Assets.Scripts.ShuttleType.Medium,
-                Phase = MsrFreightDeliveryPhase.InTransit,
+                HoldForClearance = true,
+                Phase = MsrFreightDeliveryPhase.HoldingOrbit,
                 TransitTotalSec = 75f,
-                TransitRemainingSec = 42f,
-                StatusNote = "ExMin Medium in orbital transit — arrival in 42s",
+                TransitRemainingSec = 0f,
+                StatusNote = "Holding in orbit — depressurize & open hangar door, then Clear to Land (or Activate = 1)",
                 TotalCostCr = 4125
             };
             mockShuttle.Lines.Add(new MsrFreightManifestLine { ItemId = "exm_cobalt", DisplayName = "Cobalt Ore", OrderedUnits = 150, DeliveredUnits = 0, PricePerUnitCr = 18 });

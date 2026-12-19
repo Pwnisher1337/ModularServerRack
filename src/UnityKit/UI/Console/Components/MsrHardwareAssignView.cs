@@ -71,6 +71,10 @@ namespace ModularServerRack.UI
         private readonly List<AssignCandidateRow> _allRows = new List<AssignCandidateRow>(64);
         private readonly List<AssignCandidateRow> _filteredRows = new List<AssignCandidateRow>(64);
         private readonly HashSet<string> _reassignSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<MsrUnitSnapshot> _autoNameSelectedScratch = new List<MsrUnitSnapshot>(32);
+        private readonly List<MsrUnitSnapshot> _autoNameApplyScratch = new List<MsrUnitSnapshot>(32);
+        private readonly HashSet<long> _autoNameExcludeScratch = new HashSet<long>();
+        private readonly Dictionary<long, string> _autoNamePreviewMap = new Dictionary<long, string>(32);
 
         private long _scopeId;
         private long _lockRackId;
@@ -82,12 +86,18 @@ namespace ModularServerRack.UI
         private MsrAssignTypeFilter _typeFilter = MsrAssignTypeFilter.All;
         private string _search = string.Empty;
         private MsrInlineConfirmState _confirmReassign;
+        private bool _autoNameSelected;
+        private bool _autoNameOverwrite;
+        private bool _autoNameTagGpu = true;
+        private bool _autoNameIncludeTier;
+        private bool _autoNameUseClusterPrefix;
 
         public void Reset()
         {
             _selectedIds.Clear();
             _allRows.Clear();
             _filteredRows.Clear();
+            _autoNamePreviewMap.Clear();
             _lockRackId = 0L;
             _lockEnclosureId = 0L;
             _filterRackId = 0L;
@@ -97,6 +107,11 @@ namespace ModularServerRack.UI
             _typeFilter = MsrAssignTypeFilter.All;
             _search = string.Empty;
             _confirmReassign.Clear();
+            _autoNameSelected = false;
+            _autoNameOverwrite = false;
+            _autoNameTagGpu = true;
+            _autoNameIncludeTier = false;
+            _autoNameUseClusterPrefix = false;
         }
 
         public void ClearConfirmations() => _confirmReassign.Clear();
@@ -190,6 +205,45 @@ namespace ModularServerRack.UI
             PruneStaleSelections();
             BuildFilteredRows();
 
+            // Gather actionable selected units for optional inline Auto-Name bar & live table preview
+            _autoNameSelectedScratch.Clear();
+            _autoNamePreviewMap.Clear();
+            int selectedUnnamed = 0;
+            bool allowAutoName = !ctx.ViewOnly && !_targetUnassignMode && !string.IsNullOrEmpty(_targetCluster);
+            if (allowAutoName)
+            {
+                for (int i = 0; i < _allRows.Count; i++)
+                {
+                    AssignCandidateRow r = _allRows[i];
+                    if (!_selectedIds.Contains(r.Unit.ReferenceId)) continue;
+                    if (r.IsLockedByWorkload || r.AlreadyInTarget) continue;
+                    _autoNameSelectedScratch.Add(r.Unit);
+                    if (MsrAutoNamingService.IsUnnamed(r.Unit)) selectedUnnamed++;
+                }
+            }
+            bool showAutoNameBar = allowAutoName && _autoNameSelectedScratch.Count > 0;
+            if (showAutoNameBar && _autoNameSelected)
+            {
+                if (selectedUnnamed == 0)
+                    _autoNameOverwrite = true;
+                _autoNameExcludeScratch.Clear();
+                for (int i = 0; i < _autoNameSelectedScratch.Count; i++)
+                {
+                    MsrUnitSnapshot u = _autoNameSelectedScratch[i];
+                    if (_autoNameOverwrite || MsrAutoNamingService.IsUnnamed(u))
+                        _autoNameExcludeScratch.Add(u.ReferenceId);
+                }
+                HashSet<string> usedNames = MsrAutoNamingService.BuildExistingNameSet(ctx, snap, _autoNameExcludeScratch);
+                string prefArg = _autoNameUseClusterPrefix ? MsrAutoNamingService.SanitizePrefix(_targetCluster) : null;
+                for (int i = 0; i < _autoNameSelectedScratch.Count; i++)
+                {
+                    MsrUnitSnapshot u = _autoNameSelectedScratch[i];
+                    if (_autoNameOverwrite || MsrAutoNamingService.IsUnnamed(u))
+                        _autoNamePreviewMap[u.ReferenceId] = MsrAutoNamingService.SuggestNextName(
+                            usedNames, u, prefArg, _autoNameTagGpu, _autoNameIncludeTier);
+                }
+            }
+
             // --- 1. SCOPE / DESTINATION BAR ---
             DrawDestinationAndScopeBar(ctx, snap, isPopup);
             ImGui.Spacing();
@@ -199,9 +253,19 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             // --- 3. CANDIDATE HARDWARE TABLE ---
-            float footerReserve = isPopup ? (78f + MsrImGuiWidgets.LineHeight + 14f) : 78f;
+            bool autoBarWraps = showAutoNameBar && _autoNameSelected && ImGui.GetContentRegionAvail().x < 1040f;
+            float autoBarReserve = showAutoNameBar
+                ? (autoBarWraps ? (MsrImGuiWidgets.FrameHeight * 2f + 16f) : (MsrImGuiWidgets.FrameHeight + 10f))
+                : 0f;
+            float footerReserve = (isPopup ? (78f + MsrImGuiWidgets.LineHeight + 14f) : 78f) + autoBarReserve;
             float tableH = Mathf.Max(140f, ImGui.GetContentRegionAvail().y - footerReserve);
             DrawCandidateTable(ctx, snap, tableH);
+
+            if (showAutoNameBar)
+            {
+                ImGui.Spacing();
+                DrawInlineAutoNameBar(selectedUnnamed);
+            }
 
             ImGui.Spacing();
 
@@ -477,12 +541,27 @@ namespace ModularServerRack.UI
                             }
                         }
 
-                        // Col 1: Type pill + Server Name
+                        // Col 1: Type pill + Server Name (+ live Auto-Name preview when enabled)
                         ImGui.TableSetColumnIndex(1);
                         MsrHardwareVisuals.DrawUnitKindBadge(u);
                         ImGui.SameLine(0f, 6f);
                         Vector4 nameCol = blocked ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.TextPrimary;
-                        MsrImGuiWidgets.TextEllipsis(nameCol, u.DisplayName);
+                        if (_autoNamePreviewMap.TryGetValue(u.ReferenceId, out string previewNext))
+                        {
+                            float cellAvail = ImGui.GetContentRegionAvail().x;
+                            string arrowAndNext = $" -> {previewNext}";
+                            float nextW = ImGui.CalcTextSize(arrowAndNext).x;
+                            float origBudget = Mathf.Max(40f, cellAvail - nextW - 4f);
+                            MsrImGuiWidgets.TextEllipsis(nameCol, u.DisplayName, origBudget);
+                            ImGui.SameLine(0f, 0f);
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, " -> ");
+                            ImGui.SameLine(0f, 0f);
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, previewNext);
+                        }
+                        else
+                        {
+                            MsrImGuiWidgets.TextEllipsis(nameCol, u.DisplayName);
+                        }
 
                         // Col 2: Rack & U/Bay (omit redundant Rack Name when locked to a single Rack)
                         ImGui.TableSetColumnIndex(2);
@@ -717,10 +796,67 @@ namespace ModularServerRack.UI
             return executed;
         }
 
+        private void DrawInlineAutoNameBar(int selectedUnnamed)
+        {
+            if (ImGui.Checkbox("Auto-name##AssAutoNm", ref _autoNameSelected) && _autoNameSelected && selectedUnnamed == 0)
+                _autoNameOverwrite = true;
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint(
+                    "Assign clean sequential hostnames when applying this batch (updates 3D nameplates too).",
+                    MsrHintTone.Info, "COMMISSION");
+
+            if (!_autoNameSelected) return;
+
+            if (selectedUnnamed == 0)
+                _autoNameOverwrite = true;
+
+            ImGui.SameLine(0f, 8f);
+            bool canUn = selectedUnnamed > 0;
+            if (!canUn) ImGui.BeginDisabled(true);
+            if (MsrImGuiWidgets.Button($"Unnamed ({selectedUnnamed})##AssAnUn",
+                    !_autoNameOverwrite && canUn ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark) && canUn)
+            {
+                _autoNameOverwrite = false;
+            }
+            if (!canUn) ImGui.EndDisabled();
+
+            ImGui.SameLine(0f, 4f);
+            if (MsrImGuiWidgets.Button($"Overwrite all ({_autoNameSelectedScratch.Count})##AssAnAll",
+                    _autoNameOverwrite ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+            {
+                _autoNameOverwrite = true;
+            }
+
+            ImGui.SameLine(0f, 8f);
+            ImGui.Checkbox("GPU/BLG##AssAnGpu", ref _autoNameTagGpu);
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint(
+                    "Checked: GPU 1U/2U servers become GPU-01 and G1/GPU blades become BLG-01; CPU-only stay SRV-01 / BL-01.",
+                    MsrHintTone.Info, "GPU TAG");
+
+            ImGui.SameLine(0f, 8f);
+            ImGui.Checkbox("Tier##AssAnTier", ref _autoNameIncludeTier);
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint(
+                    "Append dominant hardware tier (e.g. SRV-T3-01, GPU-T4-01, SAN-T2-01).",
+                    MsrHintTone.Info, "TIER TAG");
+
+            string cleanPrefix = MsrAutoNamingService.SanitizePrefix(_targetCluster);
+            if (!string.IsNullOrEmpty(cleanPrefix))
+            {
+                string prefLbl = $"Prefix '{cleanPrefix}'##AssAnPref";
+                float needPrefW = ImGui.CalcTextSize($"Prefix '{cleanPrefix}'").x + ImGui.GetFrameHeight() + 14f;
+                if (ImGui.GetContentRegionAvail().x >= needPrefW)
+                    ImGui.SameLine(0f, 8f);
+                ImGui.Checkbox(prefLbl, ref _autoNameUseClusterPrefix);
+            }
+        }
+
         private int ExecuteBatchApply(MsrConsoleContext ctx, MsrNetworkSnapshot snap)
         {
             string dest = _targetUnassignMode ? string.Empty : _targetCluster;
             int count = 0;
+            _autoNameApplyScratch.Clear();
             for (int i = 0; i < _allRows.Count; i++)
             {
                 AssignCandidateRow r = _allRows[i];
@@ -729,7 +865,18 @@ namespace ModularServerRack.UI
                 if (_targetUnassignMode && r.IsUnassigned) continue;
 
                 ctx.Motherboard.SendSetUnitGroup(r.Unit.TargetThing, dest);
+                _autoNameApplyScratch.Add(r.Unit);
                 count++;
+            }
+
+            if (count > 0 && !_targetUnassignMode && _autoNameSelected && _autoNameApplyScratch.Count > 0)
+            {
+                MsrAutoNamingService.AutoNameUnits(
+                    ctx, snap, _autoNameApplyScratch,
+                    customPrefix: _autoNameUseClusterPrefix ? _targetCluster : null,
+                    overwriteExisting: _autoNameOverwrite,
+                    tagGpuHosts: _autoNameTagGpu,
+                    includeTier: _autoNameIncludeTier);
             }
             return count;
         }

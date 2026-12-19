@@ -105,6 +105,8 @@ namespace ModularServerRack
             mr.sharedMaterials = mats;
             mr.shadowCastingMode = ShadowCastingMode.On;
             mr.receiveShadows = true;
+            mr.lightProbeUsage = LightProbeUsage.BlendProbes;
+            mr.reflectionProbeUsage = ReflectionProbeUsage.BlendProbes;
             return mr;
         }
 

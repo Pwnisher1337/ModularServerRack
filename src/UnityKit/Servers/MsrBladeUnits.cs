@@ -316,7 +316,7 @@ namespace ModularServerRack
                 EnsureBayBoardRefs();
                 DynamicThing handItem = InventoryManager.ActiveHandSlot?.Get();
                 if (BayBoardOrigin != null && handItem != null &&
-                    (IsScrewdriverTool(handItem) || IsWrenchTool(handItem) || handItem is Labeller))
+                    (IsScrewdriverTool(handItem) || IsWrenchTool(handItem) || handItem is Labeller || handItem is ISprayer))
                 {
                     int aimedBay = TryResolveAimedBay(CursorManager.CursorHit.point);
                     MsrComputeBladeItem aimedBlade = aimedBay >= 0 ? GetBladeInBay(aimedBay) : null;
@@ -353,6 +353,13 @@ namespace ModularServerRack
                 DiegeticLabelKit.TryHandleLabellerAttack(aimedBlade, attack, doAction, out DelayedActionInstance bladeLabelAction))
             {
                 return bladeLabelAction;
+            }
+
+            // Aiming at an occupied bay with a Spray Can / Spray Gun paints that specific Blade in-place!
+            // (Aiming at the lower PSU/control bar or an empty bay falls through and paints the 4U Enclosure.)
+            if (aimedBlade != null && attack.SourceItem is ISprayer sprayer && aimedBlade.IsPaintable)
+            {
+                return ISprayer.DoSpray(aimedBlade, sprayer, doAction);
             }
 
             // Helpful tool reminder when trying to Wrench an occupied blade directly

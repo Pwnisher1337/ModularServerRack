@@ -14,6 +14,7 @@ namespace ModularServerRack.UI
     internal sealed class MsrUnitInspectorView
     {
         private MsrInlineConfirmState _confirmRackOff;
+        private readonly MsrAction[] _rackActBuf = new MsrAction[5];
         private readonly MsrVmViewState _hostVmViewState = new MsrVmViewState { GroupedByContract = false };
 
         public void ClearConfirmations()
@@ -115,6 +116,9 @@ namespace ModularServerRack.UI
             string pwrLabel = rack.IsOn ? "Turn Rack OFF" : "Turn Rack ON";
             string confOffLabel = rackHostedVms > 0 ? $"Confirm OFF ({rackHostedVms} VM)?" : "Confirm OFF (Floor)?";
 
+            int rackPaintRail = MsrPaintColors.IsCustomPainted(rack.PaintColorIndex) ? rack.PaintColorIndex : -1;
+            int nameableInRack = !ctx.ViewOnly ? MsrAutoNamingService.CountNameableInRack(rack) : 0;
+            int unnamedInRack = nameableInRack > 0 ? MsrAutoNamingService.CountUnnamedInRack(rack) : 0;
             MsrImGuiWidgets.FramedCard("RackCtxCard", MsrImGuiStyle.ChildBg, MsrImGuiStyle.BorderSubtle, stCol, 3.5f, padR =>
             {
                 float availW = Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR);
@@ -155,8 +159,14 @@ namespace ModularServerRack.UI
                         : "Rack contributes to an active Dedicated Group Hardware Floor — turning power OFF requires 2-step confirmation.")
                     : null;
 
+                string autoNameLbl = unnamedInRack > 0 ? $"Auto-Name ({unnamedInRack})..." : "Auto-Name...";
+                string autoNameHint = unnamedInRack > 0
+                    ? $"Commission hostnames for {unnamedInRack} unnamed unit(s) or overwrite all {nameableInRack} names in this rack (with optional prefix & GPU/BLG tagging)."
+                    : $"Standardize or overwrite hostnames across all {nameableInRack} unit(s) in this rack (with optional prefix & GPU/BLG tagging).";
                 MsrAction aAssign = MsrAction.Ghost("##rkAss", assignShort, rackUnassCount > 0 ? MsrTone.Ok : MsrTone.Info,
                     hint: "Assign servers in this rack to MSR-VE clusters.", hintTag: "POOLS", active: rackUnassCount > 0, hidden: !canAssign);
+                MsrAction aAutoName = MsrAction.Ghost("##rkAutoNm", autoNameLbl, MsrTone.Neutral,
+                    hint: autoNameHint, hintTag: "COMMISSION", hidden: nameableInRack <= 0);
                 MsrAction aLocate = MsrAction.Ghost("##rkLoc", locateLbl, MsrTone.Brand,
                     hint: isLocating ? "Stop 3D UID Locator Beacon." : "Locate this 12U Rack in 3D with the UID Beacon.",
                     hintTag: "LOCATE", active: isLocating);
@@ -169,17 +179,27 @@ namespace ModularServerRack.UI
                 MsrAction aConfOff = MsrAction.Danger("##rkConf", confOffLabel, primary: true, separatorBefore: false);
                 MsrAction aKeep = MsrAction.Ghost("##rkKeep", "Keep", MsrTone.Neutral);
 
+                _rackActBuf[0] = aAssign;
+                _rackActBuf[1] = aAutoName;
+                _rackActBuf[2] = aLocate;
+                _rackActBuf[3] = aRename;
+                _rackActBuf[4] = aPower;
+
                 float barW = confirmingOff
                     ? MsrKit.MeasureActionBar(aConfOff, aKeep)
-                    : MsrKit.MeasureActionBar(aAssign, aLocate, aRename, aPower);
+                    : MsrKit.MeasureActionBar(_rackActBuf, 5);
                 float poolW = hasGroupable ? (MsrKit.MeasureTag(rackPoolBadge) + MsrImGuiStyle.Space2) : 0f;
                 float reserve = Mathf.Min(barW, availW * 0.52f) + poolW + padR;
 
                 MsrKit.EntityTitle(rack.DisplayName, stTxt, stCol, reserve);
                 if (hasGroupable)
                 {
+                    int rackGrpColor = (rackGrpState != "UNASSIGNED" && rackGrpState != "MIXED GROUPS" && snap != null)
+                        ? MsrHypervisorEngine.GetClusterColorIndex(snap.ScopeId, rackGrpState)
+                        : -1;
                     Vector4 poolCol = rackGrpState == "UNASSIGNED" ? MsrImGuiStyle.StatusWarn
                                     : rackGrpState == "MIXED GROUPS" ? MsrImGuiStyle.AccentCyan
+                                    : MsrPaintColors.IsValid(rackGrpColor) ? MsrPaintColors.GetReadableAccent(rackGrpColor)
                                     : MsrImGuiStyle.AccentOrange;
                     ImGui.SameLine(0f, MsrImGuiStyle.Space2);
                     MsrKit.CellAlignToFrame(MsrKit.PillHeight);
@@ -202,21 +222,24 @@ namespace ModularServerRack.UI
                 }
                 else
                 {
-                    int ra = MsrKit.ActionBar("##rkActBar", aAssign, aLocate, aRename, aPower, rightAlign: true, allowOverflow: true,
-                        overflowHint: "Assign, Locate, or Rename this rack.");
+                    int ra = MsrKit.ActionBar("##rkActBar", _rackActBuf, 5, rightAlign: true, allowOverflow: true,
+                        overflowHint: "Assign, Auto-Name unnamed units, Locate, or Rename this rack.");
                     switch (ra)
                     {
                         case 0:
                             ctx.HardwareAssignPopup.OpenForRack(snap, rack);
                             break;
                         case 1:
+                            ctx.AutoNamePopup.OpenForRack(snap, rack);
+                            break;
+                        case 2:
                             if (isLocating) MsrLocateBeacon.Stop();
                             else MsrLocateBeacon.StartLocateRack(rack.ReferenceId, rack.DisplayName);
                             break;
-                        case 2:
+                        case 3:
                             renameState.Begin(rackKey, MsrConsoleContext.GetInitialRenameText(rack.RackRef));
                             break;
-                        case 3:
+                        case 4:
                             if (requiresOffConfirm)
                             {
                                 _confirmRackOff.Arm(confirmId, 6f);
@@ -276,7 +299,11 @@ namespace ModularServerRack.UI
                         : MsrConsoleFormatters.GetThermalColor(rack.ThermalStatus);
 
                     const string sepTxt = "  ·  ";
-                    float combinedW = ImGui.CalcTextSize(baseTelemetry).x + ImGui.CalcTextSize(sepTxt).x + ImGui.CalcTextSize(envTelemetry).x;
+                    float sepW = ImGui.CalcTextSize(sepTxt).x;
+                    float paintW = rackPaintRail >= 0
+                        ? (ImGui.CalcTextSize(MsrPaintColors.GetDisplayName(rackPaintRail)).x + 18f)
+                        : 0f;
+                    float combinedW = ImGui.CalcTextSize(baseTelemetry).x + sepW + ImGui.CalcTextSize(envTelemetry).x;
                     if (combinedW <= availW)
                     {
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, baseTelemetry);
@@ -284,16 +311,34 @@ namespace ModularServerRack.UI
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, sepTxt);
                         ImGui.SameLine(0f, 0f);
                         MsrImGuiWidgets.TextColored(envCol, envTelemetry);
+                        if (rackPaintRail >= 0 && combinedW + sepW + paintW <= availW)
+                        {
+                            ImGui.SameLine(0f, 0f);
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, sepTxt);
+                            ImGui.SameLine(0f, 0f);
+                            MsrPaintColors.DrawInlinePaintBadge(rackPaintRail, "Rack Paint");
+                        }
+                        else if (rackPaintRail >= 0)
+                        {
+                            MsrPaintColors.DrawInlinePaintBadge(rackPaintRail, "Rack Paint");
+                        }
                     }
                     else
                     {
                         MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, baseTelemetry);
+                        if (rackPaintRail >= 0 && ImGui.CalcTextSize(baseTelemetry).x + sepW + paintW <= availW)
+                        {
+                            ImGui.SameLine(0f, 0f);
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, sepTxt);
+                            ImGui.SameLine(0f, 0f);
+                            MsrPaintColors.DrawInlinePaintBadge(rackPaintRail, "Rack Paint");
+                        }
                         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + availW);
                         MsrImGuiWidgets.TextColored(envCol, envTelemetry);
                         ImGui.PopTextWrapPos();
                     }
                 }
-            });
+            }, topPaintColorIndex: rackPaintRail);
         }
 
         private void DrawUnitHardwareInspector(
@@ -312,6 +357,7 @@ namespace ModularServerRack.UI
             bool hasGroup = hasGroupControls && !string.IsNullOrEmpty(unit.GroupName);
             string unitKey = $"unit:{unit.ReferenceId}";
 
+            int unitPaintRail = MsrPaintColors.IsCustomPainted(unit.PaintColorIndex) ? unit.PaintColorIndex : -1;
             MsrImGuiWidgets.FramedCard("UnitHdrCard", MsrImGuiStyle.CardBg, MsrImGuiStyle.Border, accent, 4f, padR =>
             {
                 float availW = Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR);
@@ -370,7 +416,9 @@ namespace ModularServerRack.UI
                 bool groupInline = hasGroupControls && (130f + backEncW + posBadgeW + groupControlsW + rightBtnsW + 36f <= availW);
                 float rightReserve = rightBtnsW > 0f ? (rightBtnsW + 16f) : 0f;
                 float inlineGroupReserve = groupInline ? (groupControlsW + 16f) : 0f;
-                float nameBudget = Mathf.Max(80f, availW - backEncW - posBadgeW - inlineGroupReserve - rightReserve - 16f);
+                bool showInlinePaintChip = unitPaintRail >= 0 && (!hasGroupControls || groupInline);
+                float paintChipReserve = showInlinePaintChip ? 18f : 0f;
+                float nameBudget = Mathf.Max(80f, availW - backEncW - posBadgeW - paintChipReserve - inlineGroupReserve - rightReserve - 16f);
 
                 if (showBackToEnc)
                 {
@@ -384,6 +432,11 @@ namespace ModularServerRack.UI
                 ImGui.SameLine(0f, 8f);
                 MsrKit.CellAlignToFrame(MsrKit.PillHeight);
                 MsrKit.Tag(posBadge, MsrImGuiStyle.TextSecondary);
+                if (showInlinePaintChip)
+                {
+                    ImGui.SameLine(0f, 6f);
+                    MsrPaintColors.DrawInlinePaintChipOnly(unitPaintRail, isBlade ? "Blade Paint" : "Unit Paint");
+                }
 
                 if (groupInline)
                 {
@@ -417,8 +470,16 @@ namespace ModularServerRack.UI
                 }
 
                 if (hasGroupControls && !groupInline)
+                {
                     MsrGroupPicker.DrawUnitGroupControls(ctx, unit, hasGroup, comboPreview, comboOrBadgeW, snap);
-            });
+                    if (unitPaintRail >= 0)
+                    {
+                        ImGui.SameLine(0f, 12f);
+                        MsrKit.CellAlignText();
+                        MsrPaintColors.DrawInlinePaintBadge(unitPaintRail, isBlade ? "Blade Paint" : "Unit Paint");
+                    }
+                }
+            }, topPaintColorIndex: unitPaintRail);
 
             ImGui.Spacing();
 

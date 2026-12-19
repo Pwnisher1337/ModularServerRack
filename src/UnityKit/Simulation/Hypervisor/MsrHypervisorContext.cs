@@ -853,6 +853,7 @@ namespace ModularServerRack.Simulation
                 if (dst.FindVlan(sv.VlanId) == null)
                     dst.UpsertVlan(sv.VlanId, sv.Name, sv.RoutingMode, sv.TenancyMode, sv.WanQosCapPct);
             }
+            dst.AppendRackOrder(src.RackOrder);
         }
 
         internal static void MergeClusterConfigsStrict(MsrVeClusterConfig dst, MsrVeClusterConfig src)
@@ -862,6 +863,8 @@ namespace ModularServerRack.Simulation
             dst.SanThinRatio = Math.Min(NormalizeSanThinRatio(dst.SanThinRatio), NormalizeSanThinRatio(src.SanThinRatio));
             if (dst.Role == MsrClusterRole.Production || src.Role == MsrClusterRole.Production)
                 dst.Role = MsrClusterRole.Production;
+            if (dst.ColorIndex < 0 && src.ColorIndex >= 0)
+                dst.ColorIndex = NormalizeClusterColorIndex(src.ColorIndex);
         }
 
         private static MsrVeClusterConfig CloneClusterConfig(MsrVeClusterConfig src)
@@ -874,6 +877,7 @@ namespace ModularServerRack.Simulation
                 HaPolicy = src.HaPolicy,
                 DrsMode = src.DrsMode,
                 Role = src.Role,
+                ColorIndex = NormalizeClusterColorIndex(src.ColorIndex),
                 DrsCooldownRemainingSec = src.DrsCooldownRemainingSec
             };
         }
@@ -1071,6 +1075,42 @@ namespace ModularServerRack.Simulation
             return cfg;
         }
 
+        internal static bool HasCustomRackOrder(long scopeId)
+        {
+            MsrSiteNetworkConfig cfg = FindSiteNetworkConfig(scopeId);
+            return cfg != null && cfg.RackOrder.Count > 0;
+        }
+
+        internal static bool SetSiteRackOrder(long scopeId, IReadOnlyList<long> orderedRackIds)
+        {
+            MsrSiteNetworkConfig cfg = scopeId > 0L
+                ? EnsureSiteIdentity(scopeId)
+                : GetOrCreateSiteNetworkConfig(0L);
+            if (cfg == null) return false;
+            if (!cfg.SetRackOrder(orderedRackIds)) return false;
+            StateRevision++;
+            return true;
+        }
+
+        internal static int CompareRacks(long scopeId, long refIdA, string nameA, long refIdB, string nameB)
+        {
+            MsrSiteNetworkConfig cfg = FindSiteNetworkConfig(scopeId);
+            if (cfg != null && cfg.RackOrder.Count > 0)
+            {
+                int idxA = cfg.GetRackOrderIndex(refIdA);
+                int idxB = cfg.GetRackOrderIndex(refIdB);
+                if (idxA >= 0 || idxB >= 0)
+                {
+                    if (idxA < 0) return 1;
+                    if (idxB < 0) return -1;
+                    if (idxA != idxB) return idxA.CompareTo(idxB);
+                }
+            }
+            int nat = MsrSiteNetworkConfig.CompareNaturalNames(nameA, nameB);
+            if (nat != 0) return nat;
+            return refIdA.CompareTo(refIdB);
+        }
+
         internal static bool RenameSiteNetwork(long scopeId, string newName)
         {
             if (scopeId <= 0L) return false;
@@ -1251,6 +1291,25 @@ namespace ModularServerRack.Simulation
         {
             MsrVeClusterConfig cfg = FindClusterConfig(scopeId, clusterName);
             return cfg != null ? cfg.Role : MsrClusterRole.Production;
+        }
+
+        public static int NormalizeClusterColorIndex(int raw) =>
+            raw >= 0 && raw < 16 ? raw : -1;
+
+        public static int GetClusterColorIndex(long scopeId, string clusterName)
+        {
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, clusterName);
+            return cfg != null ? NormalizeClusterColorIndex(cfg.ColorIndex) : -1;
+        }
+
+        public static void SetClusterColorIndex(long scopeId, string clusterName, int colorIndex)
+        {
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, clusterName);
+            if (cfg == null) return;
+            int norm = NormalizeClusterColorIndex(colorIndex);
+            if (cfg.ColorIndex == norm) return;
+            cfg.ColorIndex = norm;
+            StateRevision++;
         }
 
         public static int CountContractsBlockingResearchRole(long scopeId, string clusterName)

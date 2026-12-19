@@ -46,7 +46,9 @@ namespace ModularServerRack.Simulation
         ClosingDoors      = 8,
         Departing         = 9,
         Completed         = 10,
-        Aborted           = 11
+        Aborted           = 11,
+        HoldingOrbit      = 12, // Transit done; holding in orbit awaiting Landing Clearance (UI or Activate = 1)
+        AwaitingDeparture = 13  // Unload complete (doors closed); parked on pad awaiting Liftoff Clearance (UI or Activate = 1)
     }
 
     public readonly struct MsrGeneModifier
@@ -334,6 +336,10 @@ namespace ModularServerRack.Simulation
         public float StallTimerSec;
         public float PhaseElapsedSec;
         public bool RecallRequested;
+        public bool HoldForClearance;
+        public bool LandingCleared;
+        public bool DepartureCleared;
+        public bool HistoryRecorded;
         public readonly List<MsrFreightManifestLine> Lines = new List<MsrFreightManifestLine>(8);
 
         // Runtime-only 3D shuttle reference (null in headless preview / before spawn)
@@ -341,6 +347,10 @@ namespace ModularServerRack.Simulation
         internal TraderShuttle ActiveShuttle;
         [NonSerialized]
         internal bool CoroutineRunning;
+        [NonSerialized]
+        internal bool HoldingAtTaxiTile;
+        [NonSerialized]
+        internal bool TaxiClearanceGranted;
 
         public float TransitFraction => TransitTotalSec > 0.1f
             ? Mathf.Clamp01(1f - (TransitRemainingSec / TransitTotalSec))
@@ -382,6 +392,11 @@ namespace ModularServerRack.Simulation
             Phase == MsrFreightDeliveryPhase.PausedAtmosphere ||
             Phase == MsrFreightDeliveryPhase.PausedPipeFull;
 
+        public bool IsAwaitingClearance =>
+            Phase == MsrFreightDeliveryPhase.HoldingOrbit ||
+            Phase == MsrFreightDeliveryPhase.AwaitingDeparture ||
+            HoldingAtTaxiTile;
+
         public bool IsActive =>
             Phase != MsrFreightDeliveryPhase.Completed &&
             Phase != MsrFreightDeliveryPhase.Aborted;
@@ -412,6 +427,7 @@ namespace ModularServerRack.Simulation
         public MsrPadSizeTier MaxPadSize;
         public bool HasTaxiThreshold;
         public bool IsStormBlocked;
+        public bool HangarControlEnabled;
 
         // Atmosphere diagnostics (exact vanilla TraderContact.EnvironmentRequirementMet math!)
         public bool IsBreathableHangar;

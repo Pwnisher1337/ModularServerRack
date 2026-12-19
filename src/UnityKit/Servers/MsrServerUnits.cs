@@ -201,9 +201,9 @@ namespace ModularServerRack
                 {
                     // Critical: Stationeers Thing.Awake() replaces PaintableMaterial with GameManager.GetTextureArrayColorMaterial()
                     // and drives Spray Can colors via _DiffuseIndex MaterialPropertyBlock. Preserve the Texture2DArray paint
-                    // material when swapping Open/Closed meshes so Spray Can colors never reset to white!
+                    // material (native reflective for metallic spray paints, matte for standard paints) when swapping Open/Closed meshes.
                     Material texArrayMat = GameManager.GetTextureArrayColorMaterial();
-                    Material paintMat = VanillaKitbash.GetMattePaintMaterial(texArrayMat != null ? texArrayMat : PaintableMaterial);
+                    Material paintMat = VanillaKitbash.GetPaintMaterial(texArrayMat != null ? texArrayMat : PaintableMaterial, CustomColor);
                     var mats = new Material[srcMats.Length];
                     int paintIdx = -1;
                     for (int i = 0; i < srcMats.Length; i++)
@@ -477,7 +477,7 @@ namespace ModularServerRack
                             portable.InstalledComponentHashes = snapshot;
                             portable.GroupName = savedGroup;
                             portable.MarkNetworkDirty();
-                            if (colorIdx >= 0) portable.SetCustomColor(colorIdx);
+                            if (colorIdx >= 0) OnServer.SetCustomColor(portable, colorIdx);
                             if (hasName) Thing.RenameThing(portable.ReferenceId, customName);
                             if (attack.OtherHand != null && attack.OtherHand.Get() == null)
                                 OnServer.MoveToSlot(portable, attack.OtherHand);
@@ -1293,10 +1293,17 @@ namespace ModularServerRack
             return base.CanCacheRenderer(selectedRenderer);
         }
 
+        public override void OnFinishedLoad()
+        {
+            base.OnFinishedLoad();
+            if (!IsCursor)
+                VanillaKitbash.ApplyMatteHullToThing(this);
+        }
+
         public override Material SelectColorSwatchMaterial(bool emissive)
         {
             Material mat = base.SelectColorSwatchMaterial(emissive);
-            return emissive ? mat : VanillaKitbash.GetMattePaintMaterial(mat);
+            return emissive ? mat : VanillaKitbash.GetPaintMaterial(mat, CustomColor);
         }
 
         public override void SetCustomColor(int index, bool emissive = false)

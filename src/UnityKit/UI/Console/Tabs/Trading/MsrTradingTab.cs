@@ -27,6 +27,8 @@ namespace ModularServerRack.UI
             long scopeId = ctx?.Snapshot != null ? ctx.Snapshot.ScopeId : 0L;
             if (MsrTradingEngine.HasStalledDelivery(scopeId))
                 return "Trading (!STALL)";
+            if (MsrTradingEngine.HasShuttleAwaitingClearance(scopeId))
+                return "Trading (!CLEAR)";
 
             int activeCount = CountActiveDeliveries(scopeId);
             if (activeCount > 0)
@@ -59,6 +61,7 @@ namespace ModularServerRack.UI
             int activeTrials = CountActiveClearanceTrials();
             int activeShuttles = CountActiveDeliveries(snap.ScopeId);
             bool anyStalled = MsrTradingEngine.HasStalledDelivery(snap.ScopeId);
+            bool anyClearance = MsrTradingEngine.HasShuttleAwaitingClearance(snap.ScopeId);
 
             // Summarize wired Landing Pads & Vending Machines on this Data Cable Network
             int padCount = snap.LandingPads.Count;
@@ -101,11 +104,16 @@ namespace ModularServerRack.UI
             Vector4 routeCol = commissioned >= totalRoutes ? MsrImGuiStyle.StatusOk
                              : (activeTrials > 0 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.AccentOrange);
 
-            string shuttleVal = anyStalled ? "STALLED!" : (activeShuttles > 0 ? $"{activeShuttles} Active" : "Pad Idle");
+            string shuttleVal = anyStalled ? "STALLED!"
+                              : anyClearance ? "AWAIT CLEAR"
+                              : (activeShuttles > 0 ? $"{activeShuttles} Active" : "Pad Idle");
             string shuttleSub = anyStalled
                 ? "Check Vending / Hangar / Pipe!"
-                : (activeShuttles > 0 ? "Orbital freight in progress" : (snap.TotalWanBandwidthGbps > 0.01f ? $"WAN {snap.TotalWanBandwidthGbps:F0} Gbps ready" : "Requires online WAN Uplink"));
+                : anyClearance
+                    ? "Grant landing or liftoff clearance"
+                    : (activeShuttles > 0 ? "Orbital freight in progress" : (snap.TotalWanBandwidthGbps > 0.01f ? $"WAN {snap.TotalWanBandwidthGbps:F0} Gbps ready" : "Requires online WAN Uplink"));
             Vector4 shuttleCol = anyStalled ? MsrImGuiStyle.StatusErr
+                               : anyClearance ? MsrImGuiStyle.AccentOrange
                                : (activeShuttles > 0 ? MsrImGuiStyle.AccentCyan : (snap.TotalWanBandwidthGbps > 0.01f ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn));
 
             int clickedKpi = MsrImGuiWidgets.KpiStripInteractive(

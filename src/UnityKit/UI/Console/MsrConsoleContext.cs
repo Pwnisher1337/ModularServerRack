@@ -43,6 +43,8 @@ namespace ModularServerRack.UI
         public MsrHostMigratePopup HostMigratePopup { get; } = new MsrHostMigratePopup();
         public MsrNetworkMergePopup NetworkMergePopup { get; } = new MsrNetworkMergePopup();
         public MsrFreightOrderPopup FreightOrderPopup { get; } = new MsrFreightOrderPopup();
+        public MsrClusterCreatePopup ClusterCreatePopup { get; } = new MsrClusterCreatePopup();
+        public MsrAutoNamePopup AutoNamePopup { get; } = new MsrAutoNamePopup();
         public MsrComponentGalleryPopup ComponentGallery { get; } = new MsrComponentGalleryPopup();
 
         public MsrRackControlMotherboard Motherboard { get; internal set; }
@@ -215,6 +217,13 @@ namespace ModularServerRack.UI
             }
         }
 
+        public static bool IsClusterSection(MsrVeNodeKind kind) =>
+            kind == MsrVeNodeKind.ClusterRoot ||
+            kind == MsrVeNodeKind.ClusterNodes ||
+            kind == MsrVeNodeKind.ClusterStorage ||
+            kind == MsrVeNodeKind.ClusterWorkloads ||
+            kind == MsrVeNodeKind.ClusterPolicies;
+
         public void OpenCluster(
             string clusterName,
             MsrVeNodeKind section = MsrVeNodeKind.ClusterRoot,
@@ -238,7 +247,7 @@ namespace ModularServerRack.UI
             }
             else
             {
-                MsrVeNodeKind kind = (section >= MsrVeNodeKind.ClusterRoot && section <= MsrVeNodeKind.ClusterWorkloads)
+                MsrVeNodeKind kind = IsClusterSection(section)
                     ? section
                     : MsrVeNodeKind.ClusterRoot;
                 MsrVeSelection = new MsrVeTreeSelection
@@ -500,7 +509,7 @@ namespace ModularServerRack.UI
                         ClusterName = string.Empty
                     };
                 }
-                else if (MsrVeSelection.Kind >= MsrVeNodeKind.ClusterRoot && MsrVeSelection.Kind <= MsrVeNodeKind.ClusterWorkloads)
+                else if (IsClusterSection(MsrVeSelection.Kind))
                 {
                     bool awaitingPending = selSite == Snapshot &&
                                            !string.IsNullOrEmpty(_pendingGroupName) &&
@@ -589,13 +598,20 @@ namespace ModularServerRack.UI
                 : (target.DisplayName ?? string.Empty);
         }
 
-        public void CommitThingRename(Thing target, string newName)
+        public void CommitThingRename(Thing target, string newName, bool refreshNow = true)
         {
             if (target != null && !target.IsBeingDestroyed && Motherboard != null)
             {
-                Motherboard.SendRenameThing(target, newName);
-                RequestRefresh();
+                Motherboard.SendRenameThing(target, newName, refreshNow: refreshNow);
+                if (refreshNow)
+                    RequestRefresh();
             }
+        }
+
+        public void FlushMonitorRefresh()
+        {
+            Motherboard?.RefreshMonitorNow(force: true);
+            RequestRefresh();
         }
 
         public void ResetForNewComputer()
@@ -619,6 +635,8 @@ namespace ModularServerRack.UI
             Telemetry.Clear();
             TelemetryPopup?.Close();
             HardwareAssignPopup?.Close();
+            ClusterCreatePopup?.Close();
+            AutoNamePopup?.Close();
             ContractDeployPopup?.Reset();
             HostMigratePopup?.Close();
             _pendingGroupName = null;
