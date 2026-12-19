@@ -48,6 +48,8 @@ namespace ModularServerRack
         // Thread-safe bridge from OnAtmosphericTick() worker thread to Unity main thread LED & network updates
         private volatile bool _ledsDirty;
         private volatile bool _thermalNetDirty;
+        private volatile bool _hasChildHardwareWarn;
+        private volatile bool _netChildHardwareWarn;
         private bool _hasSentThermal;
         private float _sentTempC;
         private float _sentAmbC;
@@ -214,9 +216,35 @@ namespace ModularServerRack
             NotifyHardwareChanged();
         }
 
+        internal void RefreshChildHardwareWarnCache()
+        {
+            bool warn = false;
+            var list = RailBoard?.Structures;
+            if (list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i] is MsrStorageServer stor && !stor.IsBeingDestroyed && stor.HasSeatedDriveFault)
+                    {
+                        warn = true;
+                        break;
+                    }
+                }
+            }
+            if (warn != _hasChildHardwareWarn)
+            {
+                _hasChildHardwareWarn = warn;
+                _lastLedMask = -1;
+                _ledsDirty = true;
+                _thermalNetDirty = true;
+            }
+        }
+
         public void NotifyHardwareChanged()
         {
             Thermal.RecalculatePower(this);
+            if (!GameManager.IsThread)
+                RefreshChildHardwareWarnCache();
             _lastLedMask = -1;
             _ledsDirty = true;
             _thermalNetDirty = true;
@@ -364,7 +392,8 @@ namespace ModularServerRack
                     | (Thermal.IsInSealedRoom ? 16 : 0)
                     | (Thermal.IsLowPressureShutdown ? 32 : 0)
                     | (Thermal.IsThermalShutdown ? 64 : 0)
-                    | (Thermal.HasInitializedTemp ? 128 : 0);
+                    | (Thermal.HasInitializedTemp ? 128 : 0)
+                    | (_hasChildHardwareWarn ? 256 : 0);
                 if (!_hasSentThermal ||
                     Mathf.Abs(Thermal.ChassisTempC - _sentTempC) >= 0.15f ||
                     Mathf.Abs(Thermal.AmbientTempC - _sentAmbC) >= 0.25f ||
@@ -393,7 +422,9 @@ namespace ModularServerRack
             bool halted = Thermal.IsHalted;
             bool warm = Thermal.Status == MsrThermalStatus.Warm ||
                         Thermal.Status == MsrThermalStatus.Throttling ||
-                        halted;
+                        halted ||
+                        _hasChildHardwareWarn ||
+                        _netChildHardwareWarn;
             bool cyan = !halted && Thermal.LoadFactor > 0.01f;
             bool serversLit = !halted;
 
@@ -471,6 +502,7 @@ namespace ModularServerRack
             bool online = !IsCursor && IsEffectivelyPowered;
             Thermal.EvaluateStatus(online);
             Thermal.RecalculatePower(this);
+            RefreshChildHardwareWarnCache();
 
             int mask = ComputeLedMask();
             _lastLedMask = mask;
@@ -697,7 +729,7 @@ namespace ModularServerRack
             writer.WriteSingle(Thermal.LoadFactor);
             writer.WriteSingle(Thermal.CurrentWatts);
             writer.WriteSingle(Thermal.PerformanceScale);
-            writer.WriteByte((byte)Thermal.Status);
+            writer.WriteByte((byte)((byte)Thermal.Status | (_hasChildHardwareWarn ? 0x80 : 0)));
         }
 
         private void ReadThermalState(RocketBinaryReader reader)
@@ -713,7 +745,9 @@ namespace ModularServerRack
             float loadFactor = reader.ReadSingle();
             float currentWatts = reader.ReadSingle();
             float perfScale = reader.ReadSingle();
-            MsrThermalStatus status = (MsrThermalStatus)Mathf.Clamp(reader.ReadByte(), 0, 6);
+            byte rawStatus = reader.ReadByte();
+            _netChildHardwareWarn = (rawStatus & 0x80) != 0;
+            MsrThermalStatus status = (MsrThermalStatus)Mathf.Clamp(rawStatus & 0x0F, 0, 6);
             Thermal.ApplyNetworkState(
                 hasInit, chassisTempC, ambientTempC, ambientPressKpa,
                 convEff, sealedRoom, lowPress, thermalShutdown,

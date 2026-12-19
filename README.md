@@ -2,7 +2,7 @@
 
 ![Modular Server Rack Hero Preview](docs/images/hero_preview.png)
 
-**Early Alpha (`v0.7.0`)** — A datacenter engineering, cloud-hosting & zero-RNG orbital freight mod for **Stationeers**.
+**Early Alpha (`v0.8.0`)** — A datacenter engineering, cloud-hosting & zero-RNG orbital freight mod for **Stationeers**.
 
 Design, assemble, cool, wire, and operate full-scale off-world datacenters inside Stationeers — then turn your compute uptime into **deterministic, zero-RNG Orbital Freight supply lines** landing directly on your real 3D Landing Pads. Start with a single Server Assembly Workbench and a starter rack, then scale into glowing aisles of 12U cabinets serving all **12 official Stationeers Factions** across 8 hosting specialties, 200 XML-driven contracts, and 36 Story Arc chapters.
 
@@ -31,7 +31,7 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
 
 ## Features
 
-- **Deterministic Orbital Freight & Route Commissioning (`Trading` Tab — New in `v0.7.0`!):**
+- **Deterministic Orbital Freight & Route Commissioning (`Trading` Tab):**
   - Replace RNG satellite-scan trading and alien pilots with a grounded, zero-RNG **Faction Supply Network** connected directly to Stationeers' native **Landing Pads (`3×3` / `5×5` / `6×6`)**, **Automated 3D Cargo Shuttles** (zero alien NPCs), **Pressurized Breathable Hangars**, **Vending Machines / Refrigerated Vending** (live chute/silo/furnace compatible), and **Pad Gas Pipes**.
   - **8 Lore-Driven Route Commissioning Qualification Trials (`T1`–`T4`) across 7 Stationeers Factions:** Pass server Qualification Trials on your Production clusters (**no Landing Pad required upfront**, penalty-free abort) to permanently unlock **Recurso Espaciais** (Raw Bulk Ores & Ice), **ExMin** (Deep-Core Raw Rare Ores & Nitrice — zero pre-smelted alloys so on-base smelting stays core), **TK Systems & Xigo** (Chutes, Sorters, Silos, Vending & Rations), **Agrizero Stage 1 & 2** (All 15 Seed Packs, then Exotic Thermal Plants & Gene-Spliced Super-Cultivars), **Asura Biomedia** (Medical & Bio-Injectors), **Sinotai** (Bulk Gas & Cryo-Liquid Tankers pumped straight into your Pad Gas Pipe), and **Norsec** (Hardened `L2` Infinite Gas Filters, Nuclear Cells & Heavy Rocket Engines).
   - **Single-Unit Ordering Popup & Realistic Orbital Transit:** Order exact single-unit quantities via the centered **`Orbital Freight Order`** modal (slider, numeric input, quick-step & `+1 Stack` buttons, multi-item manifests, live Vending slot packing & pad diagnostics); shuttles execute an **`IN TRANSIT`** orbital burn (`45 s` / `75 s` / `110 s`) before de-orbiting and unloading stack-by-stack with **`VENDING FULL` / `HANGAR ATMOS` / `PIPE FULL`** alerts and `85%` Recall refunds.
@@ -42,7 +42,7 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
     - **4U Blade Enclosure** (`3×` per `12U` rack = up to **`24` compute nodes/rack**!) with 8 universal front hot-swap bays (`B1–B8`), `40 W` shared midplane idle (`0 W` & silent when empty), and an integrated **`4`-port LAN fabric switch**.
     - **Blade Assembly Workbench** with a 19-slot typed ESD organizer (`2× CPU`, `1× GPU`, `16× RAM`) for hands-on manual blade assembly.
     - **3 Stealth Grayscale Hot-Swap Compute Blades:** **Blade S1** (`1C / 8R`, horizontal louvers), **Blade G1** (`1C / 4R / 1G` on a flat 90° PCIe riser, asymmetric GPU turbo tunnel), and **Blade H2** (`2C / 16R` Tier 3 tandem dual-socket, split-core ballistic spine). Close & pack off the Blade Workbench with a **Screwdriver**, snap freely into any bay via hologram placement, and unlatch safely with a **Screwdriver (`0.65 s`)** hold (with per-blade wireframe targeting & in-place Labeller naming).
-  - **2U Storage Servers** with 8 front hot-swap Enterprise SSDs (`SAN-FULL` SSD hot-pull guards), **1U Modular Network Chassis** (LAN Switches, WAN Uplinks, and Firewalls), **1U Blanking Plates**, the **3-Motherboard Multi-Screen NOC Wallboard Suite** (`Rack Control`, `Datacenter Monitoring`, and `Operations & R&D` Motherboards), and the **Server Diagnostic Tablet Cartridge (`ItemMsrDiagnosticCartridge`, Tier 1 Printer)** for first-person handheld telemetry.
+  - **2U Storage Servers** with 8 front hot-swap Enterprise SSDs featuring live **SMART TBW Write-Endurance wear** (`T1 20 TBW` → `T4 5,000 TBW`, thermal wear scaling, amber/red 3D bay LEDs, 8-bay SMART schematic, healthy-drive stacking / warn+failed unstackable recycling, `SAN-FULL` hot-pull guards, and live `DiskWearMode` Mod Config control), **1U Modular Network Chassis** (LAN Switches, WAN Uplinks, and Firewalls), **1U Blanking Plates**, the **3-Motherboard Multi-Screen NOC Wallboard Suite** (`Rack Control`, `Datacenter Monitoring`, and `Operations & R&D` Motherboards), and the **Server Diagnostic Tablet Cartridge (`ItemMsrDiagnosticCartridge`, Tier 1 Printer)** for first-person handheld telemetry.
 - **Real Datacenter Engineering & Spatial Soundstage:**
   - Sealed-room atmosphere & pressure thermal physics (≥ 20 kPa interlock, low-pressure cooling curve, thermal throttling, and overheat protection) with **per-component `Power = Heat`** (CPUs, RAM, GPUs, SSD I/O, LAN/WAN, and Firewalls each draw real `Idle -> Load` wattage from live utilization).
   - 4-pillar procedural 3D server room soundstage: stereo coprime room ambience & load wash, 8 uncorrelated proximity-clustered rack voice variants, three-tier wall/pillar/rack-cabinet occlusion, pure aerodynamic POST fan spin-up, thermal detail one-shots (`PWM STEP`, `CHASSIS`, `BMC WARN`), directional UID Locate pings, and an optional live **Spatial Audio Debug Visualizer**.
@@ -64,7 +64,7 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
   - Dedicate clusters to **`R&D Lab`** fleets (`<= 96` coupled pod VMs/project) that scale out across racks with a strict Zero-Rob **`Lab WAN Cap`** (`10%–75%`), optional upfront **Seed Grant Funding Tiers** (`1.0×` / `1.6×` / `2.4×`), and `>= 75%` low-delay **Clean Certification** rebates.
   - Progress horizontally across **4 tracks (17 nodes)** — **Silicon**, **Chassis & Blades**, **SAN & Carrier Fabric**, and **MSR-VE Firmware** (`Auto-DRS`, `SAN Deduplication`, `Low-Jitter Kernel + 2nd Lab Slot`, `Optical Tunnel Compression`) — plus an interactive preview of the **4 upcoming Post-T4 Endgame Specialization Paths** right inside the Research tab.
 - **Control Room, 3-Card Multi-Screen Wallboards, Monitoring & Floor Diagnostics:**
-  - Streamlined **7-tab modular ImGui Datacenter Console** with global always-on-top popout Z-order and **zero floating cursor tooltips** (replaced by a fixed Bottom Hint Bar, fixed chart scrub headers, and docked Host/VM inspector strips): MSR-VE-first **`Overview`**, **`Hardware`**, **`MSR-VE`**, **`Monitoring`**, **`Contracts`**, **`Trading`** (`Supply Catalog & Dispatch` + `Route Commissioning`), and **`Research`** (`4`-Track Tech Tree + Federated R&D Lab Clusters).
+  - Streamlined **7-tab modular ImGui Datacenter Console** built on a unified solid-opaque **UI Kit (`MsrImGuiKit`)** with **native baked multi-size fonts (`RobotoMono-Regular/Bold`)**, smooth rounded pills, **Connected Folder Main Tabs**, visual **Trading Route Commissioning** & **4-Track Research** progression trees, a unified **2-pane Host & Single-VM Live Migration Workbench**, clock-tier-aware **Auto-DRS**, global always-on-top popout Z-order, and **zero floating cursor tooltips** (replaced by a fixed Bottom Hint Bar, fixed chart scrub headers, and docked Host/VM inspector strips): MSR-VE-first **`Overview`**, **`Hardware`**, **`MSR-VE`**, **`Monitoring`**, **`Contracts`**, **`Trading`** (`Supply Catalog & Dispatch` + `Route Commissioning`), and **`Research`** (`4`-Track Tech Tree + Federated R&D Lab Clusters).
   - **3-Motherboard Multi-Screen Wallboard Suite:** Mount **Rack Control Motherboard** (Orange · NOC Command & Alerts), **Datacenter Monitoring Motherboard** (Cyan · Live Utilization Bars & Thermal Watchlist), and **Operations & R&D Motherboard** (Violet · Economy, Active R&D Labs & Contract Urgency) side-by-side in Desktop Computers or handheld **Laptops** (direct crash-cart tap or 35 m wireless Firewall access with PIN privacy overlays & tab-targeted Console launch), alongside blinking **UID Locate** beacons and the **Server Diagnostic Tablet Cartridge** (`4.5 s` aim-to-inspect hold across Racks, Servers, individual `4U` Blades `B1–B8`, Storage, and Network units).
 
 ---
@@ -80,12 +80,12 @@ Design, assemble, cool, wire, and operate full-scale off-world datacenters insid
 
 Modular Server Rack automatically detects your save's native **Stationeers World Difficulty** (`Creative` / `Easy` / `Normal` / `Stationeer`, displayed in the Console footer pill) and scales progression smoothly — stacking cleanly with any custom multipliers you set in **StationeersLaunchPad Mod Config** (or `BepInEx/config/com.modularserverrack.cfg`) without restarting:
 
-| Stationeers Difficulty | R&D Speed | Payouts | Batch / Trial Time | SLA Decay | Rep XP | Orbital Freight Prices |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Creative** | `10.0×` | `5.0×` | `0.20×` | `0.25×` | `5.0×` | `0.25×` *(+ all T1–T4 & manual board reroll unlocked)* |
-| **Easy** | `1.75×` | `1.60×` | `0.75×` | `0.65×` | `1.50×` | `0.75×` |
-| **Normal** | `1.00×` | `1.00×` | `1.00×` | `1.00×` | `1.00×` | `1.00×` *(intended baseline)* |
-| **Stationeer** | `0.67×` (`1.5×` time) | `0.75×` | `1.45×` | `1.35×` | `0.75×` | `1.25×` |
+| Stationeers Difficulty | R&D Speed | Payouts | Batch / Trial Time | SLA Decay | Rep XP | Orbital Freight | SSD Wear |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Creative** | `10.0×` | `5.0×` | `0.20×` | `0.25×` | `5.0×` | `0.25×` *(+ all T1–T4 & manual reroll)* | `0.0×` *(Off)* |
+| **Easy** | `1.75×` | `1.60×` | `0.75×` | `0.65×` | `1.50×` | `0.75×` | `0.5×` |
+| **Normal** | `1.00×` | `1.00×` | `1.00×` | `1.00×` | `1.00×` | `1.00×` *(baseline)* | `1.0×` |
+| **Stationeer** | `0.67×` (`1.5×` time) | `0.75×` | `1.45×` | `1.35×` | `0.75×` | `1.25×` | `1.5×` |
 
 ### Live Mod Config Sliders (`BepInEx/config/com.modularserverrack.cfg`)
 
@@ -93,6 +93,7 @@ Modular Server Rack automatically detects your save's native **Stationeers World
 | --- | --- | --- | --- |
 | `Simulation` | `ResearchSpeedMultiplier` | `0.1` – `100.0` (`1.0`) | Scales R&D transfer, RP compute, and Orbital Lab verification rates |
 | `Simulation` | `ContractPayoutMultiplier` | `0.1` – `50.0` (`1.0`) | Scales Contract Credit rewards live |
+| `Simulation` | `DiskWearMode` | `Off` / `Realistic` / `Harsh` (`Realistic`) | Controls Enterprise SSD SMART write-endurance wear (`Harsh` = `2.5×`, live adjustable) |
 | `Audio` | `RackAudioVolume` | `0.0` – `2.0` (`0.75`) | Master volume for server rack audio (`0.0` mutes) |
 | `Audio` | `LocateBeaconPing` | `true` / `false` (`true`) | Enables gentle directional audio pings when Locate is active |
 | `Diagnostics` | `EnablePerfDiagnostics` | `true` / `false` (`false`) | Enables zero-overhead-when-off runtime profiler & floating **Perf** window in the Console |

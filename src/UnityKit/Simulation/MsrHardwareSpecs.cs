@@ -75,14 +75,16 @@ namespace ModularServerRack.Simulation
         public readonly int Tier;
         public readonly float CapacityTb;
         public readonly float ThroughputGbps; // GB/s
+        public readonly float EnduranceGb;    // Rated SMART TBW endurance budget (GB)
         public readonly float IdleWatts;
         public readonly float LoadWatts;
 
-        public MsrDriveSpec(int tier, float capacityTb, float throughputGbps, float idleWatts, float loadWatts)
+        public MsrDriveSpec(int tier, float capacityTb, float throughputGbps, float enduranceGb, float idleWatts, float loadWatts)
         {
             Tier = tier;
             CapacityTb = capacityTb;
             ThroughputGbps = throughputGbps;
+            EnduranceGb = enduranceGb;
             IdleWatts = idleWatts;
             LoadWatts = loadWatts;
         }
@@ -147,6 +149,8 @@ namespace ModularServerRack.Simulation
 
         public float StorageTb;
         public float StorageThroughputGbps; // GB/s
+        public byte WarnDriveCount;
+        public byte FailedDriveCount;
 
         public int LanMaxServers;
         public float LanFabricGbps;
@@ -193,6 +197,8 @@ namespace ModularServerRack.Simulation
 
         public float StorageTb;
         public float StorageThroughputGbps; // GB/s
+        public int WarnDriveCount;
+        public int FailedDriveCount;
 
         public int LanMaxServers;
         public float LanFabricGbps;
@@ -268,10 +274,10 @@ namespace ModularServerRack.Simulation
         // Hot-Swap Enterprise SSDs (8 bays per 2U Storage Server)
         private static readonly MsrDriveSpec[] DriveTiers =
         {
-            new MsrDriveSpec(1,  4f,  1.0f, 2f,  5f),
-            new MsrDriveSpec(2, 12f,  2.5f, 3f,  7f),
-            new MsrDriveSpec(3, 32f,  6.0f, 4f, 10f),
-            new MsrDriveSpec(4, 80f, 14.0f, 5f, 14f),
+            new MsrDriveSpec(1,  4f,  1.0f,    20_000f, 2f,  5f),
+            new MsrDriveSpec(2, 12f,  2.5f,   140_000f, 3f,  7f),
+            new MsrDriveSpec(3, 32f,  6.0f,   950_000f, 4f, 10f),
+            new MsrDriveSpec(4, 80f, 14.0f, 5_000_000f, 5f, 14f),
         };
 
         // Hot-Swap LAN Switch Modules (4 universal bays per 1U Network Chassis)
@@ -437,6 +443,14 @@ namespace ModularServerRack.Simulation
                         if (!(storage.Slots[i]?.Get() is MsrComponentItem comp)) continue;
                         if (comp.Kind == MsrComponentKind.Drive)
                         {
+                            if (comp.IsDriveFailed)
+                            {
+                                cap.FailedDriveCount++;
+                                continue; // Dead SSD contributes 0 TB, 0 GB/s, and 0 W!
+                            }
+                            if (comp.IsDriveSmartWarn)
+                                cap.WarnDriveCount++;
+
                             var s = GetDrive(comp.Tier);
                             cap.StorageTb += s.CapacityTb;
                             cap.StorageThroughputGbps += s.ThroughputGbps;
@@ -528,6 +542,8 @@ namespace ModularServerRack.Simulation
                 total.GpuVramGb += u.GpuVramGb;
                 total.StorageTb += u.StorageTb;
                 total.StorageThroughputGbps += u.StorageThroughputGbps;
+                total.WarnDriveCount += u.WarnDriveCount;
+                total.FailedDriveCount += u.FailedDriveCount;
                 total.LanMaxServers += u.LanMaxServers;
                 total.LanFabricGbps += u.LanFabricGbps;
                 total.WanBandwidthGbps += u.WanBandwidthGbps;

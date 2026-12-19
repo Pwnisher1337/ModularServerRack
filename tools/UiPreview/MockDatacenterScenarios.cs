@@ -658,12 +658,14 @@ namespace ModularServerRack.UiPreview
             var rackHot = CreateRack(scopeId, "RACK-HOT-01", tempC: 68.4f, ambientC: 44.2f, kpa: 92.0f, MsrThermalStatus.Throttling);
             rackHot.PerformanceScale = 0.61f;
             AddUnit(rackHot, BuildNetwork1U("NET-EDGE-01", 11, lanTiers: new[] { 1 }, wanTiers: new[] { 2 }, hasFirewall: true));
-            AddUnit(rackHot, BuildStorage2U("SAN-TIGHT-01", 9, "PROD-HOT", ssdTier: 1, ssdCount: 6)); // 24 TB physical
+            AddUnit(rackHot, BuildStorage2U("SAN-TIGHT-01", 9, "PROD-HOT", ssdTier: 1, ssdCount: 7,
+                smartHealthPcts: new byte[] { 88, 74, 42, 22, 12, 7, 0 })); // 6 healthy T1 = 24 TB physical + 1 failed
             var srvOver = BuildCompute2U("SRV-OVERCOMMIT", 7, "PROD-HOT", cpuTier: 1, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 1, gpuCount: 2);
             var srvSplit1 = BuildCompute2U("SRV-HA-01", 5, "SPLIT-HA", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 6, gpuTier: 0, gpuCount: 0);
             AddUnit(rackHot, srvOver);
             AddUnit(rackHot, srvSplit1);
-            AddUnit(rackHot, BuildStorage2U("SAN-HA-01", 3, "SPLIT-HA", ssdTier: 2, ssdCount: 4));
+            AddUnit(rackHot, BuildStorage2U("SAN-HA-01", 3, "SPLIT-HA", ssdTier: 2, ssdCount: 4,
+                smartHealthPcts: new byte[] { 96, 82, 64, 14 }));
             FinalizeRackTotals(rackHot, loadFactor: 0.96f);
             snap.Racks.Add(rackHot);
 
@@ -944,6 +946,8 @@ namespace ModularServerRack.UiPreview
                 cap.GpuVramGb += u.Specs.GpuVramGb;
                 cap.StorageTb += u.Specs.StorageTb;
                 cap.StorageThroughputGbps += u.Specs.StorageThroughputGbps;
+                cap.WarnDriveCount += u.Specs.WarnDriveCount;
+                cap.FailedDriveCount += u.Specs.FailedDriveCount;
                 cap.LanMaxServers += u.Specs.LanMaxServers;
                 cap.LanFabricGbps += u.Specs.LanFabricGbps;
                 cap.WanBandwidthGbps += u.Specs.WanBandwidthGbps;
@@ -1141,7 +1145,7 @@ namespace ModularServerRack.UiPreview
             return bl;
         }
 
-        private static MsrUnitSnapshot BuildStorage2U(string name, int bottomU, string groupName, int ssdTier, int ssdCount)
+        private static MsrUnitSnapshot BuildStorage2U(string name, int bottomU, string groupName, int ssdTier, int ssdCount, byte[] smartHealthPcts = null)
         {
             var u = new MsrUnitSnapshot
             {
@@ -1152,7 +1156,8 @@ namespace ModularServerRack.UiPreview
                 SpanU = 2,
                 TotalSlots = 8,
                 GroupName = groupName ?? string.Empty,
-                LanPortDemand = 1
+                LanPortDemand = 1,
+                WorstDriveHealthPct = 100
             };
             var cap = new MsrUnitCapacity
             {
@@ -1163,16 +1168,33 @@ namespace ModularServerRack.UiPreview
             for (int i = 0; i < 8; i++)
             {
                 bool inst = i < ssdCount && ssdTier > 0;
-                u.Slots.Add(MakeSlot(i, $"Bay {i + 1}", MsrComponentKind.Drive, inst ? MsrComponentKind.Drive : MsrComponentKind.None, inst ? ssdTier : 0, inst ? $"Enterprise SSD T{ssdTier}" : null));
+                MsrSlotSnapshot slot = MakeSlot(i, $"Bay {i + 1}", MsrComponentKind.Drive, inst ? MsrComponentKind.Drive : MsrComponentKind.None, inst ? ssdTier : 0, inst ? $"Enterprise SSD T{ssdTier}" : null);
                 if (inst)
                 {
-                    cap.StorageTb += dSpec.CapacityTb;
-                    cap.StorageThroughputGbps += dSpec.ThroughputGbps;
-                    cap.IdleWatts += dSpec.IdleWatts;
-                    cap.PeakLoadWatts += dSpec.LoadWatts;
+                    byte pct = (smartHealthPcts != null && i < smartHealthPcts.Length) ? smartHealthPcts[i] : (byte)100;
+                    slot.SmartHealthPct = pct;
+                    if (pct < u.WorstDriveHealthPct) u.WorstDriveHealthPct = pct;
                     u.SsdCount++;
                     u.PopulatedSlots++;
+                    if (pct == 0)
+                    {
+                        cap.FailedDriveCount++;
+                        u.FailedDriveCount++;
+                    }
+                    else
+                    {
+                        if (pct < 15)
+                        {
+                            cap.WarnDriveCount++;
+                            u.WarnDriveCount++;
+                        }
+                        cap.StorageTb += dSpec.CapacityTb;
+                        cap.StorageThroughputGbps += dSpec.ThroughputGbps;
+                        cap.IdleWatts += dSpec.IdleWatts;
+                        cap.PeakLoadWatts += dSpec.LoadWatts;
+                    }
                 }
+                u.Slots.Add(slot);
             }
             u.Specs = cap;
             return u;

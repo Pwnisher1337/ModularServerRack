@@ -237,6 +237,15 @@ namespace ModularServerRack.Simulation
             MsrResearchWorkerScheduler.FinalizeRdWorkerShutdownsAndIndices(buckets, dt);
             if (profOn) rdTicks += Stopwatch.GetTimestamp() - tRd;
 
+            // Enterprise SSD SMART TBW wear batch flush (every 5.0 s, zero-GC)
+            MsrHypervisorContext.DiskWearAccumSec += dt;
+            if (MsrHypervisorContext.DiskWearAccumSec >= MsrDiskWearService.FlushIntervalSeconds)
+            {
+                float wearWindowSec = MsrHypervisorContext.DiskWearAccumSec;
+                MsrHypervisorContext.DiskWearAccumSec = 0f;
+                MsrDiskWearService.FlushAccumulatedWear(buckets, wearWindowSec);
+            }
+
             // Push live lifecycle-scaled Compute, Storage, and Network loads to every Rack (real Watts & heat!)
             long pwrT0 = profOn ? MsrPerfProfiler.Begin() : 0L;
             for (int b = 0; b < buckets.Count; b++)
@@ -615,8 +624,8 @@ namespace ModularServerRack.Simulation
         public static void NotifyRecklessHostPull(long pulledHostRefId, string hostName) =>
             MsrContractCommandService.NotifyRecklessHostPull(pulledHostRefId, hostName);
 
-        public static bool TryCheckSsdHotPullSanFull(MsrRack12U rack, string clusterName, int ssdTier) =>
-            MsrContractCommandService.TryCheckSsdHotPullSanFull(rack, clusterName, ssdTier);
+        public static bool TryCheckSsdHotPullSanFull(MsrRack12U rack, string clusterName, int ssdTier, int replacementSsdTier = 0) =>
+            MsrContractCommandService.TryCheckSsdHotPullSanFull(rack, clusterName, ssdTier, replacementSsdTier);
 
         internal static int EvacuateGroup(MsrNetworkSnapshot snap, string srcGroup, string destGroup, out string feedback) =>
             MsrContractCommandService.EvacuateGroup(snap, srcGroup, destGroup, out feedback);

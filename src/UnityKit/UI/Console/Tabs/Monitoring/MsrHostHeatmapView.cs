@@ -385,7 +385,7 @@ namespace ModularServerRack.UI
             }
             else
             {
-                line2 = $"SAN Storage: {MsrHardwareSpecs.FormatStorageTb(u.Specs.StorageTb)} · {u.Specs.StorageThroughputGbps:F1} GB/s ({u.SsdCount}/8 SSDs)";
+                line2 = $"SAN Storage: {MsrHardwareSpecs.FormatStorageTb(u.Specs.StorageTb)} · {u.Specs.StorageThroughputGbps:F1} GB/s ({MsrConsoleFormatters.FormatStorageSsdStatus(u)})";
             }
 
             dl.AddText(pos + new Vector2(12f, 7f), MsrImGuiStyle.ToU32(heatCol), MsrImGuiWidgets.TruncateToWidth(line1, w - 24f));
@@ -596,11 +596,17 @@ namespace ModularServerRack.UI
 
             if (!unit.IsCompute)
             {
-                byte sanSev = offlineOrFault ? (byte)4 : (rack.ChassisTempC >= 60f ? (byte)3 : (rack.ChassisTempC >= 53f ? (byte)2 : (byte)1));
+                byte sanSev = offlineOrFault ? (byte)4
+                            : unit.FailedDriveCount > 0 ? (byte)4
+                            : unit.WarnDriveCount > 0 ? (byte)3
+                            : (rack.ChassisTempC >= 60f ? (byte)3 : (rack.ChassisTempC >= 53f ? (byte)2 : (byte)1));
                 string sanPill = offlineOrFault ? "OFF"
+                               : unit.FailedDriveCount > 0 ? "SSD FAIL"
+                               : unit.WarnDriveCount > 0 ? "SSD WARN"
                                : unit.IsInMaintenance ? "MAINT"
                                : unit.IsDraining ? "DRAIN"
                                : $"{MsrHardwareSpecs.FormatStorageTb(unit.Specs.StorageTb)}";
+                string sanStatus = MsrConsoleFormatters.FormatStorageSsdStatus(unit);
                 return new MsrHostHeatmapTile
                 {
                     Rack = rack,
@@ -614,8 +620,8 @@ namespace ModularServerRack.UI
                     MetricsLine = offlineOrFault
                         ? "OFFLINE"
                         : unit.IsInMaintenance
-                            ? $"MAINTENANCE · {unit.SsdCount}/8 SSD"
-                            : $"{rack.ChassisTempC:F0}°C · {unit.SsdCount}/8 SSD · {unit.Specs.StorageThroughputGbps:F1}G/s",
+                            ? $"MAINTENANCE · {sanStatus}"
+                            : $"{rack.ChassisTempC:F0}°C · {sanStatus} · {unit.Specs.StorageThroughputGbps:F1}G/s",
                     MiniPill = sanPill,
                     LocateLabel = locateLabel,
                     RackTempC = rack.ChassisTempC,

@@ -539,6 +539,10 @@ namespace ModularServerRack.UI
                         {
                             EvaluateComputeHost(snap, scopeId, siteId, rack, unit, multiSite);
                         }
+                        else if (unit.Kind == MsrUnitKind.Storage2U)
+                        {
+                            EvaluateStorageServerDiskWear(siteId, rack, unit, multiSite);
+                        }
                     }
                 }
 
@@ -1058,6 +1062,81 @@ namespace ModularServerRack.UI
                     JumpGroupName = unit.GroupName ?? string.Empty,
                     JumpVmFilter = MsrVmTriageFilter.ClockCapped,
                     PrimaryActionLabel = "Filter VMs"
+                });
+            }
+        }
+
+        private void EvaluateStorageServerDiskWear(string siteId, MsrRackSnapshot rack, MsrUnitSnapshot unit, bool multiSite)
+        {
+            if (rack == null || unit == null || (unit.FailedDriveCount == 0 && unit.WarnDriveCount == 0))
+                return;
+
+            int worstFailBay = -1;
+            int worstWarnBay = -1;
+            int worstWarnPct = 100;
+            for (int b = 0; b < unit.Slots.Count; b++)
+            {
+                MsrSlotSnapshot ss = unit.Slots[b];
+                if (ss == null || !ss.IsOccupied || ss.InstalledKind != MsrComponentKind.Drive) continue;
+                if (ss.SmartHealthPct == 0)
+                {
+                    if (worstFailBay < 0) worstFailBay = b + 1;
+                }
+                else if (ss.SmartHealthPct < 15 && ss.SmartHealthPct < worstWarnPct)
+                {
+                    worstWarnPct = ss.SmartHealthPct;
+                    worstWarnBay = b + 1;
+                }
+            }
+
+            string targetLabel = PrefixSite(multiSite, siteId, FormatUnitTargetLabel(rack, unit));
+            string locLabel = $"{unit.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(unit)} on {rack.DisplayName})";
+
+            if (unit.FailedDriveCount > 0)
+            {
+                string plural = unit.FailedDriveCount == 1 ? "" : "s";
+                string bayInfo = worstFailBay > 0 ? $"Bay {worstFailBay} at 0% SMART" : "0% SMART";
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Critical,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 88f + Math.Min(6f, unit.FailedDriveCount),
+                    SiteNetworkId = siteId,
+                    BadgeText = "SSD FAILED",
+                    BadgeColor = MsrImGuiStyle.StatusErr,
+                    TargetLabel = targetLabel,
+                    Diagnosis = $"{unit.FailedDriveCount} SSD{plural} failed ({bayInfo}) — Hot-swap fresh SSD at rack front and recycle dead drive.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.InspectHost,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    PrimaryActionLabel = "Inspect"
+                });
+            }
+
+            if (unit.WarnDriveCount > 0)
+            {
+                string plural = unit.WarnDriveCount == 1 ? "" : "s";
+                string bayInfo = worstWarnBay > 0 ? $"worst Bay {worstWarnBay} at {worstWarnPct}%" : $"worst {worstWarnPct}%";
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Warning,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 48f + Math.Min(5f, unit.WarnDriveCount),
+                    SiteNetworkId = siteId,
+                    BadgeText = "SMART WARN",
+                    BadgeColor = MsrImGuiStyle.StatusWarn,
+                    TargetLabel = targetLabel,
+                    Diagnosis = $"{unit.WarnDriveCount} SSD{plural} <15% ({bayInfo}) — Replace soon via rack front hot-swap.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.InspectHost,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    PrimaryActionLabel = "Inspect"
                 });
             }
         }

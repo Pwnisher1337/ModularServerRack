@@ -1441,13 +1441,18 @@ namespace ModularServerRack.UI
             if (snap.TotalStorageThroughputGbps > 0.01f)
             {
                 float sanFrac = Mathf.Clamp01(m.LiveSanIoGBps / snap.TotalStorageThroughputGbps);
-                Color sanCol = (m.SanFullClusters > 0 || sanFrac >= 0.90f) ? MsrUiTheme.StatusErr
-                             : (sanFrac >= 0.75f ? MsrUiTheme.StatusWarn : MsrUiTheme.UnitStorageAccent);
+                Color sanCol = (m.SanFullClusters > 0 || sanFrac >= 0.90f || snap.FailedSsds > 0) ? MsrUiTheme.StatusErr
+                             : ((sanFrac >= 0.75f || snap.WarnSsds > 0) ? MsrUiTheme.StatusWarn : MsrUiTheme.UnitStorageAccent);
+                string ssdSuffix = snap.FailedSsds > 0
+                    ? $" · {snap.FailedSsds} SSD FAIL"
+                    : (snap.WarnSsds > 0 ? $" · {snap.WarnSsds} SSD WARN" : string.Empty);
                 string sanNote = m.SanFullClusters > 0
                     ? $"SAN FULL ({m.SanFullClusters} grp) · {m.LiveSanIoGBps:F1}/{snap.TotalStorageThroughputGbps:F0} GB/s"
-                    : $"{m.LiveSanIoGBps:F1} / {snap.TotalStorageThroughputGbps:F0} GB/s · {MsrHardwareSpecs.FormatStorageTb(snap.TotalStorageTb)}";
-                _monBars[3].Set(sanFrac, sanCol, $"{sanFrac * 100f:F0}%", sanNote,
-                    m.SanFullClusters > 0 ? MsrUiTheme.StatusErr : MsrUiTheme.TextSecondary);
+                    : $"{m.LiveSanIoGBps:F1} / {snap.TotalStorageThroughputGbps:F0} GB/s · {MsrHardwareSpecs.FormatStorageTb(snap.TotalStorageTb)}{ssdSuffix}";
+                Color sanNoteCol = (m.SanFullClusters > 0 || snap.FailedSsds > 0)
+                    ? MsrUiTheme.StatusErr
+                    : (snap.WarnSsds > 0 ? MsrUiTheme.StatusWarn : MsrUiTheme.TextSecondary);
+                _monBars[3].Set(sanFrac, sanCol, $"{sanFrac * 100f:F0}%", sanNote, sanNoteCol);
             }
             else
             {
@@ -1791,6 +1796,30 @@ namespace ModularServerRack.UI
                 });
             }
 
+            if (snap.FailedSsds > 0)
+            {
+                dst.Add(new IncidentEntry
+                {
+                    IsCritical = true,
+                    Tag = "SSD",
+                    Title = $"{snap.FailedSsds} Enterprise SSD{(snap.FailedSsds == 1 ? "" : "s")} Failed",
+                    Detail = "0% SMART — Hot-swap fresh SSD and recycle dead drive",
+                    Badge = "SSD FAIL"
+                });
+            }
+
+            if (snap.WarnSsds > 0)
+            {
+                dst.Add(new IncidentEntry
+                {
+                    IsCritical = false,
+                    Tag = "SMART",
+                    Title = $"{snap.WarnSsds} SSD{(snap.WarnSsds == 1 ? "" : "s")} Below 15% SMART",
+                    Detail = "Approaching TBW endurance limit — plan hot-swap replacement",
+                    Badge = "SMART WARN"
+                });
+            }
+
             if (m.SanFullClusters > 0)
             {
                 dst.Add(new IncidentEntry
@@ -1869,7 +1898,9 @@ namespace ModularServerRack.UI
             if (rk.IsThermalShutdown) return 100;
             if (rk.IsOnline && rk.IsEnvironmentFault) return 95;
             if (rk.HasPowerFault) return 90;
+            if (rk.IsOnline && rk.Specs.FailedDriveCount > 0) return 80;
             if (rk.ThermalStatus == MsrThermalStatus.Throttling) return 75;
+            if (rk.IsOnline && rk.Specs.WarnDriveCount > 0) return 60;
             if (rk.ThermalStatus == MsrThermalStatus.Warm) return 50;
             if (!rk.IsCompleted) return 30;
             if (!rk.IsOnline) return 10;
@@ -1894,6 +1925,8 @@ namespace ModularServerRack.UI
             if (rk.IsThermalShutdown) { text = "OVERHEAT"; fg = MsrUiTheme.StatusErr; bg = MsrUiTheme.StatusErrBg; return; }
             if (rk.HasPowerFault) { text = "NO PWR"; fg = MsrUiTheme.StatusErr; bg = MsrUiTheme.StatusErrBg; return; }
             if (rk.ThermalStatus == MsrThermalStatus.Throttling) { text = "THROTTLE"; fg = MsrUiTheme.StatusWarn; bg = MsrUiTheme.StatusWarnBg; return; }
+            if (rk.IsOnline && rk.Specs.FailedDriveCount > 0) { text = "SSD FAIL"; fg = MsrUiTheme.StatusErr; bg = MsrUiTheme.StatusErrBg; return; }
+            if (rk.IsOnline && rk.Specs.WarnDriveCount > 0) { text = "SSD WARN"; fg = MsrUiTheme.StatusWarn; bg = MsrUiTheme.StatusWarnBg; return; }
             if (rk.ThermalStatus == MsrThermalStatus.Warm) { text = "WARM"; fg = MsrUiTheme.StatusWarn; bg = MsrUiTheme.StatusWarnBg; return; }
             if (rk.IsOnline) { text = "NOMINAL"; fg = MsrUiTheme.StatusOk; bg = MsrUiTheme.StatusOkBg; return; }
             if (!rk.IsCompleted) { text = "FRAME"; fg = MsrUiTheme.StatusWarn; bg = MsrUiTheme.StatusWarnBg; return; }

@@ -53,6 +53,10 @@ namespace ModularServerRack.Simulation
         // Runtime SAN FULL hysteresis tracker keyed by MakeScopedGroupKey(scopeId, groupName)
         public static readonly HashSet<string> GroupSanFullActive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // Accumulated write-only SAN Gigabytes keyed by MakeScopedGroupKey(scopeId, groupName) — cleared on 5s wear flush/reset, NOT BeginSimTick
+        public static readonly Dictionary<string, float> StorageWrittenGbByScopedGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        public static float DiskWearAccumSec;
+
         // Live per-unit & per-host telemetry for Console inspection & Rack LoadFactor / IC10 calculation
         public static readonly Dictionary<long, float> UnitLoadByRefId = new Dictionary<long, float>();
         public static readonly Dictionary<long, float> HostLiveCpuMhzByRefId = new Dictionary<long, float>();
@@ -293,6 +297,8 @@ namespace ModularServerRack.Simulation
             HostedLiveCustVmsByRefId.Clear();
             HaDebounceByVmId.Clear();
             GroupSanFullActive.Clear();
+            StorageWrittenGbByScopedGroup.Clear();
+            DiskWearAccumSec = 0f;
             PendingLegacyV2GroupOvercommitMigration = false;
             UnitLoadByRefId.Clear();
             UnitLedFlagsByRefId.Clear();
@@ -453,6 +459,16 @@ namespace ModularServerRack.Simulation
         {
             string key = MakeScopedGroupKey(scopeId, groupName);
             return !string.IsNullOrEmpty(key) && GroupSanIoDelayMsByKey.TryGetValue(key, out float v) ? v : 0f;
+        }
+
+        public static void RecordSanWrittenGb(long scopeId, string groupName, float writtenGb)
+        {
+            if (writtenGb <= 0f || string.IsNullOrEmpty(groupName)) return;
+            if (MsrDifficultyProfile.EffectiveDiskWearMult <= 0f) return;
+            string key = MakeScopedGroupKey(scopeId, groupName);
+            if (string.IsNullOrEmpty(key)) return;
+            StorageWrittenGbByScopedGroup[key] =
+                (StorageWrittenGbByScopedGroup.TryGetValue(key, out float cur) ? cur : 0f) + writtenGb;
         }
 
         public static List<MsrVmInstance> GetHostedVms(long computeUnitRefId)

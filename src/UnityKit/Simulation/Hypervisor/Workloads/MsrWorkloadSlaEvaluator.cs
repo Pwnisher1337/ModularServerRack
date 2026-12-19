@@ -468,6 +468,8 @@ namespace ModularServerRack.Simulation
                     {
                         net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float usedIo) ? usedIo : 0f) + totExtraIo;
                         net.ActiveLanTrafficGBps += totExtraIo * (2.5f / 8f);
+                        if (!net.SanFullGroups.Contains(c.GroupName))
+                            MsrHypervisorContext.RecordSanWrittenGb(net.ScopeId, c.GroupName, totExtraIo * dt);
                     }
                 }
 
@@ -598,6 +600,8 @@ namespace ModularServerRack.Simulation
                             }
                             net.StorageActiveIoByGroup[c.GroupName] =
                                 (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float sIo) ? sIo : 0f) + vm.LiveStorageIoGbps;
+                            MsrHypervisorContext.RecordSanWrittenGb(
+                                net.ScopeId, c.GroupName, vm.LiveStorageIoGbps * MsrDiskWearService.OperationalWriteFraction * dt);
                             net.ActiveWanTrafficGBps += vm.LiveWanGbps / 8f;
                             net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
 
@@ -946,6 +950,8 @@ namespace ModularServerRack.Simulation
                                 MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, pCls, simTimeSec, pDuty, prep.WanScale, eval.DiurnalMult);
                                 vm.LiveLanGbps = Mathf.Max(vm.LiveLanGbps, 0.65f * 8f);
                                 net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curCloneIo) ? curCloneIo : 0f) + vm.LiveStorageIoGbps;
+                                float provWriteFrac = (!isFsck && !isHaBoot) ? 1.0f : MsrDiskWearService.OperationalWriteFraction;
+                                MsrHypervisorContext.RecordSanWrittenGb(net.ScopeId, c.GroupName, vm.LiveStorageIoGbps * provWriteFrac * dt);
                                 net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
                                 chosen.AllocatedCustomerVcpu += vm.CpuCores;
                                 chosen.AllocatedCustomerVgpu += vm.GpuCores;
@@ -1036,6 +1042,8 @@ namespace ModularServerRack.Simulation
                     MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, ioCls, simTimeSec, actIoDuty, prep.WanScale, eval.DiurnalMult);
                     net.StorageActiveIoByGroup[c.GroupName] =
                         (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curOpIo) ? curOpIo : 0f) + vm.LiveStorageIoGbps;
+                    MsrHypervisorContext.RecordSanWrittenGb(
+                        net.ScopeId, c.GroupName, vm.LiveStorageIoGbps * MsrDiskWearService.OperationalWriteFraction * dt);
 
                     PlacedVmEval ve = _vmEvalPool.Count > 0 ? _vmEvalPool.Pop() : new PlacedVmEval();
                     ve.Vm = vm;

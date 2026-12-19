@@ -1,7 +1,7 @@
 # Modular Server Rack (v2) — Hardware Specifications & Hosting Paths
 
-> **Status:** Live Specification (`v0.7.0`) — Matches `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrResearchEngine.cs`, `MsrComputePhysics.cs`, `MsrVeClusterModel.cs`, `MsrSiteTunnelService.cs`, `MsrGlobalMarketEngine.cs`, `Simulation/Trading/`, `Simulation/Contracts/`, and `Simulation/Hypervisor/`
-> **New in `v0.7.0`:** **Deterministic Orbital Freight & Route Commissioning** ([Section 9](#9-deterministic-orbital-freight--route-commissioning-trading-tab)), **12 Official Stationeers Factions / 200 XML Contracts / 36 Story Arcs / Rolling Tender Board / Strict Dual-Gate `T1–T4` / Native World Difficulty Scaling** ([Section 7](#7-living-vms-compute-physics-fixed-term-contracts--global-market)), **3-Motherboard Multi-Screen NOC Wallboards** ([Section 3.9](#39-multi-screen-noc-wallboard-motherboards-computer--laptop--3-cards)), and **`3.0 s` Rack PSU Hold-Up** ([Section 4](#4-per-component-power-thermal-simulation-pilot-lamps--ic10-pins)).
+> **Status:** Live Specification (`v0.8.0`) — Matches `MsrHardwareSpecs.cs`, `MsrRackThermalSim.cs`, `MsrResearchEngine.cs`, `MsrComputePhysics.cs`, `MsrVeClusterModel.cs`, `MsrSiteTunnelService.cs`, `MsrGlobalMarketEngine.cs`, `MsrDiskWearService.cs`, `Simulation/Trading/`, `Simulation/Contracts/`, and `Simulation/Hypervisor/`
+> **New in `v0.8.0`:** **Enterprise SSD SMART TBW Disk Wear** ([Section 3.4](#34-hot-swap-enterprise-ssd-itemmsrdrivet1t4--8-front-bays-per-2u-storage-server)), **Unified UI Kit / Native Baked Fonts / Solid Opaque Console / Trading & Research Trees / VM Live Migration Workbench**, and **Clock-Tier-Aware Auto-DRS**. Also includes `v0.7.0` **Deterministic Orbital Freight & Route Commissioning** ([Section 9](#9-deterministic-orbital-freight--route-commissioning-trading-tab)), **12 Official Stationeers Factions / 200 XML Contracts / 36 Story Arcs / Rolling Tender Board / Strict Dual-Gate `T1–T4` / World Difficulty Scaling** ([Section 7](#7-living-vms-compute-physics-fixed-term-contracts--global-market)), **3-Motherboard Multi-Screen NOC Wallboards** ([Section 3.9](#39-multi-screen-noc-wallboard-motherboards-computer--laptop--3-cards)), and **`3.0 s` Rack PSU Hold-Up** ([Section 4](#4-per-component-power-thermal-simulation-pilot-lamps--ic10-pins)).
 > **Power & Cooling Design Target:** Scaled explicitly for **20–50 Rack Stationeers datacenters** (and dedicated megabases up to **75 Racks**) so multi-row Heavy Cable (`100 kW`) power distribution and vanilla AC cooling loops are genuinely rewarding and achievable in survival Stationeers.
 
 ---
@@ -86,14 +86,16 @@ All tiered hardware follows one unified non-emissive industrial color code paire
 *A fully maxed T4 Quad-GPU AI Blade draws `15 (chassis) + 170 (2× CPU) + 80 (8× RAM) + 600 (4× GPU) = 865 W` under 100% load (`~217 W` idle). Five maxed T4 AI Blades + 1U Network Chassis in a 12U Rack pull **`~4.45 kW`** — ~6× hotter per rack than an Archival Storage Rack.*
 
 ### 3.4 Hot-Swap Enterprise SSD (`ItemMsrDriveT1..T4` — 8 Front Bays per 2U Storage Server)
-| Tier | Trim | Capacity / SSD | Throughput (I/O) | Idle Power | Full Load Power | Max per 2U Server (8×) |
-|---|---|---|---|---|---|---|
-| **T1** | Black | **4 TB** | **1.0 GB/s** | `2 W` | `5 W` | `32 TB · 8 GB/s` · `28–52 W` |
-| **T2** | Gray | **12 TB** | **2.5 GB/s** | `3 W` | `7 W` | `96 TB · 20 GB/s` · `36–68 W` |
-| **T3** | Copper | **32 TB** | **6.0 GB/s** | `4 W` | `10 W` | `256 TB · 48 GB/s` · `44–92 W` |
-| **T4** | Gold | **80 TB** | **14.0 GB/s** | `5 W` | `14 W` | `640 TB · 112 GB/s` · `52–124 W` |
+| Tier | Trim | Capacity / SSD | Throughput (I/O) | Rated Endurance (`TBW`) | Idle Power | Full Load Power | Max per 2U Server (8×) |
+|---|---|---|---|---|---|---|---|
+| **T1** | Black | **4 TB** | **1.0 GB/s** | **20 TBW** (`20,000 GB`) | `2 W` | `5 W` | `32 TB · 8 GB/s` · `28–52 W` |
+| **T2** | Gray | **12 TB** | **2.5 GB/s** | **140 TBW** (`140,000 GB`) | `3 W` | `7 W` | `96 TB · 20 GB/s` · `36–68 W` |
+| **T3** | Copper | **32 TB** | **6.0 GB/s** | **950 TBW** (`950,000 GB`) | `4 W` | `10 W` | `256 TB · 48 GB/s` · `44–92 W` |
+| **T4** | Gold | **80 TB** | **14.0 GB/s** | **5,000 TBW** (`5,000,000 GB`) | `5 W` | `14 W` | `640 TB · 112 GB/s` · `52–124 W` |
 
 *Pooled across the Data Cable network as shared SAN capacity (`TB`) and SAN I/O throughput (`GB/s`). Five 8-bay T4 Storage Servers + 1U Network Chassis in a 12U Rack draw only **`~0.75 kW`** at peak load.*
+
+* **SMART TBW Write-Endurance (`MsrDiskWearService`):** Drives wear strictly from actual SAN write traffic (`0` wear while idle) flushed every `5.0 s`, staggered per drive via deterministic SplitMix64 `ReferenceId` variance (`0.80×–1.20×`), scaled by rack thermal stress (`<= 45°C: 1.0×`, `45–60°C: 1.0×–2.5×`, `60–75°C: 2.5×–6.0×`) and `MsrConfig.DiskWearMode × World Difficulty` (`Off` in Creative). Healthy drives (`>= 15%`) stack to `16` (weighted-average SMART merge); `SMART WARN (< 15%`, amber 3D LED) and `FAILED (0%`, red 3D LED, `0 TB / 0 GB/s / 0 W`) drives refuse stacking for clean hot-swap and Recycler alloy recovery.
 
 ### 3.5 Hot-Swap LAN Switch Module (`ItemMsrLanModuleT1..T4` — Universal 1U Network Bay)
 | Tier | Trim | Visual Ports | Max Servers Supported | Internal Fabric | Idle Power | Full Load Power |

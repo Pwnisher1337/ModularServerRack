@@ -165,6 +165,8 @@ namespace ModularServerRack.Simulation
                 net.ActiveWanTrafficGBps += rateGBps;
                 net.ActiveLanTrafficGBps += rateGBps;
                 net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curIo) ? curIo : 0f) + rateGBps;
+                if (expVm != null || c.Phase == MsrContractPhase.Downloading)
+                    MsrHypervisorContext.RecordSanWrittenGb(net.ScopeId, c.GroupName, rateGBps * dt);
 
                 if (expVm != null)
                 {
@@ -321,6 +323,7 @@ namespace ModularServerRack.Simulation
                 net.ActiveLanTrafficGBps += rate;
                 net.StorageActiveIoByGroup[src] = (net.StorageActiveIoByGroup.TryGetValue(src, out float curS) ? curS : 0f) + rate;
                 net.StorageActiveIoByGroup[dst] = (net.StorageActiveIoByGroup.TryGetValue(dst, out float curD) ? curD : 0f) + rate;
+                MsrHypervisorContext.RecordSanWrittenGb(net.ScopeId, dst, rate * dt);
 
                 if (c.MigrationDoneGb >= c.MigrationTotalGb - 0.001f)
                 {
@@ -463,6 +466,7 @@ namespace ModularServerRack.Simulation
                 dstBucket.ActiveWanTrafficGBps += rateGBps;
                 dstBucket.ActiveLanTrafficGBps += rateGBps;
                 dstBucket.StorageActiveIoByGroup[dstCluster] = (dstBucket.StorageActiveIoByGroup.TryGetValue(dstCluster, out float curDIo) ? curDIo : 0f) + rateGBps;
+                MsrHypervisorContext.RecordSanWrittenGb(dstBucket.ScopeId, dstCluster, rateGBps * dt);
 
                 // Reserve proportional destination SAN footprint during in-flight transfer
                 dstBucket.StorageUsedTbByGroup[dstCluster] = (dstBucket.StorageUsedTbByGroup.TryGetValue(dstCluster, out float dUsed) ? dUsed : 0f) + c.TotalStorageTb;

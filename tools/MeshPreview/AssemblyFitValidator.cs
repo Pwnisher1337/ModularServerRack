@@ -83,6 +83,10 @@ namespace ModularServerRack.MeshPreview
                 storageEmpty,
                 networkEmpty,
                 blankingPlate,
+                ComponentItemsModel.BuildStorageDrive(true, 1, includeDynamicFaultLeds: true),
+                ComponentItemsModel.BuildStorageDrive(true, 2, includeDynamicFaultLeds: true),
+                ComponentItemsModel.BuildStorageDrive(true, 3, includeDynamicFaultLeds: true),
+                ComponentItemsModel.BuildStorageDrive(true, 4, includeDynamicFaultLeds: true),
                 ComponentItemsModel.BuildFirewallModule(true),
                 DiagnosticCartridgeModel.Build()
             };

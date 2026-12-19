@@ -67,6 +67,12 @@ namespace ModularServerRack
                         var spawned = OnServer.Create<MsrComponentItem>(prefab, targetSlot);
                         if (spawned != null)
                         {
+                            if (handComp.Kind == MsrComponentKind.Drive)
+                            {
+                                spawned.SmartHealth01 = handComp.SmartHealth01;
+                                spawned.UpdateDriveStackLimit();
+                                spawned.SyncDriveHealthDirty(force: true);
+                            }
                             spawned.SetQuantity(1);
                             handComp.Quantity--;
                             OnSingleComponentInstalled(spawned);
@@ -96,7 +102,16 @@ namespace ModularServerRack
                     int move = Math.Min(available, space);
                     if (move > 0)
                     {
+                        if (handComp.Kind == MsrComponentKind.Drive)
+                        {
+                            int total = Math.Max(1, handComp.Quantity + move);
+                            handComp.SmartHealth01 = Mathf.Clamp01(
+                                (handComp.SmartHealth01 * handComp.Quantity + slotComp.SmartHealth01 * move) / total);
+                            handComp.UpdateDriveStackLimit();
+                        }
                         handComp.AddQuantity(move);
+                        if (handComp.Kind == MsrComponentKind.Drive)
+                            handComp.SyncDriveHealthDirty(force: true);
                         if (move >= slotComp.Quantity)
                             OnServer.Destroy(slotComp);
                         else
@@ -516,6 +531,9 @@ namespace ModularServerRack
     {
         public const int DriveBayCount = Models.RackSpecs.StorageDriveBayCount; // 8
         private bool _isPowerLit;
+        private bool _isBusyLit;
+        private bool _isWarnLit;
+        private bool _isLocateBlink;
 
         public long HostRefId => ReferenceId;
         public string HostDisplayName => DisplayName;
@@ -523,31 +541,52 @@ namespace ModularServerRack
         public void SetHostGroupName(string rawGroup) => SetGroupName(rawGroup);
         public Simulation.MsrUnitCapacity ComputeHostCapacity() => Simulation.MsrHardwareSpecs.ComputeUnitCapacity(this);
 
+        public bool HasSeatedDriveFault
+        {
+            get
+            {
+                if (Slots == null) return false;
+                for (int i = 0; i < Slots.Count; i++)
+                {
+                    if (Slots[i]?.Get() is MsrComponentItem drive &&
+                        drive.Kind == MsrComponentKind.Drive &&
+                        drive.DriveHealthState != MsrDriveHealthState.Healthy)
+                        return true;
+                }
+                return false;
+            }
+        }
+
         public override void SetStatusVisuals(bool powerLit, bool busyLit, bool warnLit)
         {
             _isPowerLit = powerLit;
-            base.SetStatusVisuals(powerLit, busyLit, warnLit);
-            SyncInstalledDriveLeds(powerLit);
+            _isBusyLit = busyLit;
+            _isWarnLit = warnLit;
+            _isLocateBlink = false;
+            bool effectiveWarn = warnLit || (powerLit && HasSeatedDriveFault);
+            base.SetStatusVisuals(powerLit, busyLit, effectiveWarn);
+            SyncInstalledDriveLeds(powerLit, locateOverride: false);
         }
 
         public override void SetLocateVisual(bool blinkOn)
         {
+            _isLocateBlink = blinkOn;
             base.SetLocateVisual(blinkOn);
-            SyncInstalledDriveLeds(blinkOn);
+            SyncInstalledDriveLeds(blinkOn, locateOverride: true);
         }
 
         public override void OnFinishedLoad()
         {
             base.OnFinishedLoad();
             if (!IsCursor)
-                SyncInstalledDriveLeds(_isPowerLit);
+                SyncInstalledDriveLeds(_isPowerLit, locateOverride: false);
         }
 
         public override void OnChildEnterInventory(DynamicThing newChild)
         {
             base.OnChildEnterInventory(newChild);
             if (newChild is MsrComponentItem drive)
-                drive.SetPowerVisual(_isPowerLit);
+                drive.SetDriveLedState(_isPowerLit, locateOverride: false);
             NotifyParentRackHardwareChanged();
         }
 
@@ -555,36 +594,64 @@ namespace ModularServerRack
         {
             base.OnChildExitInventory(previousChild);
             if (previousChild is MsrComponentItem drive)
-                drive.SetPowerVisual(false);
+                drive.SetDriveLedState(false, locateOverride: false);
             NotifyParentRackHardwareChanged();
         }
 
-        private void NotifyParentRackHardwareChanged()
+        internal void NotifyParentRackHardwareChanged()
         {
             if (Board is RackRailBoard rb && rb.Origin != null)
                 rb.Origin.GetComponentInParent<MsrRack12U>()?.NotifyHardwareChanged();
         }
 
+        internal void RefreshDriveFaultVisuals(bool rackOnline)
+        {
+            SetStatusVisuals(rackOnline, _isBusyLit, _isWarnLit);
+            NotifyParentRackHardwareChanged();
+        }
+
+        internal void OnDriveHealthSyncedFromNetwork(MsrComponentItem drive)
+        {
+            if (_isLocateBlink)
+                drive?.SetDriveLedState(true, locateOverride: true);
+            else
+                SetStatusVisuals(_isPowerLit, _isBusyLit, _isWarnLit);
+            NotifyParentRackHardwareChanged();
+        }
+
         protected override bool IsComponentAllowedInSlot(MsrComponentItem comp, int slotIndex)
         {
-            return comp != null && comp.Kind == MsrComponentKind.Drive;
+            return comp != null && comp.Kind == MsrComponentKind.Drive && !comp.IsDriveFailed;
         }
 
         protected override void OnSingleComponentInstalled(MsrComponentItem spawned)
         {
-            spawned?.SetPowerVisual(_isPowerLit);
+            spawned?.SetDriveLedState(_isPowerLit, locateOverride: false);
+            NotifyParentRackHardwareChanged();
         }
 
         public override DelayedActionInstance HandleSwitch(
             Interaction interaction, int slot, DelayedActionInstance result, bool doAction = true, bool force = false)
         {
+            if (interaction.SourceSlot?.Get() is MsrComponentItem heldComp && heldComp.IsDriveFailed)
+                return result.Fail("SSD Failed (0% SMART) — Recycle to reclaim alloys");
+
             DelayedActionInstance res = HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
-            if (res != null && !doAction && slot >= 0 && Slots != null && slot < Slots.Count &&
-                Slots[slot]?.Get() is MsrComponentItem ssd && ssd.Kind == MsrComponentKind.Drive &&
-                TryGetMountedRack(out MsrRack12U rack) && rack.IsEffectivelyOnline &&
-                Simulation.MsrHypervisorEngine.TryCheckSsdHotPullSanFull(rack, GroupName, ssd.Tier))
+            if (res != null && !res.IsDisabled && !doAction && slot >= 0 && Slots != null && slot < Slots.Count &&
+                Slots[slot]?.Get() is MsrComponentItem ssd && ssd.Kind == MsrComponentKind.Drive && !ssd.IsDriveFailed &&
+                TryGetMountedRack(out MsrRack12U rack) && rack.IsEffectivelyOnline)
             {
-                res.ActionMessage = "<color=#ff5533>HOT-PULL SSD (Exceeds Live SAN TB -> SAN FULL!)</color>";
+                int replaceTier = 0;
+                if (interaction.SourceSlot?.Get() is MsrComponentItem handSsd &&
+                    handSsd.Kind == MsrComponentKind.Drive &&
+                    !handSsd.IsDriveFailed &&
+                    handSsd.Quantity == 1 &&
+                    !handSsd.CanStack(ssd))
+                {
+                    replaceTier = handSsd.Tier;
+                }
+                if (Simulation.MsrHypervisorEngine.TryCheckSsdHotPullSanFull(rack, GroupName, ssd.Tier, replaceTier))
+                    res.ActionMessage = "<color=#ff5533>HOT-PULL SSD (Exceeds Live SAN TB -> SAN FULL!)</color>";
             }
             return res;
         }
@@ -602,13 +669,13 @@ namespace ModularServerRack
             return base.CanDeconstruct();
         }
 
-        private void SyncInstalledDriveLeds(bool lit)
+        private void SyncInstalledDriveLeds(bool lit, bool locateOverride)
         {
             if (Slots == null) return;
             for (int i = 0; i < Slots.Count; i++)
             {
                 if (Slots[i]?.Get() is MsrComponentItem drive)
-                    drive.SetPowerVisual(lit);
+                    drive.SetDriveLedState(lit, locateOverride);
             }
         }
     }
@@ -744,14 +811,222 @@ namespace ModularServerRack
         }
     }
 
+    public enum MsrDriveHealthState : byte
+    {
+        Healthy   = 0,
+        SmartWarn = 1,
+        Failed    = 2
+    }
+
     // =========================================================================
     // 5. HANDHELD STACKABLE COMPONENT ITEMS (CPU / RAM / GPU / SSD / LAN / WAN — T1..T4)
     // =========================================================================
-    public class MsrComponentItem : Stackable
+    public class MsrComponentItem : Stackable, IMsrCustomDisplayNameThing
     {
+        public const float SmartWarnThreshold = 0.15f;
+        public const int DriveHealthyMaxQuantity = 16;
+
         public MsrComponentKind Kind;
         public int Tier = 1;
         public MsrDynamicLedGroup LedGroup;
+        public float SmartHealth01 = 1.0f;
+
+        private byte _lastSyncedHealthPct = 100;
+        private MsrDriveHealthState _lastLedHealthState = MsrDriveHealthState.Healthy;
+
+        public int SmartHealthPct
+        {
+            get
+            {
+                if (SmartHealth01 <= 0f) return 0;
+                if (SmartHealth01 >= 1f) return 100;
+                int pct = Mathf.FloorToInt(SmartHealth01 * 100f + 1e-4f);
+                return SmartHealth01 < SmartWarnThreshold
+                    ? Mathf.Clamp(pct, 1, 14)
+                    : Mathf.Clamp(pct, 15, 99);
+            }
+        }
+
+        public bool IsDriveFailed => Kind == MsrComponentKind.Drive && SmartHealth01 <= 0f;
+        public bool IsDriveSmartWarn => Kind == MsrComponentKind.Drive && SmartHealth01 > 0f && SmartHealth01 < SmartWarnThreshold;
+        public MsrDriveHealthState DriveHealthState => IsDriveFailed
+            ? MsrDriveHealthState.Failed
+            : (IsDriveSmartWarn ? MsrDriveHealthState.SmartWarn : MsrDriveHealthState.Healthy);
+
+        public static float ComputeDriveWearFactor(long referenceId)
+        {
+            ulong z = unchecked((ulong)referenceId + 0x9E3779B97F4A7C15UL);
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+            z ^= (z >> 31);
+            float u01 = (z & 0xFFFFFFUL) / (float)0xFFFFFF;
+            return 0.80f + u01 * 0.40f;
+        }
+
+        public void UpdateDriveStackLimit()
+        {
+            if (Kind != MsrComponentKind.Drive) return;
+            MaxQuantity = (DriveHealthState == MsrDriveHealthState.Healthy || Quantity > 1)
+                ? DriveHealthyMaxQuantity
+                : 1;
+        }
+
+        public void SyncDriveHealthDirty(bool force = false)
+        {
+            if (Kind != MsrComponentKind.Drive) return;
+            byte pct = (byte)SmartHealthPct;
+            if (force || pct != _lastSyncedHealthPct)
+            {
+                _lastSyncedHealthPct = pct;
+                if (NetworkManager.IsServer)
+                    NetworkUpdateFlags |= 1024;
+            }
+        }
+
+        public void ApplySyncedDriveHealthPct(byte pct)
+        {
+            if (Kind != MsrComponentKind.Drive) return;
+            int clamped = Math.Min((int)pct, 100);
+            SmartHealth01 = clamped / 100f;
+            _lastSyncedHealthPct = (byte)clamped;
+            _lastLedHealthState = DriveHealthState;
+            UpdateDriveStackLimit();
+            if (ParentSlot?.Parent is MsrStorageServer storage)
+                storage.OnDriveHealthSyncedFromNetwork(this);
+            else
+                SetDriveLedState(lit: false, locateOverride: false);
+        }
+
+        public void OnSmartHealthUpdated(bool rackOnline, MsrStorageServer parentStorage)
+        {
+            if (Kind != MsrComponentKind.Drive) return;
+            MsrDriveHealthState state = DriveHealthState;
+            UpdateDriveStackLimit();
+            SyncDriveHealthDirty();
+            if (state != _lastLedHealthState)
+            {
+                _lastLedHealthState = state;
+                if (parentStorage != null)
+                    parentStorage.RefreshDriveFaultVisuals(rackOnline);
+                else
+                    SetDriveLedState(rackOnline, locateOverride: false);
+            }
+        }
+
+        public override bool CanStack(IMergeable targetStack)
+        {
+            if (!base.CanStack(targetStack)) return false;
+            if (Kind != MsrComponentKind.Drive) return true;
+            if (DriveHealthState != MsrDriveHealthState.Healthy) return false;
+            return targetStack is MsrComponentItem other && other.DriveHealthState == MsrDriveHealthState.Healthy;
+        }
+
+        public override void Merge(IMergeable mergeable)
+        {
+            if (!CanStack(mergeable)) return;
+            base.Merge(mergeable);
+        }
+
+        protected override void OnSplitStack(Stackable newStack)
+        {
+            base.OnSplitStack(newStack);
+            if (Kind == MsrComponentKind.Drive && newStack is MsrComponentItem newDrive)
+            {
+                newDrive.SmartHealth01 = SmartHealth01;
+                newDrive.UpdateDriveStackLimit();
+                newDrive.SyncDriveHealthDirty(force: true);
+            }
+        }
+
+        protected override void OnMergeStack(Stackable oldStack, float delta)
+        {
+            base.OnMergeStack(oldStack, delta);
+            int merged = Mathf.RoundToInt(delta);
+            if (Kind == MsrComponentKind.Drive && merged > 0 && oldStack is MsrComponentItem other)
+            {
+                int total = Math.Max(1, Quantity + merged);
+                SmartHealth01 = Mathf.Clamp01((SmartHealth01 * Quantity + other.SmartHealth01 * merged) / total);
+                UpdateDriveStackLimit();
+                SyncDriveHealthDirty(force: true);
+            }
+        }
+
+        protected override void InitialiseSaveData(ref ThingSaveData savedData)
+        {
+            base.InitialiseSaveData(ref savedData);
+            if (savedData is MsrComponentSaveData csd)
+                csd.SmartHealth01 = SmartHealth01;
+        }
+
+        public override ThingSaveData SerializeSave()
+        {
+            if (Kind != MsrComponentKind.Drive || SmartHealth01 >= 1.0f)
+                return base.SerializeSave();
+            ThingSaveData savedData = new MsrComponentSaveData();
+            InitialiseSaveData(ref savedData);
+            return savedData;
+        }
+
+        public override void DeserializeSave(ThingSaveData saveData)
+        {
+            base.DeserializeSave(saveData);
+            if (saveData is MsrComponentSaveData csd)
+                SmartHealth01 = Mathf.Clamp01(csd.SmartHealth01);
+            else if (Kind == MsrComponentKind.Drive)
+                SmartHealth01 = 1.0f;
+            if (Kind == MsrComponentKind.Drive)
+            {
+                UpdateDriveStackLimit();
+                _lastSyncedHealthPct = (byte)SmartHealthPct;
+                _lastLedHealthState = DriveHealthState;
+            }
+        }
+
+        public override void BuildUpdate(RocketBinaryWriter writer, ushort networkUpdateType)
+        {
+            base.BuildUpdate(writer, networkUpdateType);
+            if (Kind == MsrComponentKind.Drive && Thing.IsNetworkUpdateRequired(1024u, networkUpdateType))
+                writer.WriteByte((byte)SmartHealthPct);
+        }
+
+        public override void ProcessUpdate(RocketBinaryReader reader, ushort networkUpdateType)
+        {
+            base.ProcessUpdate(reader, networkUpdateType);
+            if (Kind == MsrComponentKind.Drive && Thing.IsNetworkUpdateRequired(1024u, networkUpdateType))
+                ApplySyncedDriveHealthPct(reader.ReadByte());
+        }
+
+        public override void SerializeOnJoin(RocketBinaryWriter writer)
+        {
+            base.SerializeOnJoin(writer);
+            if (Kind == MsrComponentKind.Drive)
+                writer.WriteByte((byte)SmartHealthPct);
+        }
+
+        public override void DeserializeOnJoin(RocketBinaryReader reader)
+        {
+            base.DeserializeOnJoin(reader);
+            if (Kind == MsrComponentKind.Drive)
+                ApplySyncedDriveHealthPct(reader.ReadByte());
+        }
+
+        public string FormatDisplayName(string localizedBaseName)
+        {
+            string rootName = DiegeticLabelKit.TryGetCustomLabel(this, out string custom)
+                ? custom
+                : localizedBaseName;
+            if (Kind != MsrComponentKind.Drive || IsCursor)
+                return rootName;
+
+            int pct = SmartHealthPct;
+            if (pct >= 100)
+                return rootName;
+            if (pct <= 0)
+                return $"{rootName} [FAILED — Recycle]";
+            if (IsDriveSmartWarn)
+                return $"{rootName} [SMART {pct}% WARN]";
+            return $"{rootName} [SMART {pct}%]";
+        }
 
         public override string GetStationpediaCategoryKey() => MsrRack12U.StationpediaCategoryKey;
         public override string GetStationpediaCategory() => MsrRack12U.ResolveStationpediaCategory();
@@ -763,8 +1038,43 @@ namespace ModularServerRack
             return base.CanCacheRenderer(selectedRenderer);
         }
 
+        public void SetDriveLedState(bool lit, bool locateOverride)
+        {
+            if (LedGroup == null)
+                LedGroup = GetComponentInChildren<MsrDynamicLedGroup>(includeInactive: true);
+            if (LedGroup == null) return;
+            if (!lit)
+            {
+                LedGroup.SetChannels(green: false, cyan: false, amber: false, red: false);
+                return;
+            }
+            if (locateOverride)
+            {
+                LedGroup.SetChannels(green: false, cyan: true, amber: true, red: true);
+                return;
+            }
+
+            switch (DriveHealthState)
+            {
+                case MsrDriveHealthState.Failed:
+                    LedGroup.SetChannels(green: false, cyan: false, amber: false, red: true);
+                    break;
+                case MsrDriveHealthState.SmartWarn:
+                    LedGroup.SetChannels(green: false, cyan: false, amber: true, red: false);
+                    break;
+                default:
+                    LedGroup.SetChannels(green: false, cyan: true, amber: false, red: false);
+                    break;
+            }
+        }
+
         public void SetPowerVisual(bool lit)
         {
+            if (Kind == MsrComponentKind.Drive)
+            {
+                SetDriveLedState(lit, locateOverride: false);
+                return;
+            }
             if (LedGroup == null)
                 LedGroup = GetComponentInChildren<MsrDynamicLedGroup>(includeInactive: true);
             LedGroup?.SetLit(lit);
@@ -1197,6 +1507,41 @@ namespace ModularServerRack
                 }
             }
             __result = total;
+        }
+    }
+
+    /// <summary>
+    /// Prevents chute Stackers from looping OnServer.Merge every tick when a healthy partial SSD stack
+    /// waits in ProcessingSlot and a worn/failed SSD (MaxQuantity = 1, CanStack == false) arrives in ImportSlot.
+    /// </summary>
+    [HarmonyPatch(typeof(Stacker), "TryMoveToProcess")]
+    internal static class StackerDrivePassThroughPatch
+    {
+        [HarmonyPrepare]
+        private static bool Prepare()
+        {
+            if (AccessTools.Method(typeof(Stacker), "TryMoveToProcess") != null)
+                return true;
+            Debug.LogWarning("[ModularServerRack] Stacker.TryMoveToProcess() not found in this Stationeers build — skipping SSD pass-through patch.");
+            return false;
+        }
+
+        [HarmonyPrefix]
+        [HarmonyWrapSafe]
+        private static bool Prefix(Stacker __instance, ref bool __result)
+        {
+            if (__instance == null) return true;
+            if (__instance.ProcessingThing is MsrComponentItem proc &&
+                __instance.ImportingThing is MsrComponentItem imp &&
+                proc.PrefabHash == imp.PrefabHash &&
+                !proc.CanStack(imp))
+            {
+                if (__instance.IsNextExportReady && __instance.ExportingThing == null && __instance.ExportSlot != null)
+                    OnServer.MoveToSlot(proc, __instance.ExportSlot);
+                __result = false;
+                return false;
+            }
+            return true;
         }
     }
 }

@@ -101,7 +101,8 @@ namespace ModularServerRack.Simulation
                         : 0f;
 
                     bool storBusy = storLoad > 0.005f || (unitDeltaPeak > 0.01f && actIo > 0.005f);
-                    byte storFlags = (byte)((storBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (storWarn ? MsrHypervisorEngine.LedFlagWarn : 0));
+                    bool storDriveFault = sCap.WarnDriveCount > 0 || sCap.FailedDriveCount > 0;
+                    byte storFlags = (byte)((storBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | ((storWarn || storDriveFault) ? MsrHypervisorEngine.LedFlagWarn : 0));
 
                     MsrHypervisorContext.UnitLoadByRefId[sHost.HostRefId] = storLoad;
                     MsrHypervisorContext.UnitLedFlagsByRefId[sHost.HostRefId] = storFlags;
@@ -120,6 +121,7 @@ namespace ModularServerRack.Simulation
             for (int r = 0; r < net.Racks.Count; r++)
             {
                 MsrRack12U rack = net.Racks[r];
+                rack.RefreshChildHardwareWarnCache();
                 var structs = rack.RailBoard?.Structures;
                 bool prevRackBusy = rack.Thermal.LoadFactor > 0.01f;
                 bool rackActive = rack.IsEffectivelyOnline;

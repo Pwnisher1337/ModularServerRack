@@ -34,6 +34,7 @@ namespace ModularServerRack.UI
         public int InstalledTier; // 0 = empty, 1..4 = T1..T4
         public string InstalledName;
         public MsrFirewallModuleItem FirewallRef;
+        public byte SmartHealthPct = 100;
         public bool IsOccupied => InstalledTier > 0 || InstalledKind != MsrComponentKind.None;
     }
 
@@ -64,6 +65,10 @@ namespace ModularServerRack.UI
 
         // Quick summary badges for Compute / Storage / Network
         public int CpuCount, RamCount, GpuCount, SsdCount, LanCount, WanCount, FirewallCount;
+        public byte WorstDriveHealthPct = 100;
+        public byte WarnDriveCount;
+        public byte FailedDriveCount;
+        public int HealthySsdCount => Math.Max(0, SsdCount - FailedDriveCount - WarnDriveCount);
 
         // Server Group / Cluster membership (Compute, Seated Blades & Storage Servers only; empty = Unassigned)
         public string GroupName = string.Empty;
@@ -261,6 +266,8 @@ namespace ModularServerRack.UI
         public int TotalRams;
         public int TotalGpus;
         public int TotalSsds;
+        public int WarnSsds;
+        public int FailedSsds;
         public int TotalLanModules;
         public int TotalWanModules;
         public int TotalFirewallModules;
@@ -372,6 +379,8 @@ namespace ModularServerRack.UI
             snap.TotalRams = 0;
             snap.TotalGpus = 0;
             snap.TotalSsds = 0;
+            snap.WarnSsds = 0;
+            snap.FailedSsds = 0;
             snap.TotalLanModules = 0;
             snap.TotalWanModules = 0;
             snap.TotalFirewallModules = 0;
@@ -446,6 +455,25 @@ namespace ModularServerRack.UI
                     snap.TotalRams += us.RamCount;
                     snap.TotalGpus += us.GpuCount;
                     snap.TotalSsds += us.SsdCount;
+                    if (us.Kind == MsrUnitKind.Storage2U)
+                    {
+                        byte worstPct = 100;
+                        byte warnCnt = 0;
+                        byte failCnt = 0;
+                        for (int s = 0; s < us.Slots.Count; s++)
+                        {
+                            MsrSlotSnapshot ss = us.Slots[s];
+                            if (ss == null || !ss.IsOccupied || ss.InstalledKind != MsrComponentKind.Drive) continue;
+                            if (ss.SmartHealthPct < worstPct) worstPct = ss.SmartHealthPct;
+                            if (ss.SmartHealthPct == 0) failCnt++;
+                            else if (ss.SmartHealthPct < 15) warnCnt++;
+                        }
+                        us.WorstDriveHealthPct = worstPct;
+                        us.WarnDriveCount = warnCnt;
+                        us.FailedDriveCount = failCnt;
+                        snap.WarnSsds += warnCnt;
+                        snap.FailedSsds += failCnt;
+                    }
                     snap.TotalLanModules += us.LanCount;
                     snap.TotalWanModules += us.WanCount;
                     snap.TotalFirewallModules += us.FirewallCount;
@@ -1135,10 +1163,11 @@ namespace ModularServerRack.UI
                         h = h * 31 + (us.GroupName != null ? StringComparer.Ordinal.GetHashCode(us.GroupName) : 0);
                         h = h * 31 + ((int)us.Kind * 32 + us.BottomU * 4 + us.SpanU);
                         h = h * 31 + ((int)us.MaintenanceState * 16 + (int)us.AffinityRole * 4 + (us.HostedLiveCustVms > 0 ? 1 : 0));
+                        h = h * 31 + (us.WarnDriveCount * 16 + us.FailedDriveCount);
                         for (int s = 0; s < us.Slots.Count; s++)
                         {
                             MsrSlotSnapshot ss = us.Slots[s];
-                            h = h * 31 + ((int)ss.InstalledKind * 8 + ss.InstalledTier);
+                            h = h * 31 + ((int)ss.InstalledKind * 8 + ss.InstalledTier + ss.SmartHealthPct * 256);
                         }
                         if (us.Blades != null)
                         {
@@ -1215,6 +1244,8 @@ namespace ModularServerRack.UI
                     rackCap.GpuVramGb += u.GpuVramGb;
                     rackCap.StorageTb += u.StorageTb;
                     rackCap.StorageThroughputGbps += u.StorageThroughputGbps;
+                    rackCap.WarnDriveCount += u.WarnDriveCount;
+                    rackCap.FailedDriveCount += u.FailedDriveCount;
                     rackCap.LanMaxServers += u.LanMaxServers;
                     rackCap.LanFabricGbps += u.LanFabricGbps;
                     rackCap.WanBandwidthGbps += u.WanBandwidthGbps;
@@ -1471,6 +1502,9 @@ namespace ModularServerRack.UI
 
         private static void CaptureStorageSlots(MsrStorageServer storage, MsrUnitSnapshot us, MsrNetworkSnapshot agg)
         {
+            us.WorstDriveHealthPct = 100;
+            us.WarnDriveCount = 0;
+            us.FailedDriveCount = 0;
             if (storage.Slots == null) return;
             int count = Math.Min(storage.Slots.Count, MsrStorageServer.DriveBayCount);
             for (int i = 0; i < count; i++)
@@ -1482,6 +1516,21 @@ namespace ModularServerRack.UI
                     us.PopulatedSlots++;
                     us.SsdCount++;
                     agg.TotalSsds++;
+                    if (ss.InstalledKind == MsrComponentKind.Drive)
+                    {
+                        if (ss.SmartHealthPct < us.WorstDriveHealthPct)
+                            us.WorstDriveHealthPct = ss.SmartHealthPct;
+                        if (ss.SmartHealthPct == 0)
+                        {
+                            us.FailedDriveCount++;
+                            agg.FailedSsds++;
+                        }
+                        else if (ss.SmartHealthPct < 15)
+                        {
+                            us.WarnDriveCount++;
+                            agg.WarnSsds++;
+                        }
+                    }
                     RecordTier(agg, ss.InstalledTier);
                 }
             }
@@ -1534,6 +1583,7 @@ namespace ModularServerRack.UI
                 ss.InstalledTier = comp.Kind == MsrComponentKind.FirewallModule ? 0 : Mathf.Clamp(comp.Tier, 1, 4);
                 ss.InstalledName = ResolveFastDisplayName(comp, comp.PrefabName);
                 ss.FirewallRef = comp as MsrFirewallModuleItem;
+                ss.SmartHealthPct = comp.Kind == MsrComponentKind.Drive ? (byte)comp.SmartHealthPct : (byte)100;
             }
             return ss;
         }

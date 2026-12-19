@@ -226,7 +226,7 @@ namespace ModularServerRack.UI
                 return $"{u.Specs.CpuCores} pCPU ({MsrHardwareSpecs.FormatCpuFreqMhz(u.Specs.CpuMhz)}) · {MsrHardwareSpecs.FormatCapacityGb(u.Specs.RamGb)}{gpu}";
             }
             if (u.Kind == MsrUnitKind.Storage2U)
-                return $"{MsrHardwareSpecs.FormatStorageTb(u.Specs.StorageTb)} · {u.Specs.StorageThroughputGbps:F1} GB/s ({u.SsdCount}/8 SSD)";
+                return $"{MsrHardwareSpecs.FormatStorageTb(u.Specs.StorageTb)} · {u.Specs.StorageThroughputGbps:F1} GB/s ({FormatStorageSsdStatus(u)})";
             return FormatUnitShortSummary(u);
         }
 
@@ -252,6 +252,18 @@ namespace ModularServerRack.UI
                  : "S1";
         }
 
+        public static string FormatStorageSsdStatus(MsrUnitSnapshot u)
+        {
+            if (u == null) return "0/8 SSDs";
+            if (u.FailedDriveCount > 0 && u.WarnDriveCount > 0)
+                return $"{u.HealthySsdCount}/8 OK · {u.FailedDriveCount}F {u.WarnDriveCount}W";
+            if (u.FailedDriveCount > 0)
+                return $"{u.HealthySsdCount}/8 OK · {u.FailedDriveCount} FAIL";
+            if (u.WarnDriveCount > 0)
+                return $"{u.HealthySsdCount}/8 OK · {u.WarnDriveCount} WARN";
+            return $"{u.SsdCount}/8 SSDs";
+        }
+
         public static string FormatUnitShortSummary(MsrUnitSnapshot u)
         {
             switch (u.Kind)
@@ -263,7 +275,7 @@ namespace ModularServerRack.UI
                     return u.GpuSlotCount > 0
                         ? $"[{FormatBladeTypeCode(u.BladeKind)}] {u.CpuCount}C · {u.RamCount}R · {u.GpuCount}G"
                         : $"[{FormatBladeTypeCode(u.BladeKind)}] {u.CpuCount}C · {u.RamCount}R";
-                case MsrUnitKind.Storage2U: return $"{u.SsdCount}/8 SSDs";
+                case MsrUnitKind.Storage2U: return FormatStorageSsdStatus(u);
                 case MsrUnitKind.Network1U:
                     return u.FirewallCount > 0
                         ? $"{u.LanCount} LAN · {u.WanCount} WAN · {u.FirewallCount} FW"

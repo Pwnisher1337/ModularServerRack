@@ -277,6 +277,80 @@ namespace ModularServerRack.UI
                     c => c.OpenMonitoring(MsrMonitoringSubTab.HealthAndTriage)));
             }
 
+            // 4B. Enterprise SSD SMART Wear & Failure Alerts
+            if (snap.FailedSsds > 0 || snap.WarnSsds > 0)
+            {
+                int failServers = 0, warnServers = 0;
+                long onlyFailRack = 0L, onlyFailUnit = 0L, onlyWarnRack = 0L, onlyWarnUnit = 0L;
+                string onlyFailLabel = string.Empty, onlyWarnLabel = string.Empty;
+
+                for (int r = 0; r < snap.Racks.Count; r++)
+                {
+                    MsrRackSnapshot rk = snap.Racks[r];
+                    for (int u = 0; u < rk.Units.Count; u++)
+                    {
+                        MsrUnitSnapshot un = rk.Units[u];
+                        if (un.Kind != MsrUnitKind.Storage2U) continue;
+                        if (un.FailedDriveCount > 0)
+                        {
+                            failServers++;
+                            if (failServers == 1)
+                            {
+                                onlyFailRack = rk.ReferenceId;
+                                onlyFailUnit = un.ReferenceId;
+                                onlyFailLabel = $"{un.DisplayName} ({rk.DisplayName})";
+                            }
+                        }
+                        if (un.WarnDriveCount > 0)
+                        {
+                            warnServers++;
+                            if (warnServers == 1)
+                            {
+                                onlyWarnRack = rk.ReferenceId;
+                                onlyWarnUnit = un.ReferenceId;
+                                onlyWarnLabel = $"{un.DisplayName} ({rk.DisplayName})";
+                            }
+                        }
+                    }
+                }
+
+                if (snap.FailedSsds > 0)
+                {
+                    long fRack = onlyFailRack, fUnit = onlyFailUnit;
+                    bool singleFailSrv = failServers == 1;
+                    string fMsg = singleFailSrv
+                        ? $"{snap.FailedSsds} SSD{(snap.FailedSsds == 1 ? "" : "s")} failed (0% SMART) in {onlyFailLabel} — hot-swap fresh SSD and recycle dead drive."
+                        : $"{snap.FailedSsds} SSD{(snap.FailedSsds == 1 ? "" : "s")} failed (0% SMART) across {failServers} Storage servers — inspect Health & Triage.";
+                    Add(new NocIncident(
+                        IncidentSeverity.Critical,
+                        "SSD FAILED",
+                        MsrImGuiStyle.StatusErr,
+                        fMsg,
+                        "Inspect",
+                        singleFailSrv
+                            ? (Action<MsrConsoleContext>)(c => c.InspectRack(fRack, fUnit))
+                            : (Action<MsrConsoleContext>)(c => c.OpenMonitoring(MsrMonitoringSubTab.HealthAndTriage))));
+                }
+
+                if (snap.WarnSsds > 0)
+                {
+                    long wRack = onlyWarnRack, wUnit = onlyWarnUnit;
+                    bool singleWarnSrv = warnServers == 1;
+                    string wMsg = singleWarnSrv
+                        ? $"{snap.WarnSsds} SSD{(snap.WarnSsds == 1 ? "" : "s")} below 15% SMART in {onlyWarnLabel} — schedule hot-swap replacement soon."
+                        : $"{snap.WarnSsds} SSD{(snap.WarnSsds == 1 ? "" : "s")} below 15% SMART across {warnServers} Storage servers — review in Health & Triage.";
+                    Add(new NocIncident(
+                        IncidentSeverity.Warning,
+                        "SMART WARN",
+                        MsrImGuiStyle.StatusWarn,
+                        wMsg,
+                        "Inspect",
+                        singleWarnSrv
+                            ? (Action<MsrConsoleContext>)(c => c.InspectRack(wRack, wUnit))
+                            : (Action<MsrConsoleContext>)(c => c.OpenMonitoring(MsrMonitoringSubTab.HealthAndTriage))));
+                }
+            }
+
             // 5. Group CPU Contention & SAN Capacity Alerts
             for (int g = 0; g < snap.Groups.Count; g++)
             {

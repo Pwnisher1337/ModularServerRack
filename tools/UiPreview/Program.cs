@@ -450,6 +450,31 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
+                    FileName = "02d_Hardware_StorageServer.png",
+                    Configure = (c, s) =>
+                    {
+                        c.SwitchTab(MsrConsoleTabId.Hardware);
+                        long bestRack = 0L, bestUnit = 0L;
+                        int bestScore = -1;
+                        for (int r = 0; r < s.PrimarySnapshot.Racks.Count; r++)
+                        {
+                            MsrRackSnapshot rk = s.PrimarySnapshot.Racks[r];
+                            for (int u = 0; u < rk.Units.Count; u++)
+                            {
+                                MsrUnitSnapshot un = rk.Units[u];
+                                if (un.Kind == MsrUnitKind.Storage2U)
+                                {
+                                    int score = un.FailedDriveCount * 10 + un.WarnDriveCount;
+                                    if (score > bestScore) { bestScore = score; bestRack = rk.ReferenceId; bestUnit = un.ReferenceId; }
+                                }
+                            }
+                        }
+                        if (bestRack != 0L)
+                            c.InspectRack(bestRack, bestUnit);
+                    }
+                },
+                new CaptureShot
+                {
                     FileName = "03_MsrVe_Datacenter.png",
                     Configure = (c, s) =>
                     {
@@ -471,6 +496,33 @@ namespace ModularServerRack.UiPreview
                         c.HostMigratePopup.Close();
                         if (!string.IsNullOrEmpty(firstCluster))
                             c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterNodes, s.PrimarySnapshot.ScopeId);
+                        else
+                            c.OpenCluster(string.Empty, MsrVeNodeKind.SiteUnassigned, s.PrimarySnapshot.ScopeId);
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04e_MsrVe_ClusterStorage.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HostMigratePopup.Close();
+                        string targetCluster = firstCluster;
+                        int bestScore = -1;
+                        for (int r = 0; r < s.PrimarySnapshot.Racks.Count; r++)
+                        {
+                            MsrRackSnapshot rk = s.PrimarySnapshot.Racks[r];
+                            for (int u = 0; u < rk.Units.Count; u++)
+                            {
+                                MsrUnitSnapshot un = rk.Units[u];
+                                if (un.Kind == MsrUnitKind.Storage2U && !string.IsNullOrEmpty(un.GroupName))
+                                {
+                                    int score = un.FailedDriveCount * 10 + un.WarnDriveCount;
+                                    if (score > bestScore) { bestScore = score; targetCluster = un.GroupName; }
+                                }
+                            }
+                        }
+                        if (!string.IsNullOrEmpty(targetCluster))
+                            c.OpenCluster(targetCluster, MsrVeNodeKind.ClusterStorage, s.PrimarySnapshot.ScopeId);
                         else
                             c.OpenCluster(string.Empty, MsrVeNodeKind.SiteUnassigned, s.PrimarySnapshot.ScopeId);
                     }

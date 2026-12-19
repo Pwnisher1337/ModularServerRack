@@ -3,10 +3,10 @@
   <Name>Modular Server Rack</Name>
   <Author>Pwnisher1337</Author>
   <ModID>ModularServerRack</ModID>
-  <Version>0.7.0</Version>
+  <Version>0.8.0</Version>
   <WorkshopHandle>3855871126</WorkshopHandle>
   <ModSide>Both</ModSide>
-  <Description>[h1]Modular Server Rack — Early Alpha (v0.7.0)[/h1]
+  <Description>[h1]Modular Server Rack — Early Alpha (v0.8.0)[/h1]
 [i]Active Early Alpha — feedback and screenshots are always welcome![/i]
 
 Give your power grids, cooling loops, and landing pads a new purpose. [b]Modular Server Rack[/b] lets you assemble, wire, cool, and operate living off-world datacenters in Stationeers — scaling from a single starter rack into full multi-screen control rooms and orbital supply networks.
@@ -30,7 +30,7 @@ Connect your datacenter directly to your base's [b]Landing Pads, Hangars, Vendin
 [img]https://raw.githubusercontent.com/Pwnisher1337/ModularServerRack/main/docs/images/banner_servers_blades.png[/img]
 [list]
 [*][b]1U &amp; 2U Compute Servers[/b] — Starter 1U hosts and dual-CPU, quad-GPU 2U workhorses.
-[*][b]2U Storage Server[/b] — 8-bay hot-swap Enterprise SSD array for pooled SAN storage.
+[*][b]2U Storage Server[/b] — 8-bay hot-swap Enterprise SSD array for pooled SAN storage with live SMART write-endurance tracking and amber/red bay status LEDs.
 [*][b]1U Modular Network Chassis &amp; Blanking Plate[/b] — 4-bay chassis for LAN, WAN, and Firewall modules.
 [*][b]4U Blade Enclosure &amp; Compute Blades[/b] [i](R&amp;D Unlock)[/i] — High-density 8-bay enclosures (up to 24 nodes per rack) with hot-swap S1, G1, and H2 blades.
 [/list]
@@ -47,8 +47,8 @@ Unlock higher hardware tiers live in the Electronics Printer through R&amp;D ([b
 [h2]Core Gameplay[/h2]
 [list]
 [*][b]12 Stationeers Factions &amp; Story Contracts:[/b] Take on live faction tenders, multi-stage Story Arcs, continuous SLAs, and compute batch campaigns across 8 hosting specialties. Players can even add custom XML contract packs.
-[*][b]Real Stationeers Engineering:[/b] Pressurized cooling rooms (Power = Heat), real CPU/GPU clock scaling, 3D server room acoustics, IC10 pins, and native World Difficulty scaling (plus live Mod Config tuning).
-[*][b]Virtualization &amp; Living R&amp;D Labs:[/b] Group hardware into [b]MSR-VE[/b] clusters with VLANs, WAN QoS, 3-node HA, Maintenance Mode, and multi-site tunnels — or dedicate clusters as [b]R&amp;D Labs[/b] to unlock new firmware and Tier 2–4 hardware.
+[*][b]Real Stationeers Engineering:[/b] Pressurized cooling rooms (Power = Heat), real CPU/GPU clock scaling, Enterprise SSD SMART endurance (configurable in Mod Config), 3D server room acoustics, IC10 pins, and native World Difficulty scaling.
+[*][b]Virtualization &amp; Living R&amp;D Labs:[/b] Group hardware into [b]MSR-VE[/b] clusters with VLANs, WAN QoS, 3-node HA, live VM migration workbench, Maintenance Mode, and multi-site tunnels — or dedicate clusters as [b]R&amp;D Labs[/b] to unlock new firmware and Tier 2–4 hardware.
 [*][b]Solo &amp; Multiplayer Ready:[/b] Full Multiplayer support and persistent world saves.
 [/list]
 
@@ -69,7 +69,7 @@ Unlock higher hardware tiers live in the Electronics Printer through R&amp;D ([b
 [h2]In-Game Guide &amp; Source[/h2]
 Press [b]F1[/b] in-game to browse full hardware specs and recipes in [b]Stationpedia[/b].
 Open source on GitHub (including custom XML contract docs): [url=https://github.com/Pwnisher1337/ModularServerRack]https://github.com/Pwnisher1337/ModularServerRack[/url]</Description>
-  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.7.0)</color></b>
+  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.8.0)</color></b>
 <i>Active Early Alpha — feedback and screenshots are always welcome!</i>
 
 Turn a sealed wing of your base into a living off-world datacenter — hosting faction contracts, running R&D labs, and operating orbital freight shuttles straight to your landing pads.
@@ -78,7 +78,7 @@ Turn a sealed wing of your base into a living off-world datacenter — hosting f
 • <b>Orbital Freight & Faction Trading:</b> Earn trade clearances on your servers and dispatch automated cargo shuttles directly to your Landing Pads, Vending Machines, and Pad Gas Pipes.
 • <b>12 Factions & Story Contracts:</b> Dynamic faction tender board, multi-stage Story Arcs, continuous SLAs, compute batch jobs, native World Difficulty scaling, and custom XML contract pack support.
 • <b>Modular Hardware & Control Rooms:</b> Build 1U/2U servers, storage arrays, network chassis, 4U blade enclosures, 3-Motherboard NOC wallboards, and a handheld Diagnostic Tablet Cartridge.
-• <b>Real Engineering & MSR-VE:</b> Pressurized room cooling (Power = Heat), 3D rack acoustics, Site VLANs, 3-node HA, multi-site tunnels, and Living R&D Lab clusters unlocking Tier 2–4 parts.
+• <b>Real Engineering & MSR-VE:</b> Pressurized room cooling (Power = Heat), Enterprise SSD SMART wear with hot-swap bay LEDs, 3D rack acoustics, Site VLANs, 3-node HA, live VM migration workbench, multi-site tunnels, and Living R&D Lab clusters unlocking Tier 2–4 parts.
 • <b>Multiplayer Ready:</b> Persistent world saves, Multiplayer sync, and live Mod Config tuning.
 
 <b><color=#66D9FF>Required Mods</color></b>

@@ -8,7 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+---
+
+## [0.8.0] — 2026-12-19
+
 ### Added
+- **Enterprise SSD Disk Wear & SMART TBW Endurance (`MsrDiskWearService`, `MsrComponentSaveData`, `MsrServerUnits`, `MsrHardwareSpecs`, `MsrConfig`):**
+  - Added physically grounded, write-only **SMART TBW Endurance** (`T1: 20 TBW`, `T2: 140 TBW`, `T3: 950 TBW`, `T4: 5,000 TBW`) with zero wear while idle, deterministic SplitMix64 per-drive endurance variance (`0.80×–1.20×`) so co-installed drives stagger naturally, and rack-temperature thermal stress scaling (`<= 45°C: 1.0×`, `45–60°C: 1.0×–2.5×`, `60–75°C: 2.5×–6.0×`) flushed on a zero-GC `5.0 s` batch tick.
+  - Added `MsrConfig.DiskWearMode` (`Off` / `Realistic` / `Harsh` at `2.5×`, live-adjustable without restart) composed with native Stationeers World Difficulty (`Creative: 0.0×`, `Easy: 0.5×`, `Normal: 1.0×`, `Stationeer: 1.5×`).
+  - Preserved zero-prefab backwards save compatibility via `MsrComponentSaveData : StackableSaveData` (`SmartHealth01`, defaults to `100%` on older saves) and native `Stackable` hooks: healthy drives (`>= 15%`) stack to `16` with weighted-average SMART merge and split preservation; `SMART WARN (< 15%)` and `FAILED (0%)` drives refuse stacking (`CanStack == false`), support 1-click live hot-swap, block re-insertion of `0%` failed drives (drop straight into Recyclers), and include `StackerDrivePassThroughPatch` so vanilla Stackers never stall behind worn/failed drives.
+  - Upgraded 3D `ItemMsrDriveT1..T4` models (`ComponentItemsModel.BuildStorageDrive`) with dual stacked Amber (`SMART WARN`) & Red (`FAILED`) bezel pilot lamps driven by `MsrDynamicLedGroup.SetChannels` and propagated up to parent Storage Server & Rack amber indicators.
+  - Integrated full-stack SMART telemetry across the 8-bay front schematic (`MsrServerBaySchematics`), Rack Elevation bay pips (`MsrRackElevationView`), `MSR-VE -> Storage Pool` (`1F`/`2W` tags), `Monitoring -> Health & Triage` (`SSD FAILED` / `SMART WARN` with `Inspect` & `Locate`), `Overview` incident banners, `3D NOC Wallboards`, and the `Server Diagnostic Tablet Cartridge` (plus `02d_Hardware_StorageServer.png` & `04e_MsrVe_ClusterStorage.png` captures in `UiPreview`).
 - **Unified UI Kit, Declarative Tables, Action Bars & Interactive Gallery (`MsrImGuiKit`, `MsrImGuiKitActions`, `MsrImGuiKitTables`, `MsrImGuiNav`, `MsrComponentGalleryPopup`):**
   - Introduced semantic design tokens (`MsrTone`, `MsrTextRole`, spacing/radius ladder) and shared primitives (`EntityTitle`, `StatusPill`, `Tag` / `BeginTagRow`, `Meter`, `StatTile`, `BeginProps`, `Callout`, `EmptyState`).
   - Added declarative **Table** (`BeginDataTable` / `MsrTableColumn` / typed auto-aligned cells) and zero-GC **Action** (`MsrAction`, `RowActions`, `ActionBar` with smart `...` / `Actions` overflow menus) components across `MSR-VE` Nodes/VLANs/Datacenter, Trading Catalog, Freight Order Popup, and Unit Inspector.

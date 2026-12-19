@@ -802,9 +802,15 @@ namespace ModularServerRack.UI
 
             float totalTransferGBps = customerTransferGBps + rdTransferGBps;
             float grpLiveIo = alloc.LiveStorageIoGbps + customerTransferGBps;
-            string capSub = grp != null && grp.OnlineStorageTb > 0.01f
-                ? $"{unit.SsdCount}/8 SSDs · {(unit.Specs.StorageTb / grp.OnlineStorageTb * 100f):F0}% of '{grp.GroupName}'"
-                : $"{unit.SsdCount} / 8 Enterprise SSDs";
+            string ssdStatus = MsrConsoleFormatters.FormatStorageSsdStatus(unit);
+            string capSub = (unit.FailedDriveCount > 0 || unit.WarnDriveCount > 0)
+                ? ssdStatus
+                : (grp != null && grp.OnlineStorageTb > 0.01f
+                    ? $"{ssdStatus} · {(unit.Specs.StorageTb / grp.OnlineStorageTb * 100f):F0}% of '{grp.GroupName}'"
+                    : ssdStatus);
+            Vector4 capAccent = unit.FailedDriveCount > 0
+                ? MsrImGuiStyle.StatusErr
+                : (unit.WarnDriveCount > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitStorage);
             string ioSub = grp != null
                 ? (alloc.CommittedStorageIoGbps > 0.01f
                     ? $"Grp {grpLiveIo:F1} live · {alloc.CommittedStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s"
@@ -851,7 +857,7 @@ namespace ModularServerRack.UI
             }
 
             MsrImGuiWidgets.KpiStrip(
-                new MsrKpiItem("UNIT SAN CAPACITY", MsrHardwareSpecs.FormatStorageTb(unit.Specs.StorageTb), capSub, MsrImGuiStyle.UnitStorage),
+                new MsrKpiItem("UNIT SAN CAPACITY", MsrHardwareSpecs.FormatStorageTb(unit.Specs.StorageTb), capSub, capAccent),
                 new MsrKpiItem("UNIT THROUGHPUT", $"{unit.Specs.StorageThroughputGbps:F1} GB/s", ioSub, MsrImGuiStyle.AccentCyan),
                 new MsrKpiItem("GROUP SAN POOL", poolVal, poolSub, poolAccent),
                 new MsrKpiItem("POWER DRAW",

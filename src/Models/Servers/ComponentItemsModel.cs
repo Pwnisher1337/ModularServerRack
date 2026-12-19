@@ -341,7 +341,7 @@ namespace ModularServerRack.Models
         /// vertical cooling fin density, zero thin shimmering horizontal grating, and a single smooth domed
         /// top activity LED (power-driven in-game: off in-hand/unpowered, lit when slotted in a powered Rack!).
         /// </summary>
-        public static MeshData BuildStorageDrive(bool activeLed = true, int tier = 2)
+        public static MeshData BuildStorageDrive(bool activeLed = true, int tier = 2, bool includeDynamicFaultLeds = false)
         {
             var mesh = new MeshData($"ItemServerDrive_T{tier}");
 
@@ -379,12 +379,18 @@ namespace ModularServerRack.Models
             AddChamferedBox(mesh, MaterialRole.DarkChassis,
                 new Vec3(0f, 0f, 0.009f), new Vec3(faceW, faceH, 0.018f), 0.003f);
 
-            // Top tier-colored speed/capacity header bar + single flush smooth power-driven activity LED
+            // Top tier-colored speed/capacity header bar + activity lamp + stacked SMART Amber/Red fault pips
             AddBox(mesh, tierMat,
-                new Vec3(-0.008f, 0.068f, -0.0012f), new Vec3(0.032f, 0.014f, 0.004f));
+                new Vec3(-0.013f, 0.068f, -0.0012f), new Vec3(0.024f, 0.014f, 0.004f));
             AddPilotLamp(mesh, MaterialRole.DarkMetal,
                 activeLed ? MaterialRole.LedCyan : MaterialRole.RecessedDark,
-                new Vec3(0.019f, 0.068f, 0.000f), 0.0040f, RackSpecs.FrontSign, 10);
+                new Vec3(0.0095f, 0.068f, 0.000f), 0.0038f, RackSpecs.FrontSign, 10);
+            AddPilotLamp(mesh, MaterialRole.DarkMetal,
+                (activeLed && includeDynamicFaultLeds) ? MaterialRole.LedAmber : MaterialRole.RecessedDark,
+                new Vec3(0.0215f, 0.0722f, 0.000f), 0.0020f, RackSpecs.FrontSign, 8);
+            AddPilotLamp(mesh, MaterialRole.DarkMetal,
+                (activeLed && includeDynamicFaultLeds) ? MaterialRole.LedRed : MaterialRole.RecessedDark,
+                new Vec3(0.0215f, 0.0638f, 0.000f), 0.0020f, RackSpecs.FrontSign, 8);
 
             // Refined Option 1: Tall sculpted dark-slate armor blade framed in a crisp recessed shadow reveal
             // (zero redundant lower bars; high contrast for T1 Black, T2 Gray, T3 Copper & T4 Gold!)

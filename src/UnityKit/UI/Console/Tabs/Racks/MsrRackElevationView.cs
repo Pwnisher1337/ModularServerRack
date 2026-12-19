@@ -280,9 +280,13 @@ namespace ModularServerRack.UI
                             MsrHardwareVisuals.DrawSlotPip(dl, bMin, bMax, ss, rackOnline);
                             if (ss != null && ss.IsOccupied && bayH >= 10f)
                             {
-                                Vector4 driveLed = busyLit ? MsrImGuiStyle.AccentCyan
-                                                 : rackOnline ? MsrImGuiStyle.StatusOk
-                                                 : MsrImGuiStyle.StatusOff;
+                                Vector4 driveLed = (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct == 0)
+                                                 ? (rackOnline ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOff)
+                                                 : (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct < 15)
+                                                     ? (rackOnline ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOff)
+                                                     : busyLit ? MsrImGuiStyle.AccentCyan
+                                                     : rackOnline ? MsrImGuiStyle.StatusOk
+                                                     : MsrImGuiStyle.StatusOff;
                                 dl.AddCircleFilled(new Vector2((bMin.x + bMax.x) * 0.5f, bMax.y - 3f), 1.3f,
                                     MsrImGuiStyle.ToU32(driveLed), 8);
                             }
@@ -356,8 +360,23 @@ namespace ModularServerRack.UI
                     }
                     else if (unit.Kind == MsrUnitKind.Storage2U)
                     {
-                        r3Right = $"{unit.SsdCount}/8 SSD";
-                        r3RightCol = unit.SsdCount >= 8 ? accent : MsrImGuiStyle.TextSecondary;
+                        if (unit.FailedDriveCount > 0 || unit.WarnDriveCount > 0)
+                        {
+                            string full = MsrConsoleFormatters.FormatStorageSsdStatus(unit);
+                            r3Right = ImGui.CalcTextSize(full).x <= rowContentW * 0.55f
+                                ? full
+                                : (unit.FailedDriveCount > 0 && unit.WarnDriveCount > 0)
+                                    ? $"{unit.HealthySsdCount} OK · {unit.FailedDriveCount}F {unit.WarnDriveCount}W"
+                                    : (unit.FailedDriveCount > 0
+                                        ? $"{unit.HealthySsdCount}/8 OK · {unit.FailedDriveCount}F"
+                                        : $"{unit.HealthySsdCount}/8 OK · {unit.WarnDriveCount}W");
+                            r3RightCol = unit.FailedDriveCount > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn;
+                        }
+                        else
+                        {
+                            r3Right = $"{unit.SsdCount}/8 SSD";
+                            r3RightCol = unit.SsdCount >= 8 ? accent : MsrImGuiStyle.TextSecondary;
+                        }
                     }
 
                     if (!string.IsNullOrEmpty(r3Right))

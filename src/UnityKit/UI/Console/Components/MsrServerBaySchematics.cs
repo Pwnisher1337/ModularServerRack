@@ -235,12 +235,24 @@ namespace ModularServerRack.UI
         {
             if (unit == null) return;
 
+            bool hasFailed = unit.FailedDriveCount > 0;
+            bool hasWarn = unit.WarnDriveCount > 0;
+            string hdrRight = hasFailed && hasWarn
+                ? $"{unit.HealthySsdCount}/8 OK · {unit.FailedDriveCount}F {unit.WarnDriveCount}W"
+                : hasFailed
+                    ? $"{unit.HealthySsdCount}/8 OK · {unit.FailedDriveCount} FAIL"
+                    : hasWarn
+                        ? $"{unit.HealthySsdCount}/8 OK · {unit.WarnDriveCount} WARN"
+                        : $"{unit.SsdCount} / 8 Populated";
+            string hdrBadge = hasFailed ? "SSD FAULT" : (hasWarn ? "SMART WARN" : "FRONT HOT-SWAP");
+            Vector4 hdrBadgeCol = hasFailed ? MsrImGuiStyle.StatusErr : (hasWarn ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk);
+
             MsrImGuiWidgets.BadgedSectionHeader(
                 "FRONT HOT-SWAP NVMe SSD BAYS",
-                $"{unit.SsdCount} / 8 Populated",
-                "FRONT HOT-SWAP",
-                MsrImGuiStyle.StatusOk,
-                "8 front-accessible NVMe bays — insert or swap Enterprise SSDs directly in the rack while live.",
+                hdrRight,
+                hdrBadge,
+                hdrBadgeCol,
+                "8 front-accessible NVMe bays — insert or swap Enterprise SSDs directly in the rack while live. SMART <15% warns amber; 0% drops to 0 TB / 0 GB/s and must be recycled.",
                 MsrImGuiStyle.UnitStorage);
             ImGui.Spacing();
 
@@ -249,7 +261,7 @@ namespace ModularServerRack.UI
             int cols = availW >= 520f ? 8 : 4;
             const float gap = 6f;
             float cardW = Mathf.Max(46f, Mathf.Floor((availW - gap * (cols - 1)) / cols));
-            float cardH = Mathf.Ceil(lineH * 4f + 28f);
+            float cardH = Mathf.Ceil(lineH * 4f + 32f);
             Vector2 origin = ImGui.GetCursorScreenPos();
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
 
@@ -270,35 +282,92 @@ namespace ModularServerRack.UI
                 ImGui.PopID();
 
                 bool occ = ss != null && ss.IsOccupied;
+                int smartPct = occ ? ss.SmartHealthPct : 100;
+                bool isFailed = occ && smartPct == 0;
+                bool isWarn = occ && smartPct > 0 && smartPct < 15;
                 Vector4 tierCol = occ ? MsrImGuiStyle.GetTierVec(ss.InstalledTier) : MsrImGuiStyle.BorderSubtle;
+                Vector4 stateBorder = isFailed ? MsrImGuiStyle.StatusErr
+                                    : isWarn   ? MsrImGuiStyle.StatusWarn
+                                    : occ      ? MsrImGuiStyle.Border
+                                    : MsrImGuiStyle.BorderSubtle;
+                Vector4 hoverBorder = isFailed ? MsrImGuiStyle.StatusErr
+                                    : isWarn   ? MsrImGuiStyle.StatusWarn
+                                    : tierCol;
+
                 dl.AddRectFilled(bMin, bMax, MsrImGuiStyle.ToU32(hovered ? MsrImGuiStyle.CardHoverBg : (occ ? MsrImGuiStyle.CardBg : MsrImGuiStyle.ChildBg)), 4f);
-                dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(hovered ? tierCol : (occ ? MsrImGuiStyle.Border : MsrImGuiStyle.BorderSubtle)), 4f, 1f);
-                dl.AddRectFilled(bMin + new Vector2(1f, 1f), new Vector2(bMax.x - 1f, bMin.y + 5f), MsrImGuiStyle.ToU32(tierCol), 1.5f);
+                dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(hovered ? hoverBorder : stateBorder), 4f, (isFailed || isWarn) ? 1.5f : 1f);
+                dl.AddRectFilled(bMin + new Vector2(1f, 1f), new Vector2(bMax.x - 1f, bMin.y + 5f),
+                    MsrImGuiStyle.ToU32(isFailed ? MsrImGuiStyle.StatusErr : (isWarn ? MsrImGuiStyle.StatusWarn : tierCol)), 1.5f);
 
                 float innerW = Mathf.Max(20f, cardW - 10f);
                 float xPad = bMin.x + 5f;
-                string bayLbl = cardW >= 62f ? $"BAY {b + 1}" : $"B{b + 1}";
-                dl.AddText(new Vector2(xPad, bMin.y + 8f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
-                    MsrImGuiWidgets.TruncateToWidth(bayLbl, innerW));
+                string bayLbl = cardW >= 78f ? $"BAY {b + 1}" : $"B{b + 1}";
 
                 if (occ)
                 {
-                    MsrDriveSpec drv = MsrHardwareSpecs.GetDrive(ss.InstalledTier);
-                    dl.AddText(new Vector2(xPad, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(tierCol), $"T{ss.InstalledTier}");
-                    dl.AddText(new Vector2(xPad, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
-                        MsrImGuiWidgets.TruncateToWidth($"{drv.CapacityTb:F0} TB", innerW));
-                    dl.AddText(new Vector2(xPad, bMin.y + 14f + lineH * 3f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary),
-                        MsrImGuiWidgets.TruncateToWidth($"{drv.ThroughputGbps:F1} GB/s", innerW));
+                    string tierTag = $"T{ss.InstalledTier}";
+                    float tierW = ImGui.CalcTextSize(tierTag).x;
+                    float bayMaxW = Mathf.Max(16f, innerW - tierW - 4f);
+                    dl.AddText(new Vector2(xPad, bMin.y + 8f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                        MsrImGuiWidgets.TruncateToWidth(bayLbl, bayMaxW));
+                    dl.AddText(new Vector2(bMax.x - 5f - tierW, bMin.y + 8f), MsrImGuiStyle.ToU32(tierCol), tierTag);
 
-                    Vector4 ledCol = !unitActive ? MsrImGuiStyle.StatusOff
+                    MsrDriveSpec drv = MsrHardwareSpecs.GetDrive(ss.InstalledTier);
+                    string capTxt = isFailed ? "0 TB" : $"{drv.CapacityTb:F0} TB";
+                    string ioTxt = isFailed ? "0.0 GB/s" : $"{drv.ThroughputGbps:F1} GB/s";
+                    dl.AddText(new Vector2(xPad, bMin.y + 10f + lineH),
+                        MsrImGuiStyle.ToU32(isFailed ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.TextPrimary),
+                        MsrImGuiWidgets.TruncateToWidth(capTxt, innerW));
+                    dl.AddText(new Vector2(xPad, bMin.y + 12f + lineH * 2f),
+                        MsrImGuiStyle.ToU32(isFailed ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.TextSecondary),
+                        MsrImGuiWidgets.TruncateToWidth(ioTxt, innerW));
+
+                    Vector4 healthCol = isFailed ? MsrImGuiStyle.StatusErr
+                                      : isWarn   ? MsrImGuiStyle.StatusWarn
+                                      : smartPct < 30 ? new Vector4(0.68f, 0.82f, 0.30f, 1f)
+                                      : (unitActive && uLoad > 0.05f ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusOk);
+                    Vector4 ledCol = isFailed ? (unitActive ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOff)
+                                   : isWarn   ? (unitActive ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOff)
+                                   : !unitActive ? MsrImGuiStyle.StatusOff
                                    : uLoad > 0.05f ? MsrImGuiStyle.AccentCyan
                                    : MsrImGuiStyle.StatusOk;
-                    dl.AddCircleFilled(new Vector2(bMin.x + 9f, bMax.y - 7f), 2.5f, MsrImGuiStyle.ToU32(ledCol), 10);
-                    dl.AddRectFilled(new Vector2(bMax.x - 18f, bMax.y - 9f), new Vector2(bMax.x - 5f, bMax.y - 5f),
-                        MsrImGuiStyle.WithAlpha(MsrImGuiStyle.AccentOrange, 0.85f), 1f);
+
+                    float row4Y = bMin.y + 14f + lineH * 3f;
+                    dl.AddCircleFilled(new Vector2(xPad + 3.5f, row4Y + lineH * 0.5f), 2.8f, MsrImGuiStyle.ToU32(ledCol), 10);
+
+                    float lblAvailW = Mathf.Max(14f, innerW - 11f);
+                    string smartLbl;
+                    if (isFailed)
+                        smartLbl = "FAILED";
+                    else if (isWarn)
+                        smartLbl = ImGui.CalcTextSize($"{smartPct}% WARN").x <= lblAvailW ? $"{smartPct}% WARN" : $"{smartPct}%W";
+                    else
+                        smartLbl = $"{smartPct}%";
+
+                    dl.AddText(new Vector2(xPad + 10f, row4Y),
+                        MsrImGuiStyle.ToU32(isFailed ? MsrImGuiStyle.StatusErr : (isWarn ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextSecondary)),
+                        MsrImGuiWidgets.TruncateToWidth(smartLbl, lblAvailW));
+
+                    // Live SMART health progress bar along bottom edge
+                    Vector2 barMin = new Vector2(xPad, bMax.y - 9f);
+                    Vector2 barMax = new Vector2(bMax.x - 5f, bMax.y - 4f);
+                    dl.AddRectFilled(barMin, barMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 1.5f);
+                    if (isFailed)
+                    {
+                        dl.AddRect(barMin, barMax, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.StatusErr, 0.70f), 1.5f, 1f);
+                    }
+                    else
+                    {
+                        float barW = barMax.x - barMin.x;
+                        float fillW = Mathf.Max(2f, Mathf.Round(barW * (smartPct / 100f)));
+                        dl.AddRectFilled(barMin, new Vector2(Mathf.Min(barMax.x, barMin.x + fillW), barMax.y),
+                            MsrImGuiStyle.WithAlpha(healthCol, 0.92f), 1.5f);
+                    }
                 }
                 else
                 {
+                    dl.AddText(new Vector2(xPad, bMin.y + 8f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
+                        MsrImGuiWidgets.TruncateToWidth(bayLbl, innerW));
                     dl.AddText(new Vector2(xPad, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
                         MsrImGuiWidgets.TruncateToWidth("EMPTY", innerW));
                     dl.AddText(new Vector2(xPad, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), "—");

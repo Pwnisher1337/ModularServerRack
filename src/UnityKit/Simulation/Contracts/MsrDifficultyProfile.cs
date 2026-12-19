@@ -232,6 +232,37 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        /// <summary>Base world-difficulty SSD SMART TBW wear multiplier (Creative = always off).</summary>
+        public static float DiskWearMult
+        {
+            get
+            {
+                switch (CurrentTier)
+                {
+                    case MsrDifficultyTier.Creative:   return 0.0f;
+                    case MsrDifficultyTier.Easy:       return 0.5f;
+                    case MsrDifficultyTier.Stationeer: return 1.5f;
+                    default:                           return 1.0f;
+                }
+            }
+        }
+
+        /// <summary>Composed SSD SMART wear multiplier (MsrConfig.DiskWearMode x World Difficulty).</summary>
+        public static float EffectiveDiskWearMult
+        {
+            get
+            {
+                float modeMult;
+                switch (MsrConfig.DiskWearMode)
+                {
+                    case MsrDiskWearMode.Off:   modeMult = 0.0f; break;
+                    case MsrDiskWearMode.Harsh: modeMult = 2.5f; break;
+                    default:                    modeMult = 1.0f; break;
+                }
+                return modeMult * DiskWearMult;
+            }
+        }
+
         /// <summary>Manual Tender Board reroll is strictly restricted to Creative sandbox worlds.</summary>
         public static bool AllowManualOfferRefresh => CurrentTier == MsrDifficultyTier.Creative;
 

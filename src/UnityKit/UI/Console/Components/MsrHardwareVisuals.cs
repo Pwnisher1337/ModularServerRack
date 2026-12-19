@@ -50,8 +50,9 @@ namespace ModularServerRack.UI
             {
                 pwrLit = true;
                 bool maintLit = (ledFlags & MsrHypervisorEngine.LedFlagMaint) != 0;
+                bool driveWarn = unit != null && (unit.WarnDriveCount > 0 || unit.FailedDriveCount > 0);
                 busyLit = !maintLit && (ledFlags & MsrHypervisorEngine.LedFlagBusy) != 0;
-                warnLit = maintLit || (ledFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || rackThermalWarn;
+                warnLit = maintLit || (ledFlags & MsrHypervisorEngine.LedFlagWarn) != 0 || rackThermalWarn || driveWarn;
             }
             else
             {
@@ -100,7 +101,11 @@ namespace ModularServerRack.UI
             {
                 Vector4 tierCol = ss.InstalledKind == MsrComponentKind.FirewallModule
                     ? MsrImGuiStyle.StatusErr
-                    : MsrImGuiStyle.GetTierVec(ss.InstalledTier);
+                    : (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct == 0)
+                        ? MsrImGuiStyle.StatusErr
+                        : (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct < 15)
+                            ? MsrImGuiStyle.StatusWarn
+                            : MsrImGuiStyle.GetTierVec(ss.InstalledTier);
                 dl.AddRectFilled(min, max, MsrImGuiStyle.WithAlpha(tierCol, rackOnline ? 0.90f : 0.45f), 1.5f);
                 dl.AddRect(min, max, MsrImGuiStyle.WithAlpha(tierCol, rackOnline ? 0.98f : 0.55f), 1.5f, 1f);
                 if (accentLeftTick.HasValue && (max.x - min.x) >= 6f)
@@ -179,6 +184,25 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.SetHoverHint(
                         $"Firewall & Mgmt ({fwId}) · {fwMeta} · {MsrHardwareSpecs.FirewallIdleWatts:F0}–{MsrHardwareSpecs.FirewallLoadWatts:F0} W",
                         MsrHintTone.Metric,
+                        ss.SlotLabel);
+                }
+                else if (ss.InstalledKind == MsrComponentKind.Drive)
+                {
+                    MsrDriveSpec drv = MsrHardwareSpecs.GetDrive(ss.InstalledTier);
+                    int pct = ss.SmartHealthPct;
+                    bool failed = pct == 0;
+                    bool warn = pct > 0 && pct < 15;
+                    string stateLbl = failed ? "FAILED" : (warn ? "SMART WARN" : "HEALTHY");
+                    string capIo = failed
+                        ? "0 TB · 0.0 GB/s"
+                        : $"{drv.CapacityTb:F0} TB · {drv.ThroughputGbps:F1} GB/s";
+                    float tbw = drv.EnduranceGb / 1000f;
+                    string actionHint = failed
+                        ? "Hot-swap directly at rack front; recycle failed drive"
+                        : (warn ? "Replace soon via rack front hot-swap" : "Hot-swap directly at rack front");
+                    MsrImGuiWidgets.SetHoverHint(
+                        $"[T{ss.InstalledTier}] Enterprise SSD · {capIo} · SMART {pct}% ({stateLbl}, {tbw:F0} TBW) · {actionHint}",
+                        (failed || warn) ? MsrHintTone.Warn : MsrHintTone.Metric,
                         ss.SlotLabel);
                 }
                 else

@@ -105,7 +105,7 @@ namespace ModularServerRack
                 allPrefabs.Add(BuildComponentItem(MsrPrefabNames.Gpu(tier), MsrComponentKind.Gpu, tier,
                     ComponentItemsModel.BuildGpuCard(tier), invScale: 0.56f, mass: 2.2f, tplMotherboard));
                 allPrefabs.Add(BuildComponentItem(MsrPrefabNames.Drive(tier), MsrComponentKind.Drive, tier,
-                    ComponentItemsModel.BuildStorageDrive(true, tier), invScale: 0.68f, mass: 1.4f, tplMotherboard));
+                    ComponentItemsModel.BuildStorageDrive(true, tier, includeDynamicFaultLeds: true), invScale: 0.68f, mass: 1.4f, tplMotherboard));
                 allPrefabs.Add(BuildComponentItem(MsrPrefabNames.LanModule(tier), MsrComponentKind.LanModule, tier,
                     ComponentItemsModel.BuildLanModule(true, tier), invScale: 0.65f, mass: 1.2f, tplMotherboard));
                 allPrefabs.Add(BuildComponentItem(MsrPrefabNames.WanModule(tier), MsrComponentKind.WanModule, tier,
@@ -1050,7 +1050,7 @@ namespace ModularServerRack
 
             if (destinationSlot.Parent is MsrStorageServer)
             {
-                if (!(thing is MsrComponentItem comp) || comp.Kind != MsrComponentKind.Drive)
+                if (!(thing is MsrComponentItem comp) || comp.Kind != MsrComponentKind.Drive || comp.IsDriveFailed)
                     return false;
                 if (!allowMultiStack && comp.Quantity > 1)
                     return false;

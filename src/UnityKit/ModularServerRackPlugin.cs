@@ -13,7 +13,7 @@ namespace ModularServerRack
     {
         public const string PluginGuid = "com.modularserverrack";
         public const string PluginName = "Modular Server Rack";
-        public const string PluginVersion = "0.7.0";
+        public const string PluginVersion = "0.8.0";
 
         public static Mod LaunchPadMod { get; private set; }
         internal static ManualLogSource Log { get; private set; }
@@ -36,6 +36,7 @@ namespace ModularServerRack
                 LaunchPadMod.AddSaveDataType<MsrWorkbenchSaveData>();
                 LaunchPadMod.AddSaveDataType<MsrRackUnitSaveData>();
                 LaunchPadMod.AddSaveDataType<MsrPortableServerSaveData>();
+                LaunchPadMod.AddSaveDataType<MsrComponentSaveData>();
                 LaunchPadMod.AddSaveDataType<MsrFirewallModuleSaveData>();
                 LaunchPadMod.AddSaveDataType<MsrMotherboardSaveData>();
                 LaunchPadMod.AddSaveDataType<MsrWorldSimSaveData>();

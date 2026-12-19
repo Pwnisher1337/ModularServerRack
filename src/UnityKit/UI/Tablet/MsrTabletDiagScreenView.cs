@@ -951,11 +951,25 @@ namespace ModularServerRack.UI
 
             MsrUnitCapacity unitCap = MsrHardwareSpecs.ComputeUnitCapacity(stor);
             int popSsds = 0;
+            int healthySsds = 0;
+            int warnSsds = 0;
+            int failedSsds = 0;
+            int worstPct = 100;
             if (stor.Slots != null)
             {
                 int cnt = Math.Min(stor.Slots.Count, MsrStorageServer.DriveBayCount);
                 for (int i = 0; i < cnt; i++)
-                    if (stor.Slots[i]?.Get() is MsrComponentItem d && d.Kind == MsrComponentKind.Drive) popSsds++;
+                {
+                    if (stor.Slots[i]?.Get() is MsrComponentItem d && d.Kind == MsrComponentKind.Drive)
+                    {
+                        popSsds++;
+                        int pct = d.SmartHealthPct;
+                        if (pct < worstPct) worstPct = pct;
+                        if (d.IsDriveFailed) failedSsds++;
+                        else if (d.IsDriveSmartWarn) warnSsds++;
+                        else healthySsds++;
+                    }
+                }
             }
 
             // Cluster-wide SAN utilization for this server's cluster
@@ -980,10 +994,21 @@ namespace ModularServerRack.UI
                     $"{clusterLiveIo:F1}/{refIo:F1} GB/s ({unitCap.StorageThroughputGbps:F1} GB/s local)",
                     $"Wait +{sanDelay:F1}ms", ioFrac, ioCol);
 
+                int activeSsds = Math.Max(0, popSsds - failedSsds);
+                string ssdMid = (failedSsds > 0 && warnSsds > 0)
+                    ? $"{healthySsds}/8 OK · {failedSsds}F {warnSsds}W"
+                    : failedSsds > 0
+                        ? $"{healthySsds}/8 OK · {failedSsds} FAIL"
+                        : (warnSsds > 0
+                            ? $"{healthySsds}/8 OK · {warnSsds} WARN ({worstPct}%)"
+                            : $"{popSsds} / {MsrStorageServer.DriveBayCount} Front Hot-Swap Bays");
+                Color ssdCol = failedSsds > 0 ? MsrUiTheme.StatusErr
+                             : warnSsds > 0 ? MsrUiTheme.StatusWarn
+                             : (popSsds > 0 ? MsrUiTheme.AccentCyan : MsrUiTheme.StatusWarn);
                 SetVitalRow(ref _vitalRows[2], "SSD BAYS",
-                    $"{popSsds} / {MsrStorageServer.DriveBayCount} Front Hot-Swap Bays",
-                    $"{unitCap.StorageTb:F0} TB Raw", (float)popSsds / MsrStorageServer.DriveBayCount,
-                    popSsds > 0 ? MsrUiTheme.AccentCyan : MsrUiTheme.StatusWarn);
+                    ssdMid,
+                    $"{unitCap.StorageTb:F0} TB Raw", (float)activeSsds / MsrStorageServer.DriveBayCount,
+                    ssdCol);
 
                 float uLoad = (online && !halted) ? MsrHypervisorEngine.GetUnitLoad(stor.ReferenceId) : 0f;
                 float estWatts = (online && !halted) ? Mathf.Lerp(unitCap.IdleWatts, unitCap.PeakLoadWatts, Mathf.Clamp01(uLoad)) : (online ? unitCap.IdleWatts : 0f);
@@ -1002,14 +1027,18 @@ namespace ModularServerRack.UI
                         ? "No SSDs installed — Slide Enterprise SSDs into the 8 front bays"
                         : sanFull
                             ? "CRITICAL: SAN FULL (100% Physical) — Growth & compaction stalled! Add SSDs"
-                            : sanHigh
-                                ? "WARNING: SAN HIGH (>=85%) — Running low on physical SSD space"
-                                : (sanDelay > 12f
-                                    ? $"SAN I/O CONTENTION (+{sanDelay:F1} ms) — Upgrade SSDs for higher GB/s"
-                                    : "Nominal All-Flash SAN Node");
-                Color line2Col = (halted || sanFull || popSsds == 0) ? MsrUiTheme.StatusErr
-                               : (sanHigh || sanDelay > 12f) ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
-                SetFaultBox((halted || sanFull) ? MsrUiTheme.StatusErrBg : MsrUiTheme.BgPanel, line1, MsrUiTheme.TextPrimary, line2, line2Col);
+                            : failedSsds > 0
+                                ? $"CRITICAL: {failedSsds} SSD{(failedSsds == 1 ? "" : "s")} FAILED (0% SMART) — Hot-swap & recycle!"
+                                : warnSsds > 0
+                                    ? $"WARNING: {warnSsds} SSD{(warnSsds == 1 ? "" : "s")} SMART WARN (worst {worstPct}%) — Replace soon"
+                                    : sanHigh
+                                        ? "WARNING: SAN HIGH (>=85%) — Running low on physical SSD space"
+                                        : (sanDelay > 12f
+                                            ? $"SAN I/O CONTENTION (+{sanDelay:F1} ms) — Upgrade SSDs for higher GB/s"
+                                            : "Nominal All-Flash SAN Node");
+                Color line2Col = (halted || sanFull || popSsds == 0 || failedSsds > 0) ? MsrUiTheme.StatusErr
+                               : (sanHigh || warnSsds > 0 || sanDelay > 12f) ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
+                SetFaultBox((halted || sanFull || failedSsds > 0) ? MsrUiTheme.StatusErrBg : MsrUiTheme.BgPanel, line1, MsrUiTheme.TextPrimary, line2, line2Col);
             }
             else if (pageIndex == 1)
             {
@@ -1051,7 +1080,14 @@ namespace ModularServerRack.UI
             }
             else
             {
-                SetText(_hardwareHeaderLeft, $"HOT-SWAP NVMe BAYS ({popSsds}/8 POPULATED)", MsrUiTheme.AccentCyan);
+                string bayHdr = (failedSsds > 0 && warnSsds > 0)
+                    ? $"NVMe BAYS ({healthySsds}/8 OK · {failedSsds}F {warnSsds}W)"
+                    : failedSsds > 0
+                        ? $"NVMe BAYS ({healthySsds}/8 OK · {failedSsds} FAIL)"
+                        : (warnSsds > 0
+                            ? $"NVMe BAYS ({healthySsds}/8 OK · {warnSsds} WARN)"
+                            : $"HOT-SWAP NVMe BAYS ({popSsds}/8 POPULATED)");
+                SetText(_hardwareHeaderLeft, bayHdr, failedSsds > 0 ? MsrUiTheme.StatusErr : (warnSsds > 0 ? MsrUiTheme.StatusWarn : MsrUiTheme.AccentCyan));
                 SetText(_hardwareHeaderRight, $"{unitCap.StorageTb:F0} TB · {unitCap.StorageThroughputGbps:F1} GB/s", MsrUiTheme.TextSecondary);
 
                 for (int b = 0; b < MaxListRows; b++)
@@ -1060,9 +1096,25 @@ namespace ModularServerRack.UI
                     if (item is MsrComponentItem drive && drive.Kind == MsrComponentKind.Drive)
                     {
                         MsrDriveSpec ds = MsrHardwareSpecs.GetDrive(drive.Tier);
-                        SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.GetTierColor(drive.Tier),
-                            $"SSD {b + 1}", $"[T{drive.Tier}] Enterprise SSD",
-                            $"{ds.CapacityTb:F0} TB · {ds.ThroughputGbps:F1} GB/s");
+                        int pct = drive.SmartHealthPct;
+                        if (drive.IsDriveFailed)
+                        {
+                            SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.StatusErr,
+                                $"SSD {b + 1}", $"[T{drive.Tier}] FAILED 0% — Recycle",
+                                "0 TB · 0.0 GB/s");
+                        }
+                        else if (drive.IsDriveSmartWarn)
+                        {
+                            SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.StatusWarn,
+                                $"SSD {b + 1}", $"[T{drive.Tier}] SMART {pct}% WARN",
+                                $"{ds.CapacityTb:F0} TB · {pct}%");
+                        }
+                        else
+                        {
+                            SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.GetTierColor(drive.Tier),
+                                $"SSD {b + 1}", $"[T{drive.Tier}] Enterprise SSD",
+                                $"{ds.CapacityTb:F0} TB · {pct}%");
+                        }
                     }
                     else
                     {
@@ -1335,9 +1387,11 @@ namespace ModularServerRack.UI
                              : rack.Thermal.IsLowPressureShutdown ? $"FAULT: LOW AIR ({kpa:F1} kPa < 20 kPa safety interlock)"
                              : rack.Thermal.IsThermalShutdown ? $"FAULT: OVERHEAT SHUTDOWN (>{MsrRackThermalState.ShutdownTempC:F0}C — cool <60C)"
                              : rack.Thermal.Status == MsrThermalStatus.Throttling ? $"THROTTLING: Clocks scaled to {perfScale * 100f:F0}% (>{MsrRackThermalState.ThrottleTempC:F0}C)"
+                             : cap.FailedDriveCount > 0 ? $"SSD FAULT: {cap.FailedDriveCount} SSD FAILED (0% SMART) — Hot-swap!"
+                             : cap.WarnDriveCount > 0 ? $"SMART WARN: {cap.WarnDriveCount} SSD <15% — Replace soon"
                              : "Cabinet Nominal — Cooling & Power Stable";
-                Color line2Col = (!online || halted) ? MsrUiTheme.StatusErr
-                               : rack.Thermal.Status == MsrThermalStatus.Throttling ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
+                Color line2Col = (!online || halted || cap.FailedDriveCount > 0) ? MsrUiTheme.StatusErr
+                               : (rack.Thermal.Status == MsrThermalStatus.Throttling || cap.WarnDriveCount > 0) ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
                 SetFaultBox((online && halted) ? MsrUiTheme.StatusErrBg : MsrUiTheme.BgPanel, line1, MsrUiTheme.TextPrimary, line2, line2Col);
             }
             else if (pageIndex == 1)
@@ -1408,8 +1462,19 @@ namespace ModularServerRack.UI
                 SetHardwareRow(ref _hardwareRows[0], true, MsrUiTheme.UnitComputeAccent, "COMPUTE",
                     $"{cap.ComputeServerCount} Compute Unit(s) · {cpus} CPU · {rams} DIMM · {gpus} GPU",
                     $"{cap.CpuCores}C · {cap.RamGb}G");
-                SetHardwareRow(ref _hardwareRows[1], true, MsrUiTheme.UnitStorageAccent, "STORAGE",
-                    $"{cap.StorageServerCount} Storage Chassis · {ssds} Hot-Swap Enterprise SSD(s)",
+                int okRackSsds = Math.Max(0, ssds - cap.FailedDriveCount - cap.WarnDriveCount);
+                string storDiag = (cap.FailedDriveCount > 0 && cap.WarnDriveCount > 0)
+                    ? $"{cap.StorageServerCount} Storage · {okRackSsds}/{ssds} OK ({cap.FailedDriveCount}F {cap.WarnDriveCount}W)"
+                    : cap.FailedDriveCount > 0
+                        ? $"{cap.StorageServerCount} Storage · {okRackSsds}/{ssds} OK ({cap.FailedDriveCount} FAIL)"
+                        : (cap.WarnDriveCount > 0
+                            ? $"{cap.StorageServerCount} Storage · {okRackSsds}/{ssds} OK ({cap.WarnDriveCount} WARN)"
+                            : $"{cap.StorageServerCount} Storage Chassis · {ssds} Hot-Swap Enterprise SSD(s)");
+                Color storCol = cap.FailedDriveCount > 0 ? MsrUiTheme.StatusErr
+                              : cap.WarnDriveCount > 0 ? MsrUiTheme.StatusWarn
+                              : MsrUiTheme.UnitStorageAccent;
+                SetHardwareRow(ref _hardwareRows[1], true, storCol, "STORAGE",
+                    storDiag,
                     $"{cap.StorageTb:F0} TB · {cap.StorageThroughputGbps:F1}G/s");
                 SetHardwareRow(ref _hardwareRows[2], true, MsrUiTheme.UnitNetworkAccent, "NETWORK",
                     $"{cap.NetworkChassisCount} Chassis · {lans} LAN · {wans} WAN · {fws} FW",
@@ -2090,9 +2155,15 @@ namespace ModularServerRack.UI
             {
                 string grp = MsrServerGroups.SanitizeGroupName(ss.GroupName);
                 MsrUnitCapacity uc = MsrHardwareSpecs.ComputeUnitCapacity(ss);
-                col = !rackOnline || rackHalted ? MsrUiTheme.StatusErr : MsrUiTheme.UnitStorageAccent;
+                col = !rackOnline || rackHalted || uc.FailedDriveCount > 0 ? MsrUiTheme.StatusErr
+                    : uc.WarnDriveCount > 0 ? MsrUiTheme.StatusWarn
+                    : MsrUiTheme.UnitStorageAccent;
                 mid = string.IsNullOrEmpty(grp) ? "Unassigned SAN" : $"[{grp}] All-Flash SAN";
-                right = $"{uc.StorageTb:F0} TB";
+                right = uc.FailedDriveCount > 0
+                    ? $"{uc.StorageTb:F0} TB · {uc.FailedDriveCount}F"
+                    : (uc.WarnDriveCount > 0
+                        ? $"{uc.StorageTb:F0} TB · {uc.WarnDriveCount}W"
+                        : $"{uc.StorageTb:F0} TB");
                 return;
             }
             if (u is MsrNetworkChassis nc)

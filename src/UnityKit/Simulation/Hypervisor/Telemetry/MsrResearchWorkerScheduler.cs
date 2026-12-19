@@ -858,6 +858,8 @@ namespace ModularServerRack.Simulation
                 cs.Bucket.ActiveWanTrafficGBps += actualXferGBps;
                 cs.Bucket.ActiveLanTrafficGBps += actualXferGBps;
                 cs.Bucket.StorageActiveIoByGroup[cs.GroupName] = curIo + actualXferGBps;
+                if (isDl)
+                    MsrHypervisorContext.RecordSanWrittenGb(cs.Bucket.ScopeId, cs.GroupName, actualXferGBps * dt);
                 cs.NetWanCapFreeRemainingGBps = Math.Max(0f, cs.NetWanCapFreeRemainingGBps - actualXferGBps);
                 cs.RunningVmCount++;
                 vm.StatusNote = isDl
@@ -1371,6 +1373,7 @@ namespace ModularServerRack.Simulation
                     h.UsedGpuMhz += bootEval.HostRunnableGpuMhz;
                     cs.Bucket.StorageActiveIoByGroup[cs.GroupName] =
                         (cs.Bucket.StorageActiveIoByGroup.TryGetValue(cs.GroupName, out float curCloneIo) ? curCloneIo : 0f) + 0.45f;
+                    MsrHypervisorContext.RecordSanWrittenGb(cs.Bucket.ScopeId, cs.GroupName, 0.45f * dt);
                     cs.Bucket.ActiveLanTrafficGBps += 0.45f;
 
                     ScheduledLabVm cloneSv = _schedPool.Count > 0 ? _schedPool.Pop() : new ScheduledLabVm();
@@ -1440,6 +1443,8 @@ namespace ModularServerRack.Simulation
             if (sanShare > 0.005f)
             {
                 cs.Bucket.StorageActiveIoByGroup[cs.GroupName] = actUsedIo + sanShare;
+                MsrHypervisorContext.RecordSanWrittenGb(
+                    cs.Bucket.ScopeId, cs.GroupName, sanShare * MsrDiskWearService.OperationalWriteFraction * dt);
                 cs.Bucket.ActiveLanTrafficGBps += sanShare * 0.45f;
             }
             vm.LiveStorageIoGbps = sanShare;

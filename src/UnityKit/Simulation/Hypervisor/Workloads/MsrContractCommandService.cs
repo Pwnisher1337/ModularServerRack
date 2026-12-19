@@ -1447,12 +1447,14 @@ namespace ModularServerRack.Simulation
             return vm;
         }
 
-        public static bool TryCheckSsdHotPullSanFull(MsrRack12U rack, string clusterName, int ssdTier)
+        public static bool TryCheckSsdHotPullSanFull(MsrRack12U rack, string clusterName, int ssdTier, int replacementSsdTier = 0)
         {
             string cleanCluster = MsrServerGroups.SanitizeGroupName(clusterName);
             if (rack == null || string.IsNullOrEmpty(cleanCluster) || ssdTier <= 0) return false;
             float removeTb = MsrHardwareSpecs.GetDrive(ssdTier).CapacityTb;
-            if (removeTb <= 0.01f) return false;
+            float replaceTb = replacementSsdTier > 0 ? MsrHardwareSpecs.GetDrive(replacementSsdTier).CapacityTb : 0f;
+            float netRemoveTb = removeTb - replaceTb;
+            if (netRemoveTb <= 0.01f) return false;
 
             CableNetwork net = rack.DataCableNetwork;
             long scopeId = MsrHypervisorContext.GetNetworkScopeId(net, rack);
@@ -1506,7 +1508,7 @@ namespace ModularServerRack.Simulation
                     liveUsedTb += c.TotalLiveStorageTb * c.MigrationFraction;
             }
 
-            return liveUsedTb > 0.01f && (onlineSanTb - removeTb) < (liveUsedTb - 0.01f);
+            return liveUsedTb > 0.01f && (onlineSanTb - netRemoveTb) < (liveUsedTb - 0.01f);
         }
 
         private static long FindGroupAnchorRackId(MsrNetworkSnapshot snap, string groupName)

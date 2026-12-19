@@ -55,6 +55,13 @@ namespace ModularServerRack
         public string GroupName;
     }
 
+    [XmlInclude(typeof(MsrComponentSaveData))]
+    public class MsrComponentSaveData : StackableSaveData
+    {
+        [XmlElement]
+        public float SmartHealth01 = 1.0f;
+    }
+
     [XmlInclude(typeof(MsrFirewallModuleSaveData))]
     public class MsrFirewallModuleSaveData : StackableSaveData
     {
