@@ -308,6 +308,7 @@ namespace ModularServerRack
 
         private void NotifyParentRackHardwareChanged()
         {
+            InvalidateCapacityCache();
             if (Board is RackRailBoard rb && rb.Origin != null)
                 rb.Origin.GetComponentInParent<MsrRack12U>()?.NotifyHardwareChanged();
         }
@@ -600,6 +601,7 @@ namespace ModularServerRack
 
         internal void NotifyParentRackHardwareChanged()
         {
+            InvalidateCapacityCache();
             if (Board is RackRailBoard rb && rb.Origin != null)
                 rb.Origin.GetComponentInParent<MsrRack12U>()?.NotifyHardwareChanged();
         }
@@ -721,6 +723,7 @@ namespace ModularServerRack
         private void TryAssignDefaultFirewallIdForSite(MsrFirewallModuleItem fw)
         {
             if (fw == null || fw.IsCursor || fw.IsBeingDestroyed) return;
+            if (GameManager.GameState != Assets.Scripts.GridSystem.GameState.Running) return;
             if (Simulation.MsrHypervisorContext.WorldLoadGraceRemainingSec > 0f) return;
             if (fw.AuthEpoch != 1 || fw.HasPin) return;
             if (!string.Equals(fw.MgmtNetworkId, MsrFirewallModuleItem.DefaultNetworkId, StringComparison.OrdinalIgnoreCase))
@@ -747,6 +750,7 @@ namespace ModularServerRack
 
         private void NotifyParentRackHardwareChanged()
         {
+            InvalidateCapacityCache();
             if (Board is RackRailBoard rb && rb.Origin != null)
                 rb.Origin.GetComponentInParent<MsrRack12U>()?.NotifyHardwareChanged();
         }
@@ -762,6 +766,7 @@ namespace ModularServerRack
         {
             if (spawned != null)
                 ApplyModuleLedState(spawned, _isPowerLit, locateOverride: false);
+            NotifyParentRackHardwareChanged();
         }
 
         public override DelayedActionInstance HandleSwitch(
@@ -1293,9 +1298,12 @@ namespace ModularServerRack
             return base.CanCacheRenderer(selectedRenderer);
         }
 
+        public virtual void InvalidateBladeCapacityCache() { }
+
         public override void OnFinishedLoad()
         {
             base.OnFinishedLoad();
+            InvalidateBladeCapacityCache();
             if (!IsCursor)
                 VanillaKitbash.ApplyMatteHullToThing(this);
         }
@@ -1393,6 +1401,7 @@ namespace ModularServerRack
                     InstalledComponentHashes = NormalizeHashes(pData.InstalledComponentHashes);
                 GroupName = Simulation.MsrServerGroups.SanitizeGroupName(pData.GroupName);
             }
+            InvalidateBladeCapacityCache();
         }
 
         public override void SerializeOnJoin(RocketBinaryWriter writer)
@@ -1417,6 +1426,7 @@ namespace ModularServerRack
                 InstalledComponentHashes = NormalizeHashes(hashes);
             }
             GroupName = Simulation.MsrServerGroups.SanitizeGroupName(reader.ReadString());
+            InvalidateBladeCapacityCache();
         }
 
         public override void BuildUpdate(RocketBinaryWriter writer, ushort networkUpdateType)
@@ -1446,6 +1456,7 @@ namespace ModularServerRack
                     InstalledComponentHashes = NormalizeHashes(hashes);
                 }
                 GroupName = Simulation.MsrServerGroups.SanitizeGroupName(reader.ReadString());
+                InvalidateBladeCapacityCache();
                 GetComponentInChildren<MsrLabellerNameplate>(includeInactive: true)?.RefreshText(force: true);
             }
         }

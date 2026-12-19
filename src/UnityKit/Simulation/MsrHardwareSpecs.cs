@@ -1,4 +1,5 @@
 using System;
+using Assets.Scripts;
 using Assets.Scripts.Objects;
 using UnityEngine;
 
@@ -309,6 +310,15 @@ namespace ModularServerRack.Simulation
 
         public static MsrUnitCapacity ComputeBladeCapacity(MsrComputeBladeItem blade)
         {
+            if (ReferenceEquals(blade, null) || blade.IsBeingDestroyed)
+                return default;
+            if (!GameManager.IsThread)
+                return blade.GetCachedCapacity();
+            return ComputeBladeCapacityUncached(blade);
+        }
+
+        internal static MsrUnitCapacity ComputeBladeCapacityUncached(MsrComputeBladeItem blade)
+        {
             var cap = new MsrUnitCapacity();
             if (ReferenceEquals(blade, null) || blade.IsBeingDestroyed || blade.InstalledComponentHashes == null)
                 return cap;
@@ -354,6 +364,15 @@ namespace ModularServerRack.Simulation
         }
 
         public static MsrUnitCapacity ComputeUnitCapacity(MsrRackUnit unit)
+        {
+            if (ReferenceEquals(unit, null) || unit.IsBeingDestroyed)
+                return default;
+            if (!GameManager.IsThread)
+                return unit.GetCachedCapacity();
+            return ComputeUnitCapacityUncached(unit);
+        }
+
+        internal static MsrUnitCapacity ComputeUnitCapacityUncached(MsrRackUnit unit)
         {
             var cap = new MsrUnitCapacity();
             if (ReferenceEquals(unit, null) || unit.IsBeingDestroyed) return cap;

@@ -84,6 +84,7 @@ namespace ModularServerRack.Simulation
     {
         private static readonly List<long> _scratchScopes = new List<long>(8);
         private static readonly HashSet<long> _scratchCandidateSet = new HashSet<long>();
+        private static readonly HashSet<long> _scratchStrongScopes = new HashSet<long>();
         private static readonly HashSet<long> _scratchMemberSet = new HashSet<long>();
         private static readonly List<IMsrComputeHost> _scratchBlades = new List<IMsrComputeHost>(8);
 
@@ -103,6 +104,10 @@ namespace ModularServerRack.Simulation
 
             if (bucket.BridgedEstablishedScopes.Count >= 2)
             {
+                // Prune truly trivial empty stub configs on this wire while strictly preserving every
+                // established bridged network's SiteNetworkConfig and ClusterConfigs untouched!
+                PruneTrivialStubConfigsExcluding(bucket.RackIds, bucket.BridgedEstablishedScopes);
+
                 // Non-destructive Bridge Hold: do NOT overwrite or delete any network's configs!
                 // Seed LastKnownScopeByRackId only for anchor racks that aren't mapped yet.
                 for (int i = 0; i < bucket.BridgedEstablishedScopes.Count; i++)
@@ -142,6 +147,21 @@ namespace ModularServerRack.Simulation
                 MsrHypervisorContext.SiteNetworkConfigs.Remove(_scratchScopes[i]);
         }
 
+        private static void PruneTrivialStubConfigsExcluding(HashSet<long> memberRackIds, List<long> keepScopes)
+        {
+            _scratchScopes.Clear();
+            foreach (var kv in MsrHypervisorContext.SiteNetworkConfigs)
+            {
+                if (kv.Key <= 0L || !memberRackIds.Contains(kv.Key)) continue;
+                if (keepScopes != null && keepScopes.Contains(kv.Key)) continue;
+                if (IsSiteConfigCustomized(kv.Value)) continue;
+                if (HasAnyClusterConfigForScope(kv.Key) || HasAnyActiveContractForScope(kv.Key)) continue;
+                _scratchScopes.Add(kv.Key);
+            }
+            for (int i = 0; i < _scratchScopes.Count; i++)
+                MsrHypervisorContext.SiteNetworkConfigs.Remove(_scratchScopes[i]);
+        }
+
         /// <summary>
         /// Collects all distinct established network anchors present among <paramref name="memberRackIds"/>,
         /// sorted by SiteNumber ascending (then ScopeId ascending).
@@ -174,10 +194,25 @@ namespace ModularServerRack.Simulation
             if (_scratchCandidateSet.Count < 2)
                 return;
 
+            _scratchStrongScopes.Clear();
             foreach (long cand in _scratchCandidateSet)
             {
-                if (IsScopeEstablished(cand, memberRackIds, racks))
+                if (IsScopeStronglyEstablished(cand, racks))
+                    _scratchStrongScopes.Add(cand);
+            }
+
+            foreach (long cand in _scratchCandidateSet)
+            {
+                if (_scratchStrongScopes.Contains(cand))
+                {
                     outScopes.Add(cand);
+                    continue;
+                }
+                if (HasAnyUnitGroupForScope(cand, racks) &&
+                    !(_scratchStrongScopes.Count > 0 && AreAllUnitGroupsOwnedByStrongPeers(cand, racks, _scratchStrongScopes)))
+                {
+                    outScopes.Add(cand);
+                }
             }
 
             if (outScopes.Count > 1)
@@ -229,10 +264,25 @@ namespace ModularServerRack.Simulation
             if (_scratchCandidateSet.Count < 2)
                 return;
 
+            _scratchStrongScopes.Clear();
             foreach (long cand in _scratchCandidateSet)
             {
-                if (IsScopeEstablishedInSnapshot(cand, snap))
+                if (IsScopeStronglyEstablishedInSnapshot(cand, snap))
+                    _scratchStrongScopes.Add(cand);
+            }
+
+            foreach (long cand in _scratchCandidateSet)
+            {
+                if (_scratchStrongScopes.Contains(cand))
+                {
                     outScopes.Add(cand);
+                    continue;
+                }
+                if (HasAnyUnitGroupForScopeInSnapshot(cand, snap) &&
+                    !(_scratchStrongScopes.Count > 0 && AreAllUnitGroupsOwnedByStrongPeersInSnapshot(cand, snap, _scratchStrongScopes)))
+                {
+                    outScopes.Add(cand);
+                }
             }
 
             if (outScopes.Count > 1)
@@ -253,6 +303,7 @@ namespace ModularServerRack.Simulation
         {
             if (cfg == null) return false;
             if (!string.IsNullOrWhiteSpace(cfg.CustomSiteName)) return true;
+            if (cfg.RackOrder.Count > 0) return true;
             if (cfg.Vlans.Count > 1) return true;
             MsrVlanConfig v1 = cfg.FindVlan(1);
             if (v1 != null && (v1.RoutingMode != MsrVlanRoutingMode.PublicWan ||
@@ -287,7 +338,7 @@ namespace ModularServerRack.Simulation
             return false;
         }
 
-        private static bool IsScopeEstablished(long scopeId, HashSet<long> memberRackIds, List<MsrRack12U> racks)
+        private static bool IsScopeStronglyEstablished(long scopeId, List<MsrRack12U> racks)
         {
             if (scopeId <= 0L) return false;
             if (IsSiteConfigCustomized(MsrHypervisorContext.FindSiteNetworkConfig(scopeId)))
@@ -311,20 +362,7 @@ namespace ModularServerRack.Simulation
                     if (structs == null) continue;
                     for (int si = 0; si < structs.Count; si++)
                     {
-                        if (!(structs[si] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
-                        if (unit is IMsrGroupAssignable ga && !string.IsNullOrEmpty(MsrServerGroups.SanitizeGroupName(ga.HostGroupName)))
-                            return true;
-                        if (unit is IMsrComputeHostContainer cont)
-                        {
-                            _scratchBlades.Clear();
-                            cont.CollectComputeHosts(_scratchBlades);
-                            for (int b = 0; b < _scratchBlades.Count; b++)
-                            {
-                                if (!string.IsNullOrEmpty(MsrServerGroups.SanitizeGroupName(_scratchBlades[b].HostGroupName)))
-                                    return true;
-                            }
-                        }
-                        if (unit is MsrNetworkChassis nc && nc.Slots != null)
+                        if (structs[si] is MsrNetworkChassis nc && !nc.IsBeingDestroyed && nc.Slots != null)
                         {
                             for (int sl = 0; sl < nc.Slots.Count; sl++)
                             {
@@ -338,7 +376,97 @@ namespace ModularServerRack.Simulation
             return false;
         }
 
-        private static bool IsScopeEstablishedInSnapshot(long scopeId, MsrNetworkSnapshot snap)
+        private static bool HasAnyUnitGroupForScope(long scopeId, List<MsrRack12U> racks)
+        {
+            if (scopeId <= 0L || racks == null) return false;
+            for (int ri = 0; ri < racks.Count; ri++)
+            {
+                MsrRack12U r = racks[ri];
+                if (r == null || r.IsBeingDestroyed) continue;
+                bool belongs = r.ReferenceId == scopeId ||
+                               (MsrHypervisorContext.LastKnownScopeByRackId.TryGetValue(r.ReferenceId, out long ks) && ks == scopeId);
+                if (!belongs) continue;
+
+                var structs = r.RailBoard?.Structures;
+                if (structs == null) continue;
+                for (int si = 0; si < structs.Count; si++)
+                {
+                    if (!(structs[si] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
+                    if (unit is IMsrGroupAssignable ga && !string.IsNullOrEmpty(MsrServerGroups.SanitizeGroupName(ga.HostGroupName)))
+                        return true;
+                    if (unit is IMsrComputeHostContainer cont)
+                    {
+                        _scratchBlades.Clear();
+                        cont.CollectComputeHosts(_scratchBlades);
+                        for (int b = 0; b < _scratchBlades.Count; b++)
+                        {
+                            if (!string.IsNullOrEmpty(MsrServerGroups.SanitizeGroupName(_scratchBlades[b].HostGroupName)))
+                                return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static bool IsGroupOwnedByAnyStrongPeer(string grp, long excludeScopeId, HashSet<long> strongScopes)
+        {
+            foreach (long peer in strongScopes)
+            {
+                if (peer != excludeScopeId && MsrHypervisorContext.FindClusterConfig(peer, grp) != null)
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool AreAllUnitGroupsOwnedByStrongPeers(long scopeId, List<MsrRack12U> racks, HashSet<long> strongScopes)
+        {
+            if (scopeId <= 0L || racks == null || strongScopes.Count == 0) return false;
+            bool sawAny = false;
+            for (int ri = 0; ri < racks.Count; ri++)
+            {
+                MsrRack12U r = racks[ri];
+                if (r == null || r.IsBeingDestroyed) continue;
+                bool belongs = r.ReferenceId == scopeId ||
+                               (MsrHypervisorContext.LastKnownScopeByRackId.TryGetValue(r.ReferenceId, out long ks) && ks == scopeId);
+                if (!belongs) continue;
+
+                var structs = r.RailBoard?.Structures;
+                if (structs == null) continue;
+                for (int si = 0; si < structs.Count; si++)
+                {
+                    if (!(structs[si] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
+                    if (unit is IMsrGroupAssignable ga)
+                    {
+                        string g = MsrServerGroups.SanitizeGroupName(ga.HostGroupName);
+                        if (!string.IsNullOrEmpty(g))
+                        {
+                            sawAny = true;
+                            if (!IsGroupOwnedByAnyStrongPeer(g, scopeId, strongScopes))
+                                return false;
+                        }
+                    }
+                    if (unit is IMsrComputeHostContainer cont)
+                    {
+                        _scratchBlades.Clear();
+                        cont.CollectComputeHosts(_scratchBlades);
+                        for (int b = 0; b < _scratchBlades.Count; b++)
+                        {
+                            string g = MsrServerGroups.SanitizeGroupName(_scratchBlades[b].HostGroupName);
+                            if (!string.IsNullOrEmpty(g))
+                            {
+                                sawAny = true;
+                                if (!IsGroupOwnedByAnyStrongPeer(g, scopeId, strongScopes))
+                                    return false;
+                            }
+                        }
+                    }
+                }
+            }
+            return sawAny;
+        }
+
+        private static bool IsScopeStronglyEstablishedInSnapshot(long scopeId, MsrNetworkSnapshot snap)
         {
             if (scopeId <= 0L) return false;
             if (IsSiteConfigCustomized(MsrHypervisorContext.FindSiteNetworkConfig(scopeId)))
@@ -357,8 +485,27 @@ namespace ModularServerRack.Simulation
 
                 for (int ui = 0; ui < r.Units.Count; ui++)
                 {
+                    if (r.Units[ui].FirewallCount > 0)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool HasAnyUnitGroupForScopeInSnapshot(long scopeId, MsrNetworkSnapshot snap)
+        {
+            if (scopeId <= 0L || snap == null) return false;
+            for (int ri = 0; ri < snap.Racks.Count; ri++)
+            {
+                MsrRackSnapshot r = snap.Racks[ri];
+                bool belongs = r.ReferenceId == scopeId ||
+                               (MsrHypervisorContext.LastKnownScopeByRackId.TryGetValue(r.ReferenceId, out long ks) && ks == scopeId);
+                if (!belongs) continue;
+
+                for (int ui = 0; ui < r.Units.Count; ui++)
+                {
                     MsrUnitSnapshot u = r.Units[ui];
-                    if (!string.IsNullOrEmpty(u.GroupName) || u.FirewallCount > 0)
+                    if (!string.IsNullOrEmpty(u.GroupName))
                         return true;
                     if (u.Blades != null)
                     {
@@ -371,6 +518,43 @@ namespace ModularServerRack.Simulation
                 }
             }
             return false;
+        }
+
+        private static bool AreAllUnitGroupsOwnedByStrongPeersInSnapshot(long scopeId, MsrNetworkSnapshot snap, HashSet<long> strongScopes)
+        {
+            if (scopeId <= 0L || snap == null || strongScopes.Count == 0) return false;
+            bool sawAny = false;
+            for (int ri = 0; ri < snap.Racks.Count; ri++)
+            {
+                MsrRackSnapshot r = snap.Racks[ri];
+                bool belongs = r.ReferenceId == scopeId ||
+                               (MsrHypervisorContext.LastKnownScopeByRackId.TryGetValue(r.ReferenceId, out long ks) && ks == scopeId);
+                if (!belongs) continue;
+
+                for (int ui = 0; ui < r.Units.Count; ui++)
+                {
+                    MsrUnitSnapshot u = r.Units[ui];
+                    if (!string.IsNullOrEmpty(u.GroupName))
+                    {
+                        sawAny = true;
+                        if (!IsGroupOwnedByAnyStrongPeer(u.GroupName, scopeId, strongScopes))
+                            return false;
+                    }
+                    if (u.Blades != null)
+                    {
+                        for (int b = 0; b < u.Blades.Length; b++)
+                        {
+                            if (u.Blades[b] != null && !string.IsNullOrEmpty(u.Blades[b].GroupName))
+                            {
+                                sawAny = true;
+                                if (!IsGroupOwnedByAnyStrongPeer(u.Blades[b].GroupName, scopeId, strongScopes))
+                                    return false;
+                            }
+                        }
+                    }
+                }
+            }
+            return sawAny;
         }
 
         /// <summary>
@@ -777,6 +961,7 @@ namespace ModularServerRack.Simulation
 
             int remappedVlans = 0;
             int retaggedContracts = 0;
+            var vlanRemapMap = new Dictionary<(long secScope, int oldVlan), int>();
             for (int si = 1; si < scopes.Count; si++)
             {
                 long secScope = scopes[si];
@@ -800,6 +985,7 @@ namespace ModularServerRack.Simulation
                         if (mergedSite.UpsertVlan(newVlanId, v.Name, v.RoutingMode, v.TenancyMode, v.WanQosCapPct) != null)
                         {
                             remappedVlans++;
+                            vlanRemapMap[(secScope, v.VlanId)] = newVlanId;
                             for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
                             {
                                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
@@ -883,19 +1069,45 @@ namespace ModularServerRack.Simulation
                 for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
                 {
                     MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
-                    if (!memberIds.Contains(c.AnchorRackRefId)) continue;
-                    long orig = ResolveOriginalScopeForRack(c.AnchorRackRefId, scopes);
-                    if (orig == primaryScope) continue;
-                    if (!string.IsNullOrEmpty(c.GroupName) &&
-                        renameMap.TryGetValue((orig, c.GroupName.ToLowerInvariant()), out string newGrp))
+                    if (memberIds.Contains(c.AnchorRackRefId))
                     {
-                        c.GroupName = newGrp;
+                        long orig = ResolveOriginalScopeForRack(c.AnchorRackRefId, scopes);
+                        if (orig != primaryScope)
+                        {
+                            if (!string.IsNullOrEmpty(c.GroupName) &&
+                                renameMap.TryGetValue((orig, c.GroupName.ToLowerInvariant()), out string newGrp))
+                            {
+                                c.GroupName = newGrp;
+                            }
+                            if ((c.MigratingToScopeId == 0L || memberIds.Contains(c.MigratingToScopeId)) &&
+                                !string.IsNullOrEmpty(c.MigratingToGroup) &&
+                                renameMap.TryGetValue((orig, c.MigratingToGroup.ToLowerInvariant()), out string newMig))
+                            {
+                                c.MigratingToGroup = newMig;
+                            }
+                        }
                     }
+                }
+            }
+
+            // Rebind any active cross-site migrations targeting one of the merged secondary scopes onto resolvedScopeId
+            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                if (c.MigratingToScopeId <= 0L || !memberIds.Contains(c.MigratingToScopeId))
+                    continue;
+                long origMigScope = ResolveOriginalScopeForRack(c.MigratingToScopeId, scopes);
+                c.MigratingToScopeId = resolvedScopeId;
+                if (origMigScope != primaryScope)
+                {
                     if (!string.IsNullOrEmpty(c.MigratingToGroup) &&
-                        renameMap.TryGetValue((orig, c.MigratingToGroup.ToLowerInvariant()), out string newMig))
+                        renameMap.TryGetValue((origMigScope, c.MigratingToGroup.ToLowerInvariant()), out string newMigGrp))
                     {
-                        c.MigratingToGroup = newMig;
+                        c.MigratingToGroup = newMigGrp;
                     }
+                    int curMigVlan = MsrVlanConfig.ClampVlanId(c.MigratingToVlanId);
+                    if (vlanRemapMap.TryGetValue((origMigScope, curMigVlan), out int newMigVlan))
+                        c.MigratingToVlanId = newMigVlan;
                 }
             }
 
@@ -937,6 +1149,10 @@ namespace ModularServerRack.Simulation
                 else
                     MsrHypervisorContext.ClusterConfigs[newKey] = item.cfg;
             }
+
+            // Persist explicit ClusterConfig ownership under resolvedScopeId for any auto-renamed colliding clusters
+            foreach (string renamedGrp in renameMap.Values)
+                MsrHypervisorContext.GetOrCreateClusterConfig(resolvedScopeId, renamedGrp, allowAutoDrsDefault: false);
 
             // Replace all old SiteNetworkConfigs on this wire with the unified mergedSite at resolvedScopeId
             var oldSiteKeys = new List<long>();

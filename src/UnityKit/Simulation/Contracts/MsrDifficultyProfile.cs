@@ -232,14 +232,14 @@ namespace ModularServerRack.Simulation
             }
         }
 
-        /// <summary>Base world-difficulty SSD SMART TBW wear multiplier (Creative = always off).</summary>
+        /// <summary>Base world-difficulty SSD SMART TBW wear multiplier (Creative = 0.0x unless AllowDiskWearInCreative is enabled).</summary>
         public static float DiskWearMult
         {
             get
             {
                 switch (CurrentTier)
                 {
-                    case MsrDifficultyTier.Creative:   return 0.0f;
+                    case MsrDifficultyTier.Creative:   return MsrConfig.AllowDiskWearInCreative ? 1.0f : 0.0f;
                     case MsrDifficultyTier.Easy:       return 0.5f;
                     case MsrDifficultyTier.Stationeer: return 1.5f;
                     default:                           return 1.0f;
@@ -280,13 +280,14 @@ namespace ModularServerRack.Simulation
 
         public static string FormatSummaryHint()
         {
+            string wearTxt = EffectiveDiskWearMult <= 0f ? "Off" : $"{EffectiveDiskWearMult:F2}x";
             string cfgNote = (Mathf.Abs(MsrConfig.ResearchSpeedMultiplier - 1f) > 0.01f ||
                               Mathf.Abs(MsrConfig.ContractPayoutMultiplier - 1f) > 0.01f)
                 ? $" (Mod Config: R&D {MsrConfig.ResearchSpeedMultiplier:F2}x · Pay {MsrConfig.ContractPayoutMultiplier:F2}x)"
                 : string.Empty;
 
             return $"World Difficulty [{DisplayName}]: R&D {EffectiveResearchSpeedMult:F2}x · Payouts {EffectivePayoutMult:F2}x · " +
-                   $"Batch {BatchDurationMult:F2}x · SLA Decay {SlaDecayMult:F2}x · Freight {FreightPriceMult:F2}x{cfgNote}";
+                   $"Batch {BatchDurationMult:F2}x · SLA Decay {SlaDecayMult:F2}x · Freight {FreightPriceMult:F2}x · SSD Wear {wearTxt}{cfgNote}";
         }
     }
 }

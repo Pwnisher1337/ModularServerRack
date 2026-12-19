@@ -83,6 +83,7 @@ namespace ModularServerRack
 
                     MeshRenderer mr = mf.GetComponent<MeshRenderer>();
                     if (mr == null || !mr.enabled) continue;
+                    if (mr.shadowCastingMode == ShadowCastingMode.ShadowsOnly) continue;
                     if (IsUnderPrefix(mf.transform, root.transform, skipChildPrefix)) continue;
 
                     if (!VanillaKitbash.TryReadFullMesh(mf.sharedMesh, out Vector3[] verts, out Vector3[] norms, out _, out int[][] subTris))
@@ -156,6 +157,8 @@ namespace ModularServerRack
     public sealed class MsrDynamicLedGroup : MonoBehaviour
     {
         public MeshRenderer TargetRenderer;
+        public bool UsesSingleSubmeshAtlas;
+        public int PresentChannelMask;
         public MaterialRole[] Roles;
         public Material[] LitMaterials;
         public Material[] UnlitMaterials;
@@ -168,6 +171,23 @@ namespace ModularServerRack
         {
             if (TargetRenderer == null)
                 TargetRenderer = GetComponent<MeshRenderer>();
+        }
+
+        private void ApplyAtlasMask(int mask)
+        {
+            if (TargetRenderer == null)
+                TargetRenderer = GetComponent<MeshRenderer>();
+            if (TargetRenderer == null) return;
+
+            mask &= 0x0F;
+            if (PresentChannelMask != 0)
+                mask &= PresentChannelMask;
+            if (mask == _lastAppliedMask) return;
+            _lastAppliedMask = mask;
+
+            Material m = VanillaKitbash.GetLedMaskMaterial(mask);
+            if (m != null)
+                TargetRenderer.sharedMaterial = m;
         }
 
         private bool EnsureBuffers()
@@ -187,6 +207,11 @@ namespace ModularServerRack
 
         public void SetLit(bool lit)
         {
+            if (UsesSingleSubmeshAtlas)
+            {
+                ApplyAtlasMask(lit ? (PresentChannelMask != 0 ? PresentChannelMask : 0x0F) : 0);
+                return;
+            }
             if (!EnsureBuffers()) return;
             int mask = lit ? 0x0F : 0;
             if (mask == _lastAppliedMask) return;
@@ -204,12 +229,17 @@ namespace ModularServerRack
 
         /// <summary>
         /// Zero-allocation atomic 4-channel LED update (Green / Cyan / Amber / Red).
-        /// Reuses shared Lit/Unlit materials and skips assigning sharedMaterials when unchanged.
+        /// In atlas mode, swaps a single shared GPU-instanced material (1 submesh, zero array writes).
         /// </summary>
         public void SetChannels(bool green, bool cyan, bool amber, bool red)
         {
-            if (!EnsureBuffers() || Roles == null) return;
             int mask = (green ? 1 : 0) | (cyan ? 2 : 0) | (amber ? 4 : 0) | (red ? 8 : 0);
+            if (UsesSingleSubmeshAtlas)
+            {
+                ApplyAtlasMask(mask);
+                return;
+            }
+            if (!EnsureBuffers() || Roles == null) return;
             if (mask == _lastAppliedMask) return;
             _lastAppliedMask = mask;
 
@@ -234,6 +264,15 @@ namespace ModularServerRack
 
         public void SetRoleLit(MaterialRole role, bool lit)
         {
+            if (UsesSingleSubmeshAtlas)
+            {
+                int chIdx = VanillaKitbash.GetLedChannelIndex(role);
+                if (chIdx < 0) return;
+                int cur = _lastAppliedMask < 0 ? 0 : _lastAppliedMask;
+                int next = lit ? (cur | (1 << chIdx)) : (cur & ~(1 << chIdx));
+                ApplyAtlasMask(next);
+                return;
+            }
             if (!EnsureBuffers() || Roles == null) return;
             _lastAppliedMask = -1;
 

@@ -10,6 +10,7 @@ using HarmonyLib;
 using ModularServerRack.Models;
 using ProcMeshKit;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace ModularServerRack
 {
@@ -156,11 +157,23 @@ namespace ModularServerRack
             wb.RepairTools = new ToolBasic();
             BlockingGridsField?.SetValue(wb, Array.Empty<Vector3>());
 
-            MeshRenderer mr = UnityMeshBridge.AttachMesh(go, data, Grid3x2Offset, out Mesh bodyMesh);
+            MeshRenderer mr = UnityMeshBridge.AttachMesh(go, data, Grid3x2Offset, out Mesh bodyMesh, ShadowCastingMode.Off);
 
             // Live Stationeers Labeller nameplate on the right side of the rear header rail (always visible above the tray!)
             float backZ = RackSpecs.WorkbenchDepth * 0.5f - 0.036f;
             float capY = RackSpecs.WorkbenchHeight + RackSpecs.WorkbenchBacksplashHeight - 0.019f;
+            float legH = RackSpecs.WorkbenchHeight - 0.08f;
+            GameObject shadowProxyGo = UnityMeshBridge.AttachShadowProxy(
+                go,
+                "Workbench_ShadowProxy",
+                new[]
+                {
+                    new Bounds(new Vector3(0f, RackSpecs.WorkbenchHeight - 0.045f, 0f), new Vector3(RackSpecs.WorkbenchWidth - 0.028f, 0.062f, RackSpecs.WorkbenchDepth - 0.028f)),
+                    new Bounds(new Vector3(-RackSpecs.WorkbenchWidth * 0.5f + 0.068f, legH * 0.5f, 0f), new Vector3(0.092f, legH - 0.020f, RackSpecs.WorkbenchDepth - 0.068f)),
+                    new Bounds(new Vector3( RackSpecs.WorkbenchWidth * 0.5f - 0.068f, legH * 0.5f, 0f), new Vector3(0.092f, legH - 0.020f, RackSpecs.WorkbenchDepth - 0.068f)),
+                    new Bounds(new Vector3(0f, RackSpecs.WorkbenchHeight + RackSpecs.WorkbenchBacksplashHeight * 0.5f, backZ - 0.004f), new Vector3(RackSpecs.WorkbenchWidth - 0.028f, RackSpecs.WorkbenchBacksplashHeight - 0.024f, 0.052f))
+                },
+                Grid3x2Offset);
             GameObject nameplateGo = DiegeticLabelKit.AttachLabellerNameplate(
                 wb, go.transform, "BenchNameplate", "ASSEMBLY BENCH",
                 new Vector3(Grid3x2Offset.x + RackSpecs.WorkbenchTrayCenterX, capY, Grid3x2Offset.z + backZ - 0.0455f),
@@ -244,6 +257,7 @@ namespace ModularServerRack
             bs.Tool.ExitTime = 1.0f;
             bs.Interactables.AddRange(trayInteractables);
             if (nameplateGo != null) bs.LinkedGameObjects.Add(nameplateGo);
+            if (shadowProxyGo != null) bs.LinkedGameObjects.Add(shadowProxyGo);
             wb.BuildStates.Add(bs);
 
             wb.Blueprint = DynamicVisualKit.BuildMergedBlueprint(MsrPrefabNames.Workbench, go, bounds, bodyMesh, _prefabRoot.transform);
@@ -278,11 +292,23 @@ namespace ModularServerRack
             wb.RepairTools = new ToolBasic();
             BlockingGridsField?.SetValue(wb, Array.Empty<Vector3>());
 
-            MeshRenderer mr = UnityMeshBridge.AttachMesh(go, data, Grid3x2Offset, out Mesh bodyMesh);
+            MeshRenderer mr = UnityMeshBridge.AttachMesh(go, data, Grid3x2Offset, out Mesh bodyMesh, ShadowCastingMode.Off);
 
             float backZ = RackSpecs.WorkbenchDepth * 0.5f - 0.036f;
             float backH = 0.135f;
             float capY = RackSpecs.WorkbenchHeight + backH - 0.019f;
+            float legH = RackSpecs.WorkbenchHeight - 0.08f;
+            GameObject shadowProxyGo = UnityMeshBridge.AttachShadowProxy(
+                go,
+                "BladeWorkbench_ShadowProxy",
+                new[]
+                {
+                    new Bounds(new Vector3(0f, RackSpecs.WorkbenchHeight - 0.045f, 0f), new Vector3(RackSpecs.WorkbenchWidth - 0.028f, 0.062f, RackSpecs.WorkbenchDepth - 0.028f)),
+                    new Bounds(new Vector3(-RackSpecs.WorkbenchWidth * 0.5f + 0.068f, legH * 0.5f, 0f), new Vector3(0.092f, legH - 0.020f, RackSpecs.WorkbenchDepth - 0.068f)),
+                    new Bounds(new Vector3( RackSpecs.WorkbenchWidth * 0.5f - 0.068f, legH * 0.5f, 0f), new Vector3(0.092f, legH - 0.020f, RackSpecs.WorkbenchDepth - 0.068f)),
+                    new Bounds(new Vector3(0f, RackSpecs.WorkbenchHeight + backH * 0.5f, backZ - 0.004f), new Vector3(RackSpecs.WorkbenchWidth - 0.028f, backH - 0.024f, 0.052f))
+                },
+                Grid3x2Offset);
             GameObject nameplateGo = DiegeticLabelKit.AttachLabellerNameplate(
                 wb, go.transform, "BladeBenchNameplate", "BLADE BENCH",
                 new Vector3(Grid3x2Offset.x + RackSpecs.BladeWorkbenchTrayCenterX, capY, Grid3x2Offset.z + backZ - 0.0455f),
@@ -362,6 +388,7 @@ namespace ModularServerRack
             bs.Tool.ExitTime = 1.0f;
             bs.Interactables.AddRange(trayInteractables);
             if (nameplateGo != null) bs.LinkedGameObjects.Add(nameplateGo);
+            if (shadowProxyGo != null) bs.LinkedGameObjects.Add(shadowProxyGo);
             wb.BuildStates.Add(bs);
 
             wb.Blueprint = DynamicVisualKit.BuildMergedBlueprint(MsrPrefabNames.BladeWorkbench, go, bounds, bodyMesh, _prefabRoot.transform);
@@ -388,7 +415,8 @@ namespace ModularServerRack
             InitRackUnitDefaults(srv);
 
             MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
-                go, closedData, Unit2UOffset, out Mesh closedMesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+                go, closedData, Unit2UOffset, out Mesh closedMesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             Material[] closedMats = mr.sharedMaterials;
             Mesh openMesh = UnityMeshBridge.BuildUnityMesh(openBodyData, Unit2UOffset, out Material[] openMats);
 
@@ -482,7 +510,8 @@ namespace ModularServerRack
             InitRackUnitDefaults(srv);
 
             MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
-                go, closedData, Vector3.zero, out Mesh closedMesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+                go, closedData, Vector3.zero, out Mesh closedMesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             Material[] closedMats = mr.sharedMaterials;
             Mesh openMesh = UnityMeshBridge.BuildUnityMesh(openBodyData, Vector3.zero, out Material[] openMats);
 
@@ -554,7 +583,8 @@ namespace ModularServerRack
             InitRackUnitDefaults(chassis);
 
             MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
-                go, emptyData, Unit4UOffset, out Mesh mesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+                go, emptyData, Unit4UOffset, out Mesh mesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             chassis.LedGroup = ledGroup;
 
             // Live Labeller-reactive nameplate recessed on lower shared PSU/midplane control bar
@@ -657,7 +687,8 @@ namespace ModularServerRack
             InitRackUnitDefaults(unit);
 
             MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
-                go, closedData, Vector3.zero, out Mesh closedMesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+                go, closedData, Vector3.zero, out Mesh closedMesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             Material[] closedMats = mr.sharedMaterials;
             Mesh openMesh = UnityMeshBridge.BuildUnityMesh(openBodyData, Vector3.zero, out Material[] openMats);
 
@@ -753,7 +784,9 @@ namespace ModularServerRack
             item.Constructables = new List<Structure>();
             item.StackedGeneCollections = new List<GeneCollection>();
 
-            UnityMeshBridge.AttachModelWithDynamicLeds(go, data, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+            UnityMeshBridge.AttachModelWithDynamicLeds(
+                go, data, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             item.LedGroup = ledGroup;
 
             float topBarY = RackSpecs.BladeHeight * 0.5f - 0.017f;
@@ -784,7 +817,8 @@ namespace ModularServerRack
             InitRackUnitDefaults(srv);
 
             MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
-                go, emptyData, Unit2UOffset, out Mesh mesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+                go, emptyData, Unit2UOffset, out Mesh mesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             srv.LedGroup = ledGroup;
 
             // Live Labeller-reactive nameplate on recessed LabelPlate inside top front bezel (aligned with ComputeServer2U!)
@@ -849,7 +883,8 @@ namespace ModularServerRack
             InitRackUnitDefaults(net);
 
             MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
-                go, emptyData, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+                go, emptyData, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             net.LedGroup = ledGroup;
 
             // Live Labeller-reactive nameplate on recessed LabelPlate inside top front rail (aligned with 2U servers!)
@@ -983,12 +1018,14 @@ namespace ModularServerRack
             {
                 // Power-driven hot-swap module/SSD activity LEDs: strictly unlit in-hand & unpowered,
                 // light up automatically when slotted into a powered Storage Server or Network Chassis!
-                UnityMeshBridge.AttachModelWithDynamicLeds(go, data, Vector3.zero, out mesh, out MsrDynamicLedGroup modLeds, initialLit: false);
+                UnityMeshBridge.AttachModelWithDynamicLeds(
+                    go, data, Vector3.zero, out mesh, out MsrDynamicLedGroup modLeds,
+                    initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
                 item.LedGroup = modLeds;
             }
             else
             {
-                UnityMeshBridge.AttachMesh(go, data, Vector3.zero, out mesh);
+                UnityMeshBridge.AttachMesh(go, data, Vector3.zero, out mesh, ShadowCastingMode.Off);
             }
             UnityMeshBridge.AddBoxCollider(go, "ColItem", bounds.center, bounds.size);
             AttachItemPhysics(item, mass);
@@ -1012,7 +1049,9 @@ namespace ModularServerRack
             item.MaxQuantity = 1; // Each Firewall Module holds unique Network ID + PIN security state
             item.StackedGeneCollections = new List<GeneCollection>();
 
-            UnityMeshBridge.AttachModelWithDynamicLeds(go, data, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup modLeds, initialLit: false);
+            UnityMeshBridge.AttachModelWithDynamicLeds(
+                go, data, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup modLeds,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             item.LedGroup = modLeds;
 
             UnityMeshBridge.AddBoxCollider(go, "ColItem", bounds.center, bounds.size);

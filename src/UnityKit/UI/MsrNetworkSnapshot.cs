@@ -574,6 +574,29 @@ namespace ModularServerRack.UI
             }
         }
 
+        private static readonly Comparison<MsrRackSnapshot> CompareRacksNatural =
+            (a, b) => MsrSiteNetworkConfig.CompareNaturalNames(a.DisplayName, b.DisplayName);
+        private static readonly Comparison<MsrUnitSnapshot> CompareUnitsByBottomUDesc =
+            (a, b) => b.BottomU.CompareTo(a.BottomU);
+
+        private struct WallboardCacheEntry
+        {
+            public CableNetwork CableNet;
+            public int SimRev;
+            public int HwRev;
+            public float CapturedAt;
+            public MsrNetworkSnapshot Snapshot;
+        }
+
+        private static readonly Dictionary<long, WallboardCacheEntry> WallboardCache =
+            new Dictionary<long, WallboardCacheEntry>(8);
+
+        private static int ComputeCurrentSimRev() =>
+            MsrHypervisorEngine.StateRevision
+            ^ (MsrResearchEngine.ResearchRevision << 12)
+            ^ (MsrGlobalMarketEngine.HistoryRevision << 20)
+            ^ (MsrTradingEngine.TradingRevision << 6);
+
         private static readonly List<long> _scratchRackIds = new List<long>(8);
         private static readonly List<int> _scratchRackCounts = new List<int>(8);
         private static readonly HashSet<long> _seenRackIdsScratch = new HashSet<long>();
@@ -614,7 +637,56 @@ namespace ModularServerRack.UI
             return string.IsNullOrWhiteSpace(disp) ? fallback : disp;
         }
 
-        public static MsrNetworkSnapshot Capture(IComputer computer, IEnumerable<string> extraDefinedGroups = null)
+        public static MsrNetworkSnapshot Capture(
+            IComputer computer, IEnumerable<string> extraDefinedGroups = null, bool includeDetailedSlots = true)
+        {
+            if (!includeDetailedSlots && computer != null && computer.DataCableNetwork != null)
+            {
+                CableNetwork net = computer.DataCableNetwork;
+                bool hasExtraGroups = false;
+                if (extraDefinedGroups != null)
+                {
+                    foreach (string g in extraDefinedGroups)
+                    {
+                        if (!string.IsNullOrWhiteSpace(g)) { hasExtraGroups = true; break; }
+                    }
+                }
+
+                if (!hasExtraGroups)
+                {
+                    int simRev = ComputeCurrentSimRev();
+                    int hwRev = MsrRack12U.HardwareRevision;
+                    float now = Time.unscaledTime;
+                    if (WallboardCache.TryGetValue(net.ReferenceId, out WallboardCacheEntry cached) &&
+                        ReferenceEquals(cached.CableNet, net) &&
+                        cached.SimRev == simRev &&
+                        cached.HwRev == hwRev &&
+                        (now - cached.CapturedAt) < 0.65f &&
+                        cached.Snapshot != null)
+                    {
+                        return cached.Snapshot;
+                    }
+
+                    MsrNetworkSnapshot built = CaptureCore(computer, extraDefinedGroups, includeDetailedSlots: false);
+                    if (WallboardCache.Count >= 32)
+                        WallboardCache.Clear();
+                    WallboardCache[net.ReferenceId] = new WallboardCacheEntry
+                    {
+                        CableNet = net,
+                        SimRev = simRev,
+                        HwRev = hwRev,
+                        CapturedAt = now,
+                        Snapshot = built
+                    };
+                    return built;
+                }
+            }
+
+            return CaptureCore(computer, extraDefinedGroups, includeDetailedSlots);
+        }
+
+        private static MsrNetworkSnapshot CaptureCore(
+            IComputer computer, IEnumerable<string> extraDefinedGroups, bool includeDetailedSlots)
         {
             var snap = new MsrNetworkSnapshot();
             if (computer == null)
@@ -623,9 +695,12 @@ namespace ModularServerRack.UI
                 return snap;
             }
 
-            Thing compThing = computer.AsThing();
-            if (compThing != null && DiegeticLabelKit.TryGetCustomLabel(compThing, out string customLabel))
-                snap.TerminalLabel = customLabel;
+            if (includeDetailedSlots)
+            {
+                Thing compThing = computer.AsThing();
+                if (compThing != null && DiegeticLabelKit.TryGetCustomLabel(compThing, out string customLabel))
+                    snap.TerminalLabel = customLabel;
+            }
 
             snap.SourceCableNetwork = computer.DataCableNetwork;
             snap.CableNetworkId = computer.DataCableNetwork != null ? computer.DataCableNetwork.ReferenceId : 0L;
@@ -637,7 +712,7 @@ namespace ModularServerRack.UI
                 for (int i = 0; i < devices.Count; i++)
                 {
                     if (devices[i] is MsrRack12U rack && rack != null && !rack.IsBeingDestroyed && _seenRackIdsScratch.Add(rack.ReferenceId))
-                        AddRackToSnapshot(rack, snap);
+                        AddRackToSnapshot(rack, snap, includeDetailedSlots);
                 }
             }
 
@@ -646,7 +721,7 @@ namespace ModularServerRack.UI
         }
 
         public static MsrNetworkSnapshot CaptureFromCableNetwork(
-            CableNetwork net, string fallbackName = "NET-01", IEnumerable<string> extraDefinedGroups = null)
+            CableNetwork net, string fallbackName = "NET-01", IEnumerable<string> extraDefinedGroups = null, bool includeDetailedSlots = true)
         {
             var snap = new MsrNetworkSnapshot
             {
@@ -665,7 +740,7 @@ namespace ModularServerRack.UI
                     for (int i = 0; i < devices.Count; i++)
                     {
                         if (devices[i] is MsrRack12U rack && rack != null && !rack.IsBeingDestroyed && _seenRackIdsScratch.Add(rack.ReferenceId))
-                            AddRackToSnapshot(rack, snap);
+                            AddRackToSnapshot(rack, snap, includeDetailedSlots);
                     }
                 }
             }
@@ -674,7 +749,8 @@ namespace ModularServerRack.UI
             return snap;
         }
 
-        public static MsrNetworkSnapshot CaptureSingleRack(MsrRack12U rack, IEnumerable<string> extraDefinedGroups = null)
+        public static MsrNetworkSnapshot CaptureSingleRack(
+            MsrRack12U rack, IEnumerable<string> extraDefinedGroups = null, bool includeDetailedSlots = true)
         {
             var snap = new MsrNetworkSnapshot
             {
@@ -687,16 +763,16 @@ namespace ModularServerRack.UI
             if (rack != null && !rack.IsBeingDestroyed)
             {
                 snap.NetworkName = string.IsNullOrWhiteSpace(rack.DisplayName) ? "LOCAL RACK" : rack.DisplayName;
-                AddRackToSnapshot(rack, snap);
+                AddRackToSnapshot(rack, snap, includeDetailedSlots);
             }
 
             FinalizeSnapshot(snap, preferFirewallName: true, extraDefinedGroups);
             return snap;
         }
 
-        private static void AddRackToSnapshot(MsrRack12U rack, MsrNetworkSnapshot snap)
+        private static void AddRackToSnapshot(MsrRack12U rack, MsrNetworkSnapshot snap, bool includeDetailedSlots = true)
         {
-            MsrRackSnapshot rs = CaptureRack(rack, snap);
+            MsrRackSnapshot rs = CaptureRack(rack, snap, includeDetailedSlots);
             snap.Racks.Add(rs);
 
             if (rs.IsOnline) snap.OnlineRacks++;
@@ -747,7 +823,7 @@ namespace ModularServerRack.UI
         private static void FinalizeSnapshot(
             MsrNetworkSnapshot snap, bool preferFirewallName, IEnumerable<string> extraDefinedGroups = null)
         {
-            snap.Racks.Sort((a, b) => MsrSiteNetworkConfig.CompareNaturalNames(a.DisplayName, b.DisplayName));
+            snap.Racks.Sort(CompareRacksNatural);
 
             // Pick deterministic PrimaryFirewall (prefer online seated Firewall with lowest ReferenceId)
             MsrFirewallModuleItem bestOnline = null;
@@ -860,7 +936,9 @@ namespace ModularServerRack.UI
             }
             else if (snap.ScopeId > 0L)
             {
-                MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.EnsureSiteIdentity(snap.ScopeId);
+                // Pure read-only lookup: NEVER mutate SiteNetworkConfigs from snapshot capture (avoids minting
+                // phantom SITE| entries during CableNetwork.RebuildNetwork / Merge / XmlSaveLoad.LoadWorld!).
+                MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.FindSiteNetworkConfig(snap.ScopeId);
                 snap.SiteNumber = siteCfg != null ? siteCfg.SiteNumber : 0;
                 snap.CustomSiteName = siteCfg != null ? (siteCfg.CustomSiteName ?? string.Empty) : string.Empty;
                 string fwCustom = preferFirewallName && snap.PrimaryFirewall != null
@@ -868,7 +946,10 @@ namespace ModularServerRack.UI
                     : null;
                 snap.NetworkName = siteCfg != null
                     ? siteCfg.GetDisplayName(fwCustom)
-                    : MsrSiteNetworkConfig.FormatDefaultNetworkCode(1);
+                    : (!string.IsNullOrWhiteSpace(fwCustom) &&
+                       !string.Equals(fwCustom, MsrFirewallModuleItem.DefaultNetworkId, StringComparison.OrdinalIgnoreCase)
+                        ? fwCustom
+                        : MsrSiteNetworkConfig.FormatDefaultNetworkCode(1));
             }
             else if (preferFirewallName && snap.PrimaryFirewall != null &&
                      !string.IsNullOrWhiteSpace(snap.PrimaryFirewall.MgmtNetworkId) &&
@@ -1225,7 +1306,7 @@ namespace ModularServerRack.UI
             }
         }
 
-        private static MsrRackSnapshot CaptureRack(MsrRack12U rack, MsrNetworkSnapshot agg)
+        private static MsrRackSnapshot CaptureRack(MsrRack12U rack, MsrNetworkSnapshot agg, bool includeDetailedSlots)
         {
             bool online = rack.IsEffectivelyPowered;
             var rackCap = new MsrRackCapacity
@@ -1262,7 +1343,7 @@ namespace ModularServerRack.UI
                     if (!(board.Structures[i] is MsrRackUnit unit) || unit == null || unit.IsBeingDestroyed)
                         continue;
 
-                    MsrUnitSnapshot us = CaptureUnit(board, unit, agg);
+                    MsrUnitSnapshot us = CaptureUnit(board, unit, agg, includeDetailedSlots);
                     rs.Units.Add(us);
                     rs.UsedU += us.SpanU;
 
@@ -1306,7 +1387,7 @@ namespace ModularServerRack.UI
                 }
 
                 // Sort top-to-bottom (U11 down to U0)
-                rs.Units.Sort((a, b) => b.BottomU.CompareTo(a.BottomU));
+                rs.Units.Sort(CompareUnitsByBottomUDesc);
             }
 
             rack.Thermal.ApplyPowerFromCapacity(rack, in rackCap);
@@ -1317,7 +1398,7 @@ namespace ModularServerRack.UI
             return rs;
         }
 
-        private static MsrUnitSnapshot CaptureUnit(RackRailBoard board, MsrRackUnit unit, MsrNetworkSnapshot agg)
+        private static MsrUnitSnapshot CaptureUnit(RackRailBoard board, MsrRackUnit unit, MsrNetworkSnapshot agg, bool includeDetailedSlots)
         {
             int bottomU = ResolveBottomU(board, unit);
             int spanU = Mathf.Clamp(unit.SpanUnits, 1, 4);
@@ -1349,7 +1430,8 @@ namespace ModularServerRack.UI
                 us.MaintenanceDrainProgress01 = mRec != null ? mRec.DrainFraction : 0f;
                 us.HostedLiveCustVms = MsrHypervisorEngine.GetHostedLiveCustVms(compute.ReferenceId);
                 us.AffinityRole = MsrHypervisorEngine.GetHostAffinityRole(compute.ReferenceId);
-                CaptureComputeSlots(compute, us, agg);
+                if (includeDetailedSlots)
+                    CaptureComputeSlots(compute, us, agg);
                 us.Specs = MsrHardwareSpecs.ComputeUnitCapacity(unit);
             }
             else if (unit is MsrBladeChassis4U enclosure)
@@ -1358,7 +1440,7 @@ namespace ModularServerRack.UI
                 agg.BladeEnclosures++;
                 us.TotalSlots = MsrBladeChassis4U.BayCount;
                 us.Blades = new MsrUnitSnapshot[MsrBladeChassis4U.BayCount];
-                CaptureBladeEnclosure(enclosure, us, agg);
+                CaptureBladeEnclosure(enclosure, us, agg, includeDetailedSlots);
                 us.LanPortDemand = us.SeatedBladeCount > 0 ? 4 : 0;
                 agg.ManagedLanPorts += us.LanPortDemand;
             }
@@ -1368,15 +1450,25 @@ namespace ModularServerRack.UI
                 agg.StorageServers++;
                 agg.ManagedLanPorts++;
                 us.TotalSlots = MsrStorageServer.DriveBayCount;
-                CaptureStorageSlots(storage, us, agg);
                 us.Specs = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+                if (includeDetailedSlots)
+                {
+                    CaptureStorageSlots(storage, us, agg);
+                }
+                else
+                {
+                    us.WarnDriveCount = us.Specs.WarnDriveCount;
+                    us.FailedDriveCount = us.Specs.FailedDriveCount;
+                    agg.WarnSsds += us.Specs.WarnDriveCount;
+                    agg.FailedSsds += us.Specs.FailedDriveCount;
+                }
             }
             else if (unit is MsrNetworkChassis net)
             {
                 us.Kind = MsrUnitKind.Network1U;
                 agg.NetworkChassis++;
                 us.TotalSlots = MsrNetworkChassis.ModuleBayCount;
-                CaptureNetworkSlots(net, us, agg);
+                CaptureNetworkSlots(net, us, agg, includeDetailedSlots);
                 us.Specs = MsrHardwareSpecs.ComputeUnitCapacity(unit);
             }
             else if (unit is MsrBlankingPlate)
@@ -1392,7 +1484,7 @@ namespace ModularServerRack.UI
             return us;
         }
 
-        private static void CaptureBladeEnclosure(MsrBladeChassis4U enclosure, MsrUnitSnapshot encSnap, MsrNetworkSnapshot agg)
+        private static void CaptureBladeEnclosure(MsrBladeChassis4U enclosure, MsrUnitSnapshot encSnap, MsrNetworkSnapshot agg, bool includeDetailedSlots)
         {
             var encCap = new MsrUnitCapacity();
             for (int bay = 0; bay < MsrBladeChassis4U.BayCount; bay++)
@@ -1441,40 +1533,43 @@ namespace ModularServerRack.UI
                 encCap.RamDeltaWatts += bCap.RamDeltaWatts;
                 encCap.GpuDeltaWatts += bCap.GpuDeltaWatts;
 
-                int[] rawHashes = blade.InstalledComponentHashes;
-                int slotCount = blade.ComponentSlotCount;
-                int[] hashes = (rawHashes != null && rawHashes.Length == slotCount)
-                    ? rawHashes
-                    : blade.NormalizeHashes(rawHashes);
-
-                for (int i = 0; i < hashes.Length; i++)
+                if (includeDetailedSlots)
                 {
-                    MsrComponentKind expected = blade.GetExpectedKindForSlot(i);
-                    string label = expected == MsrComponentKind.Cpu
-                        ? GetSlotLabel(_cpuSlotLabels, "CPU ", i + 1)
-                        : expected == MsrComponentKind.Ram
-                            ? GetSlotLabel(_ramSlotLabels, "RAM ", i - blade.CpuSlotCount + 1)
-                            : GetSlotLabel(_gpuSlotLabels, "GPU ", i - blade.CpuSlotCount - blade.RamSlotCount + 1);
+                    int[] rawHashes = blade.InstalledComponentHashes;
+                    int slotCount = blade.ComponentSlotCount;
+                    int[] hashes = (rawHashes != null && rawHashes.Length == slotCount)
+                        ? rawHashes
+                        : blade.NormalizeHashes(rawHashes);
 
-                    var ss = new MsrSlotSnapshot
+                    for (int i = 0; i < hashes.Length; i++)
                     {
-                        SlotIndex = i,
-                        SlotLabel = label,
-                        ExpectedKind = expected
-                    };
+                        MsrComponentKind expected = blade.GetExpectedKindForSlot(i);
+                        string label = expected == MsrComponentKind.Cpu
+                            ? GetSlotLabel(_cpuSlotLabels, "CPU ", i + 1)
+                            : expected == MsrComponentKind.Ram
+                                ? GetSlotLabel(_ramSlotLabels, "RAM ", i - blade.CpuSlotCount + 1)
+                                : GetSlotLabel(_gpuSlotLabels, "GPU ", i - blade.CpuSlotCount - blade.RamSlotCount + 1);
 
-                    if (hashes[i] != 0 && Prefab.Find(hashes[i]) is MsrComponentItem comp)
-                    {
-                        ss.InstalledKind = comp.Kind;
-                        ss.InstalledTier = comp.Tier;
-                        ss.InstalledName = ResolveFastDisplayName(comp, comp.PrefabName);
-                        bs.PopulatedSlots++;
-                        RecordTier(agg, comp.Tier);
-                        if (comp.Kind == MsrComponentKind.Cpu) { bs.CpuCount++; encSnap.CpuCount++; agg.TotalCpus++; }
-                        else if (comp.Kind == MsrComponentKind.Ram) { bs.RamCount++; encSnap.RamCount++; agg.TotalRams++; }
-                        else if (comp.Kind == MsrComponentKind.Gpu) { bs.GpuCount++; encSnap.GpuCount++; agg.TotalGpus++; }
+                        var ss = new MsrSlotSnapshot
+                        {
+                            SlotIndex = i,
+                            SlotLabel = label,
+                            ExpectedKind = expected
+                        };
+
+                        if (hashes[i] != 0 && Prefab.Find(hashes[i]) is MsrComponentItem comp)
+                        {
+                            ss.InstalledKind = comp.Kind;
+                            ss.InstalledTier = comp.Tier;
+                            ss.InstalledName = ResolveFastDisplayName(comp, comp.PrefabName);
+                            bs.PopulatedSlots++;
+                            RecordTier(agg, comp.Tier);
+                            if (comp.Kind == MsrComponentKind.Cpu) { bs.CpuCount++; encSnap.CpuCount++; agg.TotalCpus++; }
+                            else if (comp.Kind == MsrComponentKind.Ram) { bs.RamCount++; encSnap.RamCount++; agg.TotalRams++; }
+                            else if (comp.Kind == MsrComponentKind.Gpu) { bs.GpuCount++; encSnap.GpuCount++; agg.TotalGpus++; }
+                        }
+                        bs.Slots.Add(ss);
                     }
-                    bs.Slots.Add(ss);
                 }
 
                 encSnap.Blades[bay] = bs;
@@ -1576,10 +1671,23 @@ namespace ModularServerRack.UI
             }
         }
 
-        private static void CaptureNetworkSlots(MsrNetworkChassis net, MsrUnitSnapshot us, MsrNetworkSnapshot agg)
+        private static void CaptureNetworkSlots(MsrNetworkChassis net, MsrUnitSnapshot us, MsrNetworkSnapshot agg, bool includeDetailedSlots)
         {
             if (net.Slots == null) return;
             int count = Math.Min(net.Slots.Count, MsrNetworkChassis.ModuleBayCount);
+            if (!includeDetailedSlots)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if (net.Slots[i]?.Get() is MsrFirewallModuleItem fw && !fw.IsBeingDestroyed)
+                    {
+                        us.FirewallCount++;
+                        agg.TotalFirewallModules++;
+                        agg.InstalledFirewalls.Add(fw);
+                    }
+                }
+                return;
+            }
             for (int i = 0; i < count; i++)
             {
                 var ss = ReadSlot(net.Slots[i], i, GetSlotLabel(_modSlotLabels, "MOD BAY ", i + 1), MsrComponentKind.None);

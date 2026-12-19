@@ -19,8 +19,10 @@ namespace ModularServerRack.Simulation
         [HarmonyWrapSafe]
         private static void Postfix()
         {
-            MsrHypervisorEngine.UpdateFrame(Time.deltaTime);
-            MsrRackAudioSystem.UpdateFrame(Time.deltaTime);
+            float dt = Time.deltaTime;
+            MsrRack12U.TickAllRacksFrame(dt);
+            MsrHypervisorEngine.UpdateFrame(dt);
+            MsrRackAudioSystem.UpdateFrame(dt);
         }
     }
 

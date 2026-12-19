@@ -312,13 +312,18 @@ namespace ModularServerRack.Simulation
             for (int bi = 0; bi < all.Count; bi++)
                 MsrNetworkBridgeMergeService.EvaluateBucketBridgeState(all[bi]);
 
-            // Pass 1.6: Assign deterministic persistent SiteNumbers (NET-01, NET-02, ...) in ascending ScopeId order
+            // Pass 1.6: Assign deterministic persistent SiteNumbers (NET-01, NET-02, ...) in ascending ScopeId order.
+            // Wait 1 s after world load before minting brand-new site IDs so all late-settling cables/devices attach first.
             if (all.Count > 1)
                 all.Sort((a, b) => a.ScopeId.CompareTo(b.ScopeId));
+            bool allowMintNewSite = MsrHypervisorContext.WorldLoadGraceRemainingSec <= 2.0f;
             for (int bi = 0; bi < all.Count; bi++)
             {
                 if (all[bi].ScopeId > 0L && !all[bi].HasPendingBridgeMerge)
-                    MsrHypervisorContext.EnsureSiteIdentity(all[bi].ScopeId);
+                {
+                    if (allowMintNewSite || MsrHypervisorContext.FindSiteNetworkConfig(all[bi].ScopeId) != null)
+                        MsrHypervisorContext.EnsureSiteIdentity(all[bi].ScopeId);
+                }
             }
 
             // V1/V2 -> V3 one-time migration guard: runs AFTER RebindBridgedNetworkPolicies so an explicit

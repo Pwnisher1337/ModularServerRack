@@ -12,6 +12,7 @@ using HarmonyLib;
 using ModularServerRack.Models;
 using ProcMeshKit;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace ModularServerRack
 {
@@ -217,9 +218,10 @@ namespace ModularServerRack
             MeshRenderer skeletonMr = UnityMeshBridge.AttachMesh(skeletonGo, skeletonData, Grid2x2Offset, out _);
             skeletonGo.SetActive(false);
 
-            // Stage 1 Completed chassis + auto-split power-driven DynamicLeds
+            // Stage 1 Completed chassis (ShadowCastingMode.Off; lightweight 60-tri ShadowProxy casts exact silhouette!)
             MeshRenderer completedMr = UnityMeshBridge.AttachModelWithDynamicLeds(
-                go, data, Grid2x2Offset, out Mesh bodyMesh, out MsrDynamicLedGroup rackLeds, initialLit: false);
+                go, data, Grid2x2Offset, out Mesh bodyMesh, out MsrDynamicLedGroup rackLeds,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             rack.LedGroup = rackLeds;
 
             // Structural outer shell colliders derived from RackSpecs (exact corner post width so Server ears & handles are never blocked!)
@@ -231,6 +233,11 @@ namespace ModularServerRack
             float hw = RackSpecs.RackWidth * 0.5f;
             float hd = RackSpecs.RackDepth * 0.5f;
             float postColW = RackSpecs.PostWidth - 0.004f; // Inner face stays clear outside +-0.386m server ears
+
+            // Single-submesh GPU-instanced ShadowsOnly hull (starts with empty-rack mask 0; MsrRack12U swaps in
+            // the cached occupancy-matched mesh automatically as servers/blanking plates are mounted or removed!)
+            Mesh emptyShadowMesh = UnityMeshBridge.GetOrCreateRackShadowProxyMesh(0L, Grid2x2Offset);
+            GameObject shadowProxyGo = UnityMeshBridge.AttachShadowProxyMesh(go, emptyShadowMesh);
 
             Collider boxBase = UnityMeshBridge.AddBoxCollider(go, "ColBase", new Vector3(0.25f, RackSpecs.BaseDeckTopY * 0.5f, 0.25f), new Vector3(RackSpecs.RackWidth, RackSpecs.BaseDeckTopY, 0.88f));
             Collider boxTop = UnityMeshBridge.AddBoxCollider(go, "ColTop", new Vector3(0.25f, capMidY, 0.25f), new Vector3(RackSpecs.RackWidth, RackSpecs.TopCapHeight, RackSpecs.RackDepth));
@@ -268,15 +275,20 @@ namespace ModularServerRack
             var frameLinkedObjects = new List<GameObject> { skeletonGo };
             var completedLinkedObjects = new List<GameObject>();
             if (rackLeds != null) completedLinkedObjects.Add(rackLeds.gameObject);
+            if (shadowProxyGo != null) completedLinkedObjects.Add(shadowProxyGo);
 
             // Native Stationeers glowing animated Power Switch (cloned live from BatteryLarge / TransformerSmall)
-            // Mounted horizontally (matching Station Battery orientation) inside the right side of the 0.748m recessed fascia!
+            // Mounted horizontally inside the right side of the 0.748m recessed fascia:
+            // SwitchBaseNoShadow back sits at localY = -0.01002 (* 0.64 = +6.41mm into +Z), so Z = -hd - 0.0105f
+            // embeds the bezel back 0.9mm cleanly into the -hd - 0.0050 dark cavity backing (zero air gap!)
+            // while aligning the bezel front (-hd - 0.0097) flush with the nameplate & pilot lamp collars.
             float fasciaY = capMidY - 0.002f;
+            const float switchLocalZOffset = -0.0105f;
             BoxCollider swCol;
             if (VanillaKitbash.TryCloneVanillaPowerSwitch(
                     sourcePrefabs,
                     rack,
-                    new Vector3(Grid2x2Offset.x + 0.295f, fasciaY, Grid2x2Offset.z - hd - 0.0165f),
+                    new Vector3(Grid2x2Offset.x + 0.295f, fasciaY, Grid2x2Offset.z - hd + switchLocalZOffset),
                     Quaternion.AngleAxis(90f, Vector3.forward) * Quaternion.Euler(90f, 180f, 0f),
                     Vector3.one * 0.64f,
                     out Objects.SwitchOnOff clonedSwitch,
@@ -291,7 +303,7 @@ namespace ModularServerRack
                 // Headless / fallback trigger collider
                 var swGo = new GameObject("SwitchOnOff");
                 swGo.transform.SetParent(go.transform, worldPositionStays: false);
-                swGo.transform.localPosition = new Vector3(Grid2x2Offset.x + 0.295f, fasciaY, Grid2x2Offset.z - hd - 0.0165f);
+                swGo.transform.localPosition = new Vector3(Grid2x2Offset.x + 0.295f, fasciaY, Grid2x2Offset.z - hd + switchLocalZOffset);
                 swGo.layer = go.layer;
                 swCol = swGo.AddComponent<BoxCollider>();
                 swCol.isTrigger = true;
@@ -451,7 +463,8 @@ namespace ModularServerRack
             InitRackUnitDefaults(unit);
 
             MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
-                go, data, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup ledGroup, initialLit: false);
+                go, data, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
             unit.LedGroup = ledGroup;
 
             GameObject badgeGo = null;
@@ -704,12 +717,26 @@ namespace ModularServerRack
     [HarmonyPatch(typeof(Thing), nameof(Thing.DisplayName), MethodType.Getter)]
     internal static class ThingDisplayNamePatch
     {
+        private static Dictionary<int, string> _displayNamesByHash;
+
+        private static Dictionary<int, string> GetHashLookup()
+        {
+            if (_displayNamesByHash != null) return _displayNamesByHash;
+            var map = new Dictionary<int, string>(MsrPrefabNames.DisplayNames.Count * 2);
+            foreach (var kv in MsrPrefabNames.DisplayNames)
+                map[Animator.StringToHash(kv.Key)] = kv.Value;
+            _displayNamesByHash = map;
+            return map;
+        }
+
         [HarmonyPostfix]
         [HarmonyWrapSafe]
         private static void Postfix(Thing __instance, ref string __result)
         {
-            if (__instance == null || string.IsNullOrEmpty(__instance.PrefabName)) return;
-            if (MsrPrefabNames.DisplayNames.TryGetValue(__instance.PrefabName, out string fallbackPretty))
+            if (__instance == null) return;
+            int hash = __instance.PrefabHash;
+            if (hash == 0) return;
+            if (GetHashLookup().TryGetValue(hash, out string fallbackPretty))
             {
                 bool hasLocalized = !string.IsNullOrEmpty(__result) &&
                     !__result.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase);

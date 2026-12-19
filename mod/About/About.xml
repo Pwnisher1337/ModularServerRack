@@ -3,10 +3,10 @@
   <Name>Modular Server Rack</Name>
   <Author>Pwnisher1337</Author>
   <ModID>ModularServerRack</ModID>
-  <Version>0.8.0</Version>
+  <Version>0.9.0</Version>
   <WorkshopHandle>3855871126</WorkshopHandle>
   <ModSide>Both</ModSide>
-  <Description>[h1]Modular Server Rack — Early Alpha (v0.8.0)[/h1]
+  <Description>[h1]Modular Server Rack — Early Alpha (v0.9.0)[/h1]
 [i]Active Early Alpha — feedback and screenshots are always welcome![/i]
 
 Give your power grids, cooling loops, and landing pads a new purpose. [b]Modular Server Rack[/b] lets you assemble, wire, cool, and operate living off-world datacenters in Stationeers — scaling from a single starter rack into full multi-screen control rooms and orbital supply networks.
@@ -16,7 +16,7 @@ Connect your datacenter directly to your base's [b]Landing Pads, Hangars, Vendin
 [list]
 [*][b]Faction Trade Clearances:[/b] Complete qualification contracts for Stationeers' corporations on your servers to commission dedicated orbital freight routes.
 [*][b]On-Demand Cargo Shuttles:[/b] Order exact supplies — from raw ores and base kits to rare botanicals, bulk gases, and specialized gear — delivered by automated shuttles directly into your pad's vending machines or gas network.
-[*][b]Pad &amp; Hangar Engineering:[/b] Expand from small landing pads to pressurized hangars and heavy pads as you unlock higher-tier faction routes.
+[*][b]Pad &amp; Hangar Engineering:[/b] Expand from small landing pads to pressurized hangars and heavy pads as you unlock higher-tier faction routes, with optional per-pad [b]Hangar Control[/b] clearance gates and native IC10 pad automation.
 [/list]
 
 [h2]Racks &amp; Workbenches[/h2]
@@ -69,7 +69,7 @@ Unlock higher hardware tiers live in the Electronics Printer through R&amp;D ([b
 [h2]In-Game Guide &amp; Source[/h2]
 Press [b]F1[/b] in-game to browse full hardware specs and recipes in [b]Stationpedia[/b].
 Open source on GitHub (including custom XML contract docs): [url=https://github.com/Pwnisher1337/ModularServerRack]https://github.com/Pwnisher1337/ModularServerRack[/url]</Description>
-  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.8.0)</color></b>
+  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.9.0)</color></b>
 <i>Active Early Alpha — feedback and screenshots are always welcome!</i>
 
 Turn a sealed wing of your base into a living off-world datacenter — hosting faction contracts, running R&D labs, and operating orbital freight shuttles straight to your landing pads.

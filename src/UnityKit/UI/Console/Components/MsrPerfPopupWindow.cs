@@ -83,7 +83,8 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.Badge($"VMs {MsrPerfProfiler.LastVmCount}+{MsrPerfProfiler.LastRdVmCount}RD", MsrImGuiStyle.StatusOk);
 
                 float sp = ImGui.GetStyle().ItemSpacing.x;
-                float rightW = MsrImGuiWidgets.MeasureButtonWidth("UI Kit") + sp +
+                float rightW = MsrImGuiWidgets.MeasureButtonWidth("3D HUD") + sp +
+                               MsrImGuiWidgets.MeasureButtonWidth("UI Kit") + sp +
                                MsrImGuiWidgets.MeasureButtonWidth("Log Now") + sp +
                                MsrImGuiWidgets.MeasureButtonWidth("Reset") + sp +
                                MsrImGuiWidgets.MeasureButtonWidth("Close") + 4f;
@@ -92,6 +93,19 @@ namespace ModularServerRack.UI
                     ImGui.SameLine();
                     MsrImGuiWidgets.AlignRight(rightW, minGap: 6f);
                 }
+
+                if (MsrImGuiWidgets.Button("3D HUD##PerfWalkHud", MsrRenderPerfMonitor.ShowWalkAroundHud ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                {
+                    MsrRenderPerfMonitor.ShowWalkAroundHud = !MsrRenderPerfMonitor.ShowWalkAroundHud;
+                    if (MsrRenderPerfMonitor.ShowWalkAroundHud)
+                    {
+                        MsrRenderPerfMonitor.ScanSceneNow();
+                        _feedback.Show("3D Perf HUD enabled — close Console, face your racks & press F8 for a clean 5s capture.", 5f, MsrImGuiStyle.AccentCyan);
+                    }
+                }
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint("Toggle compact click-through 3D Perf HUD so you can close the Console and press F8 to benchmark lights ON vs OFF.");
+                ImGui.SameLine();
 
                 // Developer UI Kit gallery (design tokens + every shared component, for in-game font checks)
                 if (MsrImGuiWidgets.Button("UI Kit##PerfUiKit", ctx.ComponentGallery.IsOpen ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
@@ -249,10 +263,200 @@ namespace ModularServerRack.UI
                     });
 
                 ImGui.Spacing();
+                DrawRenderAndLightingSection();
+
+                ImGui.Spacing();
                 DrawHarmonyPatchAuditSection();
             }
 
             ImGui.End();
+        }
+
+        private void DrawRenderAndLightingSection()
+        {
+            MsrSceneRenderSnapshot s = MsrRenderPerfMonitor.SceneSnapshot;
+            MsrEngineCountersSnapshot c = MsrRenderPerfMonitor.LatestCounters;
+
+            Vector4 stripe = MsrRenderPerfMonitor.AvgFrameMs > 20f ? MsrImGuiStyle.StatusErr
+                           : MsrRenderPerfMonitor.AvgFrameMs > 12f ? MsrImGuiStyle.StatusWarn
+                           : MsrImGuiStyle.AccentCyan;
+
+            MsrImGuiWidgets.FramedCard(
+                "PerfRenderLightsCard",
+                MsrImGuiStyle.CardBg,
+                MsrImGuiStyle.Border,
+                stripe,
+                4f,
+                padR =>
+                {
+                    float w = Mathf.Max(180f, ImGui.GetContentRegionAvail().x - padR);
+                    MsrImGuiWidgets.Badge("3D RENDERING, LIGHTS & SHADOWS", stripe);
+                    ImGui.SameLine();
+
+                    if (MsrUiRuntime.IsPreviewMode)
+                    {
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Live 3D scene counters run in-game.");
+                        return;
+                    }
+
+                    string fpsText = $"{MsrRenderPerfMonitor.AvgFps:F1} FPS  ({MsrRenderPerfMonitor.AvgFrameMs:F2} ms avg · P95 {MsrRenderPerfMonitor.P95FrameMs:F2} · 1% {MsrRenderPerfMonitor.OnePercentLowFps:F0} FPS)";
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, fpsText, Mathf.Max(120f, w - 260f));
+
+                    // Action buttons: 5s Benchmark + Rescan
+                    string benchLabel = MsrRenderPerfMonitor.IsBenchmarkWarmup
+                        ? $"Warmup {MsrRenderPerfMonitor.BenchmarkRemainingSec:F1}s... (Cancel)##PerfBenchBtn"
+                        : MsrRenderPerfMonitor.IsBenchmarkRecording
+                            ? $"Recording {MsrRenderPerfMonitor.BenchmarkRemainingSec:F1}s... (Cancel)##PerfBenchBtn"
+                            : "Start 5s Benchmark##PerfBenchBtn";
+                    if (MsrImGuiWidgets.Button(benchLabel, MsrRenderPerfMonitor.IsBenchmarkIdle ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneOrange))
+                    {
+                        if (MsrRenderPerfMonitor.IsBenchmarkIdle)
+                        {
+                            MsrRenderPerfMonitor.StartBenchmark();
+                            _feedback.Show("Starting 5s benchmark (1.5s warmup) — hold camera still or enable 3D HUD & close Console.", 4f, MsrImGuiStyle.AccentCyan);
+                        }
+                        else
+                        {
+                            MsrRenderPerfMonitor.CancelBenchmark();
+                        }
+                    }
+                    ImGui.SameLine();
+                    if (MsrImGuiWidgets.Button("Rescan Scene##PerfRescan3D", MsrImGuiStyle.ToneDark))
+                        MsrRenderPerfMonitor.ScanSceneNow();
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Tip: enable 3D HUD, close Console, press F8 for zero-UI captures.");
+
+                    if (s.HasData)
+                    {
+                        if (s.VSyncCount > 0)
+                        {
+                            MsrImGuiWidgets.TextColored(
+                                MsrImGuiStyle.StatusWarn,
+                                $"VSync = {s.VSyncCount} (Quality: {s.QualityName}) — disable VSync/FPS cap temporarily so GPU gains aren't capped.");
+                        }
+                        else
+                        {
+                            MsrImGuiWidgets.TextColored(
+                                MsrImGuiStyle.TextMuted,
+                                $"Quality: {s.QualityName} · ShadowRes: {s.ShadowResolutionName} · Cascades: {s.ShadowCascades} · VSync: OFF");
+                        }
+
+                        MsrImGuiWidgets.TextColored(
+                            s.ShadowPointLights >= 4 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextPrimary,
+                            $"Active Scene Lights: {s.TotalLights} total · {s.ShadowLights} shadow-casting ({s.NearbyShadowLights} within 20m) — {s.ShadowPointLights} Point (×6) + {s.ShadowSpotLights} Spot + {s.ShadowDirLights} Dir (×{s.ShadowCascades}) ≈ {s.EstimatedShadowPasses} shadow passes/frame");
+
+                        if (c.HasDrawCalls || c.HasSetPass || c.HasShadowCasters || c.HasTriangles || c.HasGcAlloc || c.HasMainThread || c.HasRenderThread)
+                        {
+                            string eng = "Unity Engine: ";
+                            if (c.HasDrawCalls)     eng += $"Draws {c.DrawCalls} · ";
+                            if (c.HasSetPass)       eng += $"SetPass {c.SetPassCalls} · ";
+                            if (c.HasShadowCasters) eng += $"ShadowCasters {c.ShadowCasters} · ";
+                            if (c.HasTriangles)     eng += $"Tris {c.Triangles:N0} · ";
+                            if (c.HasGcAlloc)       eng += $"GC {c.GcAllocKb:F1} KB/f · ";
+                            if (c.HasMainThread)    eng += $"Main {c.MainThreadMs:F2}ms · ";
+                            if (c.HasRenderThread)  eng += $"Render {c.RenderThreadMs:F2}ms · ";
+                            if (eng.EndsWith(" · ")) eng = eng.Substring(0, eng.Length - 3);
+                            MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, eng);
+                        }
+                        else
+                        {
+                            MsrImGuiWidgets.TextColored(
+                                MsrImGuiStyle.TextMuted,
+                                "Unity ProfilerRecorder render counters not exposed in this player build — using Frame ms + live scene breakdown below.");
+                        }
+
+                        ImGui.Spacing();
+
+                        // MSR Shadow & Geometry Breakdown Table
+                        ImGuiTableFlags tblFlags = ImGuiTableFlags.Borders | ImGuiTableFlags.RowBg |
+                                                   ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+                        if (ImGui.BeginTable("##PerfMsr3dTbl", 6, tblFlags))
+                        {
+                            ImGui.TableSetupColumn("MSR Category", ImGuiTableColumnFlags.WidthStretch, 1.40f);
+                            ImGui.TableSetupColumn("Renderers", ImGuiTableColumnFlags.WidthFixed, 72f);
+                            ImGui.TableSetupColumn("Vis. Submesh", ImGuiTableColumnFlags.WidthFixed, 88f);
+                            ImGui.TableSetupColumn("Sh. Casters", ImGuiTableColumnFlags.WidthFixed, 82f);
+                            ImGui.TableSetupColumn("Sh. Submesh", ImGuiTableColumnFlags.WidthFixed, 88f);
+                            ImGui.TableSetupColumn("Shadow Tris", ImGuiTableColumnFlags.WidthFixed, 96f);
+                            ImGui.TableHeadersRow();
+
+                            float rowH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 5f);
+                            DrawCategoryRow($"12U Racks ({s.ActiveRacks} tot / {s.NearbyRacks} near)", s.CatRacks, rowH, false);
+                            DrawCategoryRow("Mounted Units (1U/2U/4U)", s.CatMountedUnits, rowH, false);
+                            DrawCategoryRow("Seated Blades (S1/G1/H2)", s.CatBlades, rowH, false);
+                            DrawCategoryRow("Slotted SSDs & Net Modules", s.CatSlottedParts, rowH, false);
+                            DrawCategoryRow($"Workbenches ({s.Workbenches})", s.CatWorkbenches, rowH, false);
+
+                            ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
+                            ImGui.TableSetColumnIndex(0); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "  ↳ DynamicLeds (subset above)");
+                            ImGui.TableSetColumnIndex(1); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, s.MsrLedRenderers.ToString());
+                            ImGui.TableSetColumnIndex(2); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, s.MsrLedSubmeshes.ToString());
+                            ImGui.TableSetColumnIndex(3); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "0");
+                            ImGui.TableSetColumnIndex(4); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "0");
+                            ImGui.TableSetColumnIndex(5); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"{s.MsrLedTris:N0} vis");
+
+                            ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
+                            ImGui.TableSetColumnIndex(0); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "3D TextMesh Nameplates");
+                            ImGui.TableSetColumnIndex(1); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, $"{s.MsrVisibleNameplates}/{s.MsrTotalNameplates}");
+                            ImGui.TableSetColumnIndex(2); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, s.MsrVisibleNameplates.ToString());
+                            ImGui.TableSetColumnIndex(3); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "0");
+                            ImGui.TableSetColumnIndex(4); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "0");
+                            ImGui.TableSetColumnIndex(5); MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Cutout PBR");
+
+                            var totalCat = new MsrRenderCategoryStats
+                            {
+                                Renderers = s.MsrRenderers,
+                                VisibleSubmeshes = s.MsrVisibleSubmeshes,
+                                VisibleTris = s.MsrVisibleTris,
+                                ShadowCasters = s.MsrShadowCasters,
+                                ShadowSubmeshes = s.MsrShadowSubmeshes,
+                                ShadowTris = s.MsrShadowTris
+                            };
+                            DrawCategoryRow("TOTAL MSR MESHES", totalCat, rowH, true);
+
+                            ImGui.EndTable();
+                        }
+                    }
+
+                    // Benchmark Run 1 vs Run 2 Comparison
+                    MsrBenchmarkResult last = MsrRenderPerfMonitor.LastRun;
+                    MsrBenchmarkResult prev = MsrRenderPerfMonitor.PreviousRun;
+                    if (last.Valid)
+                    {
+                        ImGui.Spacing();
+                        MsrImGuiWidgets.TextColored(
+                            MsrImGuiStyle.TextPrimary,
+                            $"Last Bench #{last.RunIndex} ({last.FrameCount} frames): {last.AvgFrameMs:F2} ms avg · P95 {last.P95FrameMs:F2} · 1% Low {last.OnePercentLowFps:F1} FPS · {last.ShadowLights} shadow lights ({last.EstimatedShadowPasses} passes)");
+                        if (prev.Valid)
+                        {
+                            float dMs = last.AvgFrameMs - prev.AvgFrameMs;
+                            float dP99 = last.P99FrameMs - prev.P99FrameMs;
+                            float pct = prev.AvgFrameMs > 0.01f ? (dMs / prev.AvgFrameMs) * 100f : 0f;
+                            Vector4 dCol = dMs < -0.25f ? MsrImGuiStyle.StatusOk
+                                         : dMs > 0.25f  ? MsrImGuiStyle.StatusErr
+                                         : MsrImGuiStyle.TextSecondary;
+                            MsrImGuiWidgets.TextColored(
+                                dCol,
+                                $"Delta #{prev.RunIndex} → #{last.RunIndex}: Avg {dMs:+0.00;-0.00;0.00} ms ({pct:+0.0;-0.0;0.0}%) · P99 {dP99:+0.00;-0.00;0.00} ms · Shadow Lights {last.ShadowLights - prev.ShadowLights:+0;-0;0} · MSR ShTris {last.MsrShadowTris - prev.MsrShadowTris:+#,0;-#,0;0}");
+                        }
+                    }
+                });
+        }
+
+        private static void DrawCategoryRow(string label, MsrRenderCategoryStats cat, float rowH, bool boldHighlight)
+        {
+            Vector4 col = boldHighlight ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextPrimary;
+            Vector4 valCol = boldHighlight ? MsrImGuiStyle.AccentOrange
+                           : cat.ShadowTris >= 50000 ? MsrImGuiStyle.StatusWarn
+                           : MsrImGuiStyle.TextSecondary;
+
+            ImGui.TableNextRow(ImGuiTableRowFlags.None, rowH);
+            ImGui.TableSetColumnIndex(0); MsrImGuiWidgets.TextColored(col, label);
+            ImGui.TableSetColumnIndex(1); MsrImGuiWidgets.TextColored(valCol, cat.Renderers.ToString());
+            ImGui.TableSetColumnIndex(2); MsrImGuiWidgets.TextColored(valCol, cat.VisibleSubmeshes.ToString());
+            ImGui.TableSetColumnIndex(3); MsrImGuiWidgets.TextColored(valCol, cat.ShadowCasters.ToString());
+            ImGui.TableSetColumnIndex(4); MsrImGuiWidgets.TextColored(valCol, cat.ShadowSubmeshes.ToString());
+            ImGui.TableSetColumnIndex(5); MsrImGuiWidgets.TextColored(valCol, $"{cat.ShadowTris:N0}");
         }
 
         private void RefreshHarmonyAudit()

@@ -339,6 +339,7 @@ namespace ModularServerRack.Simulation
             try
             {
                 MsrHypervisorContext.ResetAll();
+                MsrHypervisorContext.WorldLoadGraceRemainingSec = 3.0f;
                 string[] lines = payload.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 ImportCoreSerializedLines(lines, allowTelemetry: false);
 

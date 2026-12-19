@@ -13,7 +13,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DebugType>portable</DebugType>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
 
     <!-- Override via Directory.Build.props.user, STATIONEERS_DIR env var, or -p:StationeersDir=... -->
     <StationeersDir Condition="'$(StationeersDir)' == '' and '$(STATIONEERS_DIR)' != ''">$(STATIONEERS_DIR)</StationeersDir>

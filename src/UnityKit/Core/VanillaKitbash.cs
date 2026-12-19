@@ -23,11 +23,24 @@ namespace ModularServerRack
         private const int ThumbnailResolution = 512;
         private static readonly Vector3 OffWorldStudioPos = new Vector3(1150f, 1150f, 1150f);
 
+        public const int PaletteTexWidth = 32;
+        public const int LedAtlasWidth = 4;
+
+        public enum PbrPaletteBucket
+        {
+            None = 0,
+            Matte = 1,
+            Satin = 2,
+            Metal = 3
+        }
+
         private static readonly Dictionary<MaterialRole, Material> RoleMaterials = new Dictionary<MaterialRole, Material>();
         private static readonly Dictionary<MaterialRole, Material> UnlitLedMaterials = new Dictionary<MaterialRole, Material>();
         private static readonly Dictionary<Material, Material> MattePaintCache = new Dictionary<Material, Material>();
         private static readonly Dictionary<Material, Material> MatteSourceCache = new Dictionary<Material, Material>();
         private static MaterialPropertyBlock _paintSyncMpb;
+        private static Texture2D _paletteAlbedoTex;
+        private static readonly Material[] LedStateMaterials = new Material[16];
         private static readonly Dictionary<string, (Mesh mesh, Material[] materials)> CroppedLugCache =
             new Dictionary<string, (Mesh, Material[])>();
 
@@ -36,6 +49,10 @@ namespace ModularServerRack
 
         public static Material PaintableMaterial { get; private set; }
         public static Material BlueprintMaterial { get; private set; }
+        public static Material PaletteMatteMaterial { get; private set; }
+        public static Material PaletteSatinMaterial { get; private set; }
+        public static Material PaletteMetalMaterial { get; private set; }
+        public static bool HasLedStateAtlas => !IsHeadless && LedStateMaterials[0] != null && LedStateMaterials[15] != null;
 
         // Default to dead-center of Stationeers' Row 2 Col 0 paintable hull tile (u=[0.00..0.25], v=[0.50..0.75]):
         // renders crisp #E1E1E1 light NASA gray on ColorWhite and responds cleanly to all 12 Spray Can colors!
@@ -102,6 +119,14 @@ namespace ModularServerRack
                 }
             }
 
+            // 3b. Build shared 3-bucket scalar PBR palette (PaletteMatte + PaletteSatin + PaletteMetal) collapsing
+            //     15 solid opaque roles into 1-3 GPU-instanced submeshes without relying on _METALLICGLOSSMAP variants.
+            BuildSharedPbrPalette(swatchBlack ?? vanillaBase, nativeShader);
+
+            // 3c. Build 16-state single-submesh DynamicLeds atlas (Green/Cyan/Amber/Red = 4-bit mask 0..15)
+            //     collapsing every 3-4 submesh LED object into 1 GPU-instanced submesh!
+            BuildSharedLedAtlas(swatchBlack ?? vanillaBase, emissiveTemplate, nativeShader);
+
             // 4. Native Blueprint hologram material
             BlueprintMaterial = ResolveBlueprintMaterial(sourcePrefabs, nativeShader);
 
@@ -112,6 +137,7 @@ namespace ModularServerRack
             Debug.Log(
                 $"[ModularServerRack] VanillaKitbash initialized (headless={IsHeadless}): " +
                 $"Paintable={PaintableMaterial?.name ?? "null"}, Shader={nativeShader?.name ?? "null"}, " +
+                $"PaletteShader={PaletteMetalMaterial?.shader?.name ?? "none"}, LedAtlas={HasLedStateAtlas}, " +
                 $"UvPatch={PanelUvCenter} +/- {PanelUvHalfSpan} (sampled={HasSampledVanillaUv})");
         }
 
@@ -127,6 +153,257 @@ namespace ModularServerRack
             if (UnlitLedMaterials.TryGetValue(role, out Material mat) && mat != null)
                 return mat;
             return Resolve(MaterialRole.RecessedDark);
+        }
+
+        /// <summary>
+        /// Classifies <paramref name="role"/> into one of the three shared scalar-PBR palette buckets
+        /// (Matte, Satin, Metal) or <see cref="PbrPaletteBucket.None"/> for Paintable/Glass/Screen/LED roles.
+        /// Uses scalar _Metallic/_Glossiness instead of _METALLICGLOSSMAP because Stationeers' StandardInstanced
+        /// shader strips the (_METALLICGLOSSMAP, !_EMISSION) variant and falls back to scalar chrome.
+        /// </summary>
+        public static PbrPaletteBucket GetPaletteBucket(MaterialRole role)
+        {
+            if (role == MaterialRole.PaintableHull ||
+                role == MaterialRole.GlassWindow ||
+                role == MaterialRole.ScreenDark ||
+                MeshData.IsDynamicEmissive(role))
+            {
+                return PbrPaletteBucket.None;
+            }
+
+            MaterialAppearance app = MaterialAppearance.GetDefault(role);
+            if (app.Transparent || app.Emissive.R > 0.01f || app.Emissive.G > 0.01f || app.Emissive.B > 0.01f)
+                return PbrPaletteBucket.None;
+
+            if (role == MaterialRole.DarkChassis || (app.Roughness >= 0.76f && app.Metallic < 0.15f))
+                return PbrPaletteBucket.Matte;
+
+            if (app.Metallic >= 0.40f)
+                return PbrPaletteBucket.Metal;
+
+            return PbrPaletteBucket.Satin;
+        }
+
+        public static float GetPaletteU(MaterialRole role) => ((int)role + 0.5f) / PaletteTexWidth;
+
+        public static int GetLedChannelIndex(MaterialRole role)
+        {
+            switch (role)
+            {
+                case MaterialRole.LedGreen: return 0;
+                case MaterialRole.LedCyan:  return 1;
+                case MaterialRole.LedAmber: return 2;
+                case MaterialRole.LedRed:   return 3;
+                default:                    return -1;
+            }
+        }
+
+        public static float GetLedChannelU(int channelIndex) => (channelIndex + 0.5f) / LedAtlasWidth;
+
+        public static Material GetLedMaskMaterial(int mask)
+        {
+            return LedStateMaterials[mask & 0x0F];
+        }
+
+        private static void BuildSharedLedAtlas(Material matteTemplate, Material emissiveTemplate, Shader fallbackShader)
+        {
+            Array.Clear(LedStateMaterials, 0, LedStateMaterials.Length);
+            if (IsHeadless) return;
+
+            var roles = new[]
+            {
+                MaterialRole.LedGreen,
+                MaterialRole.LedCyan,
+                MaterialRole.LedAmber,
+                MaterialRole.LedRed
+            };
+            var apps = new MaterialAppearance[LedAtlasWidth];
+            for (int c = 0; c < LedAtlasWidth; c++)
+                apps[c] = MaterialAppearance.GetDefault(roles[c]);
+
+            for (int mask = 0; mask < 16; mask++)
+            {
+                var albedoTex = new Texture2D(LedAtlasWidth, 1, TextureFormat.RGBA32, mipChain: false, linear: false)
+                {
+                    name = $"MSR_LedAtlas_Albedo_{mask:X1}",
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    anisoLevel = 0,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+
+                var albedoPx = new Color[LedAtlasWidth];
+                for (int c = 0; c < LedAtlasWidth; c++)
+                {
+                    bool lit = (mask & (1 << c)) != 0;
+                    MaterialAppearance a = apps[c];
+                    albedoPx[c] = lit
+                        ? new Color(a.BaseColor.R, a.BaseColor.G, a.BaseColor.B, 1f)
+                        : new Color(a.BaseColor.R * 0.16f + 0.03f, a.BaseColor.G * 0.16f + 0.03f, a.BaseColor.B * 0.16f + 0.03f, 1f);
+                }
+                albedoTex.SetPixels(albedoPx);
+                albedoTex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+
+                if (mask == 0)
+                {
+                    Material offMat = matteTemplate != null ? new Material(matteTemplate) : new Material(fallbackShader);
+                    offMat.name = "MSR_LedState_0";
+                    offMat.hideFlags = HideFlags.HideAndDontSave;
+                    if (offMat.HasProperty("_Color")) offMat.SetColor("_Color", Color.white);
+                    if (offMat.HasProperty("_MainTex")) offMat.SetTexture("_MainTex", albedoTex);
+                    if (offMat.HasProperty("_MetallicGlossMap")) offMat.SetTexture("_MetallicGlossMap", null);
+                    if (offMat.HasProperty("_EmissionMap")) offMat.SetTexture("_EmissionMap", null);
+                    if (offMat.HasProperty("_EmissionColor")) offMat.SetColor("_EmissionColor", Color.black);
+                    if (offMat.HasProperty("_Metallic")) offMat.SetFloat("_Metallic", 0.02f);
+                    if (offMat.HasProperty("_Glossiness")) offMat.SetFloat("_Glossiness", 0.06f);
+                    if (offMat.HasProperty("_SpecularHighlights")) offMat.SetFloat("_SpecularHighlights", 0f);
+                    if (offMat.HasProperty("_GlossyReflections")) offMat.SetFloat("_GlossyReflections", 0f);
+                    offMat.DisableKeyword("_METALLICGLOSSMAP");
+                    offMat.DisableKeyword("_EMISSION");
+                    offMat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                    offMat.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
+                    offMat.enableInstancing = true;
+                    LedStateMaterials[0] = offMat;
+                    continue;
+                }
+
+                // sRGB texture (linear: false) matches Stationeers' Color*Emissive.mat _EmissionMap and
+                // preserves exact GammaToLinear saturation: sRGB(Emissive) * sRGB(1.35) == sRGB(Emissive * 1.35)!
+                var emissiveTex = new Texture2D(LedAtlasWidth, 1, TextureFormat.RGBA32, mipChain: false, linear: false)
+                {
+                    name = $"MSR_LedAtlas_Emissive_{mask:X1}",
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                    anisoLevel = 0,
+                    hideFlags = HideFlags.HideAndDontSave
+                };
+                var emissivePx = new Color[LedAtlasWidth];
+                for (int c = 0; c < LedAtlasWidth; c++)
+                {
+                    bool lit = (mask & (1 << c)) != 0;
+                    MaterialAppearance a = apps[c];
+                    emissivePx[c] = lit
+                        ? new Color(a.Emissive.R, a.Emissive.G, a.Emissive.B, 1f)
+                        : Color.black;
+                }
+                emissiveTex.SetPixels(emissivePx);
+                emissiveTex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+
+                Material tpl = emissiveTemplate ?? matteTemplate;
+                Material onMat = tpl != null ? new Material(tpl) : new Material(fallbackShader);
+                onMat.name = $"MSR_LedState_{mask:X1}";
+                onMat.hideFlags = HideFlags.HideAndDontSave;
+                if (onMat.HasProperty("_Color")) onMat.SetColor("_Color", Color.white);
+                if (onMat.HasProperty("_MainTex"))
+                {
+                    onMat.SetTexture("_MainTex", albedoTex);
+                    onMat.SetTextureScale("_MainTex", Vector2.one);
+                    onMat.SetTextureOffset("_MainTex", Vector2.zero);
+                }
+                if (onMat.HasProperty("_MetallicGlossMap")) onMat.SetTexture("_MetallicGlossMap", null);
+                if (onMat.HasProperty("_EmissionMap"))
+                {
+                    onMat.SetTexture("_EmissionMap", emissiveTex);
+                    onMat.SetTextureScale("_EmissionMap", Vector2.one);
+                    onMat.SetTextureOffset("_EmissionMap", Vector2.zero);
+                }
+                if (onMat.HasProperty("_EmissionColor")) onMat.SetColor("_EmissionColor", new Color(1.35f, 1.35f, 1.35f, 1f));
+                // Match vanilla ColorWhiteEmissive.mat (_Metallic=0, _Glossiness=0, only _EMISSION enabled)
+                // so lit & unlit lenses have zero plastic specular sheen while staying on the exact vanilla shader variant.
+                if (onMat.HasProperty("_Metallic")) onMat.SetFloat("_Metallic", 0f);
+                if (onMat.HasProperty("_Glossiness")) onMat.SetFloat("_Glossiness", 0f);
+                if (onMat.HasProperty("_SpecularHighlights")) onMat.SetFloat("_SpecularHighlights", 1f);
+                if (onMat.HasProperty("_GlossyReflections")) onMat.SetFloat("_GlossyReflections", 1f);
+                onMat.DisableKeyword("_METALLICGLOSSMAP");
+                onMat.EnableKeyword("_EMISSION");
+                onMat.DisableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                onMat.DisableKeyword("_GLOSSYREFLECTIONS_OFF");
+                onMat.enableInstancing = true;
+                LedStateMaterials[mask] = onMat;
+            }
+        }
+
+        private static void BuildSharedPbrPalette(Material template, Shader fallbackShader)
+        {
+            PaletteMatteMaterial = null;
+            PaletteSatinMaterial = null;
+            PaletteMetalMaterial = null;
+            if (IsHeadless) return;
+
+            _paletteAlbedoTex = new Texture2D(PaletteTexWidth, 1, TextureFormat.RGBA32, mipChain: false, linear: false)
+            {
+                name = "MSR_PbrPalette_Albedo",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+                anisoLevel = 0,
+                hideFlags = HideFlags.HideAndDontSave
+            };
+
+            var albedoPx = new Color[PaletteTexWidth];
+            for (int i = 0; i < PaletteTexWidth; i++)
+                albedoPx[i] = new Color(0.54f, 0.57f, 0.57f, 1f);
+
+            foreach (MaterialRole role in Enum.GetValues(typeof(MaterialRole)))
+            {
+                int idx = (int)role;
+                if (idx < 0 || idx >= PaletteTexWidth) continue;
+                MaterialAppearance app = MaterialAppearance.GetDefault(role);
+                albedoPx[idx] = new Color(app.BaseColor.R, app.BaseColor.G, app.BaseColor.B, 1f);
+            }
+
+            _paletteAlbedoTex.SetPixels(albedoPx);
+            _paletteAlbedoTex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+
+            // 1. Dead-matte palette: StationHull, StationSlate, RecessedDark, RubberMat, LabelPlate
+            PaletteMatteMaterial = CreatePaletteBucketMaterial(
+                template, fallbackShader, "MSR_PaletteMatte", metallic: 0.00f, glossiness: 0.06f, deadMatte: true);
+
+            // 2. Satin enamel/plastic/PCB palette: LightChassis, DarkChassis, AccentOrange, PcbGreen, AccentRed, AccentBlue
+            PaletteSatinMaterial = CreatePaletteBucketMaterial(
+                template, fallbackShader, "MSR_PaletteSatin", metallic: 0.12f, glossiness: 0.28f, deadMatte: false);
+
+            // 3. Brushed & dark industrial metal palette: BrushedMetal, DarkMetal, CopperAccent, GoldContact
+            PaletteMetalMaterial = CreatePaletteBucketMaterial(
+                template, fallbackShader, "MSR_PaletteMetal", metallic: 0.64f, glossiness: 0.41f, deadMatte: false);
+        }
+
+        private static Material CreatePaletteBucketMaterial(
+            Material template,
+            Shader fallbackShader,
+            string matName,
+            float metallic,
+            float glossiness,
+            bool deadMatte)
+        {
+            Material mat = template != null ? new Material(template) : new Material(fallbackShader);
+            mat.name = matName;
+            mat.hideFlags = HideFlags.HideAndDontSave;
+
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white);
+            if (mat.HasProperty("_MainTex")) mat.SetTexture("_MainTex", _paletteAlbedoTex);
+            if (mat.HasProperty("_MetallicGlossMap")) mat.SetTexture("_MetallicGlossMap", null);
+            if (mat.HasProperty("_EmissionMap")) mat.SetTexture("_EmissionMap", null);
+            if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", Color.black);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
+            if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", glossiness);
+            if (mat.HasProperty("_SpecularHighlights")) mat.SetFloat("_SpecularHighlights", deadMatte ? 0f : 1f);
+            if (mat.HasProperty("_GlossyReflections")) mat.SetFloat("_GlossyReflections", deadMatte ? 0f : 1f);
+
+            mat.DisableKeyword("_METALLICGLOSSMAP");
+            mat.DisableKeyword("_EMISSION");
+            if (deadMatte)
+            {
+                mat.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                mat.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
+            }
+            else
+            {
+                mat.DisableKeyword("_SPECULARHIGHLIGHTS_OFF");
+                mat.DisableKeyword("_GLOSSYREFLECTIONS_OFF");
+            }
+
+            mat.enableInstancing = true;
+            return mat;
         }
 
         /// <summary>
@@ -217,6 +494,7 @@ namespace ModularServerRack
             if (matte.HasProperty("_GlossyReflections")) matte.SetFloat("_GlossyReflections", 0f);
             matte.EnableKeyword("_SPECULARHIGHLIGHTS_OFF");
             matte.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
+            matte.enableInstancing = true;
 
             MattePaintCache[source] = matte;
             MatteSourceCache[matte] = source;
@@ -236,7 +514,7 @@ namespace ModularServerRack
             if (mr.GetComponent<TextMesh>() != null) return;
             if (mr.gameObject.CompareTag("NotPaintable")) return;
             string n = mr.gameObject.name;
-            if (n.StartsWith("Vanilla", StringComparison.Ordinal) || n == "SwitchOnOff" || n == "Switch" || n == "DynamicLeds")
+            if (n.StartsWith("Vanilla", StringComparison.Ordinal) || n == "SwitchOnOff" || n == "Switch" || n == "DynamicLeds" || n == "ShadowProxy")
                 return;
 
             Material[] mats = mr.sharedMaterials;
@@ -383,6 +661,7 @@ namespace ModularServerRack
                     MeshFilter srcMf = filters[i];
                     MeshRenderer srcMr = srcMf != null ? srcMf.GetComponent<MeshRenderer>() : null;
                     if (srcMf == null || srcMr == null || srcMf.sharedMesh == null) continue;
+                    if (srcMr.shadowCastingMode == ShadowCastingMode.ShadowsOnly) continue;
                     if (srcMf.gameObject.name.StartsWith("BuildState00", StringComparison.Ordinal)) continue;
                     if (!srcMf.gameObject.activeSelf && srcMf.gameObject != sourcePrefab) continue;
 
@@ -409,9 +688,17 @@ namespace ModularServerRack
 
                     var mr = part.AddComponent<MeshRenderer>();
                     var ledGrp = srcMf.GetComponent<MsrDynamicLedGroup>();
-                    mr.sharedMaterials = (ledGrp != null && ledGrp.LitMaterials != null && ledGrp.LitMaterials.Length > 0)
-                        ? ledGrp.LitMaterials
-                        : srcMr.sharedMaterials;
+                    if (ledGrp != null && ledGrp.UsesSingleSubmeshAtlas && HasLedStateAtlas)
+                    {
+                        int litMask = ledGrp.PresentChannelMask != 0 ? ledGrp.PresentChannelMask : 0x0F;
+                        mr.sharedMaterial = GetLedMaskMaterial(litMask);
+                    }
+                    else
+                    {
+                        mr.sharedMaterials = (ledGrp != null && ledGrp.LitMaterials != null && ledGrp.LitMaterials.Length > 0)
+                            ? ledGrp.LitMaterials
+                            : srcMr.sharedMaterials;
+                    }
                     mr.shadowCastingMode = ShadowCastingMode.Off;
                     mr.receiveShadows = false;
 
@@ -891,11 +1178,19 @@ namespace ModularServerRack
 
             // Enable the vanilla SwitchBaseNoShadow bezel frame in clean dark industrial gunmetal
             // (child "Switch" rocker keeps its exact native Red / Green / EmissiveGreen / Error materials!)
+            // Keep shadow casting Off on tiny recessed switches so they never add per-light shadow draw calls.
+            MeshRenderer[] switchMrs = cloneGo.GetComponentsInChildren<MeshRenderer>(includeInactive: true);
+            for (int i = 0; i < switchMrs.Length; i++)
+            {
+                if (switchMrs[i] == null) continue;
+                switchMrs[i].shadowCastingMode = ShadowCastingMode.Off;
+                switchMrs[i].receiveShadows = true;
+            }
             var bezelMr = cloneGo.GetComponent<MeshRenderer>();
             if (bezelMr != null)
             {
                 bezelMr.enabled = true;
-                bezelMr.shadowCastingMode = ShadowCastingMode.On;
+                bezelMr.shadowCastingMode = ShadowCastingMode.Off;
                 bezelMr.receiveShadows = true;
                 bezelMr.sharedMaterial = Resolve(MaterialRole.DarkMetal);
             }
@@ -1027,7 +1322,7 @@ namespace ModularServerRack
 
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterials = materials;
-            mr.shadowCastingMode = ShadowCastingMode.On;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = true;
             mr.lightProbeUsage = LightProbeUsage.BlendProbes;
             mr.reflectionProbeUsage = ReflectionProbeUsage.BlendProbes;

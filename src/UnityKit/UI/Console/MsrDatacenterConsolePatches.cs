@@ -16,7 +16,10 @@ namespace ModularServerRack.UI
         [HarmonyWrapSafe]
         private static void Postfix()
         {
+            MsrNameplateManager.TickFrame();
+            MsrRenderPerfMonitor.TickFrame(MsrDatacenterConsole.IsPerfPopupOpen);
             MsrAudioDebugOverlay.DrawIfEnabled();
+            MsrRenderPerfHud.DrawIfEnabled();
             MsrDatacenterConsole.DrawIfOpen();
         }
     }

@@ -75,7 +75,20 @@ namespace ModularServerRack
         public override void Awake()
         {
             base.Awake();
+            if (IsCursor)
+                UnityMeshBridge.SetShadowProxyActive(gameObject, false);
             VanillaKitbash.ApplyMatteHullToThing(this);
+        }
+
+        public override bool CanCacheRenderer(Renderer selectedRenderer)
+        {
+            if (selectedRenderer != null)
+            {
+                string n = selectedRenderer.gameObject.name;
+                if (n == "DynamicLeds" || n == "ShadowProxy")
+                    return false;
+            }
+            return base.CanCacheRenderer(selectedRenderer);
         }
 
         public override Material SelectColorSwatchMaterial(bool emissive)

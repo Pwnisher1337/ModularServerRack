@@ -285,30 +285,6 @@ namespace ModularServerRack
             return BladeEnclosureBoard.WorldPointToBayIndex(BayBoardOrigin, worldHitPoint);
         }
 
-        public override PassiveTooltip GetPassiveTooltip(Collider collider)
-        {
-            if (CursorManager.CursorThing == this)
-            {
-                int aimedBay = TryResolveAimedBay(CursorManager.CursorHit.point);
-                MsrComputeBladeItem aimedBlade = aimedBay >= 0 ? GetBladeInBay(aimedBay) : null;
-                if (aimedBlade != null)
-                {
-                    bool rackOnline = IsHostedRackOnline();
-                    bool isMaint = MsrHypervisorEngine.GetHostMaintenanceState(aimedBlade.ReferenceId) == MsrHostMaintenanceState.InMaintenance;
-                    int liveVms = 0;
-                    bool liveHazard = rackOnline && MsrHypervisorEngine.TryGetLivePullHazard(aimedBlade.ReferenceId, out liveVms, out _);
-                    return new PassiveTooltip(true)
-                    {
-                        Title = $"Blade B{aimedBay + 1} — {aimedBlade.HostDisplayName}",
-                        Extended = liveHazard
-                            ? $"<color=#ffaa33>Hosting {liveVms} live VM(s) — Enter Maintenance Mode before ejecting with Screwdriver!</color>"
-                            : (isMaint ? "In Maintenance Mode — Safe to eject with Screwdriver." : "Use a Screwdriver to eject this blade.")
-                    };
-                }
-            }
-            return base.GetPassiveTooltip(collider);
-        }
-
         public override SelectionInstance GetSelection()
         {
             if (CursorManager.CursorThing == this)
@@ -565,6 +541,7 @@ namespace ModularServerRack
 
         private void NotifyParentRackHardwareChanged()
         {
+            InvalidateCapacityCache();
             if (Board is RackRailBoard rb && rb.Origin != null)
             {
                 MsrRack12U rack = rb.Origin.GetComponentInParent<MsrRack12U>();
@@ -690,7 +667,28 @@ namespace ModularServerRack
             MarkNetworkDirty();
         }
 
-        public MsrUnitCapacity ComputeHostCapacity() => MsrHardwareSpecs.ComputeBladeCapacity(this);
+        private bool _bladeCapacityValid;
+        private int[] _bladeCapacityHashesRef;
+        private MsrUnitCapacity _cachedBladeCapacity;
+
+        public override void InvalidateBladeCapacityCache()
+        {
+            _bladeCapacityValid = false;
+            _bladeCapacityHashesRef = null;
+        }
+
+        internal MsrUnitCapacity GetCachedCapacity()
+        {
+            if (!_bladeCapacityValid || !ReferenceEquals(_bladeCapacityHashesRef, InstalledComponentHashes))
+            {
+                _cachedBladeCapacity = MsrHardwareSpecs.ComputeBladeCapacityUncached(this);
+                _bladeCapacityHashesRef = InstalledComponentHashes;
+                _bladeCapacityValid = true;
+            }
+            return _cachedBladeCapacity;
+        }
+
+        public MsrUnitCapacity ComputeHostCapacity() => GetCachedCapacity();
 
         public void SetStatusVisuals(bool powerLit, bool busyLit, bool warnLit)
         {

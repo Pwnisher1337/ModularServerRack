@@ -136,11 +136,16 @@ namespace ModularServerRack.Simulation
                 float rackIdleWatts = MsrHardwareSpecs.RackBaseIdleWatts;
                 float rackPeakWatts = MsrHardwareSpecs.RackBaseIdleWatts;
                 float rackCurrentWatts = MsrHardwareSpecs.RackBaseIdleWatts;
+                int mountedServerCount = 0;
                 bool anyUnitLedChanged = false;
 
                 for (int i = 0; i < structs.Count; i++)
                 {
                     if (!(structs[i] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
+                    if (unit is MsrComputeServer || unit is MsrStorageServer || unit is MsrNetworkChassis)
+                        mountedServerCount++;
+                    else if (unit is IMsrComputeHostContainer hc)
+                        mountedServerCount += hc.LanPortDemand;
                     MsrUnitCapacity uCap = net.UnitCapByRefId.TryGetValue(unit.ReferenceId, out MsrUnitCapacity cachedCap)
                         ? cachedCap
                         : MsrHardwareSpecs.ComputeUnitCapacity(unit);
@@ -237,6 +242,7 @@ namespace ModularServerRack.Simulation
                 rack.Thermal.LoadFactor = rackDeltaPeak > 0.01f
                     ? Mathf.Clamp01((rackCurrentWatts - rackIdleWatts) / rackDeltaPeak)
                     : 0f;
+                rack.Thermal.SyncCachedHardwareWatts(rack, rackIdleWatts, rackPeakWatts, mountedServerCount);
                 bool curRackBusy = rack.Thermal.LoadFactor > 0.01f;
                 if (anyUnitLedChanged || curRackBusy != prevRackBusy)
                     rack.MarkLedsDirty();

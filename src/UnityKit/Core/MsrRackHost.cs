@@ -14,6 +14,7 @@ using LibConstruct;
 using ModularServerRack.Simulation;
 using ProcMeshKit;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace ModularServerRack
 {
@@ -38,6 +39,13 @@ namespace ModularServerRack
         internal static readonly HashSet<MsrRack12U> ActiveRacks = new HashSet<MsrRack12U>();
 
         /// <summary>
+        /// Monotonic counter bumped whenever any rack/unit hardware, name, paint, group, or power state changes.
+        /// Allows wallboard snapshot caches to stay valid without polling every slot.
+        /// </summary>
+        internal static int HardwareRevision { get; private set; }
+        internal static void BumpHardwareRevision() => HardwareRevision++;
+
+        /// <summary>
         /// Live electrical power &amp; room-atmosphere thermal simulation state for this 12U Rack.
         /// </summary>
         public readonly MsrRackThermalState Thermal = new MsrRackThermalState();
@@ -48,6 +56,7 @@ namespace ModularServerRack
         // Thread-safe bridge from OnAtmosphericTick() worker thread to Unity main thread LED & network updates
         private volatile bool _ledsDirty;
         private volatile bool _thermalNetDirty;
+        private volatile bool _hardwareWattsDirty;
         private volatile bool _hasChildHardwareWarn;
         private volatile bool _netChildHardwareWarn;
         private bool _hasSentThermal;
@@ -151,13 +160,19 @@ namespace ModularServerRack
         public override void Awake()
         {
             base.Awake();
+            if (IsCursor)
+                UnityMeshBridge.SetShadowProxyActive(gameObject, false);
             VanillaKitbash.ApplyMatteHullToThing(this);
         }
 
         public override bool CanCacheRenderer(Renderer selectedRenderer)
         {
-            if (selectedRenderer != null && selectedRenderer.gameObject.name == "DynamicLeds")
-                return false;
+            if (selectedRenderer != null)
+            {
+                string n = selectedRenderer.gameObject.name;
+                if (n == "DynamicLeds" || n == "ShadowProxy")
+                    return false;
+            }
             return base.CanCacheRenderer(selectedRenderer);
         }
 
@@ -171,18 +186,21 @@ namespace ModularServerRack
         {
             base.SetCustomColor(index, emissive);
             if (!emissive) VanillaKitbash.ApplyMatteHullToThing(this);
+            BumpHardwareRevision();
         }
 
         public override void SetCustomColor(bool emissive)
         {
             base.SetCustomColor(emissive);
             if (!emissive) VanillaKitbash.ApplyMatteHullToThing(this);
+            BumpHardwareRevision();
         }
 
         public override void OnRenamed()
         {
             base.OnRenamed();
             GetComponentInChildren<MsrLabellerNameplate>(includeInactive: true)?.RefreshText(force: true);
+            BumpHardwareRevision();
         }
 
         public override DelayedActionInstance AttackWith(Attack attack, bool doAction = true)
@@ -240,16 +258,110 @@ namespace ModularServerRack
             }
         }
 
+        private long _lastShadowProxyKey = -1L;
+        private MeshFilter _shadowProxyMf;
+        private bool _shadowProxyDirty;
+
         public void NotifyHardwareChanged()
         {
-            Thermal.RecalculatePower(this);
+            BumpHardwareRevision();
+            var list = RailBoard?.Structures;
+            if (list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i] is MsrRackUnit unit && unit != null)
+                        unit.InvalidateCapacityCache();
+                }
+            }
+
             if (!GameManager.IsThread)
+            {
+                _hardwareWattsDirty = false;
+                Thermal.RecalculatePower(this);
                 RefreshChildHardwareWarnCache();
+                RefreshShadowProxyMesh();
+            }
+            else
+            {
+                _hardwareWattsDirty = true;
+                _shadowProxyDirty = true;
+            }
             _lastLedMask = -1;
             _ledsDirty = true;
             _thermalNetDirty = true;
             if (!GameManager.IsThread)
                 RefreshRackPowerVisuals();
+        }
+
+        internal void MarkShadowProxyDirty() => _shadowProxyDirty = true;
+
+        internal void RefreshShadowProxyMesh()
+        {
+            if (IsCursor || VanillaKitbash.IsHeadless) return;
+            if (_shadowProxyMf == null)
+            {
+                Transform t = transform.Find("ShadowProxy");
+                if (t != null) _shadowProxyMf = t.GetComponent<MeshFilter>();
+                if (_shadowProxyMf == null) return;
+            }
+
+            long key = 0L;
+            var board = RailBoard;
+            var list = board?.Structures;
+            if (list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (!(list[i] is MsrRackUnit unit) || unit == null || unit.IsBeingDestroyed)
+                        continue;
+
+                    int bottomU = ResolveUnitBottomU(board, unit);
+                    int span = Math.Max(1, unit.SpanUnits);
+                    int slotKind = unit is MsrBlankingPlate ? UnityMeshBridge.RackShadowSlotBlanking
+                                 : unit is MsrBladeChassis4U ? UnityMeshBridge.RackShadowSlotBladeRear
+                                 : (unit is MsrStorageServer || unit is MsrNetworkChassis) ? UnityMeshBridge.RackShadowSlotFrontBay
+                                 : UnityMeshBridge.RackShadowSlotClosed;
+
+                    for (int k = 0; k < span; k++)
+                    {
+                        int u = bottomU + k;
+                        if (u < 0 || u >= Models.RackSpecs.TotalUnits) continue;
+                        int shift = u * 3;
+                        key = (key & ~(7L << shift)) | ((long)slotKind << shift);
+                    }
+                }
+            }
+
+            if (key == _lastShadowProxyKey) return;
+            _lastShadowProxyKey = key;
+
+            Mesh mesh = UnityMeshBridge.GetOrCreateRackShadowProxyMesh(key, new Vector3(0.25f, 0f, 0.25f));
+            if (mesh != null)
+                _shadowProxyMf.sharedMesh = mesh;
+        }
+
+        private static int ResolveUnitBottomU(RackRailBoard board, MsrRackUnit unit)
+        {
+            if (unit.BoardCells != null && unit.BoardCells.Length > 0)
+            {
+                int minGridY = int.MaxValue;
+                for (int i = 0; i < unit.BoardCells.Length; i++)
+                {
+                    var cell = unit.BoardCells[i];
+                    if (cell != null && cell.Position.y < minGridY)
+                        minGridY = cell.Position.y;
+                }
+                if (minGridY < int.MaxValue)
+                    return Mathf.Clamp(Mathf.RoundToInt(minGridY / 10f), 0, Models.RackSpecs.TotalUnits - 1);
+            }
+
+            if (board != null && board.Origin != null)
+            {
+                var g = board.WorldToGrid(unit.transform.position);
+                return Mathf.Clamp(Mathf.RoundToInt(g.y / 10f), 0, Models.RackSpecs.TotalUnits - 1);
+            }
+            return 0;
         }
 
         public override float GetUsedPower(CableNetwork cableNetwork)
@@ -283,7 +395,7 @@ namespace ModularServerRack
             if (!IsCursor && IsStructureCompleted)
             {
                 long t0 = MsrPerfProfiler.Begin();
-                Thermal.RecalculatePower(this);
+                Thermal.UpdateCurrentWatts(this);
                 base.OnAtmosphericTick(); // Injects CurrentWatts * EnergyToHeatRatio Joules into WorldAtmosphere
                 Thermal.StepAtmosphereTick(this, 0.5f);
 
@@ -355,21 +467,46 @@ namespace ModularServerRack
             }
         }
 
-        private void Update()
+        /// <summary>
+        /// Centralized per-frame rack manager tick (called once from HypervisorGameUpdatePatch)
+        /// replacing N separate Unity MonoBehaviour.Update() native->managed callbacks.
+        /// </summary>
+        internal static void TickAllRacksFrame(float dt)
         {
-            if (IsCursor) return;
+            if (ActiveRacks.Count == 0) return;
+            bool running = GameManager.GameState == GameState.Running;
+            float clampedDt = running && dt > 0f ? Mathf.Clamp(dt, 0f, 0.25f) : 0f;
+            bool isServer = NetworkManager.IsServer;
+            bool locateActive = MsrLocateBeacon.IsActive;
+            long locateRackId = locateActive ? MsrLocateBeacon.TargetRackRefId : 0L;
+            bool locateBlink = locateActive && MsrLocateBeacon.IsBlinkPhaseOn;
 
-            if (GameManager.GameState == GameState.Running && Time.deltaTime > 0f)
-                StepPowerHoldup(Mathf.Clamp(Time.deltaTime, 0f, 0.25f));
+            foreach (MsrRack12U rack in ActiveRacks)
+            {
+                if (rack == null || rack.IsBeingDestroyed || rack.IsCursor) continue;
+                rack.TickFrame(running, clampedDt, isServer, locateRackId, locateBlink);
+            }
+        }
 
-            bool isLocateRack = MsrLocateBeacon.IsTargetRack(ReferenceId);
+        private void TickFrame(bool running, float clampedDt, bool isServer, long locateRackId, bool locateBlink)
+        {
+            if (clampedDt > 0f)
+                StepPowerHoldup(clampedDt);
+
+            if (_hardwareWattsDirty)
+            {
+                _hardwareWattsDirty = false;
+                Thermal.RecalculatePower(this);
+                RefreshChildHardwareWarnCache();
+            }
+
+            bool isLocateRack = locateRackId != 0L && locateRackId == ReferenceId;
             if (isLocateRack)
             {
-                bool blink = MsrLocateBeacon.IsBlinkPhaseOn;
-                if (!_wasLocateRack || blink != _lastLocateBlink)
+                if (!_wasLocateRack || locateBlink != _lastLocateBlink)
                 {
                     _wasLocateRack = true;
-                    _lastLocateBlink = blink;
+                    _lastLocateBlink = locateBlink;
                     _ledsDirty = true;
                 }
             }
@@ -385,7 +522,13 @@ namespace ModularServerRack
                 RefreshRackPowerVisuals();
             }
 
-            if (NetworkManager.IsServer && _thermalNetDirty)
+            if (_shadowProxyDirty)
+            {
+                _shadowProxyDirty = false;
+                RefreshShadowProxyMesh();
+            }
+
+            if (isServer && _thermalNetDirty)
             {
                 _thermalNetDirty = false;
                 int statusMask = (int)Thermal.Status
@@ -444,7 +587,9 @@ namespace ModularServerRack
             }
             BoardHostHooks.OnRegisteredBoard(this, ref _railBoardRef, RailOrigin);
             VanillaKitbash.ApplyMatteHullToThing(this);
+            RefreshShadowProxyMesh();
             RefreshRackPowerVisuals();
+            BumpHardwareRevision();
             Debug.Log($"[ModularServerRack] MsrRack12U registered RailBoard id={RailBoard?.ID}, buildState={CurrentBuildStateIndex}/{BuildStates?.Count ?? 0}");
         }
 
@@ -461,6 +606,7 @@ namespace ModularServerRack
             }
             BoardHostHooks.OnFinishedLoadBoard(this, ref _railBoardRef, RailOrigin);
             VanillaKitbash.ApplyMatteHullToThing(this);
+            RefreshShadowProxyMesh();
             _lastPowerNetwork = PowerCable?.CableNetwork;
             if (IsStructureCompleted && OnOff && Powered)
             {
@@ -494,6 +640,7 @@ namespace ModularServerRack
         public override void OnInteractableUpdated(Interactable interactable)
         {
             base.OnInteractableUpdated(interactable);
+            BumpHardwareRevision();
             RefreshRackPowerVisuals();
         }
 
@@ -588,6 +735,7 @@ namespace ModularServerRack
             if (GameManager.GameState == GameState.Running)
                 MsrHypervisorEngine.OnRackDestroying(this);
             ActiveRacks.Remove(this);
+            BumpHardwareRevision();
             MsrLocateBeacon.ClearIfRackRemoved(ReferenceId);
             RackRailBoard board = RailBoard;
             if (board != null)
@@ -845,11 +993,27 @@ namespace ModularServerRack
         /// </summary>
         public string GroupName = string.Empty;
 
+        private bool _capacityCacheValid;
+        private MsrUnitCapacity _cachedCapacity;
+
+        public void InvalidateCapacityCache() => _capacityCacheValid = false;
+
+        internal MsrUnitCapacity GetCachedCapacity()
+        {
+            if (!_capacityCacheValid)
+            {
+                _cachedCapacity = MsrHardwareSpecs.ComputeUnitCapacityUncached(this);
+                _capacityCacheValid = true;
+            }
+            return _cachedCapacity;
+        }
+
         public void SetGroupName(string rawGroup)
         {
             GroupName = MsrServerGroups.CanBelongToGroup(this)
                 ? MsrServerGroups.SanitizeGroupName(rawGroup)
                 : string.Empty;
+            MsrRack12U.BumpHardwareRevision();
             if (NetworkManager.IsServer)
                 NetworkUpdateFlags |= NetFlagUnitGroup;
         }
@@ -867,10 +1031,16 @@ namespace ModularServerRack
 
         public override bool CanCacheRenderer(Renderer selectedRenderer)
         {
-            if (selectedRenderer != null && selectedRenderer.gameObject.name == "DynamicLeds")
-                return false;
+            if (selectedRenderer != null)
+            {
+                string n = selectedRenderer.gameObject.name;
+                if (n == "DynamicLeds" || n == "ShadowProxy")
+                    return false;
+            }
             return base.CanCacheRenderer(selectedRenderer);
         }
+
+        public override ShadowCastingMode GetShadowCastingMode() => ShadowCastingMode.Off;
 
         public override Material SelectColorSwatchMaterial(bool emissive)
         {
@@ -882,12 +1052,14 @@ namespace ModularServerRack
         {
             base.SetCustomColor(index, emissive);
             if (!emissive) VanillaKitbash.ApplyMatteHullToThing(this);
+            MsrRack12U.BumpHardwareRevision();
         }
 
         public override void SetCustomColor(bool emissive)
         {
             base.SetCustomColor(emissive);
             if (!emissive) VanillaKitbash.ApplyMatteHullToThing(this);
+            MsrRack12U.BumpHardwareRevision();
         }
 
         internal bool TryGetMountedRack(out MsrRack12U rack)
@@ -1026,6 +1198,7 @@ namespace ModularServerRack
         {
             base.OnRenamed();
             GetComponentInChildren<MsrLabellerNameplate>(includeInactive: true)?.RefreshText(force: true);
+            MsrRack12U.BumpHardwareRevision();
         }
 
         public override DelayedActionInstance AttackWith(Attack attack, bool doAction = true)
@@ -1055,6 +1228,7 @@ namespace ModularServerRack
         public override void OnFinishedLoad()
         {
             base.OnFinishedLoad();
+            InvalidateCapacityCache();
             if (!IsCursor)
             {
                 if (Board != null)
@@ -1065,18 +1239,25 @@ namespace ModularServerRack
 
         public virtual void OnMountedToBoard(PlacementBoard board)
         {
+            InvalidateCapacityCache();
             MsrRack12U rack = board is RackRailBoard && board.Origin != null
                 ? board.Origin.GetComponentInParent<MsrRack12U>()
                 : null;
             bool lit = rack != null && rack.IsEffectivelyOnline;
             SetStatusVisuals(powerLit: lit, busyLit: false, warnLit: false);
             rack?.MarkLedsDirty();
+            rack?.MarkShadowProxyDirty();
         }
 
         public virtual void OnUnmountedFromBoard(PlacementBoard board)
         {
+            InvalidateCapacityCache();
             MsrLocateBeacon.ClearIfUnitRemoved(ReferenceId);
             SetStatusVisuals(powerLit: false, busyLit: false, warnLit: false);
+            MsrRack12U rack = board is RackRailBoard && board.Origin != null
+                ? board.Origin.GetComponentInParent<MsrRack12U>()
+                : null;
+            rack?.MarkShadowProxyDirty();
         }
 
         public override ThingSaveData SerializeSave()
@@ -1103,6 +1284,7 @@ namespace ModularServerRack
                     ? MsrServerGroups.SanitizeGroupName(unitData.GroupName)
                     : string.Empty;
             }
+            InvalidateCapacityCache();
         }
 
         public override void SerializeOnJoin(RocketBinaryWriter writer)
@@ -1126,6 +1308,7 @@ namespace ModularServerRack
             GroupName = MsrServerGroups.CanBelongToGroup(this)
                 ? MsrServerGroups.SanitizeGroupName(grp)
                 : string.Empty;
+            InvalidateCapacityCache();
         }
 
         public override void BuildUpdate(RocketBinaryWriter writer, ushort networkUpdateType)

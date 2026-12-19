@@ -24,6 +24,7 @@ namespace ModularServerRack.UI
         private static readonly MsrDatacenterConsole Instance = new MsrDatacenterConsole();
 
         public static bool IsOpen => Instance._isOpen;
+        internal static bool IsPerfPopupOpen => Instance._isOpen && Instance._perfPopup.IsOpen;
         public static bool IsCapturingInput => Instance._isOpen && !Instance._isResumed;
         public static bool ShouldBlockGameHotkeys => Instance._isOpen && (!Instance._isResumed || Instance._wantTextInput);
         public static bool ClosedRecently => (MsrUiRuntime.FrameCount - Instance._lastClosedFrame) <= 2;

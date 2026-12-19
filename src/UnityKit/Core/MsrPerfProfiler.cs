@@ -341,6 +341,7 @@ namespace ModularServerRack
             Gen0Delta = 0;
             Gen1Delta = 0;
             Gen2Delta = 0;
+            MsrRenderPerfMonitor.ResetStats();
         }
 
         public static string FormatOneLineSummary()
@@ -357,7 +358,8 @@ namespace ModularServerRack
             return $"Scale[Racks={LastRackCount} C={LastComputeCount} S={LastStorageCount} Grp={LastGroupCount} Con={LastContractCount} VMs={LastVmCount}+{LastRdVmCount}RD] " +
                    $"Sim0.5s[avg={sim.AvgMs:F2}ms p95={sim.P95Ms:F2}ms max={sim.MaxMs:F2}ms | topo={topo.AvgMs:F2} vm={vmSla.AvgMs:F2} rd={rd.AvgMs:F2} pwr={pwr.AvgMs:F2}] " +
                    $"Audio[avg={aud.AvgMs:F3}ms p95={aud.P95Ms:F3}ms] AtmoSum[avg={atmo.AvgMs:F2}ms/{LastAtmoRackTicks}r] " +
-                   $"UI[avg={ui.AvgMs:F2}ms] Alloc[avg={AvgTickAllocKb:F1}KB/tick max={MaxTickAllocKb:F1}KB GC={Gen0Delta}/{Gen1Delta}/{Gen2Delta}]";
+                   $"UI[avg={ui.AvgMs:F2}ms] Alloc[avg={AvgTickAllocKb:F1}KB/tick max={MaxTickAllocKb:F1}KB GC={Gen0Delta}/{Gen1Delta}/{Gen2Delta}] " +
+                   MsrRenderPerfMonitor.FormatShortSummary();
         }
 
         public static void LogSummaryNow(string tag = "Perf")

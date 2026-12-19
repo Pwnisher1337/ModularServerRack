@@ -31,6 +31,7 @@ namespace ModularServerRack
         private static ConfigEntry<float> _researchSpeedMultiplier;
         private static ConfigEntry<float> _contractPayoutMultiplier;
         private static ConfigEntry<MsrDiskWearMode> _diskWearMode;
+        private static ConfigEntry<bool> _allowDiskWearInCreative;
         private static ConfigEntry<float> _rackAudioVolume;
         private static ConfigEntry<bool> _locateBeaconPing;
         private static ConfigEntry<bool> _enablePerfDiagnostics;
@@ -38,6 +39,7 @@ namespace ModularServerRack
         private static ConfigEntry<bool> _enableAudioDebugOverlay;
 
         internal static MsrDiskWearMode? DiskWearModeOverride;
+        internal static bool? AllowDiskWearInCreativeOverride;
 
         public static bool EnableDatacenterServers => _enableDatacenterServers == null || _enableDatacenterServers.Value;
         public static float ResearchSpeedMultiplier => _researchSpeedMultiplier == null
@@ -49,6 +51,9 @@ namespace ModularServerRack
         public static MsrDiskWearMode DiskWearMode => DiskWearModeOverride.HasValue
             ? DiskWearModeOverride.Value
             : (_diskWearMode == null ? MsrDiskWearMode.Realistic : _diskWearMode.Value);
+        public static bool AllowDiskWearInCreative => AllowDiskWearInCreativeOverride.HasValue
+            ? AllowDiskWearInCreativeOverride.Value
+            : (_allowDiskWearInCreative != null && _allowDiskWearInCreative.Value);
         public static float RackAudioVolume => _rackAudioVolume == null
             ? 0.75f
             : UnityEngine.Mathf.Clamp(_rackAudioVolume.Value, 0.0f, 2.0f);
@@ -86,7 +91,13 @@ namespace ModularServerRack
                 "Simulation",
                 "DiskWearMode",
                 MsrDiskWearMode.Realistic,
-                "Enterprise SSD SMART write endurance wear mode (Off = no wear, Realistic = default hours-long TBW curve, Harsh = 2.5x faster wear). Live adjustable without restart.");
+                "Enterprise SSD SMART write endurance wear mode (Off = no wear, Realistic = default hours-long TBW curve, Harsh = 2.5x faster wear). Creative worlds default to 0x unless AllowDiskWearInCreative is enabled. Live adjustable without restart.");
+
+            _allowDiskWearInCreative = config.Bind(
+                "Simulation",
+                "AllowDiskWearInCreative",
+                false,
+                "Allow Enterprise SSD SMART write wear in Creative difficulty worlds using Normal (1.0x) base scaling (for playtesting and sandbox builds). Live adjustable without restart.");
 
             _rackAudioVolume = config.Bind(
                 "Audio",

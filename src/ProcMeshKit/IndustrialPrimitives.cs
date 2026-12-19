@@ -588,9 +588,9 @@ namespace ProcMeshKit
             float zBack = surfacePos.Z - frontSign * backEmbed;
             float zRim = surfacePos.Z + frontSign * collarH;
 
-            // 1. Single clean tapered retaining collar (no multi-stage stepped barrel)
+            // 1. Single clean tapered retaining collar (meets lens base ring watertight at zRim — zero Z-fighting/clipping!)
             float collarOuterR = lensRadius * 1.32f;
-            float collarInnerR = lensRadius * 0.98f;
+            float collarInnerR = lensRadius;
             float slopeLen = (float)Math.Sqrt((collarOuterR - collarInnerR) * (collarOuterR - collarInnerR) + (collarH + backEmbed) * (collarH + backEmbed));
             float nrCollar = (collarH + backEmbed) / Math.Max(1e-6f, slopeLen);
             float nzCollar = (collarOuterR - collarInnerR) / Math.Max(1e-6f, slopeLen);
@@ -613,7 +613,7 @@ namespace ProcMeshKit
             }
 
             // 2. Simple smooth low-profile domed LED lens (2 smooth rings + apex, analytic normals)
-            float zLensBase = zRim - frontSign * (lensRadius * 0.05f);
+            float zLensBase = zRim;
             float domeH = lensRadius * 0.32f;
             float[] phiDeg = { 0f, 48f };
 

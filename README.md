@@ -2,7 +2,7 @@
 
 ![Modular Server Rack Hero Preview](docs/images/hero_preview.png)
 
-**Early Alpha (`v0.8.0`)** — A datacenter engineering, cloud-hosting & zero-RNG orbital freight mod for **Stationeers**.
+**Early Alpha (`v0.9.0`)** — A datacenter engineering, cloud-hosting & zero-RNG orbital freight mod for **Stationeers**.
 
 Design, assemble, cool, wire, and operate full-scale off-world datacenters inside Stationeers — then turn your compute uptime into **deterministic, zero-RNG Orbital Freight supply lines** landing directly on your real 3D Landing Pads. Start with a single Server Assembly Workbench and a starter rack, then scale into glowing aisles of 12U cabinets serving all **12 official Stationeers Factions** across 8 hosting specialties, 200 XML-driven contracts, and 36 Story Arc chapters.
 
@@ -82,7 +82,7 @@ Modular Server Rack automatically detects your save's native **Stationeers World
 
 | Stationeers Difficulty | R&D Speed | Payouts | Batch / Trial Time | SLA Decay | Rep XP | Orbital Freight | SSD Wear |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Creative** | `10.0×` | `5.0×` | `0.20×` | `0.25×` | `5.0×` | `0.25×` *(+ all T1–T4 & manual reroll)* | `0.0×` *(Off)* |
+| **Creative** | `10.0×` | `5.0×` | `0.20×` | `0.25×` | `5.0×` | `0.25×` *(+ all T1–T4 & manual reroll)* | `0.0×` *(Off; optional `1.0×` override)* |
 | **Easy** | `1.75×` | `1.60×` | `0.75×` | `0.65×` | `1.50×` | `0.75×` | `0.5×` |
 | **Normal** | `1.00×` | `1.00×` | `1.00×` | `1.00×` | `1.00×` | `1.00×` *(baseline)* | `1.0×` |
 | **Stationeer** | `0.67×` (`1.5×` time) | `0.75×` | `1.45×` | `1.35×` | `0.75×` | `1.25×` | `1.5×` |
@@ -94,6 +94,7 @@ Modular Server Rack automatically detects your save's native **Stationeers World
 | `Simulation` | `ResearchSpeedMultiplier` | `0.1` – `100.0` (`1.0`) | Scales R&D transfer, RP compute, and Orbital Lab verification rates |
 | `Simulation` | `ContractPayoutMultiplier` | `0.1` – `50.0` (`1.0`) | Scales Contract Credit rewards live |
 | `Simulation` | `DiskWearMode` | `Off` / `Realistic` / `Harsh` (`Realistic`) | Controls Enterprise SSD SMART write-endurance wear (`Harsh` = `2.5×`, live adjustable) |
+| `Simulation` | `AllowDiskWearInCreative` | `true` / `false` (`false`) | Opt-in toggle allowing SSD SMART write wear in Creative worlds using `1.0×` Normal base scaling for playtesting (live adjustable) |
 | `Audio` | `RackAudioVolume` | `0.0` – `2.0` (`0.75`) | Master volume for server rack audio (`0.0` mutes) |
 | `Audio` | `LocateBeaconPing` | `true` / `false` (`true`) | Enables gentle directional audio pings when Locate is active |
 | `Diagnostics` | `EnablePerfDiagnostics` | `true` / `false` (`false`) | Enables zero-overhead-when-off runtime profiler & floating **Perf** window in the Console |

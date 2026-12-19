@@ -2274,13 +2274,22 @@ namespace ModularServerRack.UI
             Screens.Add(_monitorRoot);
         }
 
+        private void ScheduleMonitorRefresh()
+        {
+            _hasRenderedMonitor = false;
+            _nextRefreshTime = 0f;
+        }
+
         public override void OnInsertedToComputer(IComputer computer)
         {
             base.OnInsertedToComputer(computer);
             EnsureMonitorScreenBuilt();
             if (_monitorRoot != null && computer?.Screen != null)
                 SetLayerRecursive(_monitorRoot, computer.Screen.layer);
-            RefreshMonitorNow(force: true);
+            if (GameManager.GameState == GameState.Running)
+                RefreshMonitorNow(force: true);
+            else
+                ScheduleMonitorRefresh();
         }
 
         public override void OnRemovedFromComputer(IComputer computer)
@@ -2294,18 +2303,20 @@ namespace ModularServerRack.UI
         public override void OnDeviceListChanged()
         {
             base.OnDeviceListChanged();
-            RefreshMonitorNow();
+            // Defer to Update() so mid-BFS CableNetwork.RebuildNetwork / Merge / LoadWorld callbacks coalesce
+            // into a single clean refresh once the cable network finishes settling.
+            ScheduleMonitorRefresh();
         }
 
         public override void OnRenamed()
         {
             base.OnRenamed();
-            RefreshMonitorNow();
+            ScheduleMonitorRefresh();
         }
 
         public override void RefreshScreen()
         {
-            RefreshMonitorNow();
+            ScheduleMonitorRefresh();
             base.RefreshScreen();
         }
 
@@ -2313,7 +2324,7 @@ namespace ModularServerRack.UI
         {
             base.RefreshDevice(device);
             if (device is MsrRack12U)
-                RefreshMonitorNow();
+                ScheduleMonitorRefresh();
         }
 
         public override void OnDestroy()
@@ -2326,8 +2337,21 @@ namespace ModularServerRack.UI
         private void Update()
         {
             if (GameManager.GameState != GameState.Running) return;
-            if (ParentComputer == null || !ParentComputer.ShowComputerScreen) return;
+            if (ParentComputer == null) return;
+            bool needsInitialOrDirty = !_hasRenderedMonitor;
+            if (!needsInitialOrDirty && !ParentComputer.ShowComputerScreen) return;
             if (Time.unscaledTime < _nextRefreshTime) return;
+
+            // Skip wallboard refreshes on distant Desktop Computers (>20m from camera) once initialized
+            if (!IsLaptopHost && _hasRenderedMonitor)
+            {
+                Camera cam = Camera.main;
+                if (cam != null && (GetHostWorldPosition() - cam.transform.position).sqrMagnitude > 400f)
+                {
+                    _nextRefreshTime = Time.unscaledTime + RefreshIntervalSeconds;
+                    return;
+                }
+            }
 
             // Gently stagger refreshes across multiple wallboard Computers so they never pile onto one frame
             float stagger = (Math.Abs(ReferenceId) % 7L) * 0.03f;
@@ -2353,13 +2377,13 @@ namespace ModularServerRack.UI
         // =====================================================================
         // SNAPSHOT CAPTURE (Desktop Wired vs Laptop Direct Tap vs Laptop Wireless)
         // =====================================================================
-        internal MsrNetworkSnapshot CaptureSnapshot()
+        internal MsrNetworkSnapshot CaptureSnapshot(bool includeDetailedSlots = true)
         {
             if (!IsLaptopHost)
             {
                 IsWirelessOutOfRange = false;
                 LaptopLinkWarning = string.Empty;
-                return MsrNetworkSnapshot.Capture(ParentComputer, _definedGroups);
+                return MsrNetworkSnapshot.Capture(ParentComputer, _definedGroups, includeDetailedSlots);
             }
 
             if (ActiveLaptopMode == MsrLaptopLinkMode.DirectTap)
@@ -2373,9 +2397,9 @@ namespace ModularServerRack.UI
 
                 LaptopLinkWarning = string.Empty;
                 if (DirectTapRack.DataCableNetwork != null)
-                    return MsrNetworkSnapshot.CaptureFromCableNetwork(DirectTapRack.DataCableNetwork, DirectTapRack.DisplayName, _definedGroups);
+                    return MsrNetworkSnapshot.CaptureFromCableNetwork(DirectTapRack.DataCableNetwork, DirectTapRack.DisplayName, _definedGroups, includeDetailedSlots);
 
-                return MsrNetworkSnapshot.CaptureSingleRack(DirectTapRack, _definedGroups);
+                return MsrNetworkSnapshot.CaptureSingleRack(DirectTapRack, _definedGroups, includeDetailedSlots);
             }
 
             if (ActiveLaptopMode == MsrLaptopLinkMode.Wireless)
@@ -2408,9 +2432,9 @@ namespace ModularServerRack.UI
                 IsWirelessOutOfRange = false;
                 LaptopLinkWarning = string.Empty;
                 if (hostRack.DataCableNetwork != null)
-                    return MsrNetworkSnapshot.CaptureFromCableNetwork(hostRack.DataCableNetwork, WirelessFirewall.MgmtNetworkId, _definedGroups);
+                    return MsrNetworkSnapshot.CaptureFromCableNetwork(hostRack.DataCableNetwork, WirelessFirewall.MgmtNetworkId, _definedGroups, includeDetailedSlots);
 
-                return MsrNetworkSnapshot.CaptureSingleRack(hostRack, _definedGroups);
+                return MsrNetworkSnapshot.CaptureSingleRack(hostRack, _definedGroups, includeDetailedSlots);
             }
 
             IsWirelessOutOfRange = false;
@@ -2423,9 +2447,10 @@ namespace ModularServerRack.UI
         // =====================================================================
         public void RefreshMonitorNow(bool force = false)
         {
+            if (GameManager.GameState != GameState.Running) return;
             if (!_screenBuilt || _monitorRoot == null || _wallboardView == null) return;
 
-            MsrNetworkSnapshot snap = CaptureSnapshot();
+            MsrNetworkSnapshot snap = CaptureSnapshot(includeDetailedSlots: false);
             bool authorized = IsAuthorizedFor(snap.PrimaryFirewall);
             int nearbyCount = IsLaptopHost && ActiveLaptopMode == MsrLaptopLinkMode.None
                 ? MsrLaptopBridge.DiscoverWirelessNetworks(GetHostWorldPosition()).Count

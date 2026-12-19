@@ -110,7 +110,23 @@ namespace ModularServerRack.Simulation
             IdleWatts = cap.IdleWatts;
             PeakLoadWatts = cap.PeakLoadWatts;
             MountedServerCount = cap.ManagedServerCount + cap.NetworkChassisCount;
+            UpdateCurrentWatts(rack);
+        }
 
+        internal void SyncCachedHardwareWatts(MsrRack12U rack, float idleWatts, float peakLoadWatts, int mountedServerCount)
+        {
+            IdleWatts = idleWatts;
+            PeakLoadWatts = peakLoadWatts;
+            MountedServerCount = mountedServerCount;
+            UpdateCurrentWatts(rack);
+        }
+
+        /// <summary>
+        /// Zero-scan, thread-safe live Watt update using cached IdleWatts &amp; PeakLoadWatts.
+        /// Used on the 0.5 s atmospheric worker thread so OnAtmosphericTick never rescans rack slots.
+        /// </summary>
+        public void UpdateCurrentWatts(MsrRack12U rack)
+        {
             if (ReferenceEquals(rack, null) || !rack.IsStructureCompleted || !rack.OnOff)
             {
                 CurrentWatts = 0f;
@@ -204,7 +220,7 @@ namespace ModularServerRack.Simulation
             ChassisTempC = Mathf.Clamp(Mathf.Lerp(ChassisTempC, targetTempC, alpha), -270f, 300f);
 
             EvaluateStatus(isOnline);
-            RecalculatePower(rack);
+            UpdateCurrentWatts(rack);
         }
 
         public void EvaluateStatus(bool isOnline)

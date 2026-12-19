@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Assets.Scripts;
+using Assets.Scripts.GridSystem;
 using Assets.Scripts.Inventory;
 using Assets.Scripts.Localization2;
 using Assets.Scripts.Objects;
@@ -107,6 +108,7 @@ namespace ModularServerRack
             if (font.material != null && font.material.mainTexture != null)
                 mat.mainTexture = font.material.mainTexture;
 
+            mat.enableInstancing = true;
             cache[key] = mat;
             return mat;
         }
@@ -124,7 +126,8 @@ namespace ModularServerRack
             float maxWidth,
             float maxHeight,
             Color? inkColor = null,
-            bool emissiveInk = false)
+            bool emissiveInk = false,
+            bool attachDistanceCuller = true)
         {
             if (VanillaKitbash.IsHeadless || parent == null) return null;
             Font font = ResolveBuiltinFont();
@@ -149,6 +152,12 @@ namespace ModularServerRack
             tm.text = text ?? string.Empty;
 
             ApplyDepthMaterialAndFit(tm, maxWidth, maxHeight, inkColor ?? Color.black, emissiveInk);
+
+            if (attachDistanceCuller)
+            {
+                var culler = go.AddComponent<MsrStaticLabelCuller>();
+                culler.MaxDistanceSqr = maxHeight >= 0.018f ? 144f : 36f; // 12m large / 6m small rear/badge text
+            }
             return go;
         }
 
@@ -257,7 +266,8 @@ namespace ModularServerRack
         {
             GameObject go = AttachStaticText(
                 parent, owner.gameObject.layer, name, defaultLabel,
-                localPosition, localRotation, maxWidth, maxHeight, inkColor, emissiveInk);
+                localPosition, localRotation, maxWidth, maxHeight, inkColor, emissiveInk,
+                attachDistanceCuller: false);
             if (go == null) return null;
 
             var plate = go.AddComponent<MsrLabellerNameplate>();
@@ -281,6 +291,8 @@ namespace ModularServerRack
             if (mat != null) mr.sharedMaterial = mat;
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
+            mr.lightProbeUsage = LightProbeUsage.Off;
+            mr.reflectionProbeUsage = ReflectionProbeUsage.Off;
 
             tm.transform.localScale = Vector3.one;
             Vector3 sz = mr.localBounds.size;
@@ -293,8 +305,171 @@ namespace ModularServerRack
     }
 
     /// <summary>
-    /// Live component synced to Thing.CustomName (Stationeers Labeller) with zero-allocation idle polling
-    /// and backface culling so text never shows through the back of a rack.
+    /// Centralized zero-GC nameplate &amp; static 3D label manager.
+    /// Replaces hundreds of per-object <c>LateUpdate()</c> callbacks and <c>Camera.main</c> lookups with one
+    /// tight per-frame loop that culls unreadable distant and back-facing <c>TextMesh</c> Alpha-Cutout renderers.
+    /// </summary>
+    internal static class MsrNameplateManager
+    {
+        private static readonly List<MsrLabellerNameplate> ActivePlates = new List<MsrLabellerNameplate>(256);
+        private static readonly List<MsrStaticLabelCuller> ActiveStatics = new List<MsrStaticLabelCuller>(128);
+
+        internal static void Register(MsrLabellerNameplate plate)
+        {
+            if (plate == null || plate.ManagerIndex >= 0) return;
+            plate.ManagerIndex = ActivePlates.Count;
+            ActivePlates.Add(plate);
+        }
+
+        internal static void Unregister(MsrLabellerNameplate plate)
+        {
+            if (plate == null) return;
+            int idx = plate.ManagerIndex;
+            if (idx < 0 || idx >= ActivePlates.Count || ActivePlates[idx] != plate)
+            {
+                plate.ManagerIndex = -1;
+                return;
+            }
+
+            int last = ActivePlates.Count - 1;
+            if (idx != last)
+            {
+                MsrLabellerNameplate moved = ActivePlates[last];
+                ActivePlates[idx] = moved;
+                if (moved != null) moved.ManagerIndex = idx;
+            }
+            ActivePlates.RemoveAt(last);
+            plate.ManagerIndex = -1;
+        }
+
+        internal static void RegisterStatic(MsrStaticLabelCuller culler)
+        {
+            if (culler == null || culler.ManagerIndex >= 0) return;
+            culler.ManagerIndex = ActiveStatics.Count;
+            ActiveStatics.Add(culler);
+        }
+
+        internal static void UnregisterStatic(MsrStaticLabelCuller culler)
+        {
+            if (culler == null) return;
+            int idx = culler.ManagerIndex;
+            if (idx < 0 || idx >= ActiveStatics.Count || ActiveStatics[idx] != culler)
+            {
+                culler.ManagerIndex = -1;
+                return;
+            }
+
+            int last = ActiveStatics.Count - 1;
+            if (idx != last)
+            {
+                MsrStaticLabelCuller moved = ActiveStatics[last];
+                ActiveStatics[idx] = moved;
+                if (moved != null) moved.ManagerIndex = idx;
+            }
+            ActiveStatics.RemoveAt(last);
+            culler.ManagerIndex = -1;
+        }
+
+        internal static void TickFrame()
+        {
+            if (UI.MsrUiRuntime.IsPreviewMode) return;
+            if (GameManager.GameState != GameState.Running) return;
+            if (ActivePlates.Count == 0 && ActiveStatics.Count == 0) return;
+
+            Camera cam = Camera.main;
+            bool hasCam = cam != null;
+            Vector3 camPos = hasCam ? cam.transform.position : Vector3.zero;
+
+            for (int i = ActivePlates.Count - 1; i >= 0; i--)
+            {
+                MsrLabellerNameplate plate = ActivePlates[i];
+                if (plate == null)
+                {
+                    int last = ActivePlates.Count - 1;
+                    if (i != last)
+                    {
+                        MsrLabellerNameplate moved = ActivePlates[last];
+                        ActivePlates[i] = moved;
+                        if (moved != null) moved.ManagerIndex = i;
+                    }
+                    ActivePlates.RemoveAt(last);
+                    continue;
+                }
+                plate.TickVisibilityAndText(hasCam, camPos);
+            }
+
+            for (int i = ActiveStatics.Count - 1; i >= 0; i--)
+            {
+                MsrStaticLabelCuller culler = ActiveStatics[i];
+                if (culler == null)
+                {
+                    int last = ActiveStatics.Count - 1;
+                    if (i != last)
+                    {
+                        MsrStaticLabelCuller moved = ActiveStatics[last];
+                        ActiveStatics[i] = moved;
+                        if (moved != null) moved.ManagerIndex = i;
+                    }
+                    ActiveStatics.RemoveAt(last);
+                    continue;
+                }
+                culler.TickVisibility(hasCam, camPos);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Distance + backface culler for static silkscreen <c>TextMesh</c> labels (rear PWR/DATA ports, blanking badges).
+    /// Managed centrally by <see cref="MsrNameplateManager"/> with zero per-object <c>LateUpdate</c> overhead.
+    /// </summary>
+    public sealed class MsrStaticLabelCuller : MonoBehaviour
+    {
+        public float MaxDistanceSqr = 36f; // 6 m default
+        internal int ManagerIndex = -1;
+
+        private MeshRenderer _renderer;
+        private Thing _owner;
+        private Transform _cachedTransform;
+
+        private void Awake()
+        {
+            _renderer = GetComponent<MeshRenderer>();
+            _owner = GetComponentInParent<Thing>();
+            _cachedTransform = transform;
+        }
+
+        private void OnEnable()
+        {
+            if (_renderer == null) _renderer = GetComponent<MeshRenderer>();
+            if (_owner == null) _owner = GetComponentInParent<Thing>();
+            if (_cachedTransform == null) _cachedTransform = transform;
+            if (_owner != null && _owner.IsCursor && _renderer != null)
+                _renderer.enabled = false;
+            MsrNameplateManager.RegisterStatic(this);
+        }
+
+        private void OnDisable() => MsrNameplateManager.UnregisterStatic(this);
+        private void OnDestroy() => MsrNameplateManager.UnregisterStatic(this);
+
+        internal void TickVisibility(bool hasCam, Vector3 camPos)
+        {
+            if (_renderer == null) return;
+            bool visible = _owner == null || !_owner.IsCursor;
+            if (visible && hasCam)
+            {
+                Vector3 diff = camPos - _cachedTransform.position;
+                visible = diff.sqrMagnitude <= MaxDistanceSqr &&
+                          Vector3.Dot(-_cachedTransform.forward, diff) > 0f;
+            }
+            if (_renderer.enabled != visible)
+                _renderer.enabled = visible;
+        }
+    }
+
+    /// <summary>
+    /// Live component synced to Thing.CustomName (Stationeers Labeller) with zero-allocation idle polling,
+    /// distance culling, and backface culling so text never shows through the back of a rack.
+    /// Managed centrally by <see cref="MsrNameplateManager"/> (zero per-object <c>LateUpdate</c>).
     /// </summary>
     public sealed class MsrLabellerNameplate : MonoBehaviour
     {
@@ -305,38 +480,50 @@ namespace ModularServerRack
         public Color InkColor = Color.black;
         public bool EmissiveInk;
 
+        internal int ManagerIndex = -1;
+
         private TextMesh _textMesh;
         private MeshRenderer _renderer;
+        private Transform _cachedTransform;
+        private float _maxDistSqr;
+        private string _lastRawCustomName;
+        private bool _hasRefreshedOnce;
         private string _lastDisplayed;
 
         private void Awake()
         {
             _textMesh = GetComponent<TextMesh>();
             _renderer = GetComponent<MeshRenderer>();
+            _cachedTransform = transform;
             if (Owner == null) Owner = GetComponentInParent<Thing>();
+            _maxDistSqr = MaxHeight >= 0.018f ? 196f : 42.25f; // 14 m rack/bench headers, 6.5 m server/blade badges
         }
 
         private void OnEnable()
         {
+            if (_cachedTransform == null) _cachedTransform = transform;
+            _maxDistSqr = MaxHeight >= 0.018f ? 196f : 42.25f;
             RefreshText(force: true);
+            if (Owner != null && Owner.IsCursor && _renderer != null)
+                _renderer.enabled = false;
+            MsrNameplateManager.Register(this);
         }
 
-        private void LateUpdate()
+        private void OnDisable() => MsrNameplateManager.Unregister(this);
+        private void OnDestroy() => MsrNameplateManager.Unregister(this);
+
+        internal void TickVisibilityAndText(bool hasCam, Vector3 camPos)
         {
             if (_textMesh == null || _renderer == null) return;
             if (Owner == null) Owner = GetComponentInParent<Thing>();
             if (Owner == null) return;
 
-            // Hide on ghost placement cursors and when viewed from behind
             bool visible = !Owner.IsCursor;
-            if (visible)
+            if (visible && hasCam)
             {
-                Camera cam = Camera.main;
-                if (cam != null)
-                {
-                    // TextMesh front normal is -transform.forward (facing -Z in local space)
-                    visible = Vector3.Dot(-transform.forward, cam.transform.position - transform.position) > 0f;
-                }
+                Vector3 diff = camPos - _cachedTransform.position;
+                visible = diff.sqrMagnitude <= _maxDistSqr &&
+                          Vector3.Dot(-_cachedTransform.forward, diff) > 0f;
             }
             if (_renderer.enabled != visible)
                 _renderer.enabled = visible;
@@ -349,6 +536,13 @@ namespace ModularServerRack
         {
             if (_textMesh == null) _textMesh = GetComponent<TextMesh>();
             if (_textMesh == null || Owner == null) return;
+
+            // Zero-GC fast path: CustomName string reference only changes when actually renamed
+            string rawCustom = Owner.CustomName;
+            if (!force && _hasRefreshedOnce && ReferenceEquals(rawCustom, _lastRawCustomName))
+                return;
+            _lastRawCustomName = rawCustom;
+            _hasRefreshedOnce = true;
 
             string formatted;
             if (!DiegeticLabelKit.TryGetCustomLabel(Owner, out string raw))
