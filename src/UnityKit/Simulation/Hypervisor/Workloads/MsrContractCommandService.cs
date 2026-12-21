@@ -43,7 +43,8 @@ namespace ModularServerRack.Simulation
             bool autoCreateIsolatedVlan,
             Dictionary<int, long> initialVmHosts,
             Dictionary<int, bool> initialVmPins,
-            out string feedback)
+            out string feedback,
+            string preferredPoolName = null)
         {
             EnsureOffersPopulated();
             MsrContractOffer offer = null;
@@ -155,6 +156,7 @@ namespace ModularServerRack.Simulation
                 DynamicTargetLoadFrac = MsrLivingVmSim.EvaluateDedicatedTargetLoadFrac(
                     offer.DiurnalProfile, contractId, MsrHypervisorContext.GetNormalizedTimeOfDay01(), 0f),
                 GroupName = cleanGroup,
+                PreferredStoragePool = MsrStorageArrayMath.NormalizePreferredPoolStored(preferredPoolName),
                 VlanId = boundVlanId,
                 MigratingToScopeId = 0L,
                 MigratingToVlanId = 1,
@@ -180,6 +182,7 @@ namespace ModularServerRack.Simulation
                 UploadResultGb = offer.UploadResultGb,
                 Phase = MsrContractPhase.Downloading,
                 SlaHealth = 100f,
+                InitialDownloadGb = Math.Max(1f, offer.InitialDownloadGb),
                 TransferTotalGb = Math.Max(1f, offer.InitialDownloadGb),
                 TransferDoneGb = 0f,
                 BatchTotalUnits = offer.BatchComputeWorkUnits,
@@ -220,6 +223,11 @@ namespace ModularServerRack.Simulation
             }
 
             MsrHypervisorContext.ActiveContracts.Add(active);
+            MsrStorageVolumeScheduler.BindContractExtentsFromSnapshotGroup(
+                active,
+                MsrHypervisorContext.GetNetworkScopeId(snap),
+                cleanGroup,
+                isMigrationDest: false);
             if (!isClearanceOffer && offerIdx >= 0 && offerIdx < MsrHypervisorContext.AvailableOffers.Count)
             {
                 MsrHypervisorContext.AvailableOffers.RemoveAt(offerIdx);
@@ -251,7 +259,8 @@ namespace ModularServerRack.Simulation
             string destGroup,
             int destVlanId,
             bool autoCreateIsolatedVlan,
-            out string feedback)
+            out string feedback,
+            string destPoolName = null)
         {
             MsrActiveContract c = MsrHypervisorContext.FindActiveContract(contractId);
             if (c == null)
@@ -260,7 +269,7 @@ namespace ModularServerRack.Simulation
                 return false;
             }
             string cleanDest = MsrServerGroups.SanitizeGroupName(destGroup);
-            if (!MsrGroupAdmissionService.CanMigrateContractTo(srcSnap, dstSnap, c, cleanDest, destVlanId, autoCreateIsolatedVlan, out string reason))
+            if (!MsrGroupAdmissionService.CanMigrateContractTo(srcSnap, dstSnap, c, cleanDest, destVlanId, autoCreateIsolatedVlan, out string reason, destPoolName))
             {
                 feedback = reason;
                 return false;
@@ -282,10 +291,35 @@ namespace ModularServerRack.Simulation
                     targetVlan = newVid;
             }
 
-            // Same-cluster VLAN re-tag happens immediately on the virtual switch (no SAN disk copy needed!)
+            string cleanDestPool = destPoolName != null
+                ? MsrStorageArrayMath.NormalizePreferredPoolStored(destPoolName)
+                : string.Empty;
+
+            // Same-cluster VLAN re-tag (and optional zpool re-target!) happens immediately with zero VM downtime
             if (!crossSite && string.Equals(c.GroupName, cleanDest, StringComparison.OrdinalIgnoreCase))
             {
+                bool vlanChanged = c.VlanId != targetVlan;
                 c.VlanId = targetVlan;
+                bool poolChanged = destPoolName != null &&
+                                   !string.Equals(MsrStorageArrayMath.NormalizePreferredPoolStored(c.PreferredStoragePool), cleanDestPool, StringComparison.OrdinalIgnoreCase);
+                if (poolChanged)
+                {
+                    MsrStoragePoolService.ExecuteStoragePoolAction(
+                        srcScope,
+                        cleanDest,
+                        MsrStoragePoolOp.SetContractPool,
+                        string.IsNullOrEmpty(cleanDestPool) ? "Auto" : cleanDestPool,
+                        MsrPlacementPolicy.Balanced,
+                        null,
+                        c.ContractId,
+                        out string poolFb);
+                    c.HealthNote = vlanChanged
+                        ? $"Re-tagged to VLAN {targetVlan} · {poolFb}"
+                        : poolFb;
+                    MsrHypervisorContext.StateRevision++;
+                    feedback = c.HealthNote;
+                    return true;
+                }
                 c.HealthNote = $"Re-tagged to Site VLAN {targetVlan}";
                 MsrHypervisorContext.StateRevision++;
                 feedback = $"Re-tagged '{c.Title}' onto VLAN {targetVlan}.";
@@ -294,6 +328,7 @@ namespace ModularServerRack.Simulation
 
             c.Phase = MsrContractPhase.Migrating;
             c.MigratingToGroup = cleanDest;
+            c.MigratingToPool = cleanDestPool;
             c.MigratingToScopeId = crossSite ? dstScope : 0L;
             c.MigratingToVlanId = targetVlan;
             c.MigrationTotalGb = c.ComputeMigrationPayloadGb();
@@ -305,6 +340,7 @@ namespace ModularServerRack.Simulation
                 if (c.Vms[i].Status == MsrVmStatus.Running)
                     c.Vms[i].Status = MsrVmStatus.Migrating;
 
+            MsrStorageVolumeScheduler.BindContractExtentsFromSnapshotGroup(c, dstScope, cleanDest, isMigrationDest: true);
             MsrHypervisorContext.StateRevision++;
             feedback = $"Live migrating '{c.Title}' ({c.MigrationTotalGb:F0} GB) -> '{cleanDest}' (VLAN {targetVlan}).";
             return true;
@@ -320,12 +356,14 @@ namespace ModularServerRack.Simulation
             }
             c.Phase = MsrContractPhase.Running;
             c.MigratingToGroup = string.Empty;
+            c.MigratingToPool = string.Empty;
             c.MigratingToScopeId = 0L;
             c.MigratingToVlanId = 1;
             c.MigrationTotalGb = 0f;
             c.MigrationDoneGb = 0f;
             c.LastMigrationRateGBps = 0f;
             c.MigrationBottleneck = string.Empty;
+            c.MigrationDestExtents.Clear();
             for (int i = 0; i < c.Vms.Count; i++)
                 if (c.Vms[i].Status == MsrVmStatus.Migrating)
                     c.Vms[i].Status = MsrVmStatus.Running;
@@ -402,6 +440,47 @@ namespace ModularServerRack.Simulation
             return recovered;
         }
 
+        private static bool IsStorageServerRefId(long unitRefId, out MsrStorageServer foundSrv)
+        {
+            foundSrv = null;
+            if (unitRefId == 0L) return false;
+            if (MsrHypervisorContext.StorageServerByRefId.TryGetValue(unitRefId, out foundSrv) &&
+                foundSrv != null && !foundSrv.IsBeingDestroyed)
+                return true;
+
+            foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
+            {
+                if (rack == null || rack.IsBeingDestroyed || rack.IsCursor) continue;
+                var structs = rack.RailBoard?.Structures;
+                if (structs == null) continue;
+                for (int i = 0; i < structs.Count; i++)
+                {
+                    if (structs[i] is MsrStorageServer srv && !srv.IsBeingDestroyed && srv.ReferenceId == unitRefId)
+                    {
+                        foundSrv = srv;
+                        return true;
+                    }
+                }
+            }
+            return MsrHypervisorContext.StorageArraysByRefId.ContainsKey(unitRefId);
+        }
+
+        private static bool HasAnyHostedContractOrRdExtents(long storageRefId)
+        {
+            if (MsrHypervisorContext.HasStorageAllocatedVolumes(storageRefId)) return true;
+            foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
+            {
+                var rlist = kv.Value;
+                if (rlist == null) continue;
+                for (int i = 0; i < rlist.Count; i++)
+                {
+                    if (rlist[i].StorageRefId == storageRefId)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         public static bool SetHostMaintenance(long hostRefId, bool enter, string clusterNameHint, out string feedback)
         {
             if (hostRefId == 0L)
@@ -410,46 +489,167 @@ namespace ModularServerRack.Simulation
                 return false;
             }
 
+            bool isStorageServer = IsStorageServerRefId(hostRefId, out MsrStorageServer storSrv);
+            if (isStorageServer && string.IsNullOrEmpty(clusterNameHint) && storSrv != null)
+                clusterNameHint = storSrv.GroupName;
+
             if (enter)
             {
-                int liveCustCount = 0;
-                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                if (isStorageServer)
                 {
-                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
-                    for (int v = 0; v < c.Vms.Count; v++)
+                    if (MsrHypervisorContext.StorageArraysByRefId.TryGetValue(hostRefId, out MsrStorageArrayState enterArr) && enterArr != null)
                     {
-                        MsrVmInstance vm = c.Vms[v];
-                        if (vm.HostComputeRefId == hostRefId && vm.Status != MsrVmStatus.ShuttingDown && !vm.IsMaintenanceParked)
-                            liveCustCount++;
+                        enterArr.HasPendingPoolMove = false;
+                        enterArr.PendingPoolMoveTarget = string.Empty;
                     }
-                }
-
-                if (liveCustCount == 0)
-                {
-                    MsrHypervisorContext.MaintenanceHosts[hostRefId] = new MsrHostMaintenanceRecord
-                    {
-                        HostRefId = hostRefId,
-                        State = MsrHostMaintenanceState.InMaintenance,
-                        DrainElapsedSec = MsrHostMaintenanceRecord.DefaultDrainDurationSec,
-                        DrainDurationSec = MsrHostMaintenanceRecord.DefaultDrainDurationSec
-                    };
-                    feedback = "Host entered Maintenance Mode (safe for Wrench/Screwdriver removal).";
-                }
-                else
-                {
+                    // Pre-register Draining and cancel any in-flight incoming moves so nothing can land on this VDEV while evacuating
                     MsrHypervisorContext.MaintenanceHosts[hostRefId] = new MsrHostMaintenanceRecord
                     {
                         HostRefId = hostRefId,
                         State = MsrHostMaintenanceState.Draining,
                         DrainElapsedSec = 0f,
-                        DrainDurationSec = MsrHostMaintenanceRecord.DefaultDrainDurationSec
+                        DrainDurationSec = 1.0f
                     };
-                    feedback = $"Draining {liveCustCount} live customer VM(s) over 3.0 s before entering Maintenance...";
+                    MsrHypervisorContext.RdEvacuatedStorageRefIds.Add(hostRefId);
+                    MsrStorageMigrationService.CancelIncomingMovesToServer(hostRefId);
+
+                    bool hadVolumes = HasAnyHostedContractOrRdExtents(hostRefId);
+                    if (hadVolumes)
+                        MsrStorageMigrationService.TryStartMoveVolume(hostRefId, -1, 0L, -1, out _);
+
+                    MsrStorageMigrationService.GetServerOutgoingMoveProgress(hostRefId, out int movingCnt, out float prog01);
+                    if (movingCnt > 0)
+                    {
+                        MsrHostMaintenanceRecord rec = MsrHypervisorContext.MaintenanceHosts[hostRefId];
+                        rec.State = MsrHostMaintenanceState.Draining;
+                        rec.DrainElapsedSec = Mathf.Clamp01(prog01);
+                        rec.DrainDurationSec = 1.0f;
+                        feedback = $"Draining {movingCnt} hosted volume extent(s) via Storage vMotion before entering Maintenance...";
+                    }
+                    else
+                    {
+                        MsrHostMaintenanceRecord rec = MsrHypervisorContext.MaintenanceHosts[hostRefId];
+                        rec.State = MsrHostMaintenanceState.InMaintenance;
+                        rec.DrainElapsedSec = 1.0f;
+                        rec.DrainDurationSec = 1.0f;
+                        feedback = hadVolumes
+                            ? "Storage Server entered Maintenance Mode (volumes quiesced — replace SSDs before exiting Maintenance)."
+                            : "Storage Server entered Maintenance Mode (0 volumes — safe for SSD swap, RAID format, or removal).";
+                    }
+                }
+                else
+                {
+                    int liveCustCount = 0;
+                    for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                    {
+                        MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                        for (int v = 0; v < c.Vms.Count; v++)
+                        {
+                            MsrVmInstance vm = c.Vms[v];
+                            if (vm.HostComputeRefId == hostRefId && vm.Status != MsrVmStatus.ShuttingDown && !vm.IsMaintenanceParked)
+                                liveCustCount++;
+                        }
+                    }
+
+                    if (liveCustCount == 0)
+                    {
+                        MsrHypervisorContext.MaintenanceHosts[hostRefId] = new MsrHostMaintenanceRecord
+                        {
+                            HostRefId = hostRefId,
+                            State = MsrHostMaintenanceState.InMaintenance,
+                            DrainElapsedSec = MsrHostMaintenanceRecord.DefaultDrainDurationSec,
+                            DrainDurationSec = MsrHostMaintenanceRecord.DefaultDrainDurationSec
+                        };
+                        feedback = "Host entered Maintenance Mode (safe for Wrench/Screwdriver removal).";
+                    }
+                    else
+                    {
+                        MsrHypervisorContext.MaintenanceHosts[hostRefId] = new MsrHostMaintenanceRecord
+                        {
+                            HostRefId = hostRefId,
+                            State = MsrHostMaintenanceState.Draining,
+                            DrainElapsedSec = 0f,
+                            DrainDurationSec = MsrHostMaintenanceRecord.DefaultDrainDurationSec
+                        };
+                        feedback = $"Draining {liveCustCount} live customer VM(s) over 3.0 s before entering Maintenance...";
+                    }
                 }
             }
             else
             {
+                MsrHostMaintenanceState prevState = MsrHypervisorContext.GetHostMaintenanceState(hostRefId);
                 MsrHypervisorContext.MaintenanceHosts.Remove(hostRefId);
+                int cancelledMoves = 0;
+                if (isStorageServer)
+                {
+                    MsrHypervisorContext.RdEvacuatedStorageRefIds.Remove(hostRefId);
+                    if (MsrHypervisorContext.StorageArraysByRefId.TryGetValue(hostRefId, out MsrStorageArrayState exitArr) && exitArr != null)
+                    {
+                        exitArr.HasPendingPoolMove = false;
+                        exitArr.PendingPoolMoveTarget = string.Empty;
+                    }
+                    if (prevState == MsrHostMaintenanceState.Draining)
+                        cancelledMoves = MsrStorageMigrationService.CancelOutgoingMovesFromServer(hostRefId);
+                    if (storSrv != null)
+                    {
+                        MsrStorageArrayService.EnsureArrayEvaluatedForCommand(storSrv);
+                        MsrStorageArrayState stArr = MsrHypervisorContext.GetStorageArrayState(storSrv.ReferenceId);
+                        if (stArr != null && stArr.Health == MsrArrayHealth.Offline)
+                            MsrStorageCommandService.TryReinitializeFaultedVdev(storSrv, out _);
+                    }
+                }
+
+                long hostScopeId = 0L;
+                HashSet<long> hostScopeRackIds = null;
+                if (storSrv != null && storSrv.TryGetMountedRack(out MsrRack12U storRack) && storRack != null)
+                {
+                    hostScopeId = MsrHypervisorContext.GetNetworkScopeId(storRack.DataCableNetwork, storRack);
+                }
+                else
+                {
+                    foreach (MsrRack12U r in MsrRack12U.ActiveRacks)
+                    {
+                        if (r == null || r.IsBeingDestroyed || r.IsCursor || r.RailBoard?.Structures == null) continue;
+                        var st = r.RailBoard.Structures;
+                        for (int si = 0; si < st.Count; si++)
+                        {
+                            if (st[si] is MsrRackUnit u && !u.IsBeingDestroyed)
+                            {
+                                if (u.ReferenceId == hostRefId)
+                                {
+                                    hostScopeId = MsrHypervisorContext.GetNetworkScopeId(r.DataCableNetwork, r);
+                                    break;
+                                }
+                                if (u is IMsrComputeHostContainer cont)
+                                {
+                                    var bls = new List<IMsrComputeHost>(8);
+                                    cont.CollectComputeHosts(bls);
+                                    for (int bi = 0; bi < bls.Count; bi++)
+                                    {
+                                        if (bls[bi].HostRefId == hostRefId)
+                                        {
+                                            hostScopeId = MsrHypervisorContext.GetNetworkScopeId(r.DataCableNetwork, r);
+                                            break;
+                                        }
+                                    }
+                                    if (hostScopeId != 0L) break;
+                                }
+                            }
+                        }
+                        if (hostScopeId != 0L) break;
+                    }
+                }
+                if (hostScopeId > 0L)
+                {
+                    hostScopeRackIds = new HashSet<long>();
+                    foreach (MsrRack12U r in MsrRack12U.ActiveRacks)
+                    {
+                        if (r == null || r.IsBeingDestroyed || r.IsCursor) continue;
+                        if (MsrHypervisorContext.GetNetworkScopeId(r.DataCableNetwork, r) == hostScopeId)
+                            hostScopeRackIds.Add(r.ReferenceId);
+                    }
+                }
+
                 string cleanHint = MsrServerGroups.SanitizeGroupName(clusterNameHint);
                 int woken = 0;
                 for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
@@ -457,10 +657,15 @@ namespace ModularServerRack.Simulation
                     MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
                     if (!string.IsNullOrEmpty(cleanHint) && !string.Equals(c.GroupName, cleanHint, StringComparison.OrdinalIgnoreCase))
                         continue;
+                    if (hostScopeRackIds != null && c.AnchorRackRefId != 0L && !hostScopeRackIds.Contains(c.AnchorRackRefId))
+                        continue;
                     for (int v = 0; v < c.Vms.Count; v++)
                     {
                         MsrVmInstance vm = c.Vms[v];
                         if (!vm.IsMaintenanceParked) continue;
+                        if (vm.HostComputeRefId != 0L &&
+                            MsrHypervisorContext.GetHostMaintenanceState(vm.HostComputeRefId) != MsrHostMaintenanceState.Active)
+                            continue;
                         vm.IsMaintenanceParked = false;
                         vm.Status = MsrVmStatus.Provisioning;
                         vm.LifecycleProgress = 0f;
@@ -469,9 +674,15 @@ namespace ModularServerRack.Simulation
                         woken++;
                     }
                 }
-                feedback = woken > 0
-                    ? $"Host exited Maintenance Mode and resumed {woken} parked VM(s)."
-                    : "Host exited Maintenance Mode and rejoined active cluster pool.";
+                feedback = isStorageServer
+                    ? (cancelledMoves > 0
+                        ? $"Cancelled Storage Drain ({cancelledMoves} volume move(s) aborted) — array returned to active SAN."
+                        : woken > 0
+                            ? $"Storage Server exited Maintenance Mode and resumed {woken} parked VM(s)."
+                            : "Storage Server exited Maintenance Mode and rejoined active cluster SAN.")
+                    : (woken > 0
+                        ? $"Host exited Maintenance Mode and resumed {woken} parked VM(s)."
+                        : "Host exited Maintenance Mode and rejoined active cluster pool.");
             }
 
             MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
@@ -1107,6 +1318,8 @@ namespace ModularServerRack.Simulation
                     // Route Commissioning Qualification Trials abort cleanly with zero Credit/Rep penalty so players can retry anytime
                     if (c.IsClearanceTrial)
                     {
+                        c.VolumeExtents.Clear();
+                        c.MigrationDestExtents.Clear();
                         MsrHypervisorContext.ActiveContracts.RemoveAt(i);
                         MsrContractBillingService.RecordHistory(c, succeeded: false, repDelta: 0, "Qualification Trial aborted (retry anytime)");
                         MsrHypervisorContext.StateRevision++;
@@ -1139,6 +1352,7 @@ namespace ModularServerRack.Simulation
                         c.MigratingToVlanId = 1;
                         c.MigrationTotalGb = 0f;
                         c.MigrationDoneGb = 0f;
+                        c.MigrationDestExtents.Clear();
                         c.OffboardNoticeTotalSec = noticeSec;
                         c.OffboardNoticeRemainingSec = noticeSec;
                         c.TransferTotalGb = offboardGb;
@@ -1154,6 +1368,8 @@ namespace ModularServerRack.Simulation
                         return true;
                     }
 
+                    c.VolumeExtents.Clear();
+                    c.MigrationDestExtents.Clear();
                     MsrHypervisorContext.ActiveContracts.RemoveAt(i);
 
                     bool forcedActiveSla = c.Phase == MsrContractPhase.Terminating ||
@@ -1351,13 +1567,8 @@ namespace ModularServerRack.Simulation
                 float prevExtra = c.CurrentExtraStorageTb;
                 c.CurrentExtraStorageTb = Mathf.Min(c.MaxExtraStorageTb, c.CurrentExtraStorageTb + ord.DeltaExtraStorageTb);
                 MsrLivingVmSim.OnExtraStorageChanged(c, prevExtra);
-                // If storage-only expansion (no new VMs), attach a compressed ingest stream to VM[0]
-                if (addVms == 0 && c.Vms.Count > 0)
-                {
-                    c.Vms[0].DownloadTotalGb = Mathf.Clamp(ord.DeltaExtraStorageTb * 0.18f, 1.5f, 320f);
-                    c.Vms[0].DownloadDoneGb = 0f;
-                    c.Vms[0].Status = MsrVmStatus.Downloading;
-                }
+                // Online ZVOL quota expansion grows LiveExtraStorageTb smoothly without taking live VMs offline
+                // or risking resurrecting a ShuttingDown VM from a prior Scale-Down.
             }
 
             c.CurrentPayoutPerCycle = Math.Max(5, c.CurrentPayoutPerCycle + ord.DeltaPayoutPerCycle);
@@ -1448,7 +1659,71 @@ namespace ModularServerRack.Simulation
         }
 
         public static bool TryCheckSsdHotPullSanFull(MsrRack12U rack, string clusterName, int ssdTier, int replacementSsdTier = 0)
+            => TryCheckSsdHotPullSanFull(null, -1, rack, clusterName, ssdTier, replacementSsdTier);
+
+        public static bool TryCheckSsdHotPullSanFull(
+            MsrStorageServer srv,
+            int bayIdx,
+            MsrRack12U rack,
+            string clusterName,
+            int ssdTier,
+            int replacementSsdTier = 0)
         {
+            // 1. Per-server array check: evaluate exact projected UsableTb on THIS Storage Server vs its hosted LiveUsedTb!
+            if (srv != null && bayIdx >= 0 && bayIdx < 8)
+            {
+                MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                if (arr != null)
+                {
+                    if (arr.LiveUsedTb <= 0.01f)
+                        return false; // Empty 0-vol server: pulling an SSD never causes SAN FULL
+
+                    byte t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0, t6 = 0, t7 = 0;
+                    bool h0 = false, h1 = false, h2 = false, h3 = false, h4 = false, h5 = false, h6 = false, h7 = false;
+                    if (srv.Slots != null)
+                    {
+                        int cnt = Math.Min(srv.Slots.Count, MsrStorageServer.DriveBayCount);
+                        for (int b = 0; b < cnt; b++)
+                        {
+                            byte bt = 0;
+                            bool bh = false;
+                            if (b == bayIdx)
+                            {
+                                if (replacementSsdTier > 0)
+                                {
+                                    bt = (byte)Mathf.Clamp(replacementSsdTier, 1, 4);
+                                    bh = true;
+                                }
+                            }
+                            else if (srv.Slots[b]?.Get() is MsrComponentItem d && d.Kind == MsrComponentKind.Drive)
+                            {
+                                bt = (byte)Mathf.Clamp(d.Tier, 1, 4);
+                                bh = !d.IsDriveFailed;
+                            }
+                            switch (b)
+                            {
+                                case 0: t0 = bt; h0 = bh; break;
+                                case 1: t1 = bt; h1 = bh; break;
+                                case 2: t2 = bt; h2 = bh; break;
+                                case 3: t3 = bt; h3 = bh; break;
+                                case 4: t4 = bt; h4 = bh; break;
+                                case 5: t5 = bt; h5 = bh; break;
+                                case 6: t6 = bt; h6 = bh; break;
+                                case 7: t7 = bt; h7 = bh; break;
+                            }
+                        }
+                    }
+
+                    MsrStorageUnitArrayMirror mir = srv.ArrayMirror;
+                    MsrStorageArrayMath.ComputeCapacityFromMirror(
+                        in mir,
+                        t0, t1, t2, t3, t4, t5, t6, t7,
+                        h0, h1, h2, h3, h4, h5, h6, h7,
+                        out float projUsableTb, out _, out MsrArrayHealth projHealth, out _, out _);
+                    return projHealth != MsrArrayHealth.Offline && projUsableTb < (arr.LiveUsedTb - 0.01f);
+                }
+            }
+
             string cleanCluster = MsrServerGroups.SanitizeGroupName(clusterName);
             if (rack == null || string.IsNullOrEmpty(cleanCluster) || ssdTier <= 0) return false;
             float removeTb = MsrHardwareSpecs.GetDrive(ssdTier).CapacityTb;

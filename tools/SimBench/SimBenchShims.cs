@@ -28,6 +28,80 @@ namespace UnityEngine
 
 namespace ModularServerRack.Simulation
 {
+    public enum MsrFactionId
+    {
+        None             = 0,
+        ODA              = 1,
+        Xigo             = 2,
+        Hiiragi          = 3,
+        Sinotai          = 4,
+        ExMin            = 5,
+        RecursoEspaciais = 6,
+        Agrizero         = 7,
+        AsuraBiomedia    = 8,
+        TKSystems        = 9,
+        CHAC             = 10,
+        GeFabrik         = 11,
+        Norsec           = 12
+    }
+
+    public sealed class MsrFactionDef
+    {
+        public readonly string DisplayName;
+        public readonly string Slug;
+        public MsrFactionDef(string displayName, string slug) { DisplayName = displayName; Slug = slug; }
+    }
+
+    public static class MsrFactionCatalog
+    {
+        private static readonly MsrFactionDef DefaultDef = new MsrFactionDef("ODA Orbital", "oda");
+        public static MsrFactionId ResolveFaction(MsrFactionId explicitId, string key, MsrHostingPathKind path) =>
+            explicitId != MsrFactionId.None ? explicitId : (MsrFactionId)(1 + ((int)path % 12));
+        public static bool TryParse(string raw, out MsrFactionId id) => Enum.TryParse(raw, true, out id);
+        public static MsrFactionDef Get(MsrFactionId id) => DefaultDef;
+    }
+
+    public static class MsrContractTierGate
+    {
+        public static int GetMaxUnlockedTierForPath(MsrHostingPathKind path) => 4;
+    }
+
+    public static class MsrDifficultyProfile
+    {
+        public static float BatchDurationMult => 1.0f;
+    }
+
+    internal static class MsrContractXmlLoader
+    {
+        private static bool _loaded;
+        public static void EnsureLoaded()
+        {
+            if (_loaded) return;
+            _loaded = true;
+            var list = new System.Collections.Generic.List<MsrContractBlueprint>(32);
+            string[] coreRoles = { "ctrl", "app" };
+            string[] scaleRoles = { "wrk" };
+            for (int p = 0; p < 8; p++)
+            {
+                var path = (MsrHostingPathKind)p;
+                for (int t = 1; t <= 4; t++)
+                {
+                    var mode = (t & 1) == 1 ? MsrWorkloadMode.SlaContinuous : MsrWorkloadMode.BatchJob;
+                    list.Add(new MsrContractBlueprint(
+                        $"Bench {path} T{t}", path, t, mode, coreRoles, scaleRoles,
+                        id: $"bench_{p}_{t}", faction: MsrFactionId.ODA, storyBrief: "Benchmark blueprint"));
+                }
+            }
+            MsrContractCatalog.ApplyLoadedBlueprints(list);
+        }
+    }
+
+    public enum MsrPlacementPolicy
+    {
+        Balanced     = 0,
+        Consolidated = 1
+    }
+
     public enum MsrHostingPathKind
     {
         CloudVms           = 0,

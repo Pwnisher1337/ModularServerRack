@@ -35,6 +35,12 @@ namespace ModularServerRack.UI
         public string InstalledName;
         public MsrFirewallModuleItem FirewallRef;
         public byte SmartHealthPct = 100;
+        public MsrBayRole BayRole = MsrBayRole.Empty;
+        public float WearRateFactor = 1.0f;
+        public string WearRateTag = string.Empty;
+        public float EstLifeHours = -1f;
+        public float JbodBayAllocatedTb;
+        public float JbodBayLiveUsedTb;
         public bool IsOccupied => InstalledTier > 0 || InstalledKind != MsrComponentKind.None;
     }
 
@@ -69,6 +75,35 @@ namespace ModularServerRack.UI
         public byte WarnDriveCount;
         public byte FailedDriveCount;
         public int HealthySsdCount => Math.Max(0, SsdCount - FailedDriveCount - WarnDriveCount);
+
+        // Per-server hardware storage array & LUN telemetry
+        public MsrRaidMode ArrayMode = MsrRaidMode.Jbod;
+        public MsrArrayHealth ArrayHealth = MsrArrayHealth.Empty;
+        public byte ArrayMemberCount;
+        public byte ArrayActiveMembers;
+        public byte ArrayFaultCount;
+        public sbyte ArraySpareBayIndex = -1;
+        public sbyte ArrayRebuildingBayIndex = -1;
+        public float ArrayRebuildProgress01;
+        public float ArrayRebuildRateGBps;
+        public bool ArrayIsProactiveRebuild;
+        public float ArraySpareDelaySec;
+        public float ArrayUsableTb;
+        public float ArrayRawOnlineTb;
+        public float ArrayEffectiveIoGbps;
+        public float ArrayAllocatedTb;
+        public float ArrayLiveUsedTb;
+        public float ArrayLiveIoGbps;
+        public float ArraySanIoDelayMs;
+        public bool ArrayIsSanFull;
+        public bool ArrayIsSanHigh;
+        public int ArrayHostedVolumeCount;
+        public bool ArrayHasMovingVolume;
+        public byte ArrayEvictedFailedBayMask;
+        public string ArrayPoolName = string.Empty;
+        public bool ArrayHasPendingPoolMove;
+        public string ArrayPendingPoolMoveTarget = string.Empty;
+        public bool ArrayIsNvmeStandby;
 
         // Server Group / Cluster membership (Compute, Seated Blades & Storage Servers only; empty = Unassigned)
         public string GroupName = string.Empty;
@@ -126,6 +161,15 @@ namespace ModularServerRack.UI
 
         public int StorageCount;
         public int OnlineStorageCount;
+        public int OnlineActiveStorageCount;
+        public int PlannedMaintStorageCount;
+        public int ProtectedStorageCount;
+        public int OptimalArrayCount;
+        public int DegradedArrayCount;
+        public int RebuildingArrayCount;
+        public int OfflineArrayCount;
+        public int EvictedDriveCount;
+        public bool HasUnprotectedJbodOnly => OnlineStorageCount > 0 && ProtectedStorageCount == 0;
 
         public int OnlineCpuCores;    // Physical cores (pCPU)
         public int TotalCpuCores;
@@ -504,6 +548,26 @@ namespace ModularServerRack.UI
                         us.FailedDriveCount = failCnt;
                         snap.WarnSsds += warnCnt;
                         snap.FailedSsds += failCnt;
+                        MsrStorageArrayState previewArr = MsrHypervisorEngine.GetStorageArrayState(us.ReferenceId);
+                        if (previewArr != null)
+                        {
+                            PopulateUnitArrayFields(us, previewArr);
+                            float dTb = previewArr.UsableTb - us.Specs.StorageTb;
+                            float dIo = previewArr.EffectiveIoGbps - us.Specs.StorageThroughputGbps;
+                            us.Specs.StorageTb = previewArr.UsableTb;
+                            us.Specs.StorageThroughputGbps = previewArr.EffectiveIoGbps;
+                            if (previewArr.IsNvmeStandby)
+                            {
+                                float savedW = us.Specs.IdleWatts * (1f - MsrStorageArrayMath.NvmeStandbyIdleWattFactor);
+                                us.Specs.IdleWatts -= savedW;
+                                rs.Specs.IdleWatts = Mathf.Max(0f, rs.Specs.IdleWatts - savedW);
+                                rs.IdleWatts = rs.Specs.IdleWatts;
+                                if (rs.IsOnline && !rs.IsHalted)
+                                    rs.Watts = Mathf.Max(rs.IdleWatts, rs.Watts - savedW);
+                            }
+                            rs.Specs.StorageTb = Mathf.Max(0f, rs.Specs.StorageTb + dTb);
+                            rs.Specs.StorageThroughputGbps = Mathf.Max(0f, rs.Specs.StorageThroughputGbps + dIo);
+                        }
                     }
                     snap.TotalLanModules += us.LanCount;
                     snap.TotalWanModules += us.WanCount;
@@ -591,6 +655,11 @@ namespace ModularServerRack.UI
         private static readonly Dictionary<long, WallboardCacheEntry> WallboardCache =
             new Dictionary<long, WallboardCacheEntry>(8);
 
+        public static void ClearWallboardCache()
+        {
+            WallboardCache.Clear();
+        }
+
         private static int ComputeCurrentSimRev() =>
             MsrHypervisorEngine.StateRevision
             ^ (MsrResearchEngine.ResearchRevision << 12)
@@ -640,9 +709,10 @@ namespace ModularServerRack.UI
         public static MsrNetworkSnapshot Capture(
             IComputer computer, IEnumerable<string> extraDefinedGroups = null, bool includeDetailedSlots = true)
         {
-            if (!includeDetailedSlots && computer != null && computer.DataCableNetwork != null)
+            CableNetwork net = computer != null ? computer.DataCableNetwork : null;
+            bool canShareWallboardCache = false;
+            if (net != null)
             {
-                CableNetwork net = computer.DataCableNetwork;
                 bool hasExtraGroups = false;
                 if (extraDefinedGroups != null)
                 {
@@ -651,35 +721,36 @@ namespace ModularServerRack.UI
                         if (!string.IsNullOrWhiteSpace(g)) { hasExtraGroups = true; break; }
                     }
                 }
+                canShareWallboardCache = !hasExtraGroups;
+            }
 
-                if (!hasExtraGroups)
+            if (!includeDetailedSlots && canShareWallboardCache)
+            {
+                int simRev = ComputeCurrentSimRev();
+                int hwRev = MsrRack12U.HardwareRevision;
+                float now = Time.unscaledTime;
+                if (WallboardCache.TryGetValue(net.ReferenceId, out WallboardCacheEntry cached) &&
+                    ReferenceEquals(cached.CableNet, net) &&
+                    cached.SimRev == simRev &&
+                    cached.HwRev == hwRev &&
+                    (now - cached.CapturedAt) < 0.65f &&
+                    cached.Snapshot != null)
                 {
-                    int simRev = ComputeCurrentSimRev();
-                    int hwRev = MsrRack12U.HardwareRevision;
-                    float now = Time.unscaledTime;
-                    if (WallboardCache.TryGetValue(net.ReferenceId, out WallboardCacheEntry cached) &&
-                        ReferenceEquals(cached.CableNet, net) &&
-                        cached.SimRev == simRev &&
-                        cached.HwRev == hwRev &&
-                        (now - cached.CapturedAt) < 0.65f &&
-                        cached.Snapshot != null)
-                    {
-                        return cached.Snapshot;
-                    }
-
-                    MsrNetworkSnapshot built = CaptureCore(computer, extraDefinedGroups, includeDetailedSlots: false);
-                    if (WallboardCache.Count >= 32)
-                        WallboardCache.Clear();
-                    WallboardCache[net.ReferenceId] = new WallboardCacheEntry
-                    {
-                        CableNet = net,
-                        SimRev = simRev,
-                        HwRev = hwRev,
-                        CapturedAt = now,
-                        Snapshot = built
-                    };
-                    return built;
+                    return cached.Snapshot;
                 }
+
+                MsrNetworkSnapshot built = CaptureCore(computer, extraDefinedGroups, includeDetailedSlots: false);
+                if (WallboardCache.Count >= 32)
+                    WallboardCache.Clear();
+                WallboardCache[net.ReferenceId] = new WallboardCacheEntry
+                {
+                    CableNet = net,
+                    SimRev = simRev,
+                    HwRev = hwRev,
+                    CapturedAt = now,
+                    Snapshot = built
+                };
+                return built;
             }
 
             return CaptureCore(computer, extraDefinedGroups, includeDetailedSlots);
@@ -1186,7 +1257,22 @@ namespace ModularServerRack.UI
             else
             {
                 targetGroup.StorageCount++;
-                if (rackActive) targetGroup.OnlineStorageCount++;
+                if (unit.MaintenanceState != MsrHostMaintenanceState.Active)
+                    targetGroup.PlannedMaintStorageCount++;
+                if (rackActive)
+                {
+                    targetGroup.OnlineStorageCount++;
+                    if (unit.MaintenanceState == MsrHostMaintenanceState.Active)
+                        targetGroup.OnlineActiveStorageCount++;
+                    if (unit.ArrayMode != MsrRaidMode.Jbod && unit.ArrayHealth != MsrArrayHealth.Offline && unit.ArrayHealth != MsrArrayHealth.Empty)
+                        targetGroup.ProtectedStorageCount++;
+                    if (unit.ArrayHealth == MsrArrayHealth.Optimal) targetGroup.OptimalArrayCount++;
+                    else if (unit.ArrayHealth == MsrArrayHealth.Degraded) targetGroup.DegradedArrayCount++;
+                    else if (unit.ArrayHealth == MsrArrayHealth.Rebuilding) targetGroup.RebuildingArrayCount++;
+                    else if (unit.ArrayHealth == MsrArrayHealth.Offline) targetGroup.OfflineArrayCount++;
+                }
+                if (unit.ArrayEvictedFailedBayMask != 0)
+                    targetGroup.EvictedDriveCount += MsrStorageArrayMath.CountBits(unit.ArrayEvictedFailedBayMask);
             }
 
             targetGroup.TotalCpuCores += unit.Specs.CpuCores;
@@ -1208,7 +1294,7 @@ namespace ModularServerRack.UI
             if (rackActive)
             {
                 targetGroup.ActiveWatts += unit.Specs.IdleWatts;
-                if (!unit.IsCompute || unit.MaintenanceState == MsrHostMaintenanceState.Active)
+                if (unit.MaintenanceState == MsrHostMaintenanceState.Active)
                 {
                     targetGroup.OnlineCpuCores += unit.Specs.CpuCores;
                     targetGroup.OnlineCpuMhz += unit.Specs.CpuMhz;
@@ -1245,7 +1331,7 @@ namespace ModularServerRack.UI
                     MsrGroupSnapshot gs = Groups[g];
                     h = h * 31 + (gs.GroupName != null ? StringComparer.Ordinal.GetHashCode(gs.GroupName) : 0);
                     h = h * 31 + ((int)gs.Role * 16 + (int)gs.HaPolicy * 8 + (int)gs.DrsMode * 4 + (gs.HasQuorum ? 2 : 0) + (gs.IsSplitQuorumFault ? 1 : 0));
-                    h = h * 31 + (gs.HasSingleRackQuorumRisk ? 64 : 0) + gs.PlannedMaintComputeHosts + (gs.ClusterColorIndex + 2) * 1024;
+                    h = h * 31 + (gs.HasSingleRackQuorumRisk ? 64 : 0) + gs.PlannedMaintComputeHosts + gs.PlannedMaintStorageCount * 32 + (gs.ClusterColorIndex + 2) * 1024;
                 }
                 for (int i = 0; i < InstalledFirewalls.Count; i++)
                 {
@@ -1280,11 +1366,18 @@ namespace ModularServerRack.UI
                         h = h * 31 + ((int)us.Kind * 32 + us.BottomU * 4 + us.SpanU);
                         h = h * 31 + ((int)us.MaintenanceState * 16 + (int)us.AffinityRole * 4 + (us.HostedLiveCustVms > 0 ? 1 : 0));
                         h = h * 31 + (us.WarnDriveCount * 16 + us.FailedDriveCount);
+                        h = h * 31 + ((int)us.ArrayMode * 64 + (int)us.ArrayHealth * 8 + (us.ArrayIsSanFull ? 4 : 0) + (us.ArrayHasMovingVolume ? 2 : 0));
+                        h = h * 31 + (us.ArrayRebuildingBayIndex + 3) * 32 + Mathf.RoundToInt(us.ArrayRebuildProgress01 * 100f);
+                        h = h * 31 + (us.ArraySpareBayIndex + 2) * 16 + us.ArrayEvictedFailedBayMask + us.ArrayHostedVolumeCount * 128 + (us.ArrayIsNvmeStandby ? 4096 : 0);
+                        h = h * 31 + (us.ArrayPoolName != null ? StringComparer.OrdinalIgnoreCase.GetHashCode(us.ArrayPoolName) : 0);
+                        h = h * 31 + (us.ArrayHasPendingPoolMove ? 1 : 0);
+                        if (us.ArrayHasPendingPoolMove && !string.IsNullOrEmpty(us.ArrayPendingPoolMoveTarget))
+                            h = h * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(us.ArrayPendingPoolMoveTarget);
                         h = h * 31 + us.PaintColorIndex;
                         for (int s = 0; s < us.Slots.Count; s++)
                         {
                             MsrSlotSnapshot ss = us.Slots[s];
-                            h = h * 31 + ((int)ss.InstalledKind * 8 + ss.InstalledTier + ss.SmartHealthPct * 256);
+                            h = h * 31 + ((int)ss.InstalledKind * 8 + ss.InstalledTier + ss.SmartHealthPct * 256 + (int)ss.BayRole * 32768);
                         }
                         if (us.Blades != null)
                         {
@@ -1319,7 +1412,7 @@ namespace ModularServerRack.UI
             {
                 ReferenceId = rack.ReferenceId,
                 RackRef = rack,
-                DisplayName = ResolveFastDisplayName(rack, "12U Server Rack"),
+                DisplayName = rack.FastDisplayName,
                 PaintColorIndex = MsrPaintColors.GetThingPaintIndex(rack),
                 IsCompleted = rack.IsStructureCompleted,
                 IsOn = rack.OnOff,
@@ -1403,11 +1496,15 @@ namespace ModularServerRack.UI
             int bottomU = ResolveBottomU(board, unit);
             int spanU = Mathf.Clamp(unit.SpanUnits, 1, 4);
 
+            string unitDisplayName = unit is MsrComputeServer csDisp ? csDisp.HostDisplayName
+                                   : unit is MsrStorageServer ssDisp ? ssDisp.HostDisplayName
+                                   : ResolveFastDisplayName(unit, unit.PrefabName);
+
             var us = new MsrUnitSnapshot
             {
                 ReferenceId = unit.ReferenceId,
                 UnitRef = unit,
-                DisplayName = ResolveFastDisplayName(unit, unit.PrefabName),
+                DisplayName = unitDisplayName,
                 BottomU = bottomU,
                 SpanU = spanU,
                 GroupName = MsrServerGroups.CanBelongToGroup(unit)
@@ -1450,6 +1547,9 @@ namespace ModularServerRack.UI
                 agg.StorageServers++;
                 agg.ManagedLanPorts++;
                 us.TotalSlots = MsrStorageServer.DriveBayCount;
+                MsrHostMaintenanceRecord sMaint = MsrHypervisorEngine.GetHostMaintenanceRecord(storage.ReferenceId);
+                us.MaintenanceState = sMaint != null ? sMaint.State : MsrHostMaintenanceState.Active;
+                us.MaintenanceDrainProgress01 = sMaint != null ? sMaint.DrainFraction : 0f;
                 us.Specs = MsrHardwareSpecs.ComputeUnitCapacity(unit);
                 if (includeDetailedSlots)
                 {
@@ -1461,6 +1561,13 @@ namespace ModularServerRack.UI
                     us.FailedDriveCount = us.Specs.FailedDriveCount;
                     agg.WarnSsds += us.Specs.WarnDriveCount;
                     agg.FailedSsds += us.Specs.FailedDriveCount;
+                }
+                MsrStorageArrayState arrState = MsrHypervisorEngine.GetStorageArrayState(storage.ReferenceId);
+                if (arrState != null)
+                {
+                    PopulateUnitArrayFields(us, arrState);
+                    if (arrState.IsNvmeStandby)
+                        us.Specs.IdleWatts *= MsrStorageArrayMath.NvmeStandbyIdleWattFactor;
                 }
             }
             else if (unit is MsrNetworkChassis net)
@@ -1717,6 +1824,65 @@ namespace ModularServerRack.UI
             }
         }
 
+        private static void PopulateUnitArrayFields(MsrUnitSnapshot us, MsrStorageArrayState arr)
+        {
+            if (us == null || arr == null) return;
+            us.ArrayMode = arr.Mode;
+            us.ArrayHealth = arr.Health;
+            us.ArrayMemberCount = arr.MemberCount;
+            us.ArrayActiveMembers = arr.ActiveLogicalMembers;
+            us.ArrayFaultCount = arr.ActiveLogicalFaults;
+            us.ArraySpareBayIndex = arr.SpareBayIndex;
+            us.ArrayRebuildingBayIndex = arr.RebuildingBayIndex;
+            us.ArrayRebuildProgress01 = arr.RebuildProgress01;
+            us.ArrayRebuildRateGBps = arr.LastRebuildRateGBps;
+            us.ArrayIsProactiveRebuild = arr.IsProactiveRebuild;
+            us.ArraySpareDelaySec = arr.SpareDelaySec;
+            us.ArrayUsableTb = arr.UsableTb;
+            us.ArrayRawOnlineTb = arr.RawOnlineTb;
+            us.ArrayEffectiveIoGbps = arr.EffectiveIoGbps;
+            us.ArrayAllocatedTb = arr.AllocatedTb;
+            us.ArrayLiveUsedTb = arr.LiveUsedTb;
+            us.ArrayLiveIoGbps = arr.LiveIoGbps;
+            us.ArraySanIoDelayMs = arr.ArraySanIoDelayMs;
+            us.ArrayIsSanFull = arr.IsSanFull;
+            us.ArrayIsSanHigh = arr.IsSanHigh;
+            us.ArrayHostedVolumeCount = arr.HostedVolumeCount;
+            us.ArrayHasMovingVolume = arr.HasMovingVolume;
+            us.ArrayEvictedFailedBayMask = arr.EvictedFailedBayMask;
+            us.ArrayPoolName = arr.PoolName ?? string.Empty;
+            us.ArrayHasPendingPoolMove = arr.HasPendingPoolMove;
+            us.ArrayPendingPoolMoveTarget = arr.PendingPoolMoveTarget ?? string.Empty;
+            us.ArrayIsNvmeStandby = arr.IsNvmeStandby;
+
+            int bayCnt = Math.Min(us.Slots.Count, MsrStorageArrayState.BayCount);
+            float wearMult = MsrDiskWearService.GetEffectiveWearMultiplier();
+            for (int b = 0; b < bayCnt; b++)
+            {
+                MsrSlotSnapshot ss = us.Slots[b];
+                if (ss == null) continue;
+                ss.BayRole = arr.BayRoles[b];
+                ss.JbodBayAllocatedTb = arr.JbodBayAllocatedTb[b];
+                ss.JbodBayLiveUsedTb = arr.JbodBayLiveUsedTb[b];
+                if (ss.IsOccupied && ss.InstalledKind == MsrComponentKind.Drive)
+                {
+                    if (arr.LastBayDriveRefId[b] != 0L)
+                    {
+                        ss.WearRateFactor = MsrStorageArrayMath.ComputeDriveWearFactor(arr.LastBayDriveRefId[b]);
+                        ss.WearRateTag = MsrStorageArrayMath.GetWearRateTag(ss.WearRateFactor, ss.SmartHealthPct);
+                    }
+                    float flushGb = arr.LastFlushWriteGbByBay[b];
+                    if (flushGb > 0.001f && wearMult > 0f && ss.SmartHealthPct > 0)
+                    {
+                        MsrDriveSpec ds = MsrHardwareSpecs.GetDrive(ss.InstalledTier);
+                        float gbPerHr = flushGb * (3600f / MsrDiskWearService.FlushIntervalSeconds);
+                        float effEndurance = ds.EnduranceGb / Math.Max(0.1f, wearMult * ss.WearRateFactor);
+                        ss.EstLifeHours = ((ss.SmartHealthPct / 100f) * effEndurance) / Math.Max(0.01f, gbPerHr);
+                    }
+                }
+            }
+        }
+
         private static MsrSlotSnapshot ReadSlot(Slot slot, int index, string label, MsrComponentKind expected)
         {
             var ss = new MsrSlotSnapshot
@@ -1731,7 +1897,16 @@ namespace ModularServerRack.UI
                 ss.InstalledTier = comp.Kind == MsrComponentKind.FirewallModule ? 0 : Mathf.Clamp(comp.Tier, 1, 4);
                 ss.InstalledName = ResolveFastDisplayName(comp, comp.PrefabName);
                 ss.FirewallRef = comp as MsrFirewallModuleItem;
-                ss.SmartHealthPct = comp.Kind == MsrComponentKind.Drive ? (byte)comp.SmartHealthPct : (byte)100;
+                if (comp.Kind == MsrComponentKind.Drive)
+                {
+                    ss.SmartHealthPct = (byte)comp.SmartHealthPct;
+                    ss.WearRateFactor = MsrStorageArrayMath.ComputeDriveWearFactor(comp.ReferenceId);
+                    ss.WearRateTag = MsrStorageArrayMath.GetWearRateTag(ss.WearRateFactor, ss.SmartHealthPct);
+                }
+                else
+                {
+                    ss.SmartHealthPct = 100;
+                }
             }
             return ss;
         }

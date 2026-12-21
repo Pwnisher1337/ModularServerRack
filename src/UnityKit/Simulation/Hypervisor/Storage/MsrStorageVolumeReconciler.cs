@@ -1,0 +1,640 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace ModularServerRack.Simulation
+{
+    /// <summary>
+    /// Per-tick volume reconciliation for contracts, migrations, and R&amp;D scratch volumes plus live SAN I/O attribution.
+    /// </summary>
+    internal static class MsrStorageVolumeReconciler
+    {
+        /// <summary>
+        /// Reconciles every contract LUN, MigrationDestExtent, and R&amp;D Lab RVOL across all network buckets,
+        /// updates per-server AllocatedTb/LiveUsedTb/IsSanFull/IsSanHigh, and handles v0.9.0 auto-binding &amp;
+        /// ephemeral R&amp;D scratch auto-recovery. Zero GC allocations in steady state.
+        /// </summary>
+        public static void ReconcileAllVolumes(
+            List<MsrNetworkBucket> buckets,
+            Dictionary<MsrNetworkBucket, List<MsrActiveContract>> contractsByBucket,
+            float dt)
+        {
+            if (buckets == null) return;
+
+            // Build volumes across all network buckets
+            for (int b = 0; b < buckets.Count; b++)
+            {
+                MsrNetworkBucket net = buckets[b];
+                if (net == null) continue;
+
+                // 1. Reconcile contract extents & migration destination extents
+                if (contractsByBucket.TryGetValue(net, out var netContracts) && netContracts != null)
+                {
+                    for (int ci = 0; ci < netContracts.Count; ci++)
+                    {
+                        MsrActiveContract c = netContracts[ci];
+                        if (c == null) continue;
+                        if (c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
+
+                        float thinRatio = MsrHypervisorContext.GetGroupSanThinRatio(net.ScopeId, c.GroupName);
+                        ReconcileContractExtents(c, net, thinRatio);
+
+                        if (c.Phase == MsrContractPhase.Migrating && !string.IsNullOrEmpty(c.MigratingToGroup))
+                        {
+                            MsrNetworkBucket dstBucket = net;
+                            if (c.MigratingToScopeId != 0L && c.MigratingToScopeId != net.ScopeId)
+                            {
+                                dstBucket = null;
+                                for (int db = 0; db < buckets.Count; db++)
+                                {
+                                    if (buckets[db].ScopeId == c.MigratingToScopeId)
+                                    {
+                                        dstBucket = buckets[db];
+                                        break;
+                                    }
+                                }
+                            }
+                            if (dstBucket != null)
+                            {
+                                float dstThin = MsrHypervisorContext.GetGroupSanThinRatio(dstBucket.ScopeId, c.MigratingToGroup);
+                                ReconcileMigrationDestExtents(c, dstBucket, dstThin);
+                            }
+                        }
+                    }
+                }
+
+                // 2. Reconcile R&D Lab volumes (RVOL) per ResearchLab group (clear immediately if switched to Production!)
+                foreach (string grpName in net.AllGroupNames)
+                {
+                    bool isLabRole = MsrHypervisorContext.GetClusterRole(net.ScopeId, grpName) == MsrClusterRole.ResearchLab;
+                    float rdUsedTb = isLabRole ? MsrResearchEngine.GetGroupRdStorageUsedTb(net.ScopeId, grpName) : 0f;
+                    string scopedKey = MsrHypervisorContext.MakeScopedGroupKey(net.ScopeId, grpName);
+                    if (string.IsNullOrEmpty(scopedKey)) continue;
+                    ReconcileRdVolumes(net, grpName, scopedKey, rdUsedTb);
+                }
+            }
+
+            // 3. Evaluate per-server IsSanFull / IsSanHigh hysteresis & Consolidated NVMe Standby (-50% Idle Watts)
+            for (int b = 0; b < buckets.Count; b++)
+            {
+                MsrNetworkBucket net = buckets[b];
+                if (net == null) continue;
+                foreach (var kv in net.StorageByGroup)
+                {
+                    string grpName = kv.Key;
+                    var slist = kv.Value;
+                    if (slist == null) continue;
+                    for (int i = 0; i < slist.Count; i++)
+                    {
+                        if (!(slist[i] is MsrStorageServer srv)) continue;
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                        if (arr == null) continue;
+
+                        bool wasFull = MsrHypervisorContext.SanFullArraysActive.Contains(arr.StorageRefId);
+                        bool isFull = arr.UsableTb > 0.01f &&
+                                      (arr.LiveUsedTb >= arr.UsableTb - 0.005f || (wasFull && arr.LiveUsedTb >= arr.UsableTb * 0.995f));
+                        arr.IsSanFull = isFull;
+                        arr.IsSanHigh = !isFull && arr.UsableTb > 0.01f &&
+                                        arr.LiveUsedTb >= arr.UsableTb * MsrStorageArrayMath.ZfsCowOptimalCeilingFrac;
+                        if (isFull) MsrHypervisorContext.SanFullArraysActive.Add(arr.StorageRefId);
+                        else MsrHypervisorContext.SanFullArraysActive.Remove(arr.StorageRefId);
+
+                        arr.IsNvmeStandby = false; // Pure OpenZFS dynamically stripes across all active VDEV shelves
+                    }
+                }
+            }
+        }
+
+        private static void ReconcileContractExtents(MsrActiveContract c, MsrNetworkBucket net, float thinRatio)
+        {
+            if (c.TotalStorageTb <= 0.01f) return;
+
+            // v0.9.0 save migration or freshly uninitialized contract: auto-bind cleanly with zero SLA dip
+            if (c.VolumeExtents.Count == 0)
+            {
+                if (net.StorageByGroup.TryGetValue(c.GroupName, out var grpStorage) && grpStorage != null && grpStorage.Count > 0)
+                {
+                    MsrStorageVolumeScheduler.BindExtentsForGroup(
+                        c.VolumeExtents,
+                        grpStorage,
+                        c.TotalStorageTb,
+                        thinRatio,
+                        c.TotalLiveStorageTb,
+                        reserveImmediately: true,
+                        preferredPath: c.Path,
+                        scopeId: net.ScopeId,
+                        groupName: c.GroupName,
+                        preferredPoolName: c.PreferredStoragePool,
+                        estIoGbps: Math.Max(0.25f, c.TotalStorageIoGbps));
+                }
+                return;
+            }
+
+            // Validate reachability, permanent loss, live spillover across sibling servers, and reserve capacity
+            float totalAlloc = c.TotalStorageTb;
+            float totalLive = c.TotalLiveStorageTb;
+            float effThin = MsrHypervisorContext.NormalizeSanThinRatio(thinRatio);
+            bool skipGraceLoss = MsrHypervisorContext.WorldLoadGraceRemainingSec > 0f;
+            bool anyUnreachable = false;
+            bool anyNeedsResync = false;
+            bool anyMoving = false;
+            bool anyArrayOverflow = false;
+
+            for (int i = 0; i < c.VolumeExtents.Count; i++)
+            {
+                MsrVolumeExtent ext = c.VolumeExtents[i];
+                if (ext.IsMoving) anyMoving = true;
+
+                if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr))
+                {
+                    // Transient outage: power loss, thermal halt, cut cable, or group mismatch — NEVER mark NeedsResync!
+                    anyUnreachable = true;
+                    continue;
+                }
+
+                // Sanitize legacy 0xFF BayMask on <8-bay JBOD servers during world-load grace so empty bays never false-trip NeedsResync
+                byte activeJbodMask = arr.Mode == MsrRaidMode.Jbod ? MsrStorageTopologyMath.GetActiveMemberBayMask(arr) : (byte)0xFF;
+                bool isQuiescedMaint = MsrStorageVolumeScheduler.IsStorageQuiescedInMaintenance(ext.StorageRefId);
+                if (isQuiescedMaint && arr.Mode == MsrRaidMode.Jbod && activeJbodMask != 0 && (ext.BayMask & activeJbodMask) == 0)
+                {
+                    // Rebind quiesced JBOD extent onto newly installed healthy SSDs during Maintenance Mode swap
+                    ext.BayMask = MsrStorageVolumeScheduler.SelectJbodBayMask(arr, Math.Max(0.1f, totalAlloc * ext.ShareWeight), effThin);
+                }
+                else if (skipGraceLoss && arr.Mode == MsrRaidMode.Jbod && activeJbodMask != 0 && (ext.BayMask & activeJbodMask) != 0)
+                {
+                    ext.BayMask &= activeJbodMask;
+                }
+
+                if (!skipGraceLoss && !isQuiescedMaint && !ext.NeedsResync)
+                {
+                    if (arr.Mode != MsrRaidMode.Jbod && arr.Health == MsrArrayHealth.Offline)
+                    {
+                        ext.NeedsResync = true;
+                        MsrHypervisorContext.StateRevision++;
+                    }
+                    else if (arr.Mode == MsrRaidMode.Jbod)
+                    {
+                        if ((ext.BayMask & activeJbodMask) == 0)
+                        {
+                            ext.NeedsResync = true;
+                            MsrHypervisorContext.StateRevision++;
+                        }
+                        else
+                        {
+                            for (int b = 0; b < 8; b++)
+                            {
+                                if ((ext.BayMask & (1 << b)) == 0) continue;
+                                MsrBayRole role = arr.BayRoles[b];
+                                if (role == MsrBayRole.Failed || role == MsrBayRole.Empty)
+                                {
+                                    ext.NeedsResync = true;
+                                    MsrHypervisorContext.StateRevision++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (ext.NeedsResync)
+                {
+                    anyNeedsResync = true;
+                    continue;
+                }
+
+                float extLive = totalLive * ext.ShareWeight;
+                float freePhys = Math.Max(0f, arr.UsableTb - arr.LiveUsedTb);
+                if (totalLive > 0.01f && extLive > freePhys - 0.02f)
+                    anyArrayOverflow = true;
+            }
+
+            // Live Contract Scale-Up / Autonomous Dedicated Spillover onto healthy sibling Storage Servers when current server physically fills up
+            if (anyArrayOverflow && !anyNeedsResync && !anyMoving && !anyUnreachable &&
+                net.StorageByGroup.TryGetValue(c.GroupName, out var spillStorage) && spillStorage != null && spillStorage.Count > 1)
+            {
+                string wantSpillPool = !string.IsNullOrWhiteSpace(c.PreferredStoragePool)
+                    ? MsrStorageVolumeScheduler.NormalizePoolKey(c.PreferredStoragePool)
+                    : null;
+                MsrStorageVolumeScheduler.CandidateArraysScratch.Clear();
+                if (wantSpillPool != null)
+                {
+                    // Strictly honor pinned zpool isolation: only spill across healthy sibling VDEVs within the same zpool!
+                    for (int i = 0; i < spillStorage.Count; i++)
+                    {
+                        if (!(spillStorage[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                        if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId)) continue;
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                        if (arr != null && arr.IsOnlineThisTick &&
+                            string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(arr.PoolName), wantSpillPool, StringComparison.OrdinalIgnoreCase))
+                        {
+                            MsrStorageVolumeScheduler.CandidateArraysScratch.Add(arr);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < spillStorage.Count; i++)
+                    {
+                        if (!(spillStorage[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                        if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId)) continue;
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                        if (arr != null && arr.IsOnlineThisTick)
+                            MsrStorageVolumeScheduler.CandidateArraysScratch.Add(arr);
+                    }
+                }
+
+                if (MsrStorageVolumeScheduler.CandidateArraysScratch.Count > 1 &&
+                    MsrStoragePlacementMath.SpilloverContractExtentsIfNeeded(
+                        c.VolumeExtents, MsrStorageVolumeScheduler.CandidateArraysScratch, totalAlloc, totalLive, effThin, c.Path))
+                {
+                    MsrHypervisorContext.StateRevision++;
+                }
+            }
+
+            for (int i = 0; i < c.VolumeExtents.Count; i++)
+            {
+                MsrVolumeExtent ext = c.VolumeExtents[i];
+                if (ext.NeedsResync) continue;
+                if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr))
+                    continue;
+
+                float extAlloc = totalAlloc * ext.ShareWeight;
+                float extLive = totalLive * ext.ShareWeight;
+
+                // Live Scale-Up JBOD BayMask widening when contract grew beyond current bays' virtual OR physical capacity
+                if (arr.Mode == MsrRaidMode.Jbod && !ext.IsMoving)
+                {
+                    float maskCapPhys = MsrStorageVolumeScheduler.GetJbodMaskCapacityTb(arr, ext.BayMask);
+                    float maskCapVirt = maskCapPhys * effThin;
+                    if (extAlloc > maskCapVirt + 0.05f || extLive > maskCapPhys - 0.02f)
+                    {
+                        float deficitVirt = Math.Max(0f, extAlloc - maskCapVirt);
+                        float deficitPhys = Math.Max(0f, extLive - (maskCapPhys - 0.05f));
+                        for (int b = 0; b < 8 && (deficitVirt > 0.01f || deficitPhys > 0.01f); b++)
+                        {
+                            if ((ext.BayMask & (1 << b)) != 0) continue;
+                            if (!MsrStorageArrayMath.IsActiveMemberRole(arr.BayRoles[b])) continue;
+                            float freeBayVirt = MsrStorageVolumeScheduler.GetJbodBayFreeVirtualTb(arr, b, effThin);
+                            float freeBayPhys = Math.Max(0f, MsrStorageArrayMath.GetDriveCapacityTb(arr.LastBayTier[b]) - arr.JbodBayLiveUsedTb[b]);
+                            if (freeBayVirt > 0.05f && freeBayPhys > 0.05f)
+                            {
+                                ext.BayMask |= (byte)(1 << b);
+                                deficitVirt = Math.Max(0f, deficitVirt - freeBayVirt);
+                                deficitPhys = Math.Max(0f, deficitPhys - freeBayPhys);
+                            }
+                        }
+                    }
+                }
+                else if (arr.Mode != MsrRaidMode.Jbod && !ext.IsMoving)
+                {
+                    ext.BayMask = 0xFF;
+                }
+
+                MsrStorageVolumeScheduler.ReserveExtentCapacity(arr, ext.BayMask, extAlloc, extLive, ext.IsMoving);
+
+                // Reserve in-flight Storage vMotion / ZVOL move destination capacity & HasMovingVolume so concurrent placements/DRS cannot overpack destination
+                if (ext.IsMoving)
+                {
+                    if (ext.IsIntraServerBayMove && arr.Mode == MsrRaidMode.Jbod)
+                    {
+                        byte addMask = (byte)(ext.MovingToBayMask & ~ext.BayMask);
+                        if (addMask != 0)
+                        {
+                            float addCap = MsrStorageVolumeScheduler.GetJbodMaskCapacityTb(arr, addMask);
+                            if (addCap > 0.001f)
+                            {
+                                for (int b = 0; b < 8; b++)
+                                {
+                                    if ((addMask & (1 << b)) == 0 || !MsrStorageArrayMath.IsActiveMemberRole(arr.BayRoles[b])) continue;
+                                    float frac = MsrStorageArrayMath.GetDriveCapacityTb(arr.LastBayTier[b]) / addCap;
+                                    arr.JbodBayAllocatedTb[b] += extAlloc * frac;
+                                    arr.JbodBayLiveUsedTb[b] += extLive * frac;
+                                }
+                            }
+                        }
+                    }
+                    else if (!ext.IsIntraServerBayMove &&
+                             MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.MovingToStorageRefId, out MsrStorageArrayState moveDstArr))
+                    {
+                        MsrStorageVolumeScheduler.ReserveIncomingMoveCapacity(moveDstArr, ext.MovingToBayMask, extAlloc, extLive, ext.MoveFraction);
+                    }
+                }
+            }
+        }
+
+        private static void ReconcileMigrationDestExtents(MsrActiveContract c, MsrNetworkBucket dstNet, float dstThin)
+        {
+            if (c.MigrationDestExtents.Count == 0)
+            {
+                if (dstNet.StorageByGroup.TryGetValue(c.MigratingToGroup, out var dstStorage) && dstStorage != null && dstStorage.Count > 0)
+                {
+                    MsrStorageVolumeScheduler.BindExtentsForGroup(
+                        c.MigrationDestExtents,
+                        dstStorage,
+                        Math.Max(0.1f, c.TotalStorageTb),
+                        dstThin,
+                        liveTb: Math.Max(0.1f, c.TotalLiveStorageTb),
+                        reserveImmediately: false,
+                        preferredPath: c.Path,
+                        scopeId: dstNet.ScopeId,
+                        groupName: c.MigratingToGroup,
+                        preferredPoolName: c.MigratingToPool,
+                        estIoGbps: Math.Max(0.25f, c.TotalStorageIoGbps));
+                }
+                if (c.MigrationDestExtents.Count == 0)
+                    return;
+            }
+
+            float totalAlloc = c.TotalStorageTb;
+            float totalLive = c.TotalLiveStorageTb * c.MigrationFraction;
+            for (int i = 0; i < c.MigrationDestExtents.Count; i++)
+            {
+                MsrVolumeExtent ext = c.MigrationDestExtents[i];
+                if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(dstNet, c.MigratingToGroup, ext.StorageRefId, out MsrStorageArrayState arr))
+                    continue;
+                MsrStorageVolumeScheduler.ReserveExtentCapacity(arr, ext.BayMask, totalAlloc * ext.ShareWeight, totalLive * ext.ShareWeight, isMoving: true);
+            }
+        }
+
+        private static void ReconcileRdVolumes(MsrNetworkBucket net, string grpName, string scopedKey, float rdUsedTb)
+        {
+            MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(scopedKey, out List<MsrVolumeExtent> extents);
+            if (rdUsedTb <= 0.01f)
+            {
+                if (extents != null && extents.Count > 0)
+                    extents.Clear();
+                if (MsrHypervisorContext.RdEvacuatedStorageRefIds.Count > 0 &&
+                    net.StorageByGroup.TryGetValue(grpName, out var clearList) && clearList != null)
+                {
+                    for (int i = 0; i < clearList.Count; i++)
+                    {
+                        if (clearList[i] != null)
+                            MsrHypervisorContext.RdEvacuatedStorageRefIds.Remove(clearList[i].HostRefId);
+                    }
+                }
+                return;
+            }
+
+            if (extents == null)
+            {
+                extents = new List<MsrVolumeExtent>(4);
+                MsrHypervisorContext.RdVolumeExtentsByGroup[scopedKey] = extents;
+            }
+
+            bool skipGraceLoss = MsrHypervisorContext.WorldLoadGraceRemainingSec > 0f;
+            float lostWeight = 0f;
+            bool anyMoving = false;
+            bool anyTransientUnreachable = false;
+
+            for (int i = extents.Count - 1; i >= 0; i--)
+            {
+                MsrVolumeExtent ext = extents[i];
+                if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, grpName, ext.StorageRefId, out MsrStorageArrayState arr))
+                {
+                    // Distinguish transiently powered-off rack in this group from permanently destroyed/reassigned storage server
+                    bool stillOwnedByGroup = false;
+                    if (MsrHypervisorContext.StorageServerByRefId.TryGetValue(ext.StorageRefId, out MsrStorageServer liveSrv) &&
+                        liveSrv != null && !liveSrv.IsBeingDestroyed &&
+                        string.Equals(MsrServerGroups.SanitizeGroupName(liveSrv.GroupName), grpName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        stillOwnedByGroup = true;
+                    }
+                    if (!stillOwnedByGroup && !skipGraceLoss)
+                    {
+                        lostWeight += ext.ShareWeight;
+                        extents.RemoveAt(i);
+                        continue;
+                    }
+                    anyTransientUnreachable = true;
+                    continue;
+                }
+
+                if (ext.IsMoving)
+                    anyMoving = true;
+
+                // Sanitize legacy 0xFF BayMask on <8-bay JBOD servers during world-load grace so empty bays never false-trip loss
+                byte activeJbodMask = arr.Mode == MsrRaidMode.Jbod ? MsrStorageTopologyMath.GetActiveMemberBayMask(arr) : (byte)0xFF;
+                bool isQuiescedMaint = MsrStorageVolumeScheduler.IsStorageQuiescedInMaintenance(ext.StorageRefId);
+                if (isQuiescedMaint && arr.Mode == MsrRaidMode.Jbod && activeJbodMask != 0 && (ext.BayMask & activeJbodMask) == 0)
+                {
+                    ext.BayMask = MsrStorageTopologyMath.WidenJbodBayMaskForRd(arr, 0, Math.Max(0.5f, rdUsedTb * ext.ShareWeight), 0f);
+                }
+                else if (skipGraceLoss && arr.Mode == MsrRaidMode.Jbod && activeJbodMask != 0 && (ext.BayMask & activeJbodMask) != 0)
+                {
+                    ext.BayMask &= activeJbodMask;
+                }
+
+                bool lost = !isQuiescedMaint && ext.NeedsResync;
+                if (!lost && !skipGraceLoss && !isQuiescedMaint)
+                {
+                    if (arr.Mode != MsrRaidMode.Jbod && arr.Health == MsrArrayHealth.Offline)
+                        lost = true;
+                    else if (arr.Mode == MsrRaidMode.Jbod)
+                    {
+                        if ((ext.BayMask & activeJbodMask) == 0)
+                        {
+                            lost = true;
+                        }
+                        else
+                        {
+                            for (int b = 0; b < 8; b++)
+                            {
+                                if ((ext.BayMask & (1 << b)) == 0) continue;
+                                MsrBayRole role = arr.BayRoles[b];
+                                if (role == MsrBayRole.Failed || role == MsrBayRole.Empty)
+                                {
+                                    lost = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (lost)
+                {
+                    lostWeight += ext.ShareWeight;
+                    extents.RemoveAt(i);
+                }
+            }
+
+            // Ephemeral R&D scratch auto-recovery: rollback up to 10% phase progress & re-read exact surviving group scratch TB!
+            if (lostWeight > 0.001f)
+            {
+                MsrResearchEngine.OnRdScratchVolumeLost(scopedKey, Math.Min(1f, lostWeight));
+                rdUsedTb = MsrResearchEngine.GetGroupRdStorageUsedTb(net.ScopeId, grpName);
+                if (rdUsedTb <= 0.01f)
+                {
+                    extents.Clear();
+                    return;
+                }
+                MsrStorageVolumeScheduler.NormalizeShareWeights(extents);
+            }
+
+            // Live multi-server scale-out, proportional capacity rebalancing, and JBOD bay widening (zero-GC)
+            if (extents.Count == 0 || (!anyMoving && !anyTransientUnreachable))
+            {
+                MsrStorageVolumeScheduler.CandidateArraysScratch.Clear();
+                if (net.StorageByGroup.TryGetValue(grpName, out var grpStorage) && grpStorage != null)
+                {
+                    for (int i = 0; i < grpStorage.Count; i++)
+                    {
+                        if (!(grpStorage[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                        if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId))
+                        {
+                            MsrHypervisorContext.RdEvacuatedStorageRefIds.Add(srv.ReferenceId);
+                            continue;
+                        }
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetOrCreateStorageArray(srv.ReferenceId);
+                        if (arr != null && arr.IsOnlineThisTick)
+                            MsrStorageVolumeScheduler.CandidateArraysScratch.Add(arr);
+                    }
+                }
+
+                if (MsrStorageVolumeScheduler.CandidateArraysScratch.Count > 0)
+                {
+                    string rdPrefPool = MsrHypervisorContext.GetGroupRdStoragePool(net.ScopeId, grpName);
+                    if (!string.IsNullOrEmpty(rdPrefPool))
+                    {
+                        string wantRdKey = MsrStorageVolumeScheduler.NormalizePoolKey(rdPrefPool);
+                        MsrStorageVolumeScheduler.PoolArraysScratch.Clear();
+                        for (int i = 0; i < MsrStorageVolumeScheduler.CandidateArraysScratch.Count; i++)
+                        {
+                            MsrStorageArrayState cand = MsrStorageVolumeScheduler.CandidateArraysScratch[i];
+                            if (cand != null && cand.Health != MsrArrayHealth.Offline && cand.Health != MsrArrayHealth.Empty &&
+                                cand.UsableTb > 0.01f &&
+                                string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(cand.PoolName), wantRdKey, StringComparison.OrdinalIgnoreCase))
+                            {
+                                MsrStorageVolumeScheduler.PoolArraysScratch.Add(cand);
+                            }
+                        }
+                        if (MsrStorageVolumeScheduler.PoolArraysScratch.Count > 0)
+                        {
+                            MsrStorageVolumeScheduler.CandidateArraysScratch.Clear();
+                            for (int i = 0; i < MsrStorageVolumeScheduler.PoolArraysScratch.Count; i++)
+                                MsrStorageVolumeScheduler.CandidateArraysScratch.Add(MsrStorageVolumeScheduler.PoolArraysScratch[i]);
+                        }
+                    }
+
+                    float desiredIoGbps = MsrHypervisorContext.GetLastTickRdIoGbps(scopedKey);
+                    string labPoolKey = MsrStorageVolumeScheduler.CandidateArraysScratch[0].PoolName;
+                    for (int i = 1; i < MsrStorageVolumeScheduler.CandidateArraysScratch.Count; i++)
+                    {
+                        if (!string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(MsrStorageVolumeScheduler.CandidateArraysScratch[i].PoolName), MsrStorageVolumeScheduler.NormalizePoolKey(labPoolKey), StringComparison.OrdinalIgnoreCase))
+                        {
+                            labPoolKey = string.Empty;
+                            break;
+                        }
+                    }
+                    MsrPlacementPolicy labPoolPolicy = MsrHypervisorContext.GetStoragePoolPolicy(net.ScopeId, grpName, labPoolKey);
+                    MsrStoragePlacementMath.ReconcileRdExtentDistribution(
+                        extents,
+                        MsrStorageVolumeScheduler.CandidateArraysScratch,
+                        MsrHypervisorContext.RdEvacuatedStorageRefIds,
+                        rdUsedTb,
+                        desiredIoGbps,
+                        labPoolPolicy);
+                }
+            }
+
+            for (int i = 0; i < extents.Count; i++)
+            {
+                MsrVolumeExtent ext = extents[i];
+                if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, grpName, ext.StorageRefId, out MsrStorageArrayState arr))
+                    continue;
+                float extTb = rdUsedTb * ext.ShareWeight;
+                MsrStorageVolumeScheduler.ReserveExtentCapacity(arr, ext.BayMask, extTb, extTb, ext.IsMoving);
+                if (ext.IsMoving && !ext.IsIntraServerBayMove &&
+                    MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, grpName, ext.MovingToStorageRefId, out MsrStorageArrayState moveDstArr))
+                {
+                    MsrStorageVolumeScheduler.ReserveIncomingMoveCapacity(moveDstArr, ext.MovingToBayMask, extTb, extTb, ext.MoveFraction);
+                }
+            }
+        }
+
+        public static void ComputeExtentListSanState(
+            List<MsrVolumeExtent> extents,
+            MsrNetworkBucket net,
+            string expectedGroup,
+            out bool anyNeedsResync,
+            out bool anyOfflineUnreachable,
+            out bool anySanFull,
+            out bool anySanHigh,
+            out float worstSanDelayMs,
+            out float effectiveSanIoCapGBps)
+        {
+            anyNeedsResync = false;
+            anyOfflineUnreachable = false;
+            anySanFull = false;
+            anySanHigh = false;
+            worstSanDelayMs = 0f;
+            effectiveSanIoCapGBps = 0f;
+
+            if (extents == null || extents.Count == 0)
+            {
+                anyOfflineUnreachable = true;
+                return;
+            }
+
+            float minWeightedCap = float.MaxValue;
+            int reachableCount = 0;
+
+            for (int i = 0; i < extents.Count; i++)
+            {
+                MsrVolumeExtent ext = extents[i];
+                if (ext.NeedsResync)
+                {
+                    anyNeedsResync = true;
+                    continue;
+                }
+
+                if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, expectedGroup, ext.StorageRefId, out MsrStorageArrayState arr))
+                {
+                    anyOfflineUnreachable = true;
+                    continue;
+                }
+
+                if (arr.Health == MsrArrayHealth.Offline || arr.EffectiveIoGbps <= 0.001f)
+                {
+                    anyOfflineUnreachable = true;
+                    continue;
+                }
+
+                reachableCount++;
+                if (arr.IsSanFull) anySanFull = true;
+                if (arr.IsSanHigh) anySanHigh = true;
+                if (arr.ArraySanIoDelayMs > worstSanDelayMs) worstSanDelayMs = arr.ArraySanIoDelayMs;
+
+                float availIo = MsrStoragePlacementMath.ComputeExtentWeightedIoCeiling(arr.EffectiveIoGbps, ext.ShareWeight);
+                if (availIo < minWeightedCap) minWeightedCap = availIo;
+            }
+
+            if (reachableCount > 0 && minWeightedCap < float.MaxValue)
+                effectiveSanIoCapGBps = minWeightedCap;
+        }
+
+        public static void AddContractLiveIoToExtents(MsrActiveContract c, MsrNetworkBucket net, float ioGbps)
+        {
+            if (c == null || net == null || ioGbps <= 0.0001f) return;
+            for (int i = 0; i < c.VolumeExtents.Count; i++)
+            {
+                MsrVolumeExtent ext = c.VolumeExtents[i];
+                if (ext.NeedsResync) continue;
+                if (MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr))
+                    arr.LiveIoGbps += ioGbps * ext.ShareWeight;
+            }
+        }
+
+        public static void AddExtentListLiveIo(List<MsrVolumeExtent> extents, MsrNetworkBucket net, string expectedGroup, float ioGbps)
+        {
+            if (extents == null || net == null || ioGbps <= 0.0001f) return;
+            for (int i = 0; i < extents.Count; i++)
+            {
+                MsrVolumeExtent ext = extents[i];
+                if (ext.NeedsResync) continue;
+                if (MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, expectedGroup, ext.StorageRefId, out MsrStorageArrayState arr))
+                    arr.LiveIoGbps += ioGbps * ext.ShareWeight;
+            }
+        }
+    }
+}

@@ -121,11 +121,86 @@ namespace ModularServerRack
                 return result.Succeed();
             }
 
-            // Occupied slot + different multi-item stack in hand -> prevent cramming a whole stack into 1 socket!
+            // Occupied slot + different multi-item stack in hand -> 1-click SSD hot-swap (ejects old SSD cleanly to inventory/world)
+            // instead of forcing players to drop their stack; non-SSD sockets still block cramming stacks!
             if (slotThing != null && handComp.Quantity > 1)
+            {
+                if (this is MsrStorageServer &&
+                    slotThing is MsrComponentItem slotDrive &&
+                    slotDrive.Kind == MsrComponentKind.Drive &&
+                    handComp.Kind == MsrComponentKind.Drive &&
+                    !handComp.IsDriveFailed &&
+                    !handComp.CanStack(slotDrive))
+                {
+                    result.ActionMessage = $"Swap 1x {handComp.DisplayName} for {slotDrive.DisplayName}";
+                    if (!doAction)
+                        return result.Succeed();
+
+                    if (sourceSlot.Parent != null && sourceSlot.Parent.HasAuthority)
+                        targetSlot.PlaySlotEnterUiSound();
+
+                    if (GameManager.RunSimulation)
+                    {
+                        Slot freeDest = null;
+                        if (sourceSlot.Parent is Assets.Scripts.Objects.Entities.Human human)
+                        {
+                            Slot offhand = human.LeftHandSlot == sourceSlot ? human.RightHandSlot : human.LeftHandSlot;
+                            if (offhand != null && offhand.Get() == null && Slot.AllowMove(slotDrive, offhand))
+                                freeDest = offhand;
+                            if (freeDest == null)
+                                freeDest = FindFirstFreeStorageSlot(human.BackpackSlot, slotDrive);
+                            if (freeDest == null)
+                                freeDest = FindFirstFreeStorageSlot(human.ToolbeltSlot, slotDrive);
+                            if (freeDest == null)
+                                freeDest = FindFirstFreeStorageSlot(human.UniformSlot, slotDrive);
+                            if (freeDest == null)
+                                freeDest = FindFirstFreeStorageSlot(human.SuitSlot, slotDrive);
+                        }
+
+                        if (freeDest != null)
+                        {
+                            OnServer.MoveToSlot(slotDrive, freeDest);
+                        }
+                        else
+                        {
+                            Vector3 dropPos = transform.position + transform.rotation * new Vector3(0f, 0.05f, -0.34f);
+                            OnServer.MoveToWorld(slotDrive, dropPos, transform.rotation, Vector3.zero, Vector3.zero);
+                        }
+
+                        Thing prefab = Prefab.Find(handComp.PrefabHash);
+                        if (prefab != null)
+                        {
+                            var spawned = OnServer.Create<MsrComponentItem>(prefab, targetSlot);
+                            if (spawned != null)
+                            {
+                                spawned.SmartHealth01 = handComp.SmartHealth01;
+                                spawned.UpdateDriveStackLimit();
+                                spawned.SyncDriveHealthDirty(force: true);
+                                spawned.SetQuantity(1);
+                                handComp.Quantity--;
+                                OnSingleComponentInstalled(spawned);
+                            }
+                        }
+                    }
+                    return result.Succeed();
+                }
                 return result.Fail("Remove installed part first or hold a single part to swap");
+            }
 
             return base.HandleSwitch(interaction, slotIndex, result, doAction, force);
+        }
+
+        private static Slot FindFirstFreeStorageSlot(Slot wearSlot, DynamicThing item)
+        {
+            DynamicThing container = wearSlot?.Get();
+            if (container?.Slots == null) return null;
+            for (int i = 0; i < container.Slots.Count; i++)
+            {
+                Slot s = container.Slots[i];
+                if (s != null && s.Get() == null && Slot.AllowMove(item, s))
+                    return s;
+            }
+            return null;
         }
     }
 
@@ -151,8 +226,24 @@ namespace ModularServerRack
         public int RamSlotStart => CpuSlotCount;
         public int GpuSlotStart => CpuSlotCount + RamSlotCount;
 
+        private string _cachedRawCustomName;
+        private string _cachedHostDisplayName;
+
         public long HostRefId => ReferenceId;
-        public string HostDisplayName => DisplayName;
+        public string HostDisplayName
+        {
+            get
+            {
+                string raw = CustomName;
+                if (_cachedHostDisplayName != null && ReferenceEquals(raw, _cachedRawCustomName))
+                    return _cachedHostDisplayName;
+                _cachedRawCustomName = raw;
+                _cachedHostDisplayName = DiegeticLabelKit.TryGetCustomLabel(this, out string custom)
+                    ? custom
+                    : DefaultServerLabel;
+                return _cachedHostDisplayName;
+            }
+        }
         public string HostGroupName => GroupName;
         public void SetHostGroupName(string rawGroup) => SetGroupName(rawGroup);
         public Simulation.MsrUnitCapacity ComputeHostCapacity() => Simulation.MsrHardwareSpecs.ComputeUnitCapacity(this);
@@ -422,19 +513,11 @@ namespace ModularServerRack
             {
                 Tool tool = attack.SourceItem as Tool;
                 float speed = Mathf.Clamp(tool != null ? tool.getToolSpeed() : 1f, 0.2f, 5f);
-                bool rackOnline = IsHostedRackOnline();
-                bool isMaint = Simulation.MsrHypervisorEngine.GetHostMaintenanceState(ReferenceId) ==
-                               Simulation.MsrHostMaintenanceState.InMaintenance;
-                int liveVms = 0;
-                bool liveHazard = rackOnline &&
-                                  Simulation.MsrHypervisorEngine.TryGetLivePullHazard(ReferenceId, out liveVms, out _);
 
                 var action = new DelayedActionInstance
                 {
-                    Duration = (liveHazard ? 1.15f : 0.65f) / speed,
-                    ActionMessage = liveHazard
-                        ? $"<color=#ff5533>LIVE PULL ({liveVms} LIVE VM{(liveVms == 1 ? "" : "s")}) — Drain in Maintenance Mode first!</color>"
-                        : (isMaint ? "Pack Drained Compute Server (Maintenance Safe)" : GetPackActionMessage(hasParts))
+                    Duration = 0.65f / speed,
+                    ActionMessage = GetPackActionMessage(hasParts)
                 };
 
                 if (tool != null && !tool.IsOperable)
@@ -451,6 +534,9 @@ namespace ModularServerRack
 
                 if (GameManager.RunSimulation)
                 {
+                    bool rackOnline = IsHostedRackOnline();
+                    bool isMaint = Simulation.MsrHypervisorEngine.GetHostMaintenanceState(ReferenceId) ==
+                                   Simulation.MsrHostMaintenanceState.InMaintenance;
                     if (rackOnline && !isMaint)
                         Simulation.MsrHypervisorEngine.NotifyRecklessHostPull(ReferenceId, DisplayName);
                     else
@@ -531,13 +617,39 @@ namespace ModularServerRack
     public class MsrStorageServer : MsrServerUnitBase, Simulation.IMsrStorageHost
     {
         public const int DriveBayCount = Models.RackSpecs.StorageDriveBayCount; // 8
+        internal Simulation.MsrStorageUnitArrayMirror ArrayMirror;
+        internal uint BayStateRevision = 1;
+        private readonly long[] _lastBayDriveRefIds = new long[DriveBayCount];
+        private readonly bool[] _lastBayWasHealthy = new bool[DriveBayCount];
         private bool _isPowerLit;
         private bool _isBusyLit;
         private bool _isWarnLit;
+        private bool _isLocateActive;
         private bool _isLocateBlink;
+        private string _cachedRawCustomName;
+        private string _cachedHostDisplayName;
+
+        internal bool HasActiveRebuild =>
+            ArrayMirror.HasInitializedState &&
+            (ArrayMirror.RebuildingBayIndex >= 0 ||
+             ArrayMirror.RebuildingBayIndex == Simulation.MsrStorageArrayState.ParityInitRebuildIndex ||
+             ArrayMirror.RebuildingBayIndex == Simulation.MsrStorageArrayState.VdevFormatInitIndex);
 
         public long HostRefId => ReferenceId;
-        public string HostDisplayName => DisplayName;
+        public string HostDisplayName
+        {
+            get
+            {
+                string raw = CustomName;
+                if (_cachedHostDisplayName != null && ReferenceEquals(raw, _cachedRawCustomName))
+                    return _cachedHostDisplayName;
+                _cachedRawCustomName = raw;
+                _cachedHostDisplayName = DiegeticLabelKit.TryGetCustomLabel(this, out string custom)
+                    ? custom
+                    : "2U Storage Server";
+                return _cachedHostDisplayName;
+            }
+        }
         public string HostGroupName => GroupName;
         public void SetHostGroupName(string rawGroup) => SetGroupName(rawGroup);
         public Simulation.MsrUnitCapacity ComputeHostCapacity() => Simulation.MsrHardwareSpecs.ComputeUnitCapacity(this);
@@ -563,6 +675,7 @@ namespace ModularServerRack
             _isPowerLit = powerLit;
             _isBusyLit = busyLit;
             _isWarnLit = warnLit;
+            _isLocateActive = false;
             _isLocateBlink = false;
             bool effectiveWarn = warnLit || (powerLit && HasSeatedDriveFault);
             base.SetStatusVisuals(powerLit, busyLit, effectiveWarn);
@@ -571,6 +684,7 @@ namespace ModularServerRack
 
         public override void SetLocateVisual(bool blinkOn)
         {
+            _isLocateActive = true;
             _isLocateBlink = blinkOn;
             base.SetLocateVisual(blinkOn);
             SyncInstalledDriveLeds(blinkOn, locateOverride: true);
@@ -580,14 +694,144 @@ namespace ModularServerRack
         {
             base.OnFinishedLoad();
             if (!IsCursor)
+            {
+                SnapshotBayOccupants();
                 SyncInstalledDriveLeds(_isPowerLit, locateOverride: false);
+            }
+        }
+
+        public override void OnDestroy()
+        {
+            if (GameManager.GameState == Assets.Scripts.GridSystem.GameState.Running && ReferenceId != 0L)
+            {
+                Simulation.MsrHypervisorContext.StorageArraysByRefId.Remove(ReferenceId);
+                Simulation.MsrHypervisorContext.StorageServerLoadByRefId.Remove(ReferenceId);
+                Simulation.MsrHypervisorContext.StorageServerByRefId.Remove(ReferenceId);
+                Simulation.MsrHypervisorContext.MaintenanceHosts.Remove(ReferenceId);
+                Simulation.MsrHypervisorContext.RdEvacuatedStorageRefIds.Remove(ReferenceId);
+                Simulation.MsrHypervisorContext.SanFullArraysActive.Remove(ReferenceId);
+            }
+            base.OnDestroy();
+        }
+
+        private void SnapshotBayOccupants()
+        {
+            BayStateRevision++;
+            if (Slots == null) return;
+            int count = Math.Min(Slots.Count, DriveBayCount);
+            for (int i = 0; i < count; i++)
+            {
+                if (Slots[i]?.Get() is MsrComponentItem drive && drive.Kind == MsrComponentKind.Drive)
+                {
+                    _lastBayDriveRefIds[i] = drive.ReferenceId;
+                    _lastBayWasHealthy[i] = !drive.IsDriveFailed;
+                }
+                else
+                {
+                    _lastBayDriveRefIds[i] = 0L;
+                    _lastBayWasHealthy[i] = false;
+                }
+            }
+        }
+
+        private int FindBayIndexByThing(DynamicThing thing)
+        {
+            if (thing == null) return -1;
+            if (Slots != null)
+            {
+                int count = Math.Min(Slots.Count, DriveBayCount);
+                for (int i = 0; i < count; i++)
+                {
+                    if (Slots[i]?.Get() == thing)
+                        return i;
+                }
+            }
+            long rid = thing.ReferenceId;
+            if (rid != 0L)
+            {
+                for (int i = 0; i < DriveBayCount; i++)
+                {
+                    if (_lastBayDriveRefIds[i] == rid)
+                        return i;
+                }
+            }
+            return -1;
+        }
+
+        private Simulation.MsrBayRole GetBayRoleForLed(int bayIdx, MsrComponentItem drive)
+        {
+            Simulation.MsrStorageUnitArrayMirror m = ArrayMirror;
+            if (!m.HasInitializedState)
+                return drive.IsDriveFailed ? Simulation.MsrBayRole.Failed : Simulation.MsrBayRole.Data;
+            byte bit = (byte)(1 << bayIdx);
+            if ((m.EvictedFailedBayMask & bit) != 0)
+                return Simulation.MsrBayRole.EvictedFailed;
+            if (drive.IsDriveFailed)
+                return Simulation.MsrBayRole.Failed;
+            if (m.Mode == Simulation.MsrRaidMode.Jbod)
+                return m.RebuildingBayIndex == Simulation.MsrStorageArrayState.VdevFormatInitIndex
+                    ? Simulation.MsrBayRole.Rebuilding
+                    : Simulation.MsrBayRole.Data;
+            if (bayIdx == m.SpareBayIndex)
+                return Simulation.MsrBayRole.HotSpare;
+            if (bayIdx == m.RebuildingBayIndex)
+                return Simulation.MsrBayRole.Rebuilding;
+            if ((m.RebuildingBayIndex == Simulation.MsrStorageArrayState.ParityInitRebuildIndex ||
+                 m.RebuildingBayIndex == Simulation.MsrStorageArrayState.VdevFormatInitIndex) &&
+                IsBayInMirrorMembers(in m, bayIdx))
+                return Simulation.MsrBayRole.Rebuilding;
+            if (!IsBayInMirrorMembers(in m, bayIdx))
+                return Simulation.MsrBayRole.Unassigned;
+            return Simulation.MsrBayRole.Data;
+        }
+
+        private static bool IsBayInMirrorMembers(in Simulation.MsrStorageUnitArrayMirror m, int bayIdx)
+        {
+            int n = m.MemberCount > DriveBayCount ? DriveBayCount : m.MemberCount;
+            for (int i = 0; i < n; i++)
+            {
+                if (Simulation.MsrStorageArrayMath.UnpackSignedNibble(m.PackedLogicalBays, i) == bayIdx)
+                    return true;
+            }
+            return false;
+        }
+
+        internal void TickRebuildBayLeds(bool blinkOn)
+        {
+            if (_isLocateActive || Slots == null || !ArrayMirror.HasInitializedState) return;
+            int rebBay = ArrayMirror.RebuildingBayIndex;
+            if (rebBay == Simulation.MsrStorageArrayState.ParityInitRebuildIndex ||
+                rebBay == Simulation.MsrStorageArrayState.VdevFormatInitIndex)
+            {
+                int count = Math.Min(Slots.Count, DriveBayCount);
+                for (int b = 0; b < count; b++)
+                {
+                    if ((ArrayMirror.EvictedFailedBayMask & (1 << b)) != 0 || b == ArrayMirror.SpareBayIndex) continue;
+                    if (ArrayMirror.Mode != Simulation.MsrRaidMode.Jbod && !IsBayInMirrorMembers(in ArrayMirror, b)) continue;
+                    if (Slots[b]?.Get() is MsrComponentItem drv && drv.Kind == MsrComponentKind.Drive && !drv.IsDriveFailed)
+                        drv.SetDriveLedState(_isPowerLit, locateOverride: false, Simulation.MsrBayRole.Rebuilding, blinkOn);
+                }
+                return;
+            }
+            if (rebBay < 0 || rebBay >= DriveBayCount || rebBay >= Slots.Count) return;
+            if (Slots[rebBay]?.Get() is MsrComponentItem drive && drive.Kind == MsrComponentKind.Drive)
+                drive.SetDriveLedState(_isPowerLit, locateOverride: false, Simulation.MsrBayRole.Rebuilding, blinkOn);
         }
 
         public override void OnChildEnterInventory(DynamicThing newChild)
         {
             base.OnChildEnterInventory(newChild);
             if (newChild is MsrComponentItem drive)
-                drive.SetDriveLedState(_isPowerLit, locateOverride: false);
+            {
+                int bayIdx = FindBayIndexByThing(drive);
+                if (bayIdx >= 0 && bayIdx < DriveBayCount)
+                {
+                    _lastBayDriveRefIds[bayIdx] = drive.ReferenceId;
+                    _lastBayWasHealthy[bayIdx] = !drive.IsDriveFailed;
+                }
+                Simulation.MsrBayRole role = bayIdx >= 0 ? GetBayRoleForLed(bayIdx, drive) : Simulation.MsrBayRole.Data;
+                drive.SetDriveLedState(_isPowerLit, locateOverride: false, role, MsrRack12U.CurrentRebuildBlinkOn);
+            }
             NotifyParentRackHardwareChanged();
         }
 
@@ -595,12 +839,25 @@ namespace ModularServerRack
         {
             base.OnChildExitInventory(previousChild);
             if (previousChild is MsrComponentItem drive)
-                drive.SetDriveLedState(false, locateOverride: false);
+            {
+                int bayIdx = FindBayIndexByThing(drive);
+                bool wasHealthy = !drive.IsDriveFailed;
+                if (bayIdx >= 0 && bayIdx < DriveBayCount)
+                {
+                    wasHealthy = !drive.IsDriveFailed;
+                    _lastBayDriveRefIds[bayIdx] = 0L;
+                    _lastBayWasHealthy[bayIdx] = false;
+                }
+                drive.SetDriveLedState(false, locateOverride: false, Simulation.MsrBayRole.Empty, true);
+                if (bayIdx >= 0 && GameManager.RunSimulation && !IsCursor && !IsBeingDestroyed && GameManager.GameState == Assets.Scripts.GridSystem.GameState.Running)
+                    Simulation.MsrStorageArrayService.OnPhysicalDriveRemoved(this, bayIdx, wasHealthy);
+            }
             NotifyParentRackHardwareChanged();
         }
 
         internal void NotifyParentRackHardwareChanged()
         {
+            BayStateRevision++;
             InvalidateCapacityCache();
             if (Board is RackRailBoard rb && rb.Origin != null)
                 rb.Origin.GetComponentInParent<MsrRack12U>()?.NotifyHardwareChanged();
@@ -608,14 +865,17 @@ namespace ModularServerRack
 
         internal void RefreshDriveFaultVisuals(bool rackOnline)
         {
-            SetStatusVisuals(rackOnline, _isBusyLit, _isWarnLit);
+            if (!_isLocateActive)
+                SetStatusVisuals(rackOnline, _isBusyLit, _isWarnLit);
+            else
+                _isPowerLit = rackOnline;
             NotifyParentRackHardwareChanged();
         }
 
         internal void OnDriveHealthSyncedFromNetwork(MsrComponentItem drive)
         {
-            if (_isLocateBlink)
-                drive?.SetDriveLedState(true, locateOverride: true);
+            if (_isLocateActive)
+                drive?.SetDriveLedState(_isLocateBlink, locateOverride: true);
             else
                 SetStatusVisuals(_isPowerLit, _isBusyLit, _isWarnLit);
             NotifyParentRackHardwareChanged();
@@ -628,7 +888,17 @@ namespace ModularServerRack
 
         protected override void OnSingleComponentInstalled(MsrComponentItem spawned)
         {
-            spawned?.SetDriveLedState(_isPowerLit, locateOverride: false);
+            if (spawned != null)
+            {
+                int bayIdx = FindBayIndexByThing(spawned);
+                if (bayIdx >= 0 && bayIdx < DriveBayCount)
+                {
+                    _lastBayDriveRefIds[bayIdx] = spawned.ReferenceId;
+                    _lastBayWasHealthy[bayIdx] = !spawned.IsDriveFailed;
+                }
+                Simulation.MsrBayRole role = bayIdx >= 0 ? GetBayRoleForLed(bayIdx, spawned) : Simulation.MsrBayRole.Data;
+                spawned.SetDriveLedState(_isPowerLit, locateOverride: false, role, MsrRack12U.CurrentRebuildBlinkOn);
+            }
             NotifyParentRackHardwareChanged();
         }
 
@@ -638,24 +908,7 @@ namespace ModularServerRack
             if (interaction.SourceSlot?.Get() is MsrComponentItem heldComp && heldComp.IsDriveFailed)
                 return result.Fail("SSD Failed (0% SMART) — Recycle to reclaim alloys");
 
-            DelayedActionInstance res = HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
-            if (res != null && !res.IsDisabled && !doAction && slot >= 0 && Slots != null && slot < Slots.Count &&
-                Slots[slot]?.Get() is MsrComponentItem ssd && ssd.Kind == MsrComponentKind.Drive && !ssd.IsDriveFailed &&
-                TryGetMountedRack(out MsrRack12U rack) && rack.IsEffectivelyOnline)
-            {
-                int replaceTier = 0;
-                if (interaction.SourceSlot?.Get() is MsrComponentItem handSsd &&
-                    handSsd.Kind == MsrComponentKind.Drive &&
-                    !handSsd.IsDriveFailed &&
-                    handSsd.Quantity == 1 &&
-                    !handSsd.CanStack(ssd))
-                {
-                    replaceTier = handSsd.Tier;
-                }
-                if (Simulation.MsrHypervisorEngine.TryCheckSsdHotPullSanFull(rack, GroupName, ssd.Tier, replaceTier))
-                    res.ActionMessage = "<color=#ff5533>HOT-PULL SSD (Exceeds Live SAN TB -> SAN FULL!)</color>";
-            }
-            return res;
+            return HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
         }
 
         protected override CanConstructInfo CanDeconstruct()
@@ -674,10 +927,22 @@ namespace ModularServerRack
         private void SyncInstalledDriveLeds(bool lit, bool locateOverride)
         {
             if (Slots == null) return;
-            for (int i = 0; i < Slots.Count; i++)
+            bool blinkOn = MsrRack12U.CurrentRebuildBlinkOn;
+            int count = Math.Min(Slots.Count, DriveBayCount);
+            for (int i = 0; i < count; i++)
             {
                 if (Slots[i]?.Get() is MsrComponentItem drive)
-                    drive.SetDriveLedState(lit, locateOverride);
+                {
+                    _lastBayDriveRefIds[i] = drive.ReferenceId;
+                    _lastBayWasHealthy[i] = !drive.IsDriveFailed;
+                    Simulation.MsrBayRole role = GetBayRoleForLed(i, drive);
+                    drive.SetDriveLedState(lit, locateOverride, role, blinkOn);
+                }
+                else
+                {
+                    _lastBayDriveRefIds[i] = 0L;
+                    _lastBayWasHealthy[i] = false;
+                }
             }
         }
     }
@@ -860,12 +1125,7 @@ namespace ModularServerRack
 
         public static float ComputeDriveWearFactor(long referenceId)
         {
-            ulong z = unchecked((ulong)referenceId + 0x9E3779B97F4A7C15UL);
-            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
-            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
-            z ^= (z >> 31);
-            float u01 = (z & 0xFFFFFFUL) / (float)0xFFFFFF;
-            return 0.80f + u01 * 0.40f;
+            return Simulation.MsrStorageArrayMath.ComputeDriveWearFactor(referenceId);
         }
 
         public void UpdateDriveStackLimit()
@@ -905,6 +1165,8 @@ namespace ModularServerRack
         public void OnSmartHealthUpdated(bool rackOnline, MsrStorageServer parentStorage)
         {
             if (Kind != MsrComponentKind.Drive) return;
+            if (parentStorage != null)
+                parentStorage.BayStateRevision++;
             MsrDriveHealthState state = DriveHealthState;
             UpdateDriveStackLimit();
             SyncDriveHealthDirty();
@@ -1043,7 +1305,11 @@ namespace ModularServerRack
             return base.CanCacheRenderer(selectedRenderer);
         }
 
-        public void SetDriveLedState(bool lit, bool locateOverride)
+        public void SetDriveLedState(
+            bool lit,
+            bool locateOverride,
+            Simulation.MsrBayRole bayRole = Simulation.MsrBayRole.Data,
+            bool rebuildBlinkOn = true)
         {
             if (LedGroup == null)
                 LedGroup = GetComponentInChildren<MsrDynamicLedGroup>(includeInactive: true);
@@ -1059,11 +1325,24 @@ namespace ModularServerRack
                 return;
             }
 
+            if (bayRole == Simulation.MsrBayRole.EvictedFailed || bayRole == Simulation.MsrBayRole.Failed || DriveHealthState == MsrDriveHealthState.Failed)
+            {
+                LedGroup.SetChannels(green: false, cyan: false, amber: false, red: true);
+                return;
+            }
+            if (bayRole == Simulation.MsrBayRole.HotSpare || bayRole == Simulation.MsrBayRole.Unassigned)
+            {
+                LedGroup.SetChannels(green: false, cyan: false, amber: false, red: false);
+                return;
+            }
+            if (bayRole == Simulation.MsrBayRole.Rebuilding)
+            {
+                LedGroup.SetChannels(green: false, cyan: rebuildBlinkOn, amber: false, red: false);
+                return;
+            }
+
             switch (DriveHealthState)
             {
-                case MsrDriveHealthState.Failed:
-                    LedGroup.SetChannels(green: false, cyan: false, amber: false, red: true);
-                    break;
                 case MsrDriveHealthState.SmartWarn:
                     LedGroup.SetChannels(green: false, cyan: false, amber: true, red: false);
                     break;

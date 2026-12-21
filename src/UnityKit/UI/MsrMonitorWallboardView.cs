@@ -1097,7 +1097,21 @@ namespace ModularServerRack.UI
                 MsrGroupSnapshot gs = snap.Groups[g];
                 if (gs.IsSplitQuorumFault) m.SplitQuorumClusters++;
                 string sanKey = MsrHypervisorContext.MakeScopedGroupKey(snap.ScopeId, gs.GroupName);
-                if (!string.IsNullOrEmpty(sanKey) && MsrHypervisorContext.GroupSanFullActive.Contains(sanKey))
+                bool grpArrayFull = false;
+                for (int mi = 0; mi < gs.Members.Count; mi++)
+                {
+                    MsrGroupMemberSnapshot gm = gs.Members[mi];
+                    MsrUnitSnapshot mu = gm.Unit;
+                    if (mu == null || mu.Kind != MsrUnitKind.Storage2U) continue;
+                    if (gm.Rack != null && (!gm.Rack.IsOnline || gm.Rack.IsHalted)) continue;
+                    if (mu.IsDraining || mu.IsInMaintenance) continue;
+                    if (mu.ArrayIsSanFull)
+                    {
+                        grpArrayFull = true;
+                        break;
+                    }
+                }
+                if (grpArrayFull || (!string.IsNullOrEmpty(sanKey) && MsrHypervisorContext.GroupSanFullActive.Contains(sanKey)))
                     m.SanFullClusters++;
             }
 
@@ -1338,7 +1352,17 @@ namespace ModularServerRack.UI
             List<MsrHypervisorEngine.MsrRdVmEntry> rdVms)
         {
             string scopedKey = MsrHypervisorContext.MakeScopedGroupKey(snap.ScopeId, gs.GroupName);
+            bool arrayOffline = gs.OfflineArrayCount > 0;
+            bool arrayDegraded = gs.DegradedArrayCount > 0;
             bool sanFull = !string.IsNullOrEmpty(scopedKey) && MsrHypervisorContext.GroupSanFullActive.Contains(scopedKey);
+            for (int mi = 0; mi < gs.Members.Count; mi++)
+            {
+                if (gs.Members[mi].Unit != null && gs.Members[mi].Unit.ArrayIsSanFull)
+                {
+                    sanFull = true;
+                    break;
+                }
+            }
 
             if (gs.Role == MsrClusterRole.ResearchLab)
             {
@@ -1349,9 +1373,16 @@ namespace ModularServerRack.UI
                 float avgDel = hasTel ? tel.AvgDelayMs : 0f;
                 bool hot = avgDel >= 18f;
 
-                Color stCol = sanFull ? MsrUiTheme.StatusErr : (hot ? MsrUiTheme.StatusWarn : (labVms > 0 ? MsrUiTheme.AccentViolet : MsrUiTheme.StatusOk));
-                Color stBg = sanFull ? MsrUiTheme.StatusErrBg : (hot ? MsrUiTheme.StatusWarnBg : (labVms > 0 ? MsrUiTheme.AccentVioletBg : MsrUiTheme.StatusOkBg));
-                string badge = sanFull ? "SAN FULL" : (hot ? $"{avgDel:F0}ms DLY" : (labVms > 0 ? "LAB RUN" : "READY"));
+                Color stCol = (arrayOffline || sanFull) ? MsrUiTheme.StatusErr
+                            : (arrayDegraded || hot) ? MsrUiTheme.StatusWarn
+                            : (labVms > 0 ? MsrUiTheme.AccentViolet : MsrUiTheme.StatusOk);
+                Color stBg = (arrayOffline || sanFull) ? MsrUiTheme.StatusErrBg
+                           : (arrayDegraded || hot) ? MsrUiTheme.StatusWarnBg
+                           : (labVms > 0 ? MsrUiTheme.AccentVioletBg : MsrUiTheme.StatusOkBg);
+                string badge = arrayOffline ? "VDEV OFF"
+                             : sanFull ? "ZPOOL FULL"
+                             : arrayDegraded ? "VDEV DEGR"
+                             : (hot ? $"{avgDel:F0}ms DLY" : (labVms > 0 ? "LAB RUN" : "READY"));
                 string mid = labVms > 0
                     ? $"{gs.OnlineComputeCount}/{gs.ComputeCount} H · {labVms} VM · {MsrResearchEngine.FormatRp(rp)}/s · {avgDel:F0}ms"
                     : $"{gs.OnlineComputeCount}/{gs.ComputeCount} H · {MsrHardwareSpecs.FormatStorageTb(gs.OnlineStorageTb)} SAN";
@@ -1383,15 +1414,17 @@ namespace ModularServerRack.UI
             }
 
             int cpuPct = gs.OnlineCpuMhz > 1f ? Mathf.RoundToInt(Mathf.Clamp01(liveCpuMhz / gs.OnlineCpuMhz) * 100f) : 0;
-            Color pCol = (sanFull || gs.IsSplitQuorumFault || hasSev) ? MsrUiTheme.StatusErr
-                       : (hasDegr || gs.HasOverheatMember || gs.HasOfflineMember) ? MsrUiTheme.StatusWarn
+            Color pCol = (arrayOffline || sanFull || gs.IsSplitQuorumFault || hasSev) ? MsrUiTheme.StatusErr
+                       : (arrayDegraded || hasDegr || gs.HasOverheatMember || gs.HasOfflineMember) ? MsrUiTheme.StatusWarn
                        : (conCount > 0 ? MsrUiTheme.StatusOk : MsrUiTheme.StatusOff);
-            Color pBg = (sanFull || gs.IsSplitQuorumFault || hasSev) ? MsrUiTheme.StatusErrBg
-                      : (hasDegr || gs.HasOverheatMember || gs.HasOfflineMember) ? MsrUiTheme.StatusWarnBg
+            Color pBg = (arrayOffline || sanFull || gs.IsSplitQuorumFault || hasSev) ? MsrUiTheme.StatusErrBg
+                      : (arrayDegraded || hasDegr || gs.HasOverheatMember || gs.HasOfflineMember) ? MsrUiTheme.StatusWarnBg
                       : (conCount > 0 ? MsrUiTheme.StatusOkBg : MsrUiTheme.StatusOffBg);
-            string pBadge = sanFull ? "SAN FULL"
+            string pBadge = arrayOffline ? "VDEV OFF"
+                          : sanFull ? "ZPOOL FULL"
                           : gs.IsSplitQuorumFault ? "NO QUORUM"
                           : hasSev ? "SLA FAULT"
+                          : arrayDegraded ? "VDEV DEGR"
                           : hasDegr ? "DEGRADED"
                           : gs.HasOverheatMember ? "OVERHEAT"
                           : conCount > 0 ? "NOMINAL" : "IDLE";

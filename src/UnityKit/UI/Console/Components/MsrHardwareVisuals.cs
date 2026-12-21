@@ -101,11 +101,16 @@ namespace ModularServerRack.UI
             {
                 Vector4 tierCol = ss.InstalledKind == MsrComponentKind.FirewallModule
                     ? MsrImGuiStyle.StatusErr
-                    : (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct == 0)
+                    : (ss.InstalledKind == MsrComponentKind.Drive &&
+                       (ss.SmartHealthPct == 0 || ss.BayRole == MsrBayRole.Failed || ss.BayRole == MsrBayRole.EvictedFailed))
                         ? MsrImGuiStyle.StatusErr
-                        : (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct < 15)
-                            ? MsrImGuiStyle.StatusWarn
-                            : MsrImGuiStyle.GetTierVec(ss.InstalledTier);
+                        : (ss.InstalledKind == MsrComponentKind.Drive && ss.BayRole == MsrBayRole.HotSpare)
+                            ? MsrImGuiStyle.StatusOff
+                            : (ss.InstalledKind == MsrComponentKind.Drive && ss.BayRole == MsrBayRole.Rebuilding)
+                                ? MsrImGuiStyle.AccentCyan
+                                : (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct < 15)
+                                    ? MsrImGuiStyle.StatusWarn
+                                    : MsrImGuiStyle.GetTierVec(ss.InstalledTier);
                 dl.AddRectFilled(min, max, MsrImGuiStyle.WithAlpha(tierCol, rackOnline ? 0.90f : 0.45f), 1.5f);
                 dl.AddRect(min, max, MsrImGuiStyle.WithAlpha(tierCol, rackOnline ? 0.98f : 0.55f), 1.5f, 1f);
                 if (accentLeftTick.HasValue && (max.x - min.x) >= 6f)
@@ -190,19 +195,34 @@ namespace ModularServerRack.UI
                 {
                     MsrDriveSpec drv = MsrHardwareSpecs.GetDrive(ss.InstalledTier);
                     int pct = ss.SmartHealthPct;
-                    bool failed = pct == 0;
-                    bool warn = pct > 0 && pct < 15;
-                    string stateLbl = failed ? "FAILED" : (warn ? "SMART WARN" : "HEALTHY");
+                    bool failed = pct == 0 || ss.BayRole == MsrBayRole.Failed || ss.BayRole == MsrBayRole.EvictedFailed;
+                    bool warn = !failed && pct > 0 && pct < 15;
+                    string stateLbl = ss.BayRole == MsrBayRole.EvictedFailed ? "EVICTED FAILED"
+                                    : ss.BayRole == MsrBayRole.HotSpare ? "HOT SPARE"
+                                    : ss.BayRole == MsrBayRole.Rebuilding ? "REBUILDING"
+                                    : failed ? "FAILED"
+                                    : (warn ? "SMART WARN" : "HEALTHY");
+                    string roleLbl = ss.BayRole != MsrBayRole.Empty ? $" [{MsrStorageArrayMath.FormatBayRoleShort(ss.BayRole)}]" : string.Empty;
                     string capIo = failed
                         ? "0 TB · 0.0 GB/s"
                         : $"{drv.CapacityTb:F0} TB · {drv.ThroughputGbps:F1} GB/s";
                     float tbw = drv.EnduranceGb / 1000f;
-                    string actionHint = failed
-                        ? "Hot-swap directly at rack front; recycle failed drive"
-                        : (warn ? "Replace soon via rack front hot-swap" : "Hot-swap directly at rack front");
+                    string wearPart = !string.IsNullOrEmpty(ss.WearRateTag)
+                        ? $" · Wear {ss.WearRateTag} ({ss.WearRateFactor:F2}x)"
+                        : string.Empty;
+                    string lifePart = ss.EstLifeHours > 0f && !failed
+                        ? $" · Est. {ss.EstLifeHours:F0}h"
+                        : string.Empty;
+                    string actionHint = ss.BayRole == MsrBayRole.EvictedFailed
+                        ? "Already evicted — safe to pull and recycle"
+                        : ss.BayRole == MsrBayRole.HotSpare
+                            ? "Standby spare (idle watts, 0 wear)"
+                            : failed
+                                ? "Hot-swap directly at rack front; recycle failed drive"
+                                : (warn ? "Replace soon via rack front hot-swap" : "Hot-swap directly at rack front");
                     MsrImGuiWidgets.SetHoverHint(
-                        $"[T{ss.InstalledTier}] Enterprise SSD · {capIo} · SMART {pct}% ({stateLbl}, {tbw:F0} TBW) · {actionHint}",
-                        (failed || warn) ? MsrHintTone.Warn : MsrHintTone.Metric,
+                        $"[T{ss.InstalledTier}]{roleLbl} Enterprise SSD · {capIo} · SMART {pct}% ({stateLbl}, {tbw:F0} TBW{wearPart}{lifePart}) · {actionHint}",
+                        (failed || warn) ? MsrHintTone.Warn : (ss.BayRole == MsrBayRole.Rebuilding ? MsrHintTone.Info : MsrHintTone.Metric),
                         ss.SlotLabel);
                 }
                 else

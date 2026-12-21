@@ -126,6 +126,28 @@ namespace ModularServerRack.Simulation
             foreach (var kv in MsrHypervisorContext.GroupSanIoDelayMsByKey)
                 sb.AppendLine(string.Format(inv, "GSAN|{0}|{1:R}", Esc(kv.Key), kv.Value));
 
+            foreach (var kv in MsrHypervisorContext.StorageArraysByRefId)
+            {
+                MsrStorageArrayState arr = kv.Value;
+                if (arr == null || arr.StorageRefId == 0L) continue;
+                sb.AppendFormat(inv, "ATEL|{0}|{1}|{2:R}|{3:R}|{4:R}|{5:R}|{6:R}|{7:R}|{8}|{9}|{10}|",
+                    arr.StorageRefId, (int)arr.Health,
+                    arr.LiveUsedTb, arr.AllocatedTb, arr.LiveIoGbps,
+                    arr.ArraySanIoDelayMs, arr.LastRebuildRateGBps, arr.SpareDelaySec,
+                    arr.IsSanFull ? 1 : 0, arr.IsSanHigh ? 1 : 0,
+                    arr.HostedVolumeCount);
+                for (int bi = 0; bi < 8; bi++)
+                {
+                    if (bi > 0) sb.Append(',');
+                    sb.Append((int)arr.BayRoles[bi]);
+                }
+                sb.Append('|');
+                sb.Append(arr.IsNvmeStandby ? '1' : '0');
+                sb.Append('|');
+                sb.Append(Esc(arr.PoolName));
+                sb.AppendLine();
+            }
+
             for (int i = 0; i < MsrHypervisorContext.ActiveRdVms.Count; i++)
             {
                 MsrHypervisorEngine.MsrRdVmEntry e = MsrHypervisorContext.ActiveRdVms[i];
@@ -199,7 +221,7 @@ namespace ModularServerRack.Simulation
             {
                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
                 sb.AppendLine(string.Format(inv,
-                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}|{84}|{85}|{86}|{87}|{88}",
+                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}|{84}|{85}|{86}|{87}|{88}|{89:R}|{90}|{91}",
                     c.ContractId, Esc(c.ClientName), Esc(c.Title), Esc(c.VmPrefix), (int)c.Path, (int)c.Mode, c.Tier,
                     Esc(c.GroupName), c.AnchorRackRefId, c.AutoApproveScaling ? 1 : 0,
                     c.MinVms, c.MaxVms, c.MinExtraStorageTb, c.MaxExtraStorageTb, c.CurrentExtraStorageTb,
@@ -225,7 +247,27 @@ namespace ModularServerRack.Simulation
                     c.RenewalProposedMarketMult, c.RenewalsCompleted, c.EarlyBreakPenaltyApplied ? 1 : 0,
                     c.StatementElapsedSec, c.StatementHealthySec, c.StatementAccruedCr,
                     Esc(c.ClearanceRouteId),
-                    (int)c.Faction, Esc(c.StoryChapterId), c.StoryStage, Esc(c.StoryBrief)));
+                    (int)c.Faction, Esc(c.StoryChapterId), c.StoryStage, Esc(c.StoryBrief),
+                    c.InitialDownloadGb, Esc(c.PreferredStoragePool), Esc(c.MigratingToPool)));
+
+                for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                {
+                    MsrVolumeExtent ext = c.VolumeExtents[ei];
+                    sb.AppendFormat(inv, "SVOL|{0}|0|{1}|{2}|{3:R}|{4}|{5}|{6:R}|{7:R}|{8}|{9:R}|{10}",
+                        c.ContractId, ext.StorageRefId, ext.BayMask, ext.ShareWeight,
+                        ext.MovingToStorageRefId, ext.MovingToBayMask, ext.MoveDoneGb, ext.MoveTotalGb,
+                        ext.NeedsResync ? 1 : 0, ext.LastMoveRateGBps, ext.IsBackgroundDrsMove ? 1 : 0);
+                    sb.AppendLine();
+                }
+                for (int ei = 0; ei < c.MigrationDestExtents.Count; ei++)
+                {
+                    MsrVolumeExtent ext = c.MigrationDestExtents[ei];
+                    sb.AppendFormat(inv, "SVOL|{0}|1|{1}|{2}|{3:R}|{4}|{5}|{6:R}|{7:R}|{8}|{9:R}|{10}",
+                        c.ContractId, ext.StorageRefId, ext.BayMask, ext.ShareWeight,
+                        ext.MovingToStorageRefId, ext.MovingToBayMask, ext.MoveDoneGb, ext.MoveTotalGb,
+                        ext.NeedsResync ? 1 : 0, ext.LastMoveRateGBps, ext.IsBackgroundDrsMove ? 1 : 0);
+                    sb.AppendLine();
+                }
 
                 for (int v = 0; v < c.Vms.Count; v++)
                 {
@@ -262,7 +304,7 @@ namespace ModularServerRack.Simulation
             {
                 MsrVeClusterConfig cfg = kv.Value;
                 if (cfg == null) continue;
-                sb.AppendLine(string.Format(inv, "CLST|{0}|{1}|{2}|{3:R}|{4}|{5}|{6}|{7}",
+                sb.AppendLine(string.Format(inv, "CLST|{0}|{1}|{2}|{3:R}|{4}|{5}|{6}|{7}|{8}|{9}|{10}",
                     Esc(kv.Key),
                     MsrHypervisorContext.NormalizeOvercommitRatio(cfg.OvercommitRatio),
                     (int)cfg.PlacementPolicy,
@@ -270,7 +312,17 @@ namespace ModularServerRack.Simulation
                     (int)cfg.HaPolicy,
                     (int)cfg.DrsMode,
                     (int)cfg.Role,
-                    MsrHypervisorContext.NormalizeClusterColorIndex(cfg.ColorIndex)));
+                    MsrHypervisorContext.NormalizeClusterColorIndex(cfg.ColorIndex),
+                    (int)cfg.DefaultStoragePolicy,
+                    (int)cfg.DefaultPoolVdevMode,
+                    Esc(cfg.RdPreferredPool)));
+                for (int pi = 0; pi < cfg.StoragePools.Count; pi++)
+                {
+                    MsrStoragePoolConfig sp = cfg.StoragePools[pi];
+                    if (sp == null || string.IsNullOrEmpty(sp.PoolName)) continue;
+                    sb.AppendLine(string.Format(inv, "SPOOL|{0}|{1}|{2}|{3}",
+                        Esc(kv.Key), Esc(sp.PoolName), (int)sp.Policy, (int)sp.VdevMode));
+                }
             }
 
             foreach (var kv in MsrHypervisorContext.SiteNetworkConfigs)
@@ -327,6 +379,49 @@ namespace ModularServerRack.Simulation
 
             if (MsrHypervisorContext.OnboardingDismissed)
                 sb.AppendLine("ONBD|1");
+
+            foreach (var kv in MsrHypervisorContext.StorageArraysByRefId)
+            {
+                MsrStorageArrayState arr = kv.Value;
+                if (arr == null || arr.StorageRefId == 0L) continue;
+                sb.AppendFormat(inv, "SARR|{0}|{1}|{2}|{3}|",
+                    arr.StorageRefId, (int)arr.Mode, (int)arr.SpareBayIndex, (int)arr.MemberCount);
+                for (int bi = 0; bi < 8; bi++)
+                {
+                    if (bi > 0) sb.Append(',');
+                    sb.Append(arr.LogicalMemberBays[bi].ToString(inv));
+                }
+                sb.Append('|');
+                for (int bi = 0; bi < 8; bi++)
+                {
+                    if (bi > 0) sb.Append(',');
+                    sb.Append(arr.LastKnownMemberTiers[bi].ToString(inv));
+                }
+                sb.AppendFormat(inv, "|{0}|{1}|{2}|{3:R}|{4:R}|{5}|{6}|{7}|{8}|{9}",
+                    (int)arr.EvictedFailedBayMask,
+                    (int)arr.RebuildingBayIndex, arr.RebuildingDriveRefId,
+                    arr.RebuildDoneGb, arr.RebuildTotalGb,
+                    arr.IsProactiveRebuild ? 1 : 0, arr.AutoAssignReplacementAsSpare ? 1 : 0,
+                    Esc(arr.PoolName),
+                    arr.HasPendingPoolMove ? 1 : 0,
+                    Esc(arr.PendingPoolMoveTarget));
+                sb.AppendLine();
+            }
+
+            foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
+            {
+                List<MsrVolumeExtent> rlist = kv.Value;
+                if (rlist == null || rlist.Count == 0) continue;
+                for (int ei = 0; ei < rlist.Count; ei++)
+                {
+                    MsrVolumeExtent ext = rlist[ei];
+                    sb.AppendFormat(inv, "RVOL|{0}|{1}|{2}|{3:R}|{4}|{5}|{6:R}|{7:R}|{8:R}|{9}",
+                        Esc(kv.Key), ext.StorageRefId, ext.BayMask, ext.ShareWeight,
+                        ext.MovingToStorageRefId, ext.MovingToBayMask, ext.MoveDoneGb, ext.MoveTotalGb,
+                        ext.LastMoveRateGBps, ext.IsBackgroundDrsMove ? 1 : 0);
+                    sb.AppendLine();
+                }
+            }
 
             MsrResearchEngine.AppendSerializedLines(sb);
             MsrTradingEngine.AppendSerializedLines(sb);
@@ -408,37 +503,61 @@ namespace ModularServerRack.Simulation
                     if (rack == null || rack.IsBeingDestroyed || rack.IsCursor) continue;
                     var structs = rack.RailBoard?.Structures;
                     if (structs == null) continue;
+                    bool rackOnline = rack.IsEffectivelyOnline;
+                    bool anyStorMirrorChanged = false;
+                    bool markLedsDirty = false;
                     for (int i = 0; i < structs.Count; i++)
                     {
                         if (!(structs[i] is MsrRackUnit u) || u.IsBeingDestroyed) continue;
-                        byte curF = MsrHypervisorContext.GetUnitLedFlags(u.ReferenceId);
-                        byte prevF = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(u.ReferenceId, out byte pf) ? pf : (byte)0;
-                        if (curF != prevF)
+                        if (u is MsrStorageServer storSrv)
                         {
-                            rack.MarkLedsDirty();
-                            break;
-                        }
-                        if (u is IMsrComputeHostContainer container)
-                        {
-                            var blades = new List<IMsrComputeHost>(8);
-                            container.CollectComputeHosts(blades);
-                            bool bladeChanged = false;
-                            for (int b = 0; b < blades.Count; b++)
+                            MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(storSrv.ReferenceId);
+                            if (arr != null)
+                                HydrateClientArrayDerivedFields(storSrv, arr);
+                            MsrStorageUnitArrayMirror newMirror = arr != null ? arr.BuildMirror() : default;
+                            if (!storSrv.ArrayMirror.EqualsMirror(in newMirror))
                             {
-                                long bid = blades[b].HostRefId;
-                                byte bCur = MsrHypervisorContext.GetUnitLedFlags(bid);
-                                byte bPrev = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(bid, out byte bpf) ? bpf : (byte)0;
-                                if (bCur != bPrev) { bladeChanged = true; break; }
+                                storSrv.ArrayMirror = newMirror;
+                                storSrv.InvalidateCapacityCache();
+                                storSrv.RefreshDriveFaultVisuals(rackOnline);
+                                anyStorMirrorChanged = true;
                             }
-                            if (bladeChanged)
+                        }
+                        if (!markLedsDirty)
+                        {
+                            byte curF = MsrHypervisorContext.GetUnitLedFlags(u.ReferenceId);
+                            byte prevF = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(u.ReferenceId, out byte pf) ? pf : (byte)0;
+                            if (curF != prevF)
                             {
-                                rack.MarkLedsDirty();
-                                break;
+                                markLedsDirty = true;
+                            }
+                            else if (u is IMsrComputeHostContainer container)
+                            {
+                                var blades = new List<IMsrComputeHost>(8);
+                                container.CollectComputeHosts(blades);
+                                for (int b = 0; b < blades.Count; b++)
+                                {
+                                    long bid = blades[b].HostRefId;
+                                    byte bCur = MsrHypervisorContext.GetUnitLedFlags(bid);
+                                    byte bPrev = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(bid, out byte bpf) ? bpf : (byte)0;
+                                    if (bCur != bPrev) { markLedsDirty = true; break; }
+                                }
                             }
                         }
                     }
+                    if (anyStorMirrorChanged)
+                    {
+                        rack.RefreshStorageRebuildFlag();
+                        rack.MarkLedsDirty();
+                        MsrRack12U.BumpHardwareRevision();
+                    }
+                    else if (markLedsDirty)
+                    {
+                        rack.MarkLedsDirty();
+                    }
                 }
 
+                HydrateClientArrayVolumeAllocations();
                 MsrHypervisorContext.StateRevision++;
             }
             catch (Exception ex)
@@ -457,6 +576,7 @@ namespace ModularServerRack.Simulation
             bool isPreV7Save = false;
             bool sawMktLine = false;
             bool sawMkthLine = false;
+            bool sawAnyStorageArrayMeta = false;
             if (allowTelemetry)
                 MsrGlobalMarketEngine.ActiveEvents.Clear();
 
@@ -814,7 +934,10 @@ namespace ModularServerRack.Simulation
                                     : MsrFactionCatalog.ResolveFaction(MsrFactionId.None, Unesc(p[2]), conPath),
                                 StoryChapterId = p.Length >= 88 ? Unesc(p[87]) : string.Empty,
                                 StoryStage = p.Length >= 89 ? Math.Max(0, ParseInt(p[88])) : 0,
-                                StoryBrief = p.Length >= 90 ? Unesc(p[89]) : string.Empty
+                                StoryBrief = p.Length >= 90 ? Unesc(p[89]) : string.Empty,
+                                InitialDownloadGb = p.Length >= 91 ? Math.Max(1f, ParseFloat(p[90], 4f)) : Math.Max(4f, ParseFloat(p[33], 4f)),
+                                PreferredStoragePool = p.Length >= 92 ? Unesc(p[91]) : string.Empty,
+                                MigratingToPool = p.Length >= 93 ? Unesc(p[92]) : string.Empty
                             };
                             MsrHypervisorContext.ActiveContracts.Add(curContract);
                             if (contractById != null)
@@ -927,6 +1050,36 @@ namespace ModularServerRack.Simulation
                                 cfg.ColorIndex = p.Length >= 9
                                     ? MsrHypervisorContext.NormalizeClusterColorIndex(ParseInt(p[8], -1))
                                     : -1;
+                                cfg.DefaultStoragePolicy = MsrPlacementPolicy.Balanced;
+                                if (p.Length >= 11)
+                                {
+                                    sawAnyStorageArrayMeta = true;
+                                    cfg.DefaultPoolVdevMode = (MsrRaidMode)Mathf.Clamp(ParseInt(p[10], (int)MsrRaidMode.Raid5), 0, 3);
+                                }
+                                else
+                                {
+                                    // Pre-ZFS v0.9.0 save: preserve 100% raw capacity (Stripe/JBOD) so existing saves don't silently shrink usable TB on Tick 1!
+                                    cfg.DefaultPoolVdevMode = MsrRaidMode.Jbod;
+                                }
+                                cfg.RdPreferredPool = p.Length >= 12
+                                    ? MsrStorageArrayMath.NormalizePreferredPoolStored(Unesc(p[11]))
+                                    : string.Empty;
+                            }
+                        }
+                        break;
+
+                    case "SPOOL":
+                        sawAnyStorageArrayMeta = true;
+                        if (p.Length >= 4 && MsrHypervisorContext.TryParseScopedGroupKey(Unesc(p[1]), out long spScope, out string spCluster))
+                        {
+                            MsrVeClusterConfig cfg = MsrHypervisorContext.GetOrCreateClusterConfig(spScope, spCluster, allowAutoDrsDefault: false);
+                            if (cfg != null)
+                            {
+                                string poolName = MsrStorageArrayMath.SanitizePoolName(Unesc(p[2]));
+                                MsrRaidMode vdevMode = p.Length >= 5
+                                    ? (MsrRaidMode)Mathf.Clamp(ParseInt(p[4], (int)cfg.DefaultPoolVdevMode), 0, 3)
+                                    : cfg.DefaultPoolVdevMode;
+                                cfg.UpsertStoragePool(poolName, MsrPlacementPolicy.Balanced, vdevMode);
                             }
                         }
                         break;
@@ -1270,6 +1423,120 @@ namespace ModularServerRack.Simulation
                         if (p.Length >= 2)
                             MsrStoryArcService.ImportSerializedLine(Unesc(p[1]));
                         break;
+
+                    case "SARR":
+                        sawAnyStorageArrayMeta = true;
+                        if (p.Length >= 14)
+                        {
+                            long sRefId = ParseLong(p[1]);
+                            if (sRefId != 0L)
+                            {
+                                MsrStorageArrayState arr = MsrHypervisorContext.GetOrCreateStorageArray(sRefId);
+                                arr.Mode = (MsrRaidMode)Mathf.Clamp(ParseInt(p[2]), 0, 3);
+                                arr.SpareBayIndex = (sbyte)Mathf.Clamp(ParseInt(p[3], -1), -1, 7);
+                                arr.MemberCount = (byte)Mathf.Clamp(ParseInt(p[4]), 0, 8);
+                                string[] lbParts = p[5].Split(',');
+                                string[] ltParts = p[6].Split(',');
+                                for (int bi = 0; bi < 8; bi++)
+                                {
+                                    arr.LogicalMemberBays[bi] = bi < lbParts.Length ? (sbyte)Mathf.Clamp(ParseInt(lbParts[bi], -1), -1, 7) : (sbyte)-1;
+                                    arr.LastKnownMemberTiers[bi] = bi < ltParts.Length ? (byte)Mathf.Clamp(ParseInt(ltParts[bi]), 0, 4) : (byte)0;
+                                }
+                                arr.EvictedFailedBayMask = (byte)Mathf.Clamp(ParseInt(p[7]), 0, 255);
+                                arr.RebuildingBayIndex = (sbyte)Mathf.Clamp(ParseInt(p[8], -1), -3, 7);
+                                arr.RebuildingDriveRefId = ParseLong(p[9]);
+                                arr.RebuildDoneGb = Math.Max(0f, ParseFloat(p[10]));
+                                arr.RebuildTotalGb = Math.Max(0f, ParseFloat(p[11]));
+                                arr.IsProactiveRebuild = ParseInt(p[12]) != 0;
+                                arr.AutoAssignReplacementAsSpare = ParseInt(p[13], 0) != 0;
+                                arr.PoolName = p.Length >= 15 ? MsrStorageArrayMath.SanitizePoolName(Unesc(p[14])) : string.Empty;
+                            arr.HasPendingPoolMove = p.Length >= 16 && ParseInt(p[15], 0) != 0;
+                            arr.PendingPoolMoveTarget = p.Length >= 17 ? MsrStorageArrayMath.SanitizePoolName(Unesc(p[16])) : string.Empty;
+                            }
+                        }
+                        break;
+
+                    case "SVOL":
+                        if (p.Length >= 11 && curContract != null && ParseInt(p[1]) == curContract.ContractId)
+                        {
+                            var ext = new MsrVolumeExtent
+                            {
+                                StorageRefId = ParseLong(p[3]),
+                                BayMask = (byte)Mathf.Clamp(ParseInt(p[4], 255), 0, 255),
+                                ShareWeight = Math.Max(0.01f, ParseFloat(p[5], 1f)),
+                                MovingToStorageRefId = ParseLong(p[6]),
+                                MovingToBayMask = (byte)Mathf.Clamp(ParseInt(p[7]), 0, 255),
+                                MoveDoneGb = Math.Max(0f, ParseFloat(p[8])),
+                                MoveTotalGb = Math.Max(0f, ParseFloat(p[9])),
+                                NeedsResync = ParseInt(p[10]) != 0,
+                                LastMoveRateGBps = p.Length >= 12 ? Math.Max(0f, ParseFloat(p[11])) : 0f,
+                                IsBackgroundDrsMove = p.Length >= 13 && ParseInt(p[12]) != 0
+                            };
+                            if (ParseInt(p[2]) != 0)
+                                curContract.MigrationDestExtents.Add(ext);
+                            else
+                                curContract.VolumeExtents.Add(ext);
+                        }
+                        break;
+
+                    case "RVOL":
+                        if (p.Length >= 9)
+                        {
+                            string rKey = Unesc(p[1]);
+                            if (!string.IsNullOrEmpty(rKey))
+                            {
+                                if (!MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(rKey, out var rlist))
+                                {
+                                    rlist = new List<MsrVolumeExtent>(2);
+                                    MsrHypervisorContext.RdVolumeExtentsByGroup[rKey] = rlist;
+                                }
+                                rlist.Add(new MsrVolumeExtent
+                                {
+                                    StorageRefId = ParseLong(p[2]),
+                                    BayMask = (byte)Mathf.Clamp(ParseInt(p[3], 255), 0, 255),
+                                    ShareWeight = Math.Max(0.01f, ParseFloat(p[4], 1f)),
+                                    MovingToStorageRefId = ParseLong(p[5]),
+                                    MovingToBayMask = (byte)Mathf.Clamp(ParseInt(p[6]), 0, 255),
+                                    MoveDoneGb = Math.Max(0f, ParseFloat(p[7])),
+                                    MoveTotalGb = Math.Max(0f, ParseFloat(p[8])),
+                                    LastMoveRateGBps = p.Length >= 10 ? Math.Max(0f, ParseFloat(p[9])) : 0f,
+                                    IsBackgroundDrsMove = p.Length >= 11 && ParseInt(p[10]) != 0
+                                });
+                            }
+                        }
+                        break;
+
+                    case "ATEL":
+                        if (allowTelemetry && p.Length >= 12)
+                        {
+                            long sRefId = ParseLong(p[1]);
+                            if (sRefId != 0L)
+                            {
+                                MsrStorageArrayState arr = MsrHypervisorContext.GetOrCreateStorageArray(sRefId);
+                                arr.Health = (MsrArrayHealth)Mathf.Clamp(ParseInt(p[2]), 0, 4);
+                                arr.LiveUsedTb = Math.Max(0f, ParseFloat(p[3]));
+                                arr.AllocatedTb = Math.Max(0f, ParseFloat(p[4]));
+                                arr.LiveIoGbps = Math.Max(0f, ParseFloat(p[5]));
+                                arr.ArraySanIoDelayMs = Math.Max(0f, ParseFloat(p[6]));
+                                arr.LastRebuildRateGBps = Math.Max(0f, ParseFloat(p[7]));
+                                arr.SpareDelaySec = Math.Max(0f, ParseFloat(p[8]));
+                                arr.IsSanFull = ParseInt(p[9]) != 0;
+                                arr.IsSanHigh = ParseInt(p[10]) != 0;
+                                arr.HostedVolumeCount = Math.Max(0, ParseInt(p[11]));
+                                arr.HasTelemetryFromSync = true;
+                                if (p.Length >= 13)
+                                {
+                                    string[] rParts = p[12].Split(',');
+                                    for (int bi = 0; bi < 8 && bi < rParts.Length; bi++)
+                                        arr.BayRoles[bi] = (MsrBayRole)Mathf.Clamp(ParseInt(rParts[bi]), 0, 8);
+                                }
+                                if (p.Length >= 14)
+                                    arr.IsNvmeStandby = ParseInt(p[13]) != 0;
+                                if (p.Length >= 15)
+                                    arr.PoolName = MsrStorageArrayMath.SanitizePoolName(Unesc(p[14]));
+                            }
+                        }
+                        break;
                 }
             }
 
@@ -1319,6 +1586,22 @@ namespace ModularServerRack.Simulation
             if (isPreV7Save && !allowTelemetry)
             {
                 MigrateLegacyPreV7ResearchGroups();
+            }
+
+            // Pre-ZFS v0.9.0 save compatibility: preserve Stripe (100% raw capacity) on clusters with active contracts that had no CLST|/SARR|/SPOOL| metadata
+            if (!allowTelemetry && !sawAnyStorageArrayMeta && MsrHypervisorContext.ActiveContracts.Count > 0)
+            {
+                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                    if (c == null || string.IsNullOrEmpty(c.GroupName)) continue;
+                    if (MsrHypervisorContext.FindClusterConfig(c.AnchorRackRefId, c.GroupName) == null)
+                    {
+                        MsrVeClusterConfig legCfg = MsrHypervisorContext.GetOrCreateClusterConfig(c.AnchorRackRefId, c.GroupName, allowAutoDrsDefault: false);
+                        if (legCfg != null)
+                            legCfg.DefaultPoolVdevMode = MsrRaidMode.Jbod;
+                    }
+                }
             }
 
             // One-time seamless migration for legacy V1 saves (SLA switched from Cr/min -> Cr/hr at 90x lower, Batch / 15)
@@ -1411,6 +1694,7 @@ namespace ModularServerRack.Simulation
                 if (MsrHypervisorContext.CountContractsBlockingResearchRole(scopeId, grp) == 0)
                 {
                     cfg.Role = MsrClusterRole.ResearchLab;
+                    cfg.DefaultPoolVdevMode = MsrRaidMode.Jbod;
                 }
                 else
                 {
@@ -1427,6 +1711,152 @@ namespace ModularServerRack.Simulation
             }
 
             MsrResearchEngine.RdEnabledGroups.Clear();
+        }
+
+        private static void HydrateClientArrayDerivedFields(
+            MsrStorageServer storSrv,
+            MsrStorageArrayState arr)
+        {
+            if (storSrv == null || arr == null) return;
+
+            byte t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0, t6 = 0, t7 = 0;
+            bool ok0 = false, ok1 = false, ok2 = false, ok3 = false, ok4 = false, ok5 = false, ok6 = false, ok7 = false;
+            float rawOnlineTb = 0f;
+
+            var slots = storSrv.Slots;
+            int cnt = slots != null ? Math.Min(slots.Count, MsrStorageServer.DriveBayCount) : 0;
+            for (int b = 0; b < 8; b++)
+            {
+                byte tier = 0;
+                bool occupied = false;
+                bool healthy = false;
+                long drvRef = 0L;
+                byte smart = 0;
+                if (b < cnt && slots[b]?.Get() is MsrComponentItem comp && comp.Kind == MsrComponentKind.Drive)
+                {
+                    occupied = true;
+                    tier = (byte)Mathf.Clamp(comp.Tier, 1, 4);
+                    drvRef = comp.ReferenceId;
+                    smart = (byte)comp.SmartHealthPct;
+                    healthy = !comp.IsDriveFailed;
+                    if (healthy && (arr.EvictedFailedBayMask & (1 << b)) == 0 && b != arr.SpareBayIndex)
+                        rawOnlineTb += MsrStorageArrayMath.GetDriveCapacityTb(tier);
+                }
+                arr.LastBayOccupied[b] = occupied;
+                arr.LastBayHealthy[b] = healthy;
+                arr.LastBayTier[b] = tier;
+                arr.LastBayDriveRefId[b] = drvRef;
+                arr.LastBaySmartPct[b] = smart;
+                switch (b)
+                {
+                    case 0: t0 = tier; ok0 = healthy; break;
+                    case 1: t1 = tier; ok1 = healthy; break;
+                    case 2: t2 = tier; ok2 = healthy; break;
+                    case 3: t3 = tier; ok3 = healthy; break;
+                    case 4: t4 = tier; ok4 = healthy; break;
+                    case 5: t5 = tier; ok5 = healthy; break;
+                    case 6: t6 = tier; ok6 = healthy; break;
+                    case 7: t7 = tier; ok7 = healthy; break;
+                }
+            }
+
+            MsrStorageUnitArrayMirror tempMirror = arr.BuildMirror();
+            MsrStorageArrayMath.ComputeCapacityFromMirror(
+                in tempMirror,
+                t0, t1, t2, t3, t4, t5, t6, t7,
+                ok0, ok1, ok2, ok3, ok4, ok5, ok6, ok7,
+                out float usableTb,
+                out float effIo,
+                out MsrArrayHealth calcHealth,
+                out byte actMembers,
+                out byte faults);
+
+            arr.RawOnlineTb = rawOnlineTb;
+            arr.UsableTb = usableTb;
+            arr.EffectiveIoGbps = effIo;
+            arr.ActiveLogicalMembers = actMembers;
+            arr.ActiveLogicalFaults = faults;
+            if (!arr.HasTelemetryFromSync)
+                arr.Health = calcHealth;
+        }
+
+        private static void HydrateClientArrayVolumeAllocations()
+        {
+            foreach (var kv in MsrHypervisorContext.StorageArraysByRefId)
+            {
+                MsrStorageArrayState arr = kv.Value;
+                if (arr == null) continue;
+                arr.HasMovingVolume = false;
+                for (int b = 0; b < 8; b++)
+                {
+                    arr.JbodBayAllocatedTb[b] = 0f;
+                    arr.JbodBayLiveUsedTb[b] = 0f;
+                }
+            }
+
+            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                if (c == null) continue;
+                AccumulateHydratedExtents(c.VolumeExtents, c.TotalStorageTb, c.TotalLiveStorageTb);
+                AccumulateHydratedExtents(c.MigrationDestExtents, c.TotalStorageTb, c.TotalLiveStorageTb * c.MigrationFraction);
+            }
+
+            foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
+            {
+                if (!MsrHypervisorContext.TryParseScopedGroupKey(kv.Key, out long scopeId, out string grpName))
+                    continue;
+                float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, grpName);
+                AccumulateHydratedExtents(kv.Value, rdTb, rdTb);
+            }
+        }
+
+        private static void AccumulateHydratedExtents(List<MsrVolumeExtent> exts, float totalAllocTb, float totalLiveTb)
+        {
+            if (exts == null) return;
+            for (int ei = 0; ei < exts.Count; ei++)
+            {
+                MsrVolumeExtent ext = exts[ei];
+                if (MsrHypervisorContext.StorageArraysByRefId.TryGetValue(ext.StorageRefId, out MsrStorageArrayState arr) && arr != null)
+                {
+                    if (ext.IsMoving)
+                        arr.HasMovingVolume = true;
+                    if (!ext.NeedsResync && arr.Mode == MsrRaidMode.Jbod)
+                        DistributeHydratedJbodUsage(arr, ext.BayMask, totalAllocTb * ext.ShareWeight, totalLiveTb * ext.ShareWeight);
+                }
+                if (ext.IsMoving && ext.MovingToStorageRefId != 0L &&
+                    MsrHypervisorContext.StorageArraysByRefId.TryGetValue(ext.MovingToStorageRefId, out MsrStorageArrayState dstArr) && dstArr != null)
+                {
+                    dstArr.HasMovingVolume = true;
+                    if (dstArr.Mode == MsrRaidMode.Jbod)
+                    {
+                        float frac = ext.MoveFraction;
+                        DistributeHydratedJbodUsage(dstArr, ext.MovingToBayMask, totalAllocTb * ext.ShareWeight, totalLiveTb * ext.ShareWeight * frac);
+                    }
+                }
+            }
+        }
+
+        private static void DistributeHydratedJbodUsage(MsrStorageArrayState arr, byte bayMask, float allocTb, float liveTb)
+        {
+            float sumCap = 0f;
+            for (int b = 0; b < 8; b++)
+            {
+                if ((bayMask & (1 << b)) == 0) continue;
+                if (arr.LastBayTier[b] > 0 && arr.LastBaySmartPct[b] > 0 && (arr.EvictedFailedBayMask & (1 << b)) == 0)
+                    sumCap += MsrStorageArrayMath.GetDriveCapacityTb(arr.LastBayTier[b]);
+            }
+            if (sumCap <= 0.01f) return;
+            for (int b = 0; b < 8; b++)
+            {
+                if ((bayMask & (1 << b)) == 0) continue;
+                if (arr.LastBayTier[b] > 0 && arr.LastBaySmartPct[b] > 0 && (arr.EvictedFailedBayMask & (1 << b)) == 0)
+                {
+                    float share = MsrStorageArrayMath.GetDriveCapacityTb(arr.LastBayTier[b]) / sumCap;
+                    arr.JbodBayAllocatedTb[b] += allocTb * share;
+                    arr.JbodBayLiveUsedTb[b] += liveTb * share;
+                }
+            }
         }
 
         public static string Esc(string s)

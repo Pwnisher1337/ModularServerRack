@@ -189,6 +189,7 @@ namespace ModularServerRack.UI
         private readonly HashSet<long> _sweepHostsBuf = new HashSet<long>();
         private readonly List<MsrChecklistRow> _readinessRows = new List<MsrChecklistRow>(8);
         private readonly List<MsrResearchNode> _activeBuf = new List<MsrResearchNode>(2);
+        private readonly List<MsrZpoolOptionInfo> _zpoolScratch = new List<MsrZpoolOptionInfo>(8);
 
         public void Reset()
         {
@@ -1096,6 +1097,11 @@ namespace ModularServerRack.UI
 
                     // Funding Tier Picker (Idle selection OR Mid-project Upgrade)
                     DrawFundingTierControls(ctx, node, ref localFeedback);
+                    if (minLabOk && !ctx.ViewOnly)
+                    {
+                        ImGui.Spacing();
+                        DrawLabStoragePoolPickers(ctx, padR, ref localFeedback);
+                    }
                     ImGui.Spacing();
 
                     // Start / Pause / Cancel Confirm Buttons
@@ -1318,6 +1324,83 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
                     $"Tier Effect: {MsrResearchEngine.GetFundingTierLabel(curTier)} · SAN {MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb * MsrResearchEngine.GetSanMultiplier(curTier))}");
             }
+        }
+
+        private void DrawLabStoragePoolPickers(MsrConsoleContext ctx, float padR, ref MsrTimedBanner feedback)
+        {
+            MsrNetworkSnapshot localSnap = ctx?.Snapshot;
+            if (localSnap == null) return;
+
+            int labCount = 0;
+            for (int i = 0; i < localSnap.Groups.Count; i++)
+                if (localSnap.Groups[i].Role == MsrClusterRole.ResearchLab && localSnap.Groups[i].StorageCount > 0) labCount++;
+            for (int s = 0; s < ctx.LinkedSites.Count; s++)
+            {
+                MsrLinkedSiteSnapshot ls = ctx.LinkedSites[s];
+                if (ls?.Snapshot == null || !ls.IsUp) continue;
+                for (int i = 0; i < ls.Snapshot.Groups.Count; i++)
+                    if (ls.Snapshot.Groups[i].Role == MsrClusterRole.ResearchLab && ls.Snapshot.Groups[i].StorageCount > 0) labCount++;
+            }
+            if (labCount == 0) return;
+
+            float availW = Mathf.Max(140f, ImGui.GetContentRegionAvail().x - padR);
+            int idx = 0;
+            for (int i = 0; i < localSnap.Groups.Count; i++)
+            {
+                MsrGroupSnapshot g = localSnap.Groups[i];
+                if (g.Role == MsrClusterRole.ResearchLab && g.StorageCount > 0)
+                    DrawOneLabPoolRow(ctx, localSnap, g, string.Empty, idx++, labCount, availW, padR, ref feedback);
+            }
+            for (int s = 0; s < ctx.LinkedSites.Count; s++)
+            {
+                MsrLinkedSiteSnapshot ls = ctx.LinkedSites[s];
+                if (ls?.Snapshot == null || !ls.IsUp) continue;
+                string pfx = $"{ls.SiteName} · ";
+                for (int i = 0; i < ls.Snapshot.Groups.Count; i++)
+                {
+                    MsrGroupSnapshot g = ls.Snapshot.Groups[i];
+                    if (g.Role == MsrClusterRole.ResearchLab && g.StorageCount > 0)
+                        DrawOneLabPoolRow(ctx, ls.Snapshot, g, pfx, idx++, labCount, availW, padR, ref feedback);
+                }
+            }
+        }
+
+        private void DrawOneLabPoolRow(
+            MsrConsoleContext ctx,
+            MsrNetworkSnapshot siteSnap,
+            MsrGroupSnapshot grp,
+            string sitePrefix,
+            int ord,
+            int labCount,
+            float availW,
+            float padR,
+            ref MsrTimedBanner feedback)
+        {
+            string lbl = labCount == 1
+                ? $"Lab zpool ({grp.GroupName}):"
+                : $"Lab '{sitePrefix}{grp.GroupName}' zpool:";
+            float lblW = ImGui.CalcTextSize(lbl).x;
+            MsrKit.CellAlignText();
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, lbl);
+            if (availW - lblW > 155f)
+                ImGui.SameLine(0f, 6f);
+
+            string rdPoolPref = MsrHypervisorEngine.GetGroupRdStoragePool(siteSnap.ScopeId, grp.GroupName);
+            float comboBudget = Mathf.Max(130f, ImGui.GetContentRegionAvail().x - padR);
+            if (MsrZpoolPicker.DrawZpoolCombo(
+                    $"##RdStartZpool_{siteSnap.ScopeId}_{ord}",
+                    siteSnap,
+                    grp,
+                    ref rdPoolPref,
+                    _zpoolScratch,
+                    minWidth: Mathf.Min(185f, comboBudget),
+                    maxWidth: Mathf.Min(320f, comboBudget)))
+            {
+                MsrRack12U anchor = ctx.GetAnchorRackForSnapshot(siteSnap);
+                MsrZpoolPicker.DispatchRdPoolChange(ctx, siteSnap, anchor, grp.GroupName, rdPoolPref, ref feedback);
+            }
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint($"Choose which OpenZFS Pool (zpool) in R&D Lab '{grp.GroupName}' stores the scratch dataset for Research projects.", MsrHintTone.Info, "ZPOOL");
         }
 
         private static void DrawCleanCertGauge(MsrResearchNode node)

@@ -1,6 +1,6 @@
 # Modular Server Rack (v2) — Design & Architecture Blueprint
 
-> **Status:** Early Alpha (`v0.5.0`) — Live hardware, sealed-room thermal physics, per-component `Power = Heat`, modular `Simulation/Hypervisor/` & 6-tab `UI/Console/` architecture, unified CPU/GPU clock & scheduling delay physics, 5 living VM devices, Solar-System Calendar & Global Market, Fixed-Term Contracts (`3–50 Days`), `MSR-VE` clusters/VLANs/3-node HA/Maintenance Mode/multi-site WAN tunnels, Live Monitoring & Triage, `ItemMsrDiagnosticCartridge`, 10-node 4-phase R&D, IC10 SLA pins, status LEDs, procedural spatial rack audio, and built-in performance diagnostics.
+> **Status:** Early Alpha (`v0.9.0` + OpenZFS Storage Pools in `[Unreleased]`) — Live hardware, sealed-room thermal physics, per-component `Power = Heat`, modular `Simulation/Hypervisor/` & 7-tab `UI/Console/` architecture, OpenZFS Storage Pools (`RAIDZ1`/`RAIDZ2`/`Mirrors`/`Stripe` VDEVs, Hot Spares, online resilvering, 3-bin silicon lottery SMART wear, ZVOL datasets & Storage DRS), Deterministic Orbital Freight (`Trading` + Hangar Control), unified CPU/GPU clock & scheduling delay physics, 5 living VM devices, 12 official Factions / 200 XML Contracts / 36 Story Arcs, `MSR-VE` clusters/VLANs/3-node HA/Maintenance Mode/multi-site WAN tunnels, 3-Motherboard NOC Wallboards, `ItemMsrDiagnosticCartridge`, 17-node 4-track Living R&D Labs, GPU-instanced shadows/materials, procedural spatial rack audio, and CPU/3D performance profilers.
 > **Workflow:** 100% Pure-C# Procedural 3D Meshes (`ProcMeshKit`) + Runtime Vanilla Stationeers Kitbashing (Zero Blender, Zero Unity Editor AssetBundles)
 > **Art & Implementation Reference:** See [ART_DIRECTION.md](ART_DIRECTION.md) for locked palette swatches, primitives, and runtime integration rules.
 > **Hardware Specs & 8 Hosting Paths:** See [docs/HARDWARE_AND_HOSTING_SPEC.md](docs/HARDWARE_AND_HOSTING_SPEC.md) for locked T1–T4 hardware specifications, 20–75 rack power/cooling scaling, thermal curve, and all 8 hosting specializations.
@@ -67,9 +67,9 @@ Stationeers room ceiling underside is **1.870 m** (`2.000 m` grid minus `0.130 m
     - **`ItemMsrBladeHeavy` (H2, Tier 3 R&D):** Tandem dual-socket `2× CPU · 16× RAM` (dark split-core twin ram-air ducts + bolted ballistic center spine).
   - **Zero-Overhead Slot Architecture:** Virtual `BladeEnclosureBoard` provides hologram snap-placement across `B1–B8` while redirecting straight into native Stationeers `Slots[0..7]` (zero nested structures), paired with `0.65 s` Screwdriver eject & `MsrBladeChassis4U.GetSelection()` per-blade wireframe highlighting.
 
-- **2U All-Flash Storage Server (`StructureMsrStorageServer2U`)**
+- **2U All-Flash Storage Server / OpenZFS VDEV Shelf (`StructureMsrStorageServer2U`)**
   - Same full-depth `2U` envelope (`0.772 m` ears / `0.696 m` body × `0.830 m` D × `0.254 m` H).
-  - Houses **`8× Front-Facing Vertical Hot-Swap SSD Bays`** in a single row (`74 mm` pitch) with live Labeller nameplate (`STORAGE 2U`), top-right status pill, and power-driven per-SSD activity LEDs.
+  - Houses **`8× Front-Facing Vertical Hot-Swap Enterprise SSD Bays`** in a single row (`74 mm` pitch) with live Labeller nameplate (`STORAGE 2U`), top-right status pill, and per-bay activity / SMART Warn (Amber) / Failed (Red) / Resilvering (`2 Hz` Cyan) LEDs — enrolled as a VDEV shelf inside cluster **OpenZFS Storage Pools** (`RAIDZ1`, `RAIDZ2`, `Mirrors`, or `Stripe`) with standby Hot Spares, online live-block resilvering, and 3-bin Silicon Lottery SMART TBW endurance.
 
 - **1U Modular Network Chassis (`StructureMsrNetworkChassis1U`)**
   - Full-depth `1U` envelope (`0.772 m` ears / `0.696 m` body × `0.830 m` D × `0.124 m` H).
@@ -132,15 +132,18 @@ ModularServerRack/
 │       │   ├── MsrHardwareSpecs.cs     # T1–T4 specs, per-component watts & security evaluation
 │       │   ├── MsrRackThermalSim.cs    # Sealed-room atmosphere pressure & thermal simulation
 │       │   ├── MsrResearchEngine.cs    # 4-phase 10-node R&D tech tree (incl. AutoDrs) & Printer gating
-│       │   ├── MsrContracts*.cs        # 116-contract catalog, VM classes & offer generator
-│       │   └── Hypervisor/             # Facade, Context, Topology, Persistence (V6), MsrVeClusterModel, MsrSiteTunnelService, Scheduling/, Workloads/ (MsrComputePhysics), Billing/ (MsrCalendarAndMarketMath, MsrGlobalMarketEngine), Telemetry/
+│       │   ├── MsrContracts*.cs        # Contract models, catalog, generator & XML contract packs
+│       │   ├── Contracts/              # 12 Factions, 36 Story Arcs, XML loader, Rolling Tender Board, Dual-Gate T1-T4, Difficulty
+│       │   ├── Trading/                # Deterministic Orbital Freight, Landing Pad Scanner, Hangar Control & Automated Shuttles
+│       │   └── Hypervisor/             # Engine, Context, Topology, Persistence, Bridge Merge, MsrVeClusterModel, SiteTunnels, Scheduling/, Storage/ (13 OpenZFS VDEV/ZVOL/DRS/ZPool classes), Workloads/ (ComputePhysics, DiskWear), Billing/, Telemetry/
 │       └── UI/
-│           ├── MsrRackControlMotherboard.cs, MsrNetworkSnapshot.cs, MsrImGuiWidgets.cs, MsrImGuiCharts.cs
+│           ├── MsrRackControlMotherboard.cs, MsrMonitorWallboardView.cs, MsrNetworkSnapshot.cs, MsrImGuiKit*.cs, MsrImGuiFonts.cs, MsrImGuiNav.cs, MsrImGuiWidgets.cs, MsrImGuiCharts.cs
 │           ├── Tablet/                 # MsrDiagnosticCartridge & zero-GC MsrTabletDiagScreenView
-│           └── Console/                # Shell, Context, reusable Components/ (Onboarding, Popups, AudioDebugOverlay, Schematics, Tables) & 6 modular Tabs/ (Overview, Racks, MsrVe, Monitoring, Contracts, Research)
+│           └── Console/                # Shell, Context, reusable Components/ (Onboarding, ZPool/Cluster/Auto-Name/Freight/Migration Popups, AudioDebugOverlay, Schematics, Tables) & 7 modular Tabs/ (Overview, Racks, MsrVe, Monitoring, Contracts, Trading, Research)
 ├── tools/
 │   ├── MeshPreview/                    # Offline CLI: 46 .glb/.png renders, AssemblyFitValidator & WAV audio export
-│   └── SimBench/                       # Offline CLI: 5–150 rack Compute Physics / Market / Living VM stress benchmark
+│   ├── UiPreview/                      # Offline 1:1 Stationeers-parity ImGui simulator & headless PNG capture
+│   └── SimBench/                       # Offline CLI: 5–150 rack Compute Physics / Market / Living VM / OpenZFS Storage benchmark
 └── preview_out/                        # Generated .glb models, contact sheets & audio WAVs (gitignored)
 ```
 

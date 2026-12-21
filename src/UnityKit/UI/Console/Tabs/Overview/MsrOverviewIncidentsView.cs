@@ -159,7 +159,18 @@ namespace ModularServerRack.UI
                     MsrActiveContract con = contracts[i];
                     int cid = con.ContractId;
 
-                    if (con.IsDedicatedFloorBreached)
+                    if (con.HasAnyVolumeNeedingResync)
+                    {
+                        string conGrp = con.GroupName;
+                        Add(new NocIncident(
+                            IncidentSeverity.Critical,
+                            "VOLUME LOST",
+                            MsrImGuiStyle.StatusErr,
+                            $"'{con.Title}' ({conGrp}) lost a storage volume — replace failed SSDs and Resync from WAN (35%).",
+                            "Storage",
+                            c => c.OpenCluster(conGrp, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L)));
+                    }
+                    else if (con.IsDedicatedFloorBreached)
                     {
                         Add(new NocIncident(
                             IncidentSeverity.Critical,
@@ -300,6 +311,56 @@ namespace ModularServerRack.UI
                 }
             }
 
+            // 3b. Storage Array Faults (per-server isolation)
+            var groupsWithFullVdevIncident = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int g = 0; g < snap.Groups.Count; g++)
+            {
+                MsrGroupSnapshot gs = snap.Groups[g];
+                string gName = gs.GroupName;
+                for (int mi = 0; mi < gs.Members.Count; mi++)
+                {
+                    MsrGroupMemberSnapshot gm = gs.Members[mi];
+                    MsrUnitSnapshot u = gm.Unit;
+                    if (u == null || u.Kind != MsrUnitKind.Storage2U) continue;
+                    long uRid = gm.Rack != null ? gm.Rack.ReferenceId : 0L;
+                    long uUid = u.ReferenceId;
+                    if (u.ArrayHealth == MsrArrayHealth.Offline)
+                    {
+                        Add(new NocIncident(
+                            IncidentSeverity.Critical,
+                            "VDEV FAULTED",
+                            MsrImGuiStyle.StatusErr,
+                            $"VDEV '{u.DisplayName}' ({gName}): {MsrStorageArrayMath.FormatRaidModeShort(u.ArrayMode)} shelf faulted/offline.",
+                            "Storage",
+                            c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L)));
+                    }
+                    else if (u.ArrayIsSanFull)
+                    {
+                        groupsWithFullVdevIncident.Add(gName);
+                        float uUsable = u.ArrayUsableTb > 0.01f ? u.ArrayUsableTb : u.Specs.StorageTb;
+                        Add(new NocIncident(
+                            IncidentSeverity.Critical,
+                            "ZPOOL FULL",
+                            MsrImGuiStyle.StatusErr,
+                            $"VDEV '{u.DisplayName}' ({gName}) is 100% full ({MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(uUsable)}) — add SSDs or another 2U VDEV shelf.",
+                            "Storage",
+                            c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L)));
+                    }
+                    else if (u.ArrayHealth == MsrArrayHealth.Degraded)
+                    {
+                        Add(new NocIncident(
+                            IncidentSeverity.Warning,
+                            "VDEV DEGRADED",
+                            MsrImGuiStyle.StatusWarn,
+                            $"VDEV '{u.DisplayName}' ({gName}) is running degraded — replace failed SSD to resilver.",
+                            uRid != 0L ? "Inspect" : "Storage",
+                            uRid != 0L
+                                ? (Action<MsrConsoleContext>)(c => c.InspectRack(uRid, uUid))
+                                : (c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L))));
+                    }
+                }
+            }
+
             // 4. Shared LAN Fabric Oversubscription
             if (snap.LanCapacityShortfall)
             {
@@ -425,33 +486,66 @@ namespace ModularServerRack.UI
                 }
                 if (alloc.GroupSanIoDelayMs > 12f)
                 {
+                    MsrUnitSnapshot hotStor = null;
+                    for (int mi = 0; mi < grp.Members.Count; mi++)
+                    {
+                        MsrGroupMemberSnapshot gm = grp.Members[mi];
+                        MsrUnitSnapshot su = gm.Unit;
+                        if (su == null || su.Kind != MsrUnitKind.Storage2U || gm.Rack == null || !gm.Rack.IsOnline || gm.Rack.IsHalted) continue;
+                        if (su.IsDraining || su.IsInMaintenance || su.ArrayHealth == MsrArrayHealth.Offline) continue;
+                        if (su.ArraySanIoDelayMs > 12f && (hotStor == null || su.ArraySanIoDelayMs > hotStor.ArraySanIoDelayMs))
+                            hotStor = su;
+                    }
+                    int idleSibs = 0;
+                    if (hotStor != null)
+                    {
+                        string hotPool = MsrStorageArrayMath.SanitizePoolName(hotStor.ArrayPoolName);
+                        for (int mi = 0; mi < grp.Members.Count; mi++)
+                        {
+                            MsrGroupMemberSnapshot gm = grp.Members[mi];
+                            MsrUnitSnapshot su = gm.Unit;
+                            if (su == null || su.ReferenceId == hotStor.ReferenceId || su.Kind != MsrUnitKind.Storage2U) continue;
+                            if (gm.Rack == null || !gm.Rack.IsOnline || gm.Rack.IsHalted || su.IsDraining || su.IsInMaintenance) continue;
+                            if (su.ArrayHealth == MsrArrayHealth.Offline || su.ArrayHealth == MsrArrayHealth.Empty || su.ArrayIsSanFull) continue;
+                            if (!string.Equals(MsrStorageArrayMath.SanitizePoolName(su.ArrayPoolName), hotPool, StringComparison.OrdinalIgnoreCase)) continue;
+                            float effIo = su.ArrayEffectiveIoGbps > 0.01f ? su.ArrayEffectiveIoGbps : su.Specs.StorageThroughputGbps;
+                            if (effIo > 0.1f && su.ArrayLiveIoGbps < effIo * 0.65f)
+                                idleSibs++;
+                        }
+                    }
+                    string waitMsg = (hotStor != null && idleSibs > 0)
+                        ? $"'{hotStor.DisplayName}' in '{gName}' I/O hot-spot (+{alloc.GroupSanIoDelayMs:F0} ms; {idleSibs} sibling VDEV idle in zpool) — click Rebalance in MSR-VE -> Storage."
+                        : $"Cluster '{gName}' ZFS I/O / CoW wait at +{alloc.GroupSanIoDelayMs:F0} ms — add NVMe SSDs or another 2U VDEV shelf.";
                     Add(new NocIncident(
                         IncidentSeverity.Warning,
-                        "SAN WAIT",
+                        "ZFS WAIT",
                         MsrImGuiStyle.StatusWarn,
-                        $"Group '{gName}' SAN I/O queue delay at +{alloc.GroupSanIoDelayMs:F0} ms — add NVMe SSDs or Storage nodes.",
-                        "Group",
-                        c => c.OpenGroup(gName)));
+                        waitMsg,
+                        "Storage",
+                        c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage)));
                 }
                 if (alloc.IsSanFull)
                 {
-                    Add(new NocIncident(
-                        IncidentSeverity.Critical,
-                        "SAN FULL",
-                        MsrImGuiStyle.StatusErr,
-                        $"Group '{gName}' physical SAN at 100% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}) — contracts draining SLA; add SSDs or evacuate!",
-                        "Group",
-                        c => c.OpenGroup(gName)));
+                    if (!groupsWithFullVdevIncident.Contains(gName))
+                    {
+                        Add(new NocIncident(
+                            IncidentSeverity.Critical,
+                            "ZPOOL FULL",
+                            MsrImGuiStyle.StatusErr,
+                            $"Cluster '{gName}' physical storage at 100% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}) — contracts draining SLA; add SSDs or a 2U VDEV shelf!",
+                            "Storage",
+                            c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage)));
+                    }
                 }
                 else if (alloc.IsSanHigh)
                 {
                     Add(new NocIncident(
                         IncidentSeverity.Warning,
-                        "SAN HIGH",
+                        "LOW CoW SLACK",
                         MsrImGuiStyle.StatusWarn,
-                        $"Group '{gName}' oversubscribed SAN >= 85% physical fill ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} · {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} reserved).",
-                        "Group",
-                        c => c.OpenGroup(gName)));
+                        $"Cluster '{gName}' ZFS physical fill >= 80% CoW ceiling ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} · {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} reserved).",
+                        "Storage",
+                        c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage)));
                 }
             }
 

@@ -21,6 +21,7 @@ namespace ModularServerRack.UI
             public long ScopeId;
             public string ClusterName = string.Empty;
             public int VlanId; // 0 = unselected
+            public string StoragePoolName = string.Empty; // "" = Auto zpool
         }
 
         private sealed class RoleGroupRow
@@ -71,6 +72,7 @@ namespace ModularServerRack.UI
         private readonly List<HostOptionInfo> _eligibleHosts = new List<HostOptionInfo>(32);
         private readonly List<SiteClusterOption> _siteClusters = new List<SiteClusterOption>(16);
         private readonly List<MsrContractCompatChecklist.SpecComparisonRow> _telemetryRows = new List<MsrContractCompatChecklist.SpecComparisonRow>(8);
+        private readonly List<MsrZpoolOptionInfo> _zpoolScratch = new List<MsrZpoolOptionInfo>(8);
 
         private readonly Dictionary<long, int> _pendingAddCpu = new Dictionary<long, int>();
         private readonly Dictionary<long, int> _pendingAddRam = new Dictionary<long, int>();
@@ -134,6 +136,7 @@ namespace ModularServerRack.UI
             _eligibleHosts.Clear();
             _siteClusters.Clear();
             _telemetryRows.Clear();
+            _zpoolScratch.Clear();
             _creatingVlan = false;
             _matrixOfferId = 0;
             _matrixScopeId = 0L;
@@ -273,8 +276,11 @@ namespace ModularServerRack.UI
                         MsrVlanConfig selVlan = MsrHypervisorEngine.GetSiteVlan(targetSnap.ScopeId, targetVlanId);
                         string siteTag = ctx.HasUpLinkedSites ? $"{targetSnap.NetworkName} · " : string.Empty;
                         string vlanTag = $"VLAN {selVlan.VlanId} ({selVlan.Name})";
+                        string poolTag = !string.IsNullOrEmpty(ch.StoragePoolName)
+                            ? $" · {MsrStorageArrayMath.FormatPreferredPoolDisplayName(ch.StoragePoolName)}"
+                            : string.Empty;
                         string gpuTxt = startAgg.GpuCores > 0 ? $", {startAgg.GpuCores} vGPU" : string.Empty;
-                        string summary = $"Deploy {o.StartVms} VM(s) -> {siteTag}{targetCluster} · {vlanTag}  ·  {startAgg.CpuCores} vCPU, {MsrHardwareSpecs.FormatCapacityGb(startAgg.RamGb)}{gpuTxt}, {MsrHardwareSpecs.FormatStorageTb(o.StartTotalStorageTb)} SAN";
+                        string summary = $"Deploy {o.StartVms} VM(s) -> {siteTag}{targetCluster}{poolTag} · {vlanTag}  ·  {startAgg.CpuCores} vCPU, {MsrHardwareSpecs.FormatCapacityGb(startAgg.RamGb)}{gpuTxt}, {MsrHardwareSpecs.FormatStorageTb(o.StartTotalStorageTb)} ZVOL";
                         MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, summary, leftBudget);
                     }
                     else
@@ -294,12 +300,25 @@ namespace ModularServerRack.UI
                         if (ctx.ControlButton(accLbl, MsrImGuiStyle.ToneOrange))
                         {
                             MsrRack12U anchor = ctx.GetAnchorRackForSnapshot(targetSnap);
-                            ctx.Motherboard.SendAcceptContract(
-                                anchor, o.OfferId, targetCluster, targetVlanId, autoCreateIsolatedVlan: false,
-                                _eligibleHosts.Count >= 1 && !o.IsDedicatedGroup ? _slotHosts : null,
-                                _eligibleHosts.Count >= 1 && !o.IsDedicatedGroup ? _slotPins : null);
+                            Dictionary<int, long> sendHosts = _eligibleHosts.Count >= 1 && !o.IsDedicatedGroup ? _slotHosts : null;
+                            Dictionary<int, bool> sendPins = _eligibleHosts.Count >= 1 && !o.IsDedicatedGroup ? _slotPins : null;
+                            if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
+                            {
+                                ctx.Motherboard.SendAcceptContract(
+                                    anchor, o.OfferId, targetCluster, targetVlanId, autoCreateIsolatedVlan: false,
+                                    sendHosts, sendPins, ch.StoragePoolName);
+                            }
+                            else
+                            {
+                                MsrHypervisorEngine.AcceptOffer(
+                                    targetSnap, o.OfferId, targetCluster, targetVlanId, autoCreateIsolatedVlan: false,
+                                    sendHosts, sendPins, out _, ch.StoragePoolName);
+                            }
                             string remoteNote = targetSnap.ScopeId != ctx.Snapshot.ScopeId ? $" on {targetSnap.NetworkName}" : string.Empty;
-                            localFeedback.Show($"Accepted '{o.Title}' onto '{targetCluster}'{remoteNote} (VLAN {targetVlanId}) — downloading!", 5.0f, MsrImGuiStyle.StatusOk);
+                            string zpoolNote = !string.IsNullOrEmpty(ch.StoragePoolName)
+                                ? $" · {MsrStorageArrayMath.FormatPreferredPoolDisplayName(ch.StoragePoolName)}"
+                                : string.Empty;
+                            localFeedback.Show($"Accepted '{o.Title}' onto '{targetCluster}'{remoteNote} (VLAN {targetVlanId}{zpoolNote}) — downloading!", 5.0f, MsrImGuiStyle.StatusOk);
                             localDeployed = true;
                             shouldClose = true;
                             ctx.RequestRefresh();
@@ -321,7 +340,7 @@ namespace ModularServerRack.UI
             {
                 MsrImGuiWidgets.TextEllipsis(
                     MsrImGuiStyle.TextMuted,
-                    "Step 1: Pick Target Cluster & Site VLAN (or create one inline)  ·  Step 2: Assign Compute Hosts  ·  Step 3: Accept & Deploy",
+                    "Step 1: Pick Target Cluster, Site VLAN & Storage zpool  ·  Step 2: Assign Compute Hosts  ·  Step 3: Accept & Deploy",
                     hintW);
             }
 
@@ -439,7 +458,9 @@ namespace ModularServerRack.UI
                         return;
                     }
 
-                    // Row 1: Cluster Picker + Site VLAN Picker + Inline "+ New VLAN" button
+                    float cardRightEdge = ImGui.GetCursorScreenPos().x + ImGui.GetContentRegionAvail().x - padR;
+
+                    // Row 1: Cluster Picker + Site VLAN Picker + Inline "+ New VLAN" button + Storage zpool Picker
                     MsrImGuiWidgets.Badge("STEP 1 · TARGET", MsrImGuiStyle.AccentCyan);
                     ImGui.SameLine(0f, 8f);
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, ctx.HasUpLinkedSites ? "Site & Cluster:" : "Cluster:");
@@ -484,8 +505,11 @@ namespace ModularServerRack.UI
                             if (ImGui.Selectable(itemLabel, isSel, disabled ? ImGuiSelectableFlags.Disabled : ImGuiSelectableFlags.None))
                             {
                                 bool siteChanged = ch.ScopeId != opt.Snap.ScopeId;
+                                bool clusChanged = siteChanged || !string.Equals(ch.ClusterName, opt.Group.GroupName, StringComparison.OrdinalIgnoreCase);
                                 ch.ScopeId = opt.Snap.ScopeId;
                                 ch.ClusterName = opt.Group.GroupName;
+                                if (clusChanged)
+                                    ch.StoragePoolName = string.Empty;
                                 if (siteChanged)
                                 {
                                     ch.VlanId = 0;
@@ -503,8 +527,13 @@ namespace ModularServerRack.UI
 
                     if (!ctx.ViewOnly && vlanCount < MsrSiteNetworkConfig.MaxVlansPerSite)
                     {
-                        ImGui.SameLine(0f, 6f);
                         string newVlanLbl = _creatingVlan ? "Close##DeployCloseVlan" : "+ New VLAN##DeployNewVlan";
+                        float newVlanW = MsrImGuiWidgets.MeasureButtonWidth(newVlanLbl);
+                        if (cardRightEdge - (ImGui.GetItemRectMax().x + 6f) >= newVlanW)
+                            ImGui.SameLine(0f, 6f);
+                        else
+                            ImGui.Spacing();
+
                         if (MsrImGuiWidgets.Button(newVlanLbl, _creatingVlan ? MsrImGuiStyle.ToneDark : MsrImGuiStyle.ToneOk))
                         {
                             _creatingVlan = !_creatingVlan;
@@ -523,12 +552,47 @@ namespace ModularServerRack.UI
                             MsrImGuiWidgets.SetHoverHint("Create a new Site-wide 802.1Q VLAN right here without leaving onboarding.", MsrHintTone.Info, "VLAN");
                     }
 
+                    if (targetGrp != null)
+                    {
+                        float zpoolNeedW = ImGui.CalcTextSize("zpool:").x + 6f + 270f;
+                        if (cardRightEdge - (ImGui.GetItemRectMax().x + 10f) >= zpoolNeedW)
+                            ImGui.SameLine(0f, 10f);
+                        else
+                            ImGui.Spacing();
+
+                        MsrKit.CellAlignText();
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "zpool:");
+                        ImGui.SameLine(0f, 6f);
+                        MsrZpoolPicker.DrawZpoolCombo(
+                            $"##DealZpoolCombo_{o.OfferId}",
+                            targetSnap,
+                            targetGrp,
+                            ref ch.StoragePoolName,
+                            _zpoolScratch,
+                            minWidth: 185f,
+                            maxWidth: 320f);
+                        if (ImGui.IsItemHovered())
+                            MsrImGuiWidgets.SetHoverHint($"Select which OpenZFS Pool (zpool) within '{targetGrp.GroupName}' will host this workload's ZVOL dataset.", MsrHintTone.Info, "ZPOOL");
+                    }
+
                     // Neutral Side-by-Side Spec vs Selected Target Telemetry Table
                     if (targetGrp != null)
                     {
                         ImGui.Spacing();
                         MsrContractCompatChecklist.DrawNeutralTargetTelemetryTable(
-                            targetSnap, o, targetGrp, ch.VlanId, startAgg, _telemetryRows);
+                            targetSnap, o, targetGrp, ch.VlanId, startAgg, _telemetryRows, ch.StoragePoolName);
+
+                        bool selPoolStripe = MsrZpoolPicker.TryFindSelectedPool(_zpoolScratch, ch.StoragePoolName, out MsrZpoolOptionInfo selP)
+                            ? selP.IsStripeOnly && selP.TotalVdevs > 0
+                            : targetGrp.HasUnprotectedJbodOnly;
+                        if (selPoolStripe)
+                        {
+                            ImGui.Spacing();
+                            MsrImGuiWidgets.Badge("UNPROTECTED STRIPE RISK", MsrImGuiStyle.StatusWarn);
+                            ImGui.SameLine(0f, 8f);
+                            MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary,
+                                "0-parity Stripe zpool — single SSD failure loses ZVOL blocks (35% WAN resync).");
+                        }
                     }
                 });
 

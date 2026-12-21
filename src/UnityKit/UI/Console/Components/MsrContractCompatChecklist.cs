@@ -121,8 +121,10 @@ namespace ModularServerRack.UI
             }
         }
 
+        private static readonly List<MsrZpoolOptionInfo> _zpoolTelemetryScratch = new List<MsrZpoolOptionInfo>(8);
+
         /// <summary>
-        /// Renders a compact, neutral side-by-side table comparing Client Spec vs Selected Cluster / Site
+        /// Renders a compact, neutral side-by-side table comparing Client Spec vs Selected Cluster / Site / zpool
         /// raw telemetry inside Step 1 of the Contract Onboarding modal (no PASS/FAIL or BLOCKED grades).
         /// </summary>
         public static void DrawNeutralTargetTelemetryTable(
@@ -131,7 +133,8 @@ namespace ModularServerRack.UI
             MsrGroupSnapshot grp,
             int selectedVlanId,
             MsrVmAggregateSpec startAgg,
-            List<SpecComparisonRow> rowBuffer)
+            List<SpecComparisonRow> rowBuffer,
+            string selectedPoolPref = null)
         {
             if (snap == null || o == null || grp == null) return;
 
@@ -202,17 +205,35 @@ namespace ModularServerRack.UI
                 }
             }
 
-            float virtSanTb = grp.OnlineStorageTb * sanThin;
-            float freeSanTb = Math.Max(0f, virtSanTb - used.CommittedStorageTb);
-            float freeIo = Math.Max(0f, grp.OnlineStorageThroughputGbps - used.CommittedStorageIoGbps);
-            string thinSuffix = sanThin > 1.01f ? $" · {MsrHypervisorEngine.FormatSanThinRatioShort(sanThin)}" : string.Empty;
+            MsrZpoolPicker.CollectClusterZpools(snap, grp, _zpoolTelemetryScratch);
+            string sanTargetTelemetry;
+            if (grp.OnlineStorageCount <= 0)
+            {
+                sanTargetTelemetry = "0 online VDEV Shelves";
+            }
+            else if (MsrZpoolPicker.TryFindSelectedPool(_zpoolTelemetryScratch, selectedPoolPref, out MsrZpoolOptionInfo selPool))
+            {
+                string topo = MsrStorageArrayMath.FormatRaidModeShort(selPool.VdevMode);
+                float pFreeVirt = Mathf.Max(0f, selPool.UsableTb * sanThin - selPool.AllocatedTb);
+                float pFreePhys = Mathf.Max(0f, selPool.UsableTb - selPool.LiveUsedTb);
+                float pFreeTb = Mathf.Min(pFreeVirt, pFreePhys * sanThin);
+                float pFreeIo = Mathf.Max(0f, selPool.EffectiveIoGbps - selPool.LiveIoGbps);
+                string thinSuffix = sanThin > 1.01f ? $" · {MsrHypervisorEngine.FormatSanThinRatioShort(sanThin)}" : string.Empty;
+                sanTargetTelemetry = $"{selPool.DisplayName} ({topo}) · {MsrHardwareSpecs.FormatStorageTb(pFreeTb)} free · {pFreeIo:F1} GB/s free{thinSuffix}";
+            }
+            else
+            {
+                float virtSanTb = grp.OnlineStorageTb * sanThin;
+                float freeSanTb = Math.Max(0f, virtSanTb - used.CommittedStorageTb);
+                float freeIo = Math.Max(0f, grp.OnlineStorageThroughputGbps - used.CommittedStorageIoGbps);
+                string thinSuffix = sanThin > 1.01f ? $" · {MsrHypervisorEngine.FormatSanThinRatioShort(sanThin)}" : string.Empty;
+                sanTargetTelemetry = $"Auto ({_zpoolTelemetryScratch.Count} zpools) · {MsrHardwareSpecs.FormatStorageTb(freeSanTb)} free · {freeIo:F1} GB/s free{thinSuffix}";
+            }
             rowBuffer.Add(new SpecComparisonRow
             {
-                Metric = "SAN & Disk I/O",
+                Metric = "ZFS Pool & I/O",
                 ClientSpec = $"{MsrHardwareSpecs.FormatStorageTb(Math.Max(o.MinGroupStorageTb, o.StartTotalStorageTb))} · {Math.Max(o.MinGroupStorageIoGbps, startAgg.StorageIoGbps):F1} GB/s",
-                TargetTelemetry = grp.OnlineStorageCount > 0
-                    ? $"{MsrHardwareSpecs.FormatStorageTb(freeSanTb)} free · {freeIo:F1} GB/s free{thinSuffix}"
-                    : "0 online Storage Servers"
+                TargetTelemetry = sanTargetTelemetry
             });
 
             float freeWan = Math.Max(0f, snap.TotalWanBandwidthGbps - netWanUsed);

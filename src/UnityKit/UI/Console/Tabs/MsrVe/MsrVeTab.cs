@@ -79,6 +79,7 @@ namespace ModularServerRack.UI
         }
 
         internal void SetPreviewNodesGroupByRack(bool groupByRack) => _nodesView.GroupByRack = groupByRack;
+        internal void SetPreviewSelectedStorageServer(long storageRefId, string groupName) => _storageView.SelectServerForPreview(storageRefId, groupName);
 
         public void OnComputerChanged(MsrConsoleContext ctx)
         {
@@ -88,6 +89,7 @@ namespace ModularServerRack.UI
             _clusterSummaryView.Reset();
             _clusterPoliciesView.Reset();
             _nodesView.Reset();
+            _storageView.Reset();
             _siteAssignView.Reset();
             _workloadVmViewState.Reset();
             _migContractId = 0;
@@ -115,6 +117,7 @@ namespace ModularServerRack.UI
             if (_siteSecurityView.TryHandleEscape()) return true;
             if (_clusterSummaryView.TryHandleEscape()) return true;
             if (_clusterPoliciesView.TryHandleEscape()) return true;
+            if (_storageView.TryHandleEscape()) return true;
             if (_migContractId > 0)
             {
                 _migContractId = 0;
@@ -157,10 +160,12 @@ namespace ModularServerRack.UI
             // --- RIGHT PANE: Context-Sensitive Inspector ---
             if (ImGui.BeginChild("##MsrVeDetailPane", Vector2.zero, true))
             {
-                _feedback.Draw();
-                if (_feedback.IsActive) ImGui.Spacing();
-
                 DrawSelectedInspector(ctx);
+                MsrVeNodeKind selKind = ctx.MsrVeSelection.Kind;
+                float toastBottomOffset = (selKind == MsrVeNodeKind.ClusterStorage || selKind == MsrVeNodeKind.SiteUnassigned)
+                    ? (MsrImGuiWidgets.FrameHeight + 36f)
+                    : 0f;
+                _feedback.DrawOverlayToast(toastBottomOffset);
             }
             ImGui.EndChild();
         }
@@ -217,7 +222,7 @@ namespace ModularServerRack.UI
                     _nodesView.Draw(ctx, targetSnap, anchorRack, selGrp, ref _feedback);
                     break;
                 case MsrVeNodeKind.ClusterStorage:
-                    _storageView.Draw(ctx, targetSnap, selGrp, ref _feedback);
+                    _storageView.Draw(ctx, targetSnap, anchorRack, selGrp, ref _feedback);
                     break;
                 case MsrVeNodeKind.ClusterWorkloads:
                     DrawClusterWorkloadsSection(ctx, targetSnap, anchorRack, selGrp);
@@ -245,7 +250,9 @@ namespace ModularServerRack.UI
             {
                 $"Summary##msrs_{grp.GroupName}",
                 $"Nodes ({grp.OnlineActiveComputeHosts}/{grp.TotalRegisteredComputeHosts})##msrn_{grp.GroupName}",
-                $"Storage ({grp.OnlineStorageCount})##msrst_{grp.GroupName}",
+                grp.PlannedMaintStorageCount > 0
+                    ? $"Storage ({grp.OnlineActiveStorageCount}/{grp.StorageCount})##msrst_{grp.GroupName}"
+                    : $"Storage ({grp.OnlineStorageCount})##msrst_{grp.GroupName}",
                 vmCnt > 0 ? $"Workloads ({alloc.ActiveContractCount} · {vmCnt} VM)##msrwk_{grp.GroupName}" : $"Workloads ({alloc.ActiveContractCount})##msrwk_{grp.GroupName}",
                 $"Policies##msrpol_{grp.GroupName}"
             };
@@ -531,7 +538,7 @@ namespace ModularServerRack.UI
                             ctx.RequestRefresh();
                         }
                     }
-                    else if (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Uploading)
+                    else if (c.Phase == MsrContractPhase.Running)
                     {
                         if (ctx.ControlButton($"Migrate##vmig_{c.ContractId}", _migContractId == c.ContractId ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark, minWidth: migW))
                         {

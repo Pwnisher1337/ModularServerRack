@@ -205,8 +205,24 @@ namespace ModularServerRack
             string raw = owner.CustomName;
             if (string.IsNullOrWhiteSpace(raw)) return false;
 
-            raw = raw.Replace('\r', ' ').Replace('\n', ' ').Trim();
-            if (string.IsNullOrEmpty(raw)) return false;
+            bool needsClean = char.IsWhiteSpace(raw[0]) || char.IsWhiteSpace(raw[raw.Length - 1]);
+            if (!needsClean)
+            {
+                for (int i = 0; i < raw.Length; i++)
+                {
+                    char ch = raw[i];
+                    if (ch == '\r' || ch == '\n')
+                    {
+                        needsClean = true;
+                        break;
+                    }
+                }
+            }
+            if (needsClean)
+            {
+                raw = raw.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (string.IsNullOrEmpty(raw)) return false;
+            }
 
             if (string.Equals(raw, owner.PrefabName, StringComparison.Ordinal))
                 return false;
@@ -313,17 +329,45 @@ namespace ModularServerRack
     {
         private static readonly List<MsrLabellerNameplate> ActivePlates = new List<MsrLabellerNameplate>(256);
         private static readonly List<MsrStaticLabelCuller> ActiveStatics = new List<MsrStaticLabelCuller>(128);
+        private static readonly List<MsrLabellerNameplate> DynamicPlates = new List<MsrLabellerNameplate>(16);
+
+        private static Vector3 _lastCamPos;
+        private static bool _hasLastCamPos;
+        private static int _lastHwRev = -1;
+        private static bool _forceFullVisibilityPass = true;
+        private static int _platePollCursor;
+        private static int _staticRefreshCursor;
 
         internal static void Register(MsrLabellerNameplate plate)
         {
             if (plate == null || plate.ManagerIndex >= 0) return;
             plate.ManagerIndex = ActivePlates.Count;
             ActivePlates.Add(plate);
+            if (!plate.IsStationaryStructure)
+            {
+                plate.DynamicIndex = DynamicPlates.Count;
+                DynamicPlates.Add(plate);
+            }
+            _forceFullVisibilityPass = true;
         }
 
         internal static void Unregister(MsrLabellerNameplate plate)
         {
             if (plate == null) return;
+            int dIdx = plate.DynamicIndex;
+            if (dIdx >= 0 && dIdx < DynamicPlates.Count && DynamicPlates[dIdx] == plate)
+            {
+                int dLast = DynamicPlates.Count - 1;
+                if (dIdx != dLast)
+                {
+                    MsrLabellerNameplate dMoved = DynamicPlates[dLast];
+                    DynamicPlates[dIdx] = dMoved;
+                    if (dMoved != null) dMoved.DynamicIndex = dIdx;
+                }
+                DynamicPlates.RemoveAt(dLast);
+            }
+            plate.DynamicIndex = -1;
+
             int idx = plate.ManagerIndex;
             if (idx < 0 || idx >= ActivePlates.Count || ActivePlates[idx] != plate)
             {
@@ -347,6 +391,7 @@ namespace ModularServerRack
             if (culler == null || culler.ManagerIndex >= 0) return;
             culler.ManagerIndex = ActiveStatics.Count;
             ActiveStatics.Add(culler);
+            _forceFullVisibilityPass = true;
         }
 
         internal static void UnregisterStatic(MsrStaticLabelCuller culler)
@@ -373,47 +418,113 @@ namespace ModularServerRack
         internal static void TickFrame()
         {
             if (UI.MsrUiRuntime.IsPreviewMode) return;
-            if (GameManager.GameState != GameState.Running) return;
+            if (GameManager.GameState != GameState.Running)
+            {
+                _hasLastCamPos = false;
+                _forceFullVisibilityPass = true;
+                return;
+            }
             if (ActivePlates.Count == 0 && ActiveStatics.Count == 0) return;
 
             Camera cam = Camera.main;
             bool hasCam = cam != null;
             Vector3 camPos = hasCam ? cam.transform.position : Vector3.zero;
+            int hwRev = MsrRack12U.HardwareRevision;
+            bool hwChanged = hwRev != _lastHwRev;
+            bool camMoved = !hasCam
+                ? _hasLastCamPos
+                : (!_hasLastCamPos || (camPos - _lastCamPos).sqrMagnitude >= 0.0009f); // 3 cm deadband
 
-            for (int i = ActivePlates.Count - 1; i >= 0; i--)
+            if (hwChanged || camMoved || _forceFullVisibilityPass)
             {
-                MsrLabellerNameplate plate = ActivePlates[i];
-                if (plate == null)
+                _lastCamPos = camPos;
+                _hasLastCamPos = hasCam;
+                _lastHwRev = hwRev;
+                _forceFullVisibilityPass = false;
+
+                for (int i = ActivePlates.Count - 1; i >= 0; i--)
                 {
-                    int last = ActivePlates.Count - 1;
-                    if (i != last)
+                    MsrLabellerNameplate plate = ActivePlates[i];
+                    if (plate == null)
                     {
-                        MsrLabellerNameplate moved = ActivePlates[last];
-                        ActivePlates[i] = moved;
-                        if (moved != null) moved.ManagerIndex = i;
+                        int last = ActivePlates.Count - 1;
+                        if (i != last)
+                        {
+                            MsrLabellerNameplate moved = ActivePlates[last];
+                            ActivePlates[i] = moved;
+                            if (moved != null) moved.ManagerIndex = i;
+                        }
+                        ActivePlates.RemoveAt(last);
+                        continue;
                     }
-                    ActivePlates.RemoveAt(last);
-                    continue;
+                    plate.TickVisibilityAndText(hasCam, camPos, refreshPose: hwChanged);
                 }
-                plate.TickVisibilityAndText(hasCam, camPos);
+
+                for (int i = ActiveStatics.Count - 1; i >= 0; i--)
+                {
+                    MsrStaticLabelCuller culler = ActiveStatics[i];
+                    if (culler == null)
+                    {
+                        int last = ActiveStatics.Count - 1;
+                        if (i != last)
+                        {
+                            MsrStaticLabelCuller moved = ActiveStatics[last];
+                            ActiveStatics[i] = moved;
+                            if (moved != null) moved.ManagerIndex = i;
+                        }
+                        ActiveStatics.RemoveAt(last);
+                        continue;
+                    }
+                    culler.TickVisibility(hasCam, camPos, refreshPose: hwChanged);
+                }
+                return;
             }
 
-            for (int i = ActiveStatics.Count - 1; i >= 0; i--)
+            // Camera stationary & no hardware mount/rotate:
+            // 1. Always tick non-structure dynamic items (e.g. carried portable kits / blades)
+            for (int i = DynamicPlates.Count - 1; i >= 0; i--)
             {
-                MsrStaticLabelCuller culler = ActiveStatics[i];
-                if (culler == null)
+                MsrLabellerNameplate dyn = DynamicPlates[i];
+                if (dyn == null)
                 {
-                    int last = ActiveStatics.Count - 1;
+                    int last = DynamicPlates.Count - 1;
                     if (i != last)
                     {
-                        MsrStaticLabelCuller moved = ActiveStatics[last];
-                        ActiveStatics[i] = moved;
-                        if (moved != null) moved.ManagerIndex = i;
+                        MsrLabellerNameplate moved = DynamicPlates[last];
+                        DynamicPlates[i] = moved;
+                        if (moved != null) moved.DynamicIndex = i;
                     }
-                    ActiveStatics.RemoveAt(last);
+                    DynamicPlates.RemoveAt(last);
                     continue;
                 }
-                culler.TickVisibility(hasCam, camPos);
+                dyn.TickVisibilityAndText(hasCam, camPos, refreshPose: true);
+            }
+
+            // 2. Poll a tiny rolling slice (16 plates/frame) for Labeller CustomName changes + periodic pose self-heal
+            int plateCount = ActivePlates.Count;
+            if (plateCount > 0)
+            {
+                int slice = Math.Min(plateCount, 16);
+                for (int k = 0; k < slice; k++)
+                {
+                    if (_platePollCursor >= plateCount) _platePollCursor = 0;
+                    MsrLabellerNameplate plate = ActivePlates[_platePollCursor++];
+                    if (plate != null && plate.IsStationaryStructure)
+                        plate.TickVisibilityAndText(hasCam, camPos, refreshPose: true);
+                }
+            }
+
+            int staticCount = ActiveStatics.Count;
+            if (staticCount > 0)
+            {
+                int slice = Math.Min(staticCount, 8);
+                for (int k = 0; k < slice; k++)
+                {
+                    if (_staticRefreshCursor >= staticCount) _staticRefreshCursor = 0;
+                    MsrStaticLabelCuller culler = ActiveStatics[_staticRefreshCursor++];
+                    if (culler != null)
+                        culler.TickVisibility(hasCam, camPos, refreshPose: true);
+                }
             }
         }
     }
@@ -430,6 +541,13 @@ namespace ModularServerRack
         private MeshRenderer _renderer;
         private Thing _owner;
         private Transform _cachedTransform;
+        private bool _isStationaryStructure;
+        private bool _isCursorOwner;
+        private bool _hasPoseCache;
+        private Vector3 _cachedWorldPos;
+        private Vector3 _cachedNegFwd;
+        private bool _lastVisibleState;
+        private bool _hasAppliedVisibleState;
 
         private void Awake()
         {
@@ -443,26 +561,55 @@ namespace ModularServerRack
             if (_renderer == null) _renderer = GetComponent<MeshRenderer>();
             if (_owner == null) _owner = GetComponentInParent<Thing>();
             if (_cachedTransform == null) _cachedTransform = transform;
-            if (_owner != null && _owner.IsCursor && _renderer != null)
+            _isCursorOwner = _owner != null && _owner.IsCursor;
+            _isStationaryStructure = _owner is Structure && !_isCursorOwner;
+            _hasPoseCache = false;
+            _hasAppliedVisibleState = false;
+            if (_isCursorOwner && _renderer != null)
+            {
                 _renderer.enabled = false;
+                _lastVisibleState = false;
+                _hasAppliedVisibleState = true;
+            }
             MsrNameplateManager.RegisterStatic(this);
         }
 
         private void OnDisable() => MsrNameplateManager.UnregisterStatic(this);
         private void OnDestroy() => MsrNameplateManager.UnregisterStatic(this);
 
-        internal void TickVisibility(bool hasCam, Vector3 camPos)
+        internal void TickVisibility(bool hasCam, Vector3 camPos, bool refreshPose = false)
         {
             if (_renderer == null) return;
-            bool visible = _owner == null || !_owner.IsCursor;
+            if (_isCursorOwner)
+            {
+                if (!_hasAppliedVisibleState || _lastVisibleState)
+                {
+                    _renderer.enabled = false;
+                    _lastVisibleState = false;
+                    _hasAppliedVisibleState = true;
+                }
+                return;
+            }
+
+            bool visible = _isStationaryStructure || _owner == null || !_owner.IsCursor;
             if (visible && hasCam)
             {
-                Vector3 diff = camPos - _cachedTransform.position;
+                if (!_hasPoseCache || refreshPose || !_isStationaryStructure)
+                {
+                    _cachedWorldPos = _cachedTransform.position;
+                    _cachedNegFwd = -_cachedTransform.forward;
+                    _hasPoseCache = true;
+                }
+                Vector3 diff = camPos - _cachedWorldPos;
                 visible = diff.sqrMagnitude <= MaxDistanceSqr &&
-                          Vector3.Dot(-_cachedTransform.forward, diff) > 0f;
+                          Vector3.Dot(_cachedNegFwd, diff) > 0f;
             }
-            if (_renderer.enabled != visible)
+            if (!_hasAppliedVisibleState || _lastVisibleState != visible)
+            {
                 _renderer.enabled = visible;
+                _lastVisibleState = visible;
+                _hasAppliedVisibleState = true;
+            }
         }
     }
 
@@ -481,6 +628,8 @@ namespace ModularServerRack
         public bool EmissiveInk;
 
         internal int ManagerIndex = -1;
+        internal int DynamicIndex = -1;
+        internal bool IsStationaryStructure { get; private set; }
 
         private TextMesh _textMesh;
         private MeshRenderer _renderer;
@@ -489,6 +638,12 @@ namespace ModularServerRack
         private string _lastRawCustomName;
         private bool _hasRefreshedOnce;
         private string _lastDisplayed;
+        private bool _isCursorOwner;
+        private bool _hasPoseCache;
+        private Vector3 _cachedWorldPos;
+        private Vector3 _cachedNegFwd;
+        private bool _lastVisibleState;
+        private bool _hasAppliedVisibleState;
 
         private void Awake()
         {
@@ -502,31 +657,60 @@ namespace ModularServerRack
         private void OnEnable()
         {
             if (_cachedTransform == null) _cachedTransform = transform;
+            if (Owner == null) Owner = GetComponentInParent<Thing>();
             _maxDistSqr = MaxHeight >= 0.018f ? 196f : 42.25f;
+            _isCursorOwner = Owner != null && Owner.IsCursor;
+            IsStationaryStructure = Owner is Structure && !_isCursorOwner;
+            _hasPoseCache = false;
+            _hasAppliedVisibleState = false;
             RefreshText(force: true);
-            if (Owner != null && Owner.IsCursor && _renderer != null)
+            if (_isCursorOwner && _renderer != null)
+            {
                 _renderer.enabled = false;
+                _lastVisibleState = false;
+                _hasAppliedVisibleState = true;
+            }
             MsrNameplateManager.Register(this);
         }
 
         private void OnDisable() => MsrNameplateManager.Unregister(this);
         private void OnDestroy() => MsrNameplateManager.Unregister(this);
 
-        internal void TickVisibilityAndText(bool hasCam, Vector3 camPos)
+        internal void TickVisibilityAndText(bool hasCam, Vector3 camPos, bool refreshPose = false)
         {
             if (_textMesh == null || _renderer == null) return;
+            if (_isCursorOwner)
+            {
+                if (!_hasAppliedVisibleState || _lastVisibleState)
+                {
+                    _renderer.enabled = false;
+                    _lastVisibleState = false;
+                    _hasAppliedVisibleState = true;
+                }
+                return;
+            }
             if (Owner == null) Owner = GetComponentInParent<Thing>();
             if (Owner == null) return;
 
-            bool visible = !Owner.IsCursor;
+            bool visible = IsStationaryStructure || !Owner.IsCursor;
             if (visible && hasCam)
             {
-                Vector3 diff = camPos - _cachedTransform.position;
+                if (!_hasPoseCache || refreshPose || !IsStationaryStructure)
+                {
+                    _cachedWorldPos = _cachedTransform.position;
+                    _cachedNegFwd = -_cachedTransform.forward;
+                    _hasPoseCache = true;
+                }
+                Vector3 diff = camPos - _cachedWorldPos;
                 visible = diff.sqrMagnitude <= _maxDistSqr &&
-                          Vector3.Dot(-_cachedTransform.forward, diff) > 0f;
+                          Vector3.Dot(_cachedNegFwd, diff) > 0f;
             }
-            if (_renderer.enabled != visible)
+            if (!_hasAppliedVisibleState || _lastVisibleState != visible)
+            {
                 _renderer.enabled = visible;
+                _lastVisibleState = visible;
+                _hasAppliedVisibleState = true;
+            }
 
             if (visible)
                 RefreshText(force: false);

@@ -353,16 +353,10 @@ namespace ModularServerRack
             {
                 Tool tool = attack.SourceItem as Tool;
                 float speed = Mathf.Clamp(tool != null ? tool.getToolSpeed() : 1f, 0.2f, 5f);
-                bool rackOnline = IsHostedRackOnline();
-                bool isMaint = MsrHypervisorEngine.GetHostMaintenanceState(aimedBlade.ReferenceId) == MsrHostMaintenanceState.InMaintenance;
-                int liveVms = 0;
-                bool liveHazard = rackOnline && MsrHypervisorEngine.TryGetLivePullHazard(aimedBlade.ReferenceId, out liveVms, out _);
                 var action = new DelayedActionInstance
                 {
-                    Duration = (liveHazard ? 1.15f : 0.65f) / speed,
-                    ActionMessage = liveHazard
-                        ? $"<color=#ff5533>LIVE PULL ({liveVms} LIVE VM{(liveVms == 1 ? "" : "s")}) — Drain in Maintenance Mode first!</color>"
-                        : (isMaint ? "Eject Drained Blade (Maintenance Safe)" : "Eject Blade")
+                    Duration = 0.65f / speed,
+                    ActionMessage = "Eject Blade"
                 };
 
                 if (tool != null && !tool.CanUseTool(ref action))
@@ -376,6 +370,8 @@ namespace ModularServerRack
 
                 if (GameManager.RunSimulation)
                 {
+                    bool rackOnline = IsHostedRackOnline();
+                    bool isMaint = MsrHypervisorEngine.GetHostMaintenanceState(aimedBlade.ReferenceId) == MsrHostMaintenanceState.InMaintenance;
                     if (rackOnline && !isMaint)
                         MsrHypervisorEngine.NotifyRecklessHostPull(aimedBlade.ReferenceId, aimedBlade.HostDisplayName);
                     else
@@ -654,10 +650,25 @@ namespace ModularServerRack
         }
 
         // IMsrComputeHost implementation (used while seated inside MsrBladeChassis4U)
+        private string _cachedRawCustomName;
+        private string _cachedHostDisplayName;
+
         public long HostRefId => ReferenceId;
 
-        public string HostDisplayName =>
-            DiegeticLabelKit.TryGetCustomLabel(this, out string custom) ? custom : DefaultServerLabel;
+        public string HostDisplayName
+        {
+            get
+            {
+                string raw = CustomName;
+                if (_cachedHostDisplayName != null && ReferenceEquals(raw, _cachedRawCustomName))
+                    return _cachedHostDisplayName;
+                _cachedRawCustomName = raw;
+                _cachedHostDisplayName = DiegeticLabelKit.TryGetCustomLabel(this, out string custom)
+                    ? custom
+                    : DefaultServerLabel;
+                return _cachedHostDisplayName;
+            }
+        }
 
         public string HostGroupName => GroupName;
 

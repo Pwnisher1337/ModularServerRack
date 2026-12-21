@@ -28,11 +28,13 @@ namespace ModularServerRack.UI
         private MsrInlineConfirmState _confirmCancel;
         private readonly List<MsrActiveContract> _sortedBuffer = new List<MsrActiveContract>();
         private readonly List<MigTargetOption> _migTargets = new List<MigTargetOption>(16);
+        private readonly List<MsrZpoolOptionInfo> _zpoolScratch = new List<MsrZpoolOptionInfo>(8);
 
         private int _migPopContractId;
         private long _migDestScopeId;
         private string _migDestCluster = string.Empty;
         private int _migDestVlanId = 1;
+        private string _migDestPool = string.Empty;
 
         public void Reset()
         {
@@ -42,10 +44,12 @@ namespace ModularServerRack.UI
             _searchFilter = string.Empty;
             _confirmCancel.Clear();
             _migTargets.Clear();
+            _zpoolScratch.Clear();
             _migPopContractId = 0;
             _migDestScopeId = 0L;
             _migDestCluster = string.Empty;
             _migDestVlanId = 1;
+            _migDestPool = string.Empty;
         }
 
         public void ClearConfirmations()
@@ -766,7 +770,7 @@ namespace ModularServerRack.UI
             {
                 if (MsrImGuiWidgets.Button(migBtnLbl, MsrImGuiStyle.TonePrimary))
                 {
-                    InitMigratePopupForContract(c);
+                    InitMigratePopupForContract(c, srcScopeId);
                     ImGui.OpenPopup(migPopId);
                 }
                 ImGui.SameLine();
@@ -1266,8 +1270,9 @@ namespace ModularServerRack.UI
             feedback = localFeedback;
         }
 
-        private static void DrawPolicyAndQuickControlsRow(MsrConsoleContext ctx, MsrActiveContract c, ref MsrTimedBanner feedback)
+        private void DrawPolicyAndQuickControlsRow(MsrConsoleContext ctx, MsrActiveContract c, ref MsrTimedBanner feedback)
         {
+            float rowRightEdge = ImGui.GetCursorScreenPos().x + ImGui.GetContentRegionAvail().x;
             if (c.IsDedicatedGroup && c.Phase != MsrContractPhase.Terminating)
             {
                 MsrImGuiWidgets.Badge("AUTONOMOUS", MsrImGuiStyle.AccentCyan);
@@ -1308,6 +1313,38 @@ namespace ModularServerRack.UI
             long scopeId = contractSnap != null ? contractSnap.ScopeId : (ctx?.Snapshot?.ScopeId ?? 0L);
             string openGrpLbl = $"Inspect Cluster '{c.GroupName}'##OpenGrp_{c.ContractId}";
             float btnW = MsrImGuiWidgets.MeasureButtonWidth(openGrpLbl) + 4f;
+
+            MsrGroupSnapshot curGrp = contractSnap != null ? MsrConsoleContext.FindGroup(contractSnap, c.GroupName) : null;
+            bool showInlineZpool = !ctx.ViewOnly && curGrp != null && curGrp.StorageCount > 0 &&
+                                   (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Downloading);
+            if (showInlineZpool)
+            {
+                float zpoolGroupW = ImGui.CalcTextSize("zpool:").x + 6f + 275f;
+                if (rowRightEdge - btnW - 14f - (ImGui.GetItemRectMax().x + 12f) >= zpoolGroupW)
+                    ImGui.SameLine(0f, 12f);
+                else
+                    ImGui.Spacing();
+
+                MsrKit.CellAlignText();
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "zpool:");
+                ImGui.SameLine(0f, 5f);
+                string curPref = c.PreferredStoragePool ?? string.Empty;
+                if (MsrZpoolPicker.DrawZpoolCombo(
+                        $"##ActConZpool_{c.ContractId}",
+                        contractSnap,
+                        curGrp,
+                        ref curPref,
+                        _zpoolScratch,
+                        minWidth: 185f,
+                        maxWidth: 310f))
+                {
+                    MsrRack12U anchor = ctx.GetAnchorRackForSnapshot(contractSnap);
+                    MsrZpoolPicker.DispatchContractPoolChange(ctx, contractSnap, anchor, c, curPref, ref feedback);
+                }
+                if (ImGui.IsItemHovered())
+                    MsrImGuiWidgets.SetHoverHint($"Select or live-migrate which OpenZFS Pool (zpool) inside '{c.GroupName}' hosts '{c.Title}'.", MsrHintTone.Info, "ZPOOL");
+            }
+
             ImGui.SameLine();
             MsrImGuiWidgets.AlignRight(btnW, minGap: 8f);
             if (MsrImGuiWidgets.Button(openGrpLbl, MsrImGuiStyle.ToneDark))
@@ -1509,7 +1546,7 @@ namespace ModularServerRack.UI
             }
         }
 
-        private void InitMigratePopupForContract(MsrActiveContract c)
+        private void InitMigratePopupForContract(MsrActiveContract c, long srcScopeId)
         {
             if (_migTargets.Count == 0) return;
 
@@ -1535,6 +1572,11 @@ namespace ModularServerRack.UI
                 _migDestScopeId = _migTargets[0].Snap.ScopeId;
                 _migDestCluster = _migTargets[0].Group.GroupName;
                 _migDestVlanId = c.VlanId <= 1 ? 1 : c.VlanId;
+                bool initSameCluster = _migDestScopeId == srcScopeId &&
+                                       string.Equals(_migDestCluster, c.GroupName, StringComparison.OrdinalIgnoreCase);
+                _migDestPool = initSameCluster
+                    ? (c.PreferredStoragePool ?? string.Empty)
+                    : string.Empty;
 
                 MsrSiteNetworkConfig siteCfg = MsrHypervisorEngine.FindSiteNetworkConfig(_migDestScopeId);
                 if (siteCfg == null || siteCfg.FindVlan(_migDestVlanId) == null)
@@ -1619,10 +1661,15 @@ namespace ModularServerRack.UI
                     {
                         _migDestScopeId = opt.Snap.ScopeId;
                         _migDestCluster = opt.Group.GroupName;
+                        selOpt = opt;
                         dstSnap = opt.Snap;
                         dstCluster = opt.Group.GroupName;
                         sameCluster = optSame;
                         crossSite = srcSnap != null && dstSnap != null && srcSnap.ScopeId != dstSnap.ScopeId;
+                        _migDestPool = optSame ? (c.PreferredStoragePool ?? string.Empty) : string.Empty;
+                        MsrSiteNetworkConfig pickedSiteCfg = MsrHypervisorEngine.FindSiteNetworkConfig(dstSnap.ScopeId);
+                        if (pickedSiteCfg == null || pickedSiteCfg.FindVlan(_migDestVlanId) == null)
+                            _migDestVlanId = 1;
                     }
                 }
                 ImGui.EndCombo();
@@ -1658,16 +1705,35 @@ namespace ModularServerRack.UI
                 return;
             }
 
-            // 3. Tunnel / Validation & ETA Summary
+            // 3. Dest OpenZFS Storage Pool (zpool) Combo
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Target zpool:");
+            ImGui.SameLine();
+            MsrZpoolPicker.DrawZpoolCombo(
+                "##MigDestZpool",
+                dstSnap,
+                selOpt.Group,
+                ref _migDestPool,
+                _zpoolScratch,
+                minWidth: 250f,
+                maxWidth: 380f);
+
+            // 4. Tunnel / Validation & ETA Summary
             bool ready = MsrHypervisorEngine.CanMigrateContractTo(
-                srcSnap, dstSnap, c, dstCluster, _migDestVlanId, autoCreateIsolatedVlan: false, out string blockReason);
+                srcSnap, dstSnap, c, dstCluster, _migDestVlanId, autoCreateIsolatedVlan: false, out string blockReason, _migDestPool);
             float estSec = sameCluster ? 0f : EstimateMigrationSeconds(srcSnap, dstSnap, c, dstCluster, _migDestVlanId);
+            bool poolChangedInSame = sameCluster &&
+                                     !string.Equals(
+                                         MsrStorageArrayMath.NormalizePreferredPoolStored(c.PreferredStoragePool),
+                                         MsrStorageArrayMath.NormalizePreferredPoolStored(_migDestPool),
+                                         StringComparison.OrdinalIgnoreCase);
 
             ImGui.Spacing();
             if (sameCluster)
             {
-                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan,
-                    $"Instant Virtual Switch Re-Tag -> Site VLAN {_migDestVlanId} (zero SAN copy or downtime)");
+                string sameDesc = poolChangedInSame
+                    ? $"Instant VLAN {_migDestVlanId} Re-Tag + Live ZVOL Move -> {MsrStorageArrayMath.FormatPreferredPoolDisplayName(_migDestPool)}"
+                    : $"Instant Virtual Switch Re-Tag -> Site VLAN {_migDestVlanId} (zero SAN copy or downtime)";
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, sameDesc);
             }
             else if (crossSite)
             {
@@ -1678,23 +1744,35 @@ namespace ModularServerRack.UI
             else
             {
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
-                    $"Local LAN/SAN Mirror: Est. {MsrConsoleFormatters.FormatTimeShort(estSec)}");
+                    $"Local LAN/ZFS Mirror: Est. {MsrConsoleFormatters.FormatTimeShort(estSec)}");
             }
 
             if (!ready)
                 MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, $"Blocked: {blockReason}");
 
             ImGui.Spacing();
-            string goLbl = sameCluster ? "Apply VLAN Re-Tag##MigGo" : "Start Live Migration##MigGo";
+            string goLbl = sameCluster
+                ? (poolChangedInSame ? "Apply VLAN & zpool##MigGo" : "Apply VLAN Re-Tag##MigGo")
+                : "Start Live Migration##MigGo";
             if (ctx.ControlButton(goLbl, MsrImGuiStyle.ToneOrange, !ready))
             {
                 MsrRack12U anchor = ctx.GetAnchorRackForSnapshot(srcSnap);
-                ctx.Motherboard.SendMigrateContract(anchor, c.ContractId, dstSnap.ScopeId, dstCluster, _migDestVlanId, autoCreateIsolatedVlan: false);
+                string poolNote = !string.IsNullOrEmpty(_migDestPool)
+                    ? $" · {MsrStorageArrayMath.FormatPreferredPoolDisplayName(_migDestPool)}"
+                    : string.Empty;
+                if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
+                {
+                    ctx.Motherboard.SendMigrateContract(anchor, c.ContractId, dstSnap.ScopeId, dstCluster, _migDestVlanId, autoCreateIsolatedVlan: false, _migDestPool);
+                }
+                else
+                {
+                    MsrHypervisorEngine.StartContractMigration(srcSnap, dstSnap, c.ContractId, dstCluster, _migDestVlanId, autoCreateIsolatedVlan: false, out _, _migDestPool);
+                }
                 string dstLabel = crossSite ? $"{dstSnap.NetworkName} · {dstCluster}" : dstCluster;
                 feedback.Show(
                     sameCluster
-                        ? $"Re-tagged '{c.Title}' to Site VLAN {_migDestVlanId}."
-                        : $"Started Live Migration of '{c.Title}' -> '{dstLabel}' (VLAN {_migDestVlanId}).",
+                        ? $"Updated '{c.Title}' -> Site VLAN {_migDestVlanId}{poolNote}."
+                        : $"Started Live Migration of '{c.Title}' -> '{dstLabel}' (VLAN {_migDestVlanId}{poolNote}).",
                     5.0f, MsrImGuiStyle.AccentOrange);
                 ImGui.CloseCurrentPopup();
                 ctx.RequestRefresh();

@@ -212,10 +212,12 @@ namespace ModularServerRack.Simulation
         internal bool _hasCachedProfile;
 
         // Transient running status-note cache so unchanged MHz/duty% never re-allocates strings every 0.5 s
+#pragma warning disable 0649
         internal bool _cachedRunNoteIsGpu;
         internal int _cachedRunNoteFreqBucket;
         internal int _cachedRunNoteCpuPct = -1;
         internal int _cachedRunNoteGpuPct = -1;
+#pragma warning restore 0649
 
         public bool IsDownloadingExpansion => Status == MsrVmStatus.Downloading && DownloadTotalGb > 0.01f && DownloadDoneGb < DownloadTotalGb;
         public float DownloadFraction => DownloadTotalGb > 0.01f ? Math.Min(1f, Math.Max(0f, DownloadDoneGb / DownloadTotalGb)) : 1f;
@@ -431,6 +433,7 @@ namespace ModularServerRack.Simulation
         public float SlaHealth = 100f; // 0..100%
 
         // Download / Upload progress (WAN <-> SAN) & Two-Stage Graceful Offboarding Notice
+        public float InitialDownloadGb = 4f;
         public float TransferTotalGb;
         public float TransferDoneGb;
         public float LastTransferRateGBps;
@@ -451,6 +454,7 @@ namespace ModularServerRack.Simulation
 
         // Contract-Level Live Migration (Source Group -> MigratingToGroup over LAN + Storage)
         public string MigratingToGroup = string.Empty;
+        public string MigratingToPool = string.Empty;
         public float MigrationTotalGb;
         public float MigrationDoneGb;
         public float LastMigrationRateGBps;
@@ -516,6 +520,31 @@ namespace ModularServerRack.Simulation
 
         public float LiveBatchSpeedRatio = 1f;
 
+        // Per-contract Storage LUN extents (bound across one or more 2U Storage Servers in a SAN Pool)
+        public string PreferredStoragePool = string.Empty; // Empty = Auto Pool; "Default" = Default Pool; or custom SAN Pool name
+        public readonly List<MsrVolumeExtent> VolumeExtents = new List<MsrVolumeExtent>(4);
+        public readonly List<MsrVolumeExtent> MigrationDestExtents = new List<MsrVolumeExtent>(4);
+
+        public bool HasAnyVolumeNeedingResync
+        {
+            get
+            {
+                for (int i = 0; i < VolumeExtents.Count; i++)
+                    if (VolumeExtents[i].NeedsResync) return true;
+                return false;
+            }
+        }
+
+        public bool HasMovingVolume
+        {
+            get
+            {
+                for (int i = 0; i < VolumeExtents.Count; i++)
+                    if (VolumeExtents[i].IsMoving) return true;
+                return false;
+            }
+        }
+
         public MsrWorkloadArchetype Archetype => MsrComputePhysics.ResolveWorkloadArchetype(Path, Mode, StrictZeroThrottle);
 
         // Spawned VMs & Pending Customer Change Order
@@ -523,6 +552,16 @@ namespace ModularServerRack.Simulation
         public readonly List<MsrVmInstance> Vms = new List<MsrVmInstance>();
         public MsrChangeOrder PendingOrder;
         public float NextScalingTimerSec = 90f;
+
+        // Transient running health-note cache so steady-state ticks never re-allocate c.HealthNote strings
+#pragma warning disable 0649
+        internal string _cachedHealthNoteRef;
+        internal byte _cachedHealthNoteKind;
+        internal int _cachedHealthNoteA;
+        internal int _cachedHealthNoteB;
+        internal int _cachedHealthNoteC;
+        internal int _cachedHealthNoteD;
+#pragma warning restore 0649
 
         // Computed aggregate footprints
         public int TotalCpuCores

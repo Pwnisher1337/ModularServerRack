@@ -872,59 +872,76 @@ namespace ModularServerRack.UI
             Vector4 capAccent = unit.FailedDriveCount > 0
                 ? MsrImGuiStyle.StatusErr
                 : (unit.WarnDriveCount > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.UnitStorage);
+            float uUsable = unit.ArrayUsableTb > 0.01f || unit.ArrayHealth == MsrArrayHealth.Offline ? unit.ArrayUsableTb : unit.Specs.StorageTb;
+            float uEffIo = unit.ArrayEffectiveIoGbps > 0.01f || unit.ArrayHealth == MsrArrayHealth.Offline ? unit.ArrayEffectiveIoGbps : unit.Specs.StorageThroughputGbps;
+            Vector4 uArrAccent = unit.ArrayHealth == MsrArrayHealth.Offline || unit.FailedDriveCount > 0
+                ? MsrImGuiStyle.StatusErr
+                : unit.ArrayHealth == MsrArrayHealth.Rebuilding
+                    ? MsrImGuiStyle.AccentCyan
+                    : (unit.ArrayHealth == MsrArrayHealth.Degraded || unit.WarnDriveCount > 0)
+                        ? MsrImGuiStyle.StatusWarn
+                        : MsrImGuiStyle.UnitStorage;
             string ioSub = grp != null
-                ? (alloc.CommittedStorageIoGbps > 0.01f
-                    ? $"Grp {grpLiveIo:F1} live · {alloc.CommittedStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s"
-                    : $"Group Live I/O {grpLiveIo:F1} / {grp.OnlineStorageThroughputGbps:F1} GB/s")
-                : "Sustained NVMe SAN I/O";
+                ? $"Pool {grpLiveIo:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s"
+                : "Sustained NVMe SAN";
+            int memCnt = unit.ArrayMemberCount > 0 ? unit.ArrayMemberCount : Math.Max(0, unit.SsdCount - unit.FailedDriveCount);
+            string geomCompact = unit.SsdCount == 0 ? "EMPTY"
+                               : unit.ArrayMode == MsrRaidMode.Raid5 ? $"RZ1 {Math.Max(0, memCnt - 1)}D+1P"
+                               : unit.ArrayMode == MsrRaidMode.Raid6 ? $"RZ2 {Math.Max(0, memCnt - 2)}D+2P"
+                               : unit.ArrayMode == MsrRaidMode.Raid10 ? $"MIR {memCnt / 2}x2M"
+                               : $"STR {memCnt}D";
+            string healthCompact = unit.ArrayHealth == MsrArrayHealth.Rebuilding
+                ? (unit.ArrayRebuildingBayIndex == MsrStorageArrayState.VdevFormatInitIndex
+                    ? $"INIT {unit.ArrayRebuildProgress01 * 100f:F0}%"
+                    : $"RSLV {unit.ArrayRebuildProgress01 * 100f:F0}%")
+                : unit.ArrayHealth == MsrArrayHealth.Degraded
+                    ? "DEGR"
+                    : MsrStorageArrayMath.FormatArrayHealthShort(unit.ArrayHealth);
 
-            string poolVal, poolSub;
             Vector4 poolAccent;
             if (grp != null)
             {
-                poolVal = $"{MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}";
-                string redTag = grp.HasStorageRedundancy ? "N+1 OK" : "Single SPOF";
                 bool thickOversubscribed = alloc.SanThinRatio <= 1.01f &&
                                            grp.OnlineStorageTb > 0.01f &&
                                            alloc.CommittedStorageTb > grp.OnlineStorageTb + 0.05f;
-                if (alloc.SanThinRatio > 1.01f)
-                {
-                    float virtCapTb = grp.OnlineStorageTb * alloc.SanThinRatio;
-                    string thinTag = MsrHypervisorEngine.FormatSanThinRatioShort(alloc.SanThinRatio);
-                    poolSub = $"Virt {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(virtCapTb)} ({thinTag}) · {redTag}";
-                }
-                else if (thickOversubscribed)
-                {
-                    poolSub = $"Res {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} OVER (1:1 Thick) · {redTag}";
-                }
-                else
-                {
-                    float freeResTb = Mathf.Max(0f, grp.OnlineStorageTb - alloc.CommittedStorageTb);
-                    poolSub = alloc.RdStorageTb > 0.01f
-                        ? $"Res {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} ({MsrHardwareSpecs.FormatStorageTb(freeResTb)} free, +R&D) · {redTag}"
-                        : $"Res {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} ({MsrHardwareSpecs.FormatStorageTb(freeResTb)} free) · {redTag}";
-                }
-                poolAccent = alloc.IsSanFull
+                poolAccent = unit.ArrayIsSanFull || alloc.IsSanFull
                     ? MsrImGuiStyle.StatusErr
-                    : (alloc.IsSanHigh || thickOversubscribed || !grp.HasStorageRedundancy)
+                    : (unit.ArrayIsSanHigh || alloc.IsSanHigh || thickOversubscribed || grp.HasUnprotectedJbodOnly)
                         ? MsrImGuiStyle.StatusWarn
                         : MsrImGuiStyle.StatusOk;
             }
             else
             {
-                poolVal = "UNASSIGNED";
-                poolSub = "Assign Group to pool SAN";
                 poolAccent = MsrImGuiStyle.StatusWarn;
             }
 
+            string shortPoolLabel = grp != null
+                ? (MsrStorageArrayMath.IsDefaultPoolName(unit.ArrayPoolName) ? MsrStorageArrayMath.DefaultPoolLabel : unit.ArrayPoolName)
+                : null;
+            string lunSub = shortPoolLabel != null
+                ? $"{shortPoolLabel} · {unit.ArrayLiveUsedTb:F1}/{unit.ArrayAllocatedTb:F1}T"
+                : $"{unit.ArrayLiveUsedTb:F1}/{unit.ArrayAllocatedTb:F1} TB quota";
+            string pwrSub = $"{unit.Specs.IdleWatts:F0}–{unit.Specs.PeakLoadWatts:F0} W range";
+
             MsrImGuiWidgets.KpiStrip(
-                new MsrKpiItem("UNIT SAN CAPACITY", MsrHardwareSpecs.FormatStorageTb(unit.Specs.StorageTb), capSub, capAccent),
-                new MsrKpiItem("UNIT THROUGHPUT", $"{unit.Specs.StorageThroughputGbps:F1} GB/s", ioSub, MsrImGuiStyle.AccentCyan),
-                new MsrKpiItem("GROUP SAN POOL", poolVal, poolSub, poolAccent),
+                new MsrKpiItem("VDEV & USABLE", MsrHardwareSpecs.FormatStorageTb(uUsable), $"{geomCompact} · {healthCompact}", uArrAccent),
+                new MsrKpiItem("VDEV I/O", $"{unit.ArrayLiveIoGbps:F1} / {uEffIo:F1} GB/s", ioSub, MsrImGuiStyle.AccentCyan),
+                new MsrKpiItem("ZPOOL & ZVOLs", $"{unit.ArrayHostedVolumeCount} zvol", lunSub, poolAccent),
                 new MsrKpiItem("POWER DRAW",
                     unitActive ? $"{MsrHardwareSpecs.FormatPower(liveWatts)} live" : $"{MsrHardwareSpecs.FormatPower(unit.Specs.IdleWatts)} idle",
-                    $"Idle {MsrHardwareSpecs.FormatPower(unit.Specs.IdleWatts)} · Peak {MsrHardwareSpecs.FormatPower(unit.Specs.PeakLoadWatts)}",
+                    pwrSub,
                     unitActive ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted));
+
+            if (grp != null)
+            {
+                ImGui.Spacing();
+                DrawStorageMaintenanceCard(ctx, snap, parentRack, unit, grp);
+            }
+            else if (!ctx.ViewOnly)
+            {
+                ImGui.Spacing();
+                DrawStorageMaintenanceCard(ctx, snap, parentRack, unit, null);
+            }
 
             ImGui.Spacing();
             MsrServerBaySchematics.DrawStorageDriveBays(unit, unitActive, uLoad);
@@ -940,6 +957,219 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.SectionHeader("LIVE GROUP SAN TELEMETRY", sanHint, MsrImGuiStyle.UnitStorage);
                 MsrResourcePoolBars.DrawGroupSanTelemetryBars("##UnitSanLiveTbl", grp, alloc, customerTransferGBps, totalTransferGBps);
             }
+        }
+
+        private static void DrawStorageMaintenanceCard(
+            MsrConsoleContext ctx,
+            MsrNetworkSnapshot snap,
+            MsrRackSnapshot parentRack,
+            MsrUnitSnapshot unit,
+            MsrGroupSnapshot grp)
+        {
+            MsrHostMaintenanceState state = unit.MaintenanceState;
+            bool isStandby = state == MsrHostMaintenanceState.Active &&
+                             parentRack != null && parentRack.IsOnline && !parentRack.IsHalted &&
+                             unit.ArrayIsNvmeStandby;
+            Vector4 cardAccent = state == MsrHostMaintenanceState.InMaintenance ? MsrImGuiStyle.StatusWarn
+                               : state == MsrHostMaintenanceState.Draining ? MsrImGuiStyle.AccentCyan
+                               : isStandby ? MsrImGuiStyle.AccentCyan
+                               : MsrImGuiStyle.UnitStorage;
+            string badgeTxt = state == MsrHostMaintenanceState.InMaintenance ? "IN MAINTENANCE"
+                            : state == MsrHostMaintenanceState.Draining ? "DRAINING ZVOLs"
+                            : isStandby ? "NVMe STANDBY"
+                            : "ACTIVE VDEV";
+
+            MsrImGuiWidgets.FramedCard(
+                $"StorMaintCard_{unit.ReferenceId}",
+                MsrImGuiStyle.CardBg,
+                MsrImGuiStyle.BorderSubtle,
+                cardAccent,
+                4f,
+                padR =>
+                {
+                    float availW = Mathf.Max(140f, ImGui.GetContentRegionAvail().x - padR);
+                    MsrRack12U anchorRack = parentRack?.RackRef;
+                    float sp = ImGui.GetStyle().ItemSpacing.x;
+                    bool showManageBtn = grp != null;
+                    string manageLbl = "zpool & VDEVs ->##InspOpenVeStor";
+                    float manageW = showManageBtn ? MsrImGuiWidgets.MeasureButtonWidth(manageLbl) + sp : 0f;
+
+                    if (state == MsrHostMaintenanceState.Active)
+                    {
+                        string btnLbl = "Enter Maintenance##StorMaintEnter";
+                        float btnW = !ctx.ViewOnly ? MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f : 0f;
+                        float rightW = manageW + btnW;
+
+                        MsrImGuiWidgets.Badge(badgeTxt, cardAccent);
+                        float leftBadgesW = MsrImGuiWidgets.MeasureBadgeWidth(badgeTxt);
+                        if (unit.ArrayRebuildingBayIndex >= 0 || unit.ArrayHealth == MsrArrayHealth.Rebuilding)
+                        {
+                            string rebBadge = unit.ArrayRebuildingBayIndex == MsrStorageArrayState.VdevFormatInitIndex
+                                ? $"INIT {unit.ArrayRebuildProgress01 * 100f:F0}%"
+                                : $"RESLV {unit.ArrayRebuildProgress01 * 100f:F0}%";
+                            ImGui.SameLine(0f, 6f);
+                            MsrImGuiWidgets.Badge(rebBadge, MsrImGuiStyle.AccentCyan);
+                            leftBadgesW += 6f + MsrImGuiWidgets.MeasureBadgeWidth(rebBadge);
+                        }
+                        ImGui.SameLine();
+
+                        bool hasLuns = unit.ArrayHostedVolumeCount > 0 || unit.ArrayAllocatedTb > 0.01f;
+                        string note = (grp != null && grp.OnlineActiveStorageCount >= 2 && hasLuns)
+                                ? "Sibling VDEVs online — Maintenance live-evacuates ZVOL stripes across the zpool."
+                                : hasLuns
+                                    ? "Sole VDEV shelf — Maintenance quiesces ZVOLs for safe SSD swap."
+                                    : "0 ZVOL blocks — safe for instant Maintenance or SSD swap.";
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.TextSecondary,
+                            note,
+                            Mathf.Max(50f, availW - leftBadgesW - rightW - 26f));
+
+                        if (rightW > 0f)
+                        {
+                            ImGui.SameLine();
+                            MsrImGuiWidgets.AlignRight(rightW + padR, minGap: 8f);
+                            if (showManageBtn)
+                            {
+                                if (MsrImGuiWidgets.Button(manageLbl, MsrImGuiStyle.TonePrimary))
+                                {
+                                    ctx.OpenCluster(unit.GroupName, MsrVeNodeKind.ClusterStorage, snap.ScopeId);
+                                    MsrDatacenterConsole.SetPreviewSelectedStorageServer(unit.ReferenceId, unit.GroupName);
+                                }
+                                if (!ctx.ViewOnly) ImGui.SameLine();
+                            }
+                            if (!ctx.ViewOnly && ctx.ControlButton(btnLbl, MsrImGuiStyle.ToneOrange))
+                            {
+                                if (ctx.Motherboard != null)
+                                    ctx.Motherboard.SendSetHostMaintenance(anchorRack, unit.ReferenceId, enter: true);
+                                else if (MsrUiRuntime.IsPreviewMode)
+                                    MsrHypervisorEngine.SetHostMaintenance(unit.ReferenceId, enter: true, unit.GroupName, out _);
+                                ctx.RequestRefresh();
+                            }
+                        }
+                    }
+                    else if (state == MsrHostMaintenanceState.Draining)
+                    {
+                        string btnLbl = "Cancel Drain##StorMaintCancel";
+                        float btnW = !ctx.ViewOnly ? MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f : 0f;
+                        float rightW = manageW + btnW;
+
+                        MsrImGuiWidgets.Badge(badgeTxt, cardAccent);
+                        ImGui.SameLine();
+                        string drainDesc = $"Evacuating ZVOL stripes to sibling VDEV shelves... {unit.MaintenanceDrainProgress01 * 100f:F0}%";
+                        MsrImGuiWidgets.TextEllipsis(
+                            MsrImGuiStyle.AccentCyan,
+                            drainDesc,
+                            Mathf.Max(80f, availW - MsrImGuiWidgets.MeasureBadgeWidth(badgeTxt) - rightW - 22f));
+
+                        if (rightW > 0f)
+                        {
+                            ImGui.SameLine();
+                            MsrImGuiWidgets.AlignRight(rightW + padR, minGap: 8f);
+                            if (showManageBtn)
+                            {
+                                if (MsrImGuiWidgets.Button(manageLbl, MsrImGuiStyle.TonePrimary))
+                                {
+                                    ctx.OpenCluster(unit.GroupName, MsrVeNodeKind.ClusterStorage, snap.ScopeId);
+                                    MsrDatacenterConsole.SetPreviewSelectedStorageServer(unit.ReferenceId, unit.GroupName);
+                                }
+                                if (!ctx.ViewOnly) ImGui.SameLine();
+                            }
+                            if (!ctx.ViewOnly && ctx.ControlButton(btnLbl, MsrImGuiStyle.ToneDark))
+                            {
+                                if (ctx.Motherboard != null)
+                                    ctx.Motherboard.SendSetHostMaintenance(anchorRack, unit.ReferenceId, enter: false);
+                                else if (MsrUiRuntime.IsPreviewMode)
+                                    MsrHypervisorEngine.SetHostMaintenance(unit.ReferenceId, enter: false, unit.GroupName, out _);
+                                ctx.RequestRefresh();
+                            }
+                        }
+
+                        ImGui.Spacing();
+                        MsrImGuiWidgets.UsageBar(unit.MaintenanceDrainProgress01, drainDesc, MsrImGuiStyle.AccentCyan);
+                    }
+                    else
+                    {
+                        string btnLbl = "Exit Maintenance##StorMaintExit";
+                        float btnW = !ctx.ViewOnly ? MsrImGuiWidgets.MeasureButtonWidth(btnLbl) + 4f : 0f;
+                        float rightW = manageW + btnW;
+                        bool hasQuiesced = unit.ArrayHostedVolumeCount > 0 || unit.ArrayAllocatedTb > 0.01f;
+
+                        MsrImGuiWidgets.Badge(badgeTxt, cardAccent);
+                        ImGui.SameLine();
+                        MsrImGuiWidgets.TextEllipsis(
+                            hasQuiesced ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusOk,
+                            hasQuiesced
+                                ? "VOLUMES QUIESCED — Safe to hot-swap SSDs (re-insert healthy drives before resuming)"
+                                : "SAFE FOR SSD HOT-SWAP, ZFS RECONFIGURE & WRENCH REMOVAL — 0 Hosted Volumes",
+                            Mathf.Max(80f, availW - MsrImGuiWidgets.MeasureBadgeWidth(badgeTxt) - rightW - 22f));
+
+                        if (rightW > 0f)
+                        {
+                            ImGui.SameLine();
+                            MsrImGuiWidgets.AlignRight(rightW + padR, minGap: 8f);
+                            if (showManageBtn)
+                            {
+                                if (MsrImGuiWidgets.Button(manageLbl, MsrImGuiStyle.TonePrimary))
+                                {
+                                    ctx.OpenCluster(unit.GroupName, MsrVeNodeKind.ClusterStorage, snap.ScopeId);
+                                    MsrDatacenterConsole.SetPreviewSelectedStorageServer(unit.ReferenceId, unit.GroupName);
+                                }
+                                if (!ctx.ViewOnly) ImGui.SameLine();
+                            }
+                            if (!ctx.ViewOnly && ctx.ControlButton(btnLbl, MsrImGuiStyle.ToneOk))
+                            {
+                                if (ctx.Motherboard != null)
+                                    ctx.Motherboard.SendSetHostMaintenance(anchorRack, unit.ReferenceId, enter: false);
+                                else if (MsrUiRuntime.IsPreviewMode)
+                                    MsrHypervisorEngine.SetHostMaintenance(unit.ReferenceId, enter: false, unit.GroupName, out _);
+                                ctx.RequestRefresh();
+                            }
+                        }
+                    }
+
+                    if (unit.ArrayHealth == MsrArrayHealth.Offline)
+                    {
+                        ImGui.Spacing();
+                        bool canReinit = !ctx.ViewOnly && unit.FailedDriveCount == 0 && unit.HealthySsdCount > 0;
+                        string faultDesc = unit.FailedDriveCount > 0
+                            ? $"VDEV FAULTED: Pull {unit.FailedDriveCount} failed (0% SMART) SSD(s) and install healthy replacements."
+                            : unit.HealthySsdCount == 0
+                                ? "VDEV FAULTED: Insert healthy Enterprise SSDs into front bays to initialize a fresh VDEV."
+                                : $"VDEV FAULTED: Format the {unit.HealthySsdCount} seated healthy SSD(s) as a fresh VDEV (affected ZVOLs require WAN Resync).";
+                        MsrKit.Callout("##InspFaultCallout", MsrTone.Danger, "VDEV FAULTED", faultDesc);
+                        if (canReinit)
+                        {
+                            ImGui.Spacing();
+                            if (ctx.ControlButton($"Reinitialize VDEV ({unit.HealthySsdCount} SSDs)##InspReinitVdev", MsrImGuiStyle.ToneOrange))
+                            {
+                                if (!ctx.GuardPreviewMutation($"Reinitialize VDEV on {unit.DisplayName}"))
+                                {
+                                    string cleanPool = MsrStorageArrayMath.SanitizePoolName(unit.ArrayPoolName);
+                                    MsrRaidMode topo = grp != null
+                                        ? MsrHypervisorEngine.GetStoragePoolVdevMode(snap.ScopeId, grp.GroupName, cleanPool)
+                                        : unit.ArrayMode;
+                                    if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
+                                    {
+                                        ctx.Motherboard.SendStoragePoolAction(
+                                            anchorRack,
+                                            MsrStoragePoolOp.ReinitializeVdev,
+                                            unit.GroupName ?? string.Empty,
+                                            cleanPool,
+                                            MsrPlacementPolicy.Balanced,
+                                            new System.Collections.Generic.List<long> { unit.ReferenceId },
+                                            0,
+                                            topo);
+                                    }
+                                    else if (unit.UnitRef is MsrStorageServer srvReinit)
+                                    {
+                                        MsrStorageCommandService.TryReinitializeFaultedVdev(srvReinit, out _);
+                                    }
+                                    ctx.RequestRefresh();
+                                }
+                            }
+                        }
+                    }
+                });
         }
 
         private static void DrawNetworkChassisInspector(MsrConsoleContext ctx, MsrNetworkSnapshot snap, MsrRackSnapshot parentRack, MsrUnitSnapshot unit)

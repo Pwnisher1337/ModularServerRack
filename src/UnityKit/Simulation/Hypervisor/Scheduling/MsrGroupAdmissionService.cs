@@ -29,6 +29,7 @@ namespace ModularServerRack.Simulation
 
                 bool hostedHere = string.Equals(c.GroupName, groupName, StringComparison.OrdinalIgnoreCase);
                 bool migratingIn = c.Phase == MsrContractPhase.Migrating &&
+                                   (c.MigratingToScopeId == 0L || c.MigratingToScopeId == scopeId) &&
                                    string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase);
 
                 if (!hostedHere && !migratingIn) continue;
@@ -88,6 +89,30 @@ namespace ModularServerRack.Simulation
                     }
                 }
             }
+
+            // Also include cross-site incoming migrations whose AnchorRackRefId is on a remote site but MigratingToScopeId == scopeId!
+            if (scopeId > 0L)
+            {
+                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                    if (c == null || c.ContractId == excludeContractId) continue;
+                    if (c.Phase != MsrContractPhase.Migrating || c.MigratingToScopeId != scopeId) continue;
+                    if (!string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (netContracts.Contains(c)) continue;
+
+                    alloc.IncomingMigrationCount++;
+                    alloc.TotalVmCount += c.Vms.Count;
+                    alloc.CommittedCpuCores += c.TotalCpuCores;
+                    alloc.CommittedRamGb += c.TotalRamGb;
+                    alloc.CommittedGpuCores += c.TotalGpuCores;
+                    alloc.CommittedGpuVramGb += c.TotalGpuVramGb;
+                    alloc.CommittedCustomerStorageTb += c.TotalStorageTb;
+                    alloc.LiveCustomerStorageTb += c.TotalLiveStorageTb * c.MigrationFraction;
+                    alloc.CommittedStorageIoGbps += c.TotalStorageIoGbps;
+                    alloc.CommittedWanGbps += c.TotalWanGbps;
+                }
+            }
             alloc.EstimatedPeakCpuMhz = Math.Max(dayPeakMhz, Math.Max(nightPeakMhz, transitionMhz));
 
             float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, groupName);
@@ -118,21 +143,63 @@ namespace ModularServerRack.Simulation
                             alloc.WorstHostGpuDelayMs = mem.Unit.HostGpuDelayMs;
                     }
 
-                    float onlineSanTb = grpSnap.OnlineStorageTb;
-                    string sanKey = MsrHypervisorContext.MakeScopedGroupKey(scopeId, groupName);
-                    bool wasSanFull = !string.IsNullOrEmpty(sanKey) && MsrHypervisorContext.GroupSanFullActive.Contains(sanKey);
-                    if (onlineSanTb > 0.01f)
+                    bool anyArrayTracked = false;
+                    bool anyOnlineArray = false;
+                    bool anyOnlineHealthyWithFreeSpace = false;
+                    bool anyArrayFull = false;
+                    bool anyArrayHigh = false;
+                    for (int m = 0; m < grpSnap.Members.Count; m++)
                     {
-                        bool liveFull = alloc.LiveTotalStorageTb >= onlineSanTb - 0.005f ||
-                                        (wasSanFull && alloc.LiveTotalStorageTb >= onlineSanTb * 0.995f);
-                        alloc.IsSanFull = liveFull;
-                        alloc.IsSanHigh = !liveFull &&
-                                          alloc.LiveTotalStorageTb >= onlineSanTb * 0.85f &&
-                                          alloc.CommittedStorageTb > onlineSanTb + 0.05f;
+                        MsrGroupMemberSnapshot mem = grpSnap.Members[m];
+                        if (mem.Unit == null || mem.Unit.Kind != MsrUnitKind.Storage2U) continue;
+                        if (mem.Unit.MaintenanceState != MsrHostMaintenanceState.Active) continue;
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(mem.Unit.ReferenceId);
+                        if (arr != null)
+                        {
+                            anyArrayTracked = true;
+                            bool rackOk = mem.Rack != null && mem.Rack.IsOnline && !mem.Rack.IsHalted;
+                            float effUsable = arr.UsableTb > 0.01f ? arr.UsableTb : mem.Unit.Specs.StorageTb;
+                            bool arrOnline = (arr.IsOnlineThisTick || (arr.HasTelemetryFromSync && rackOk)) &&
+                                             arr.Health != MsrArrayHealth.Offline &&
+                                             arr.Health != MsrArrayHealth.Empty &&
+                                             effUsable > 0.01f;
+                            if (arrOnline)
+                            {
+                                anyOnlineArray = true;
+                                if (!arr.IsSanFull && effUsable > 0.05f && arr.LiveUsedTb < effUsable - 0.01f)
+                                    anyOnlineHealthyWithFreeSpace = true;
+                                if (arr.IsSanFull) anyArrayFull = true;
+                                if (arr.IsSanHigh) anyArrayHigh = true;
+                            }
+                        }
                     }
-                    else if (alloc.CommittedCustomerStorageTb > 0.01f)
+
+                    if (anyArrayTracked)
                     {
-                        alloc.IsSanFull = true;
+                        bool clusterSanFull = anyOnlineArray
+                            ? !anyOnlineHealthyWithFreeSpace
+                            : (alloc.CommittedCustomerStorageTb > 0.01f);
+                        alloc.IsSanFull = clusterSanFull;
+                        alloc.IsSanHigh = !clusterSanFull && (anyArrayFull || anyArrayHigh);
+                    }
+                    else
+                    {
+                        float onlineSanTb = grpSnap.OnlineStorageTb;
+                        string sanKey = MsrHypervisorContext.MakeScopedGroupKey(scopeId, groupName);
+                        bool wasSanFull = !string.IsNullOrEmpty(sanKey) && MsrHypervisorContext.GroupSanFullActive.Contains(sanKey);
+                        if (onlineSanTb > 0.01f)
+                        {
+                            bool liveFull = alloc.LiveTotalStorageTb >= onlineSanTb - 0.005f ||
+                                            (wasSanFull && alloc.LiveTotalStorageTb >= onlineSanTb * 0.995f);
+                            alloc.IsSanFull = liveFull;
+                            alloc.IsSanHigh = !liveFull &&
+                                              alloc.LiveTotalStorageTb >= onlineSanTb * 0.85f &&
+                                              alloc.CommittedStorageTb > onlineSanTb + 0.05f;
+                        }
+                        else if (alloc.CommittedCustomerStorageTb > 0.01f)
+                        {
+                            alloc.IsSanFull = true;
+                        }
                     }
                     break;
                 }
@@ -177,12 +244,24 @@ namespace ModularServerRack.Simulation
         public static float ComputeNetworkCommittedWanGbps(MsrNetworkSnapshot snap, int excludeContractId = 0)
         {
             if (snap == null) return 0f;
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
             float sum = 0f;
             List<MsrActiveContract> list = MsrHypervisorContext.GetContractsForSnapshot(snap);
             for (int i = 0; i < list.Count; i++)
             {
                 if (list[i].ContractId == excludeContractId) continue;
                 sum += list[i].TotalWanGbps;
+            }
+            if (scopeId > 0L)
+            {
+                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                    if (c == null || c.ContractId == excludeContractId) continue;
+                    if (c.Phase != MsrContractPhase.Migrating || c.MigratingToScopeId != scopeId) continue;
+                    if (!list.Contains(c))
+                        sum += c.TotalWanGbps;
+                }
             }
             return sum;
         }
@@ -191,6 +270,7 @@ namespace ModularServerRack.Simulation
             MsrNetworkSnapshot snap, string groupName, int excludeContractId = 0)
         {
             if (snap == null || string.IsNullOrEmpty(groupName)) return null;
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
             List<MsrActiveContract> list = MsrHypervisorContext.GetContractsForSnapshot(snap);
             for (int i = 0; i < list.Count; i++)
             {
@@ -199,8 +279,23 @@ namespace ModularServerRack.Simulation
                 if (!c.IsDedicatedGroup) continue;
                 if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice) continue;
                 bool inGrp = string.Equals(c.GroupName, groupName, StringComparison.OrdinalIgnoreCase);
-                bool migIn = c.Phase == MsrContractPhase.Migrating && string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase);
+                bool migIn = c.Phase == MsrContractPhase.Migrating &&
+                             (c.MigratingToScopeId == 0L || c.MigratingToScopeId == scopeId) &&
+                             string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase);
                 if (inGrp || migIn) return c;
+            }
+            if (scopeId > 0L)
+            {
+                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                    if (c == null || c.ContractId == excludeContractId || !c.IsDedicatedGroup) continue;
+                    if (c.Phase == MsrContractPhase.Migrating && c.MigratingToScopeId == scopeId &&
+                        string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return c;
+                    }
+                }
             }
             return null;
         }
@@ -209,6 +304,7 @@ namespace ModularServerRack.Simulation
             MsrNetworkSnapshot snap, string groupName, int excludeContractId)
         {
             if (snap == null || string.IsNullOrEmpty(groupName)) return false;
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
             List<MsrActiveContract> list = MsrHypervisorContext.GetContractsForSnapshot(snap);
             for (int i = 0; i < list.Count; i++)
             {
@@ -216,8 +312,23 @@ namespace ModularServerRack.Simulation
                 if (c.ContractId == excludeContractId) continue;
                 if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice) continue;
                 bool inGrp = string.Equals(c.GroupName, groupName, StringComparison.OrdinalIgnoreCase);
-                bool migIn = c.Phase == MsrContractPhase.Migrating && string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase);
+                bool migIn = c.Phase == MsrContractPhase.Migrating &&
+                             (c.MigratingToScopeId == 0L || c.MigratingToScopeId == scopeId) &&
+                             string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase);
                 if (inGrp || migIn) return true;
+            }
+            if (scopeId > 0L)
+            {
+                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                    if (c == null || c.ContractId == excludeContractId) continue;
+                    if (c.Phase == MsrContractPhase.Migrating && c.MigratingToScopeId == scopeId &&
+                        string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
             }
             return false;
         }
@@ -461,7 +572,8 @@ namespace ModularServerRack.Simulation
             MsrDiurnalProfile incomingDiurnalProfile = MsrDiurnalProfile.AlwaysOn,
             int vlanId = 1,
             bool autoCreateIsolatedVlan = false,
-            bool contractHasExternalWan = false)
+            bool contractHasExternalWan = false,
+            int vlanExcludeContractId = 0)
         {
             reason = string.Empty;
             if (snap == null)
@@ -517,9 +629,11 @@ namespace ModularServerRack.Simulation
                 return false;
             }
 
-            if (grp.OnlineStorageCount <= 0 && addStorageTb > 0f)
+            if (grp.OnlineActiveStorageCount <= 0 && addStorageTb > 0f)
             {
-                reason = "No online Storage Server in cluster";
+                reason = grp.OnlineStorageCount > 0
+                    ? "All online Storage Servers in cluster are in Maintenance Mode"
+                    : "No online Storage Server in cluster";
                 return false;
             }
 
@@ -568,7 +682,8 @@ namespace ModularServerRack.Simulation
             }
 
             bool usesWan = addWanGbps > 0.01f || requireWanForDownload || contractHasExternalWan;
-            if (!CanContractUseVlan(snap, grp.GroupName, vlanId, autoCreateIsolatedVlan, reqPinFirewall, reqBlackBoxL2, isDedicatedGroup, usesWan, excludeContractId, out reason))
+            int effVlanExclude = vlanExcludeContractId > 0 ? vlanExcludeContractId : excludeContractId;
+            if (!CanContractUseVlan(snap, grp.GroupName, vlanId, autoCreateIsolatedVlan, reqPinFirewall, reqBlackBoxL2, isDedicatedGroup, usesWan, effVlanExclude, out reason))
                 return false;
 
             MsrGroupAllocation used = ComputeGroupAllocation(snap, grp.GroupName, excludeContractId);
@@ -739,7 +854,8 @@ namespace ModularServerRack.Simulation
             string destGroup,
             int destVlanId,
             bool autoCreateIsolatedVlan,
-            out string reason)
+            out string reason,
+            string destPoolName = null)
         {
             if (contract == null)
             {
@@ -759,19 +875,29 @@ namespace ModularServerRack.Simulation
 
             if (sameCluster)
             {
-                if (!autoCreateIsolatedVlan && MsrVlanConfig.ClampVlanId(destVlanId) == MsrVlanConfig.ClampVlanId(contract.VlanId))
+                bool vlanChanged = autoCreateIsolatedVlan ||
+                                   MsrVlanConfig.ClampVlanId(destVlanId) != MsrVlanConfig.ClampVlanId(contract.VlanId);
+                bool poolChanged = destPoolName != null &&
+                                   !string.Equals(
+                                       MsrStorageArrayMath.NormalizePreferredPoolStored(contract.PreferredStoragePool),
+                                       MsrStorageArrayMath.NormalizePreferredPoolStored(destPoolName),
+                                       StringComparison.OrdinalIgnoreCase);
+                if (!vlanChanged && !poolChanged)
                 {
-                    reason = "Already on this Cluster and VLAN (pick a different VLAN or Cluster)";
+                    reason = "Already on this Cluster, VLAN, and zpool";
                     return false;
                 }
-                // Pure same-cluster VLAN re-tag: check only VLAN occupancy/isolation so players can fix a bad VLAN live
-                long scId = dstScope != 0L ? dstScope : srcScope;
-                MsrVlanConfig targetV = MsrHypervisorContext.GetSiteVlan(scId, destVlanId);
-                if (!autoCreateIsolatedVlan && targetV != null && targetV.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated &&
-                    TryFindSiteVlanOccupant(dstSnap, scId, targetV.VlanId, contract.ContractId, out MsrActiveContract occ))
+                // Pure same-cluster VLAN re-tag / zpool move: check VLAN occupancy/isolation when VLAN changes
+                if (vlanChanged)
                 {
-                    reason = $"VLAN {targetV.VlanId} ({targetV.Name}) is Isolated and occupied by '{occ.Title}'";
-                    return false;
+                    long scId = dstScope != 0L ? dstScope : srcScope;
+                    MsrVlanConfig targetV = MsrHypervisorContext.GetSiteVlan(scId, destVlanId);
+                    if (!autoCreateIsolatedVlan && targetV != null && targetV.TenancyMode == MsrVlanTenancyMode.SingleClientIsolated &&
+                        TryFindSiteVlanOccupant(dstSnap, scId, targetV.VlanId, contract.ContractId, out MsrActiveContract occ))
+                    {
+                        reason = $"VLAN {targetV.VlanId} ({targetV.Name}) is Isolated and occupied by '{occ.Title}'";
+                        return false;
+                    }
                 }
                 reason = string.Empty;
                 return true;
@@ -855,7 +981,8 @@ namespace ModularServerRack.Simulation
                 excludeContractId: 0, out reason, specs, contract.Tier, contract.Path,
                 incomingDiurnalProfile: contract.DiurnalProfile,
                 vlanId: contract.VlanId,
-                contractHasExternalWan: contract.TotalWanGbps > 0.01f || addVms > 0);
+                contractHasExternalWan: contract.TotalWanGbps > 0.01f || addVms > 0,
+                vlanExcludeContractId: contract.ContractId);
         }
     }
 }

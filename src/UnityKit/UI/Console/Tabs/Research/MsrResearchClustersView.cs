@@ -39,6 +39,7 @@ namespace ModularServerRack.UI
         }
 
         private readonly List<FederatedClusterRow> _rows = new List<FederatedClusterRow>(16);
+        private readonly List<MsrZpoolOptionInfo> _zpoolScratch = new List<MsrZpoolOptionInfo>(8);
 
         public void Reset() => _rows.Clear();
 
@@ -127,7 +128,7 @@ namespace ModularServerRack.UI
                     float rowH = Mathf.Max(MsrImGuiWidgets.FrameHeight + 12f, Mathf.Ceil(MsrImGuiWidgets.LineHeight * 2f + 10f));
                     for (int i = 0; i < _rows.Count; i++)
                     {
-                        DrawClusterRow(ctx, _rows[i], i, rowH, speedMult, ref localFeedback);
+                        DrawClusterRow(ctx, _rows[i], i, rowH, speedMult, _zpoolScratch, ref localFeedback);
                     }
                 }
                 finally
@@ -173,6 +174,7 @@ namespace ModularServerRack.UI
             int index,
             float rowH,
             float speedMult,
+            List<MsrZpoolOptionInfo> zpoolScratch,
             ref MsrTimedBanner feedback)
         {
             MsrNetworkSnapshot snap = row.SiteSnap;
@@ -209,15 +211,36 @@ namespace ModularServerRack.UI
                 else
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "Idle");
 
-                // Col 2: Hardware Pool
+                // Col 2: Hardware Pool (+ Target zpool selector for R&D Labs!)
                 ImGui.TableSetColumnIndex(2);
                 string gpuPart = grp.OnlineGpuCores > 0 ? $" · {grp.OnlineGpuCores} GPU" : string.Empty;
                 MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextSecondary,
                     $"{grp.OnlineActiveComputeHosts}/{grp.TotalRegisteredComputeHosts} Host · {grp.OnlineCpuCores} pCPU{gpuPart}");
-                MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted,
-                    grp.OnlineStorageCount > 0
-                        ? $"SAN {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} ({grp.OnlineStorageThroughputGbps:F1} GB/s)"
-                        : "No Storage Server");
+                if (isLab && row.IsTunnelUp && !ctx.ViewOnly && grp.OnlineStorageCount > 0)
+                {
+                    string rdPoolPref = MsrHypervisorEngine.GetGroupRdStoragePool(snap.ScopeId, grp.GroupName);
+                    float zpoolAvailW = Mathf.Max(130f, ImGui.GetContentRegionAvail().x - 4f);
+                    if (MsrZpoolPicker.DrawZpoolCombo(
+                            $"##RdClusZpool_{snap.ScopeId}_{index}",
+                            snap,
+                            grp,
+                            ref rdPoolPref,
+                            zpoolScratch,
+                            minWidth: Mathf.Min(185f, zpoolAvailW),
+                            maxWidth: Mathf.Min(320f, zpoolAvailW)))
+                    {
+                        MsrZpoolPicker.DispatchRdPoolChange(ctx, snap, row.AnchorRack, grp.GroupName, rdPoolPref, ref feedback);
+                    }
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint($"Select which OpenZFS Pool (zpool) within '{grp.GroupName}' hosts R&D scratch datasets.", MsrHintTone.Info, "ZPOOL");
+                }
+                else
+                {
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted,
+                        grp.OnlineStorageCount > 0
+                            ? $"ZFS {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)} ({grp.OnlineStorageThroughputGbps:F1} GB/s)"
+                            : "No 2U Storage VDEV");
+                }
 
                 // Col 3: Live Lab Fleet & Output
                 ImGui.TableSetColumnIndex(3);

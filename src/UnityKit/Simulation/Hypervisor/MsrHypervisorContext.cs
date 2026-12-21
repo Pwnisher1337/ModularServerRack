@@ -57,6 +57,16 @@ namespace ModularServerRack.Simulation
         public static readonly Dictionary<string, float> StorageWrittenGbByScopedGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         public static float DiskWearAccumSec;
 
+        // Per-server hardware storage arrays (SARR|), R&D Lab volumes (RVOL|), and per-server live load/lookup maps
+        public static readonly Dictionary<long, MsrStorageArrayState> StorageArraysByRefId = new Dictionary<long, MsrStorageArrayState>();
+        public static readonly Dictionary<string, List<MsrVolumeExtent>> RdVolumeExtentsByGroup = new Dictionary<string, List<MsrVolumeExtent>>(StringComparer.OrdinalIgnoreCase);
+        public static readonly Dictionary<long, float> StorageServerLoadByRefId = new Dictionary<long, float>();
+        public static readonly Dictionary<long, MsrStorageServer> StorageServerByRefId = new Dictionary<long, MsrStorageServer>();
+        public static readonly HashSet<long> SanFullArraysActive = new HashSet<long>();
+        public static readonly HashSet<long> RdEvacuatedStorageRefIds = new HashSet<long>();
+        public static Dictionary<string, float> PrevTickRdIoByGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        public static Dictionary<string, float> CurrTickRdIoByGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+
         // Live per-unit & per-host telemetry for Console inspection & Rack LoadFactor / IC10 calculation
         public static readonly Dictionary<long, float> UnitLoadByRefId = new Dictionary<long, float>();
         public static readonly Dictionary<long, float> HostLiveCpuMhzByRefId = new Dictionary<long, float>();
@@ -103,6 +113,8 @@ namespace ModularServerRack.Simulation
             new List<(string oldKey, string newKey, MsrVeClusterConfig cfg)>(8);
         private static readonly List<(long oldScope, MsrSiteNetworkConfig cfg)> _rebindSiteScratch =
             new List<(long oldScope, MsrSiteNetworkConfig cfg)>(8);
+        private static readonly List<(string oldKey, string newKey, List<MsrVolumeExtent> extents)> _rebindRvolScratch =
+            new List<(string oldKey, string newKey, List<MsrVolumeExtent> extents)>(8);
 
         private static readonly Stack<List<MsrVmInstance>> _vmHostListPool = new Stack<List<MsrVmInstance>>(64);
         private static readonly Stack<List<MsrHypervisorEngine.MsrRdVmEntry>> _rdGroupListPool = new Stack<List<MsrHypervisorEngine.MsrRdVmEntry>>(16);
@@ -167,6 +179,25 @@ namespace ModularServerRack.Simulation
             UnitLedFlagsByRefId = swapLed;
         }
 
+        public static void SwapRdIoBuffers()
+        {
+            var swapRdIo = PrevTickRdIoByGroup;
+            PrevTickRdIoByGroup = CurrTickRdIoByGroup;
+            CurrTickRdIoByGroup = swapRdIo;
+            CurrTickRdIoByGroup.Clear();
+        }
+
+        public static void RecordRdGroupIoGbps(string scopedGroupKey, float ioGbps)
+        {
+            if (string.IsNullOrEmpty(scopedGroupKey) || ioGbps <= 0.001f) return;
+            CurrTickRdIoByGroup[scopedGroupKey] = ioGbps;
+        }
+
+        public static float GetLastTickRdIoGbps(string scopedGroupKey)
+        {
+            return !string.IsNullOrEmpty(scopedGroupKey) && PrevTickRdIoByGroup.TryGetValue(scopedGroupKey, out float v) ? v : 0f;
+        }
+
         internal static List<MsrVmInstance> RentVmHostList()
         {
             return _vmHostListPool.Count > 0 ? _vmHostListPool.Pop() : new List<MsrVmInstance>(8);
@@ -203,6 +234,7 @@ namespace ModularServerRack.Simulation
                 WorldLoadGraceRemainingSec = Math.Max(0f, WorldLoadGraceRemainingSec - dt);
             UpdateOrbitalClockStall(dt);
             SwapUnitLedBuffers();
+            SwapRdIoBuffers();
             UnitLedFlagsByRefId.Clear();
             UnitLoadByRefId.Clear();
             HostLiveCpuMhzByRefId.Clear();
@@ -213,6 +245,8 @@ namespace ModularServerRack.Simulation
             HostGpuDelayMsByRefId.Clear();
             HostedLiveCustVmsByRefId.Clear();
             GroupSanIoDelayMsByKey.Clear();
+            StorageServerLoadByRefId.Clear();
+            StorageServerByRefId.Clear();
             ReturnPooledTickLists();
             RackWorstSlaByRefId.Clear();
             RackHasSlaIssueByRefId.Clear();
@@ -268,10 +302,36 @@ namespace ModularServerRack.Simulation
         public static void ResetAll()
         {
             ResetStateInternal(preservePrevLedsAndBeacon: false);
+            MsrHypervisorNetworkTopology.ResetCache();
+            MsrStorageVolumeScheduler.ResetScratchState();
+            UI.MsrNetworkSnapshot.ClearWallboardCache();
             MsrResearchEngine.ResetAll();
             MsrTradingEngine.ResetAll();
             MsrStoryArcService.ResetWorldProgress();
             StateRevision++;
+        }
+
+        internal static void NormalizeExtentShareWeights(List<MsrVolumeExtent> extents)
+        {
+            if (extents == null || extents.Count == 0) return;
+            if (extents.Count == 1)
+            {
+                extents[0].ShareWeight = 1.0f;
+                return;
+            }
+            float sum = 0f;
+            for (int i = 0; i < extents.Count; i++)
+                sum += Math.Max(0f, extents[i].ShareWeight);
+            if (sum <= 0.0001f)
+            {
+                float eq = 1.0f / extents.Count;
+                for (int i = 0; i < extents.Count; i++)
+                    extents[i].ShareWeight = eq;
+                return;
+            }
+            float inv = 1.0f / sum;
+            for (int i = 0; i < extents.Count; i++)
+                extents[i].ShareWeight = Math.Max(0f, extents[i].ShareWeight) * inv;
         }
 
         public static void ResetStateInternal(bool preservePrevLedsAndBeacon)
@@ -298,6 +358,14 @@ namespace ModularServerRack.Simulation
             HaDebounceByVmId.Clear();
             GroupSanFullActive.Clear();
             StorageWrittenGbByScopedGroup.Clear();
+            StorageArraysByRefId.Clear();
+            RdVolumeExtentsByGroup.Clear();
+            StorageServerLoadByRefId.Clear();
+            StorageServerByRefId.Clear();
+            SanFullArraysActive.Clear();
+            RdEvacuatedStorageRefIds.Clear();
+            PrevTickRdIoByGroup.Clear();
+            CurrTickRdIoByGroup.Clear();
             DiskWearAccumSec = 0f;
             PendingLegacyV2GroupOvercommitMigration = false;
             UnitLoadByRefId.Clear();
@@ -316,6 +384,8 @@ namespace ModularServerRack.Simulation
             HostGpuDelayMsByRefId.Clear();
             HostedLiveCustVmsByRefId.Clear();
             GroupSanIoDelayMsByKey.Clear();
+            StorageServerLoadByRefId.Clear();
+            StorageServerByRefId.Clear();
             ReturnPooledTickLists();
             RackWorstSlaByRefId.Clear();
             RackHasSlaIssueByRefId.Clear();
@@ -471,6 +541,68 @@ namespace ModularServerRack.Simulation
                 (StorageWrittenGbByScopedGroup.TryGetValue(key, out float cur) ? cur : 0f) + writtenGb;
         }
 
+        public static MsrStorageArrayState GetOrCreateStorageArray(long storageRefId)
+        {
+            if (storageRefId == 0L) return null;
+            if (!StorageArraysByRefId.TryGetValue(storageRefId, out MsrStorageArrayState arr))
+            {
+                arr = new MsrStorageArrayState
+                {
+                    StorageRefId = storageRefId,
+                    Mode = MsrRaidMode.Jbod,
+                    Health = MsrArrayHealth.Empty
+                };
+                StorageArraysByRefId[storageRefId] = arr;
+            }
+            return arr;
+        }
+
+        public static MsrStorageArrayState GetStorageArrayState(long storageRefId)
+        {
+            if (storageRefId == 0L) return null;
+            return StorageArraysByRefId.TryGetValue(storageRefId, out MsrStorageArrayState arr) ? arr : null;
+        }
+
+        public static bool HasStorageAllocatedVolumes(long storageRefId)
+        {
+            if (storageRefId == 0L) return false;
+            if (StorageArraysByRefId.TryGetValue(storageRefId, out MsrStorageArrayState arr) &&
+                (arr.AllocatedTb > 0.01f || arr.HostedVolumeCount > 0))
+                return true;
+
+            for (int i = 0; i < ActiveContracts.Count; i++)
+            {
+                MsrActiveContract c = ActiveContracts[i];
+                for (int e = 0; e < c.VolumeExtents.Count; e++)
+                {
+                    MsrVolumeExtent ext = c.VolumeExtents[e];
+                    if (ext.NeedsResync) continue;
+                    if (ext.StorageRefId == storageRefId || ext.MovingToStorageRefId == storageRefId)
+                        return true;
+                }
+                for (int e = 0; e < c.MigrationDestExtents.Count; e++)
+                {
+                    MsrVolumeExtent ext = c.MigrationDestExtents[e];
+                    if (ext.NeedsResync) continue;
+                    if (ext.StorageRefId == storageRefId || ext.MovingToStorageRefId == storageRefId)
+                        return true;
+                }
+            }
+
+            foreach (var kv in RdVolumeExtentsByGroup)
+            {
+                List<MsrVolumeExtent> list = kv.Value;
+                if (list == null) continue;
+                for (int e = 0; e < list.Count; e++)
+                {
+                    if (list[e].NeedsResync) continue;
+                    if (list[e].StorageRefId == storageRefId || list[e].MovingToStorageRefId == storageRefId)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         public static List<MsrVmInstance> GetHostedVms(long computeUnitRefId)
         {
             if (VmsByHostRefId.TryGetValue(computeUnitRefId, out var list))
@@ -500,7 +632,9 @@ namespace ModularServerRack.Simulation
         {
             ActiveRdVms.Add(entry);
 
-            string grpKey = MakeScopedGroupKey(entry.ScopeId, entry.GroupName);
+            string grpKey = !string.IsNullOrEmpty(entry.ScopedGroupKey)
+                ? entry.ScopedGroupKey
+                : MakeScopedGroupKey(entry.ScopeId, entry.GroupName);
             if (!string.IsNullOrEmpty(grpKey))
             {
                 if (!RdVmsByGroup.TryGetValue(grpKey, out var gList))
@@ -836,6 +970,38 @@ namespace ModularServerRack.Simulation
             }
             _rebindSiteScratch.Clear();
 
+            _rebindRvolScratch.Clear();
+            foreach (var kv in RdVolumeExtentsByGroup)
+            {
+                if (TryExtractScopeIdFromKey(kv.Key, out long ks) &&
+                    ks > 0L && ks != resolvedScopeId && memberRackIds.Contains(ks) &&
+                    TryParseScopedGroupKey(kv.Key, out _, out string grp))
+                {
+                    string newKey = MakeScopedGroupKey(resolvedScopeId, grp);
+                    if (!string.IsNullOrEmpty(newKey) && !string.Equals(kv.Key, newKey, StringComparison.OrdinalIgnoreCase))
+                        _rebindRvolScratch.Add((kv.Key, newKey, kv.Value));
+                }
+            }
+            for (int i = 0; i < _rebindRvolScratch.Count; i++)
+            {
+                var move = _rebindRvolScratch[i];
+                RdVolumeExtentsByGroup.Remove(move.oldKey);
+                if (RdVolumeExtentsByGroup.TryGetValue(move.newKey, out List<MsrVolumeExtent> existingList))
+                {
+                    if (move.extents != null)
+                    {
+                        existingList.AddRange(move.extents);
+                        NormalizeExtentShareWeights(existingList);
+                    }
+                }
+                else
+                {
+                    RdVolumeExtentsByGroup[move.newKey] = move.extents;
+                }
+                changed = true;
+            }
+            _rebindRvolScratch.Clear();
+
             if (changed) StateRevision++;
         }
 
@@ -865,14 +1031,25 @@ namespace ModularServerRack.Simulation
                 dst.Role = MsrClusterRole.Production;
             if (dst.ColorIndex < 0 && src.ColorIndex >= 0)
                 dst.ColorIndex = NormalizeClusterColorIndex(src.ColorIndex);
+            if (string.IsNullOrEmpty(dst.RdPreferredPool) && !string.IsNullOrEmpty(src.RdPreferredPool))
+                dst.RdPreferredPool = MsrStorageArrayMath.NormalizePreferredPoolStored(src.RdPreferredPool);
+            for (int i = 0; i < src.StoragePools.Count; i++)
+            {
+                MsrStoragePoolConfig sp = src.StoragePools[i];
+                if (sp != null && !string.IsNullOrEmpty(sp.PoolName) && dst.FindStoragePool(sp.PoolName) == null)
+                    dst.UpsertStoragePool(sp.PoolName, sp.Policy, sp.VdevMode);
+            }
         }
 
         private static MsrVeClusterConfig CloneClusterConfig(MsrVeClusterConfig src)
         {
-            return new MsrVeClusterConfig
+            var copy = new MsrVeClusterConfig
             {
                 OvercommitRatio = NormalizeOvercommitRatio(src.OvercommitRatio),
                 PlacementPolicy = src.PlacementPolicy,
+                DefaultStoragePolicy = MsrPlacementPolicy.Balanced,
+                DefaultPoolVdevMode = src.DefaultPoolVdevMode,
+                RdPreferredPool = MsrStorageArrayMath.NormalizePreferredPoolStored(src.RdPreferredPool),
                 SanThinRatio = NormalizeSanThinRatio(src.SanThinRatio),
                 HaPolicy = src.HaPolicy,
                 DrsMode = src.DrsMode,
@@ -880,6 +1057,13 @@ namespace ModularServerRack.Simulation
                 ColorIndex = NormalizeClusterColorIndex(src.ColorIndex),
                 DrsCooldownRemainingSec = src.DrsCooldownRemainingSec
             };
+            for (int i = 0; i < src.StoragePools.Count; i++)
+            {
+                MsrStoragePoolConfig sp = src.StoragePools[i];
+                if (sp != null && !string.IsNullOrEmpty(sp.PoolName))
+                    copy.UpsertStoragePool(sp.PoolName, sp.Policy, sp.VdevMode);
+            }
+            return copy;
         }
 
         public static void OnRackDestroying(MsrRack12U dyingRack)
@@ -911,6 +1095,11 @@ namespace ModularServerRack.Simulation
                     ActiveContracts[i].AnchorRackRefId = nextScopeId;
                     changed = true;
                 }
+                if (ActiveContracts[i].MigratingToScopeId == dyingRack.ReferenceId)
+                {
+                    ActiveContracts[i].MigratingToScopeId = nextScopeId;
+                    changed = true;
+                }
             }
 
             var cfgToMove = new List<(string oldKey, string newKey, MsrVeClusterConfig cfg)>();
@@ -926,8 +1115,36 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < cfgToMove.Count; i++)
             {
                 ClusterConfigs.Remove(cfgToMove[i].oldKey);
-                if (!ClusterConfigs.ContainsKey(cfgToMove[i].newKey))
+                if (ClusterConfigs.TryGetValue(cfgToMove[i].newKey, out MsrVeClusterConfig existingCfg))
+                    MergeClusterConfigsStrict(existingCfg, cfgToMove[i].cfg);
+                else
                     ClusterConfigs[cfgToMove[i].newKey] = cfgToMove[i].cfg;
+                changed = true;
+            }
+
+            var rvolToMove = new List<(string oldKey, string newKey, List<MsrVolumeExtent> extents)>();
+            foreach (var kv in RdVolumeExtentsByGroup)
+            {
+                if (TryParseScopedGroupKey(kv.Key, out long ks, out string grp) && ks == dyingRack.ReferenceId)
+                {
+                    string newKey = MakeScopedGroupKey(nextScopeId, grp);
+                    if (!string.IsNullOrEmpty(newKey) && !string.Equals(kv.Key, newKey, StringComparison.OrdinalIgnoreCase))
+                        rvolToMove.Add((kv.Key, newKey, kv.Value));
+                }
+            }
+            for (int i = 0; i < rvolToMove.Count; i++)
+            {
+                RdVolumeExtentsByGroup.Remove(rvolToMove[i].oldKey);
+                if (rvolToMove[i].extents == null || rvolToMove[i].extents.Count == 0) continue;
+                if (RdVolumeExtentsByGroup.TryGetValue(rvolToMove[i].newKey, out List<MsrVolumeExtent> existingRvol))
+                {
+                    existingRvol.AddRange(rvolToMove[i].extents);
+                    NormalizeExtentShareWeights(existingRvol);
+                }
+                else
+                {
+                    RdVolumeExtentsByGroup[rvolToMove[i].newKey] = rvolToMove[i].extents;
+                }
                 changed = true;
             }
 
@@ -953,15 +1170,18 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < ActiveContracts.Count; i++)
             {
                 MsrActiveContract c = ActiveContracts[i];
-                if (networkRackIds != null && c.AnchorRackRefId != 0L && !networkRackIds.Contains(c.AnchorRackRefId))
-                    continue;
-                if (string.Equals(c.GroupName, cleanOld, StringComparison.OrdinalIgnoreCase))
+                bool onRenamedNetwork = networkRackIds == null || c.AnchorRackRefId == 0L || networkRackIds.Contains(c.AnchorRackRefId);
+                if (onRenamedNetwork && string.Equals(c.GroupName, cleanOld, StringComparison.OrdinalIgnoreCase))
                 {
                     c.GroupName = cleanNew;
                     changed = true;
                 }
-                if (!string.IsNullOrEmpty(c.MigratingToGroup) &&
-                    string.Equals(c.MigratingToGroup, cleanOld, StringComparison.OrdinalIgnoreCase))
+                bool migTargetsRenamedNetwork = !string.IsNullOrEmpty(c.MigratingToGroup) &&
+                    string.Equals(c.MigratingToGroup, cleanOld, StringComparison.OrdinalIgnoreCase) &&
+                    ((c.MigratingToScopeId == 0L && onRenamedNetwork) ||
+                     (scopeId > 0L && c.MigratingToScopeId == scopeId) ||
+                     (networkRackIds != null && c.MigratingToScopeId > 0L && networkRackIds.Contains(c.MigratingToScopeId)));
+                if (migTargetsRenamedNetwork)
                 {
                     c.MigratingToGroup = cleanNew;
                     changed = true;
@@ -992,6 +1212,12 @@ namespace ModularServerRack.Simulation
             }
             GroupSanFullActive.Remove(oldScoped);
             GroupSanFullActive.Remove(legacyOld);
+            if (RdVolumeExtentsByGroup.TryGetValue(oldScoped, out List<MsrVolumeExtent> movedRvol))
+            {
+                RdVolumeExtentsByGroup.Remove(oldScoped);
+                RdVolumeExtentsByGroup[newScoped] = movedRvol;
+                changed = true;
+            }
 
             MsrResearchEngine.OnGroupRenamed(scopeId, cleanOld, cleanNew);
             if (changed) StateRevision++;
@@ -1004,6 +1230,8 @@ namespace ModularServerRack.Simulation
             string scopedKey = MakeScopedGroupKey(scopeId, clean);
             bool changed = ClusterConfigs.Remove(scopedKey);
             GroupSanFullActive.Remove(scopedKey);
+            if (RdVolumeExtentsByGroup.Remove(scopedKey))
+                changed = true;
             string legacy = MakeScopedGroupKey(0L, clean);
             GroupSanFullActive.Remove(legacy);
             if (scopeId > 0L && ClusterConfigs.TryGetValue(legacy, out MsrVeClusterConfig legacyCfg))
@@ -1130,7 +1358,7 @@ namespace ModularServerRack.Simulation
         internal static MsrVlanConfig GetSiteVlan(long scopeId, int vlanId)
         {
             MsrSiteNetworkConfig cfg = FindSiteNetworkConfig(scopeId);
-            return cfg != null ? cfg.GetVlan(vlanId) : MsrVlanConfig.CreateDefault();
+            return cfg != null ? cfg.GetVlan(vlanId) : MsrVlanConfig.DefaultReadOnly;
         }
 
         internal static MsrVeClusterConfig FindClusterConfig(long scopeId, string groupName)
@@ -1217,6 +1445,161 @@ namespace ModularServerRack.Simulation
         {
             MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
             return cfg != null ? cfg.PlacementPolicy : MsrHypervisorEngine.DefaultPlacementPolicy;
+        }
+
+        public static MsrPlacementPolicy GetStoragePoolPolicy(long scopeId, string groupName, string poolName)
+        {
+            return MsrPlacementPolicy.Balanced; // Pure OpenZFS dynamic striping across active VDEVs
+        }
+
+        public static MsrRaidMode GetStoragePoolVdevMode(long scopeId, string groupName, string poolName)
+        {
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
+            if (cfg != null)
+                return cfg.GetStoragePoolVdevMode(poolName);
+            return MsrRaidMode.Raid5; // OpenZFS default: RAIDZ1
+        }
+
+        public static bool SetStoragePoolVdevMode(long scopeId, string groupName, string poolName, MsrRaidMode vdevMode)
+        {
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, groupName);
+            if (cfg == null) return false;
+            if (MsrStorageArrayMath.IsDefaultPoolName(poolName))
+            {
+                cfg.DefaultPoolVdevMode = vdevMode;
+            }
+            else
+            {
+                if (cfg.UpsertStoragePool(poolName, MsrPlacementPolicy.Balanced, vdevMode) == null)
+                    return false;
+            }
+            StateRevision++;
+            return true;
+        }
+
+        public static bool SetStoragePoolPolicy(long scopeId, string groupName, string poolName, MsrPlacementPolicy policy)
+        {
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, groupName);
+            if (cfg == null) return false;
+            if (!MsrStorageArrayMath.IsDefaultPoolName(poolName))
+            {
+                if (cfg.UpsertStoragePool(poolName, MsrPlacementPolicy.Balanced) == null)
+                    return false;
+            }
+            StateRevision++;
+            return true;
+        }
+
+        public static string GetGroupRdStoragePool(long scopeId, string groupName)
+        {
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
+            return cfg != null ? MsrStorageArrayMath.NormalizePreferredPoolStored(cfg.RdPreferredPool) : string.Empty;
+        }
+
+        public static bool SetGroupRdStoragePool(long scopeId, string groupName, string rawPoolName)
+        {
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, groupName);
+            if (cfg == null) return false;
+            string norm = MsrStorageArrayMath.NormalizePreferredPoolStored(rawPoolName);
+            if (!string.IsNullOrEmpty(norm) && !MsrStorageArrayMath.IsDefaultPoolName(norm) && cfg.FindStoragePool(norm) == null)
+            {
+                if (cfg.UpsertStoragePool(norm, MsrPlacementPolicy.Balanced, cfg.DefaultPoolVdevMode) == null)
+                    return false;
+            }
+            if (!string.Equals(cfg.RdPreferredPool ?? string.Empty, norm, StringComparison.OrdinalIgnoreCase))
+            {
+                cfg.RdPreferredPool = norm;
+                StateRevision++;
+            }
+            return true;
+        }
+
+        public static bool DeleteStoragePool(long scopeId, string groupName, string poolName)
+        {
+            string cleanPool = MsrStorageArrayMath.SanitizePoolName(poolName);
+            if (string.IsNullOrEmpty(cleanPool)) return false;
+
+            bool changed = false;
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
+            if (cfg != null)
+            {
+                if (cfg.RemoveStoragePool(cleanPool))
+                    changed = true;
+                if (string.Equals(cfg.RdPreferredPool, cleanPool, StringComparison.OrdinalIgnoreCase))
+                {
+                    cfg.RdPreferredPool = string.Empty;
+                    changed = true;
+                }
+            }
+
+            // Strictly scope pool deletion to (scopeId, groupName) so identically named clusters/zpools on other Sites are untouched!
+            HashSet<long> scopeRackIds = null;
+            if (scopeId > 0L)
+            {
+                scopeRackIds = new HashSet<long>();
+                foreach (MsrRack12U r in MsrRack12U.ActiveRacks)
+                {
+                    if (r == null || r.IsBeingDestroyed || r.IsCursor) continue;
+                    if (GetNetworkScopeId(r.DataCableNetwork, r) == scopeId)
+                        scopeRackIds.Add(r.ReferenceId);
+                }
+            }
+
+            foreach (MsrRack12U r in MsrRack12U.ActiveRacks)
+            {
+                if (r == null || r.IsBeingDestroyed || r.IsCursor || r.RailBoard?.Structures == null) continue;
+                if (scopeId > 0L && GetNetworkScopeId(r.DataCableNetwork, r) != scopeId) continue;
+                var structs = r.RailBoard.Structures;
+                for (int si = 0; si < structs.Count; si++)
+                {
+                    if (!(structs[si] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                    if (!string.Equals(MsrServerGroups.SanitizeGroupName(srv.GroupName), groupName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (StorageArraysByRefId.TryGetValue(srv.ReferenceId, out MsrStorageArrayState arr) && arr != null)
+                    {
+                        if (string.Equals(arr.PoolName, cleanPool, StringComparison.OrdinalIgnoreCase))
+                        {
+                            arr.PoolName = string.Empty;
+                            changed = true;
+                        }
+                        if (arr.HasPendingPoolMove &&
+                            string.Equals(arr.PendingPoolMoveTarget, cleanPool, StringComparison.OrdinalIgnoreCase))
+                        {
+                            arr.HasPendingPoolMove = false;
+                            arr.PendingPoolMoveTarget = string.Empty;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+
+            for (int i = 0; i < ActiveContracts.Count; i++)
+            {
+                MsrActiveContract c = ActiveContracts[i];
+                if (c == null) continue;
+                bool anchorInScope = scopeId <= 0L || c.AnchorRackRefId == 0L || c.AnchorRackRefId == scopeId ||
+                                     (scopeRackIds != null && scopeRackIds.Contains(c.AnchorRackRefId));
+                if (anchorInScope &&
+                    string.Equals(c.GroupName, groupName, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(c.PreferredStoragePool, cleanPool, StringComparison.OrdinalIgnoreCase))
+                {
+                    c.PreferredStoragePool = string.Empty;
+                    changed = true;
+                }
+                bool migInScope = !string.IsNullOrEmpty(c.MigratingToGroup) &&
+                    string.Equals(c.MigratingToGroup, groupName, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(c.MigratingToPool, cleanPool, StringComparison.OrdinalIgnoreCase) &&
+                    ((c.MigratingToScopeId == 0L && anchorInScope) ||
+                     (scopeId > 0L && (c.MigratingToScopeId == scopeId || (scopeRackIds != null && scopeRackIds.Contains(c.MigratingToScopeId)))));
+                if (migInScope)
+                {
+                    c.MigratingToPool = string.Empty;
+                    changed = true;
+                }
+            }
+
+            if (changed) StateRevision++;
+            return changed;
         }
 
         public static void SetGroupPlacementPolicy(long scopeId, string groupName, MsrPlacementPolicy policy)

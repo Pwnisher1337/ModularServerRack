@@ -96,8 +96,23 @@ namespace ModularServerRack.UI
             int liveCustVms = unit.IsCompute
                 ? Math.Max(unit.HostedLiveCustVms, MsrHypervisorEngine.GetHostedLiveCustVms(unit.ReferenceId))
                 : 0;
+            bool storHasVolumes = unit.Kind == MsrUnitKind.Storage2U &&
+                                  (unit.ArrayAllocatedTb > 0.01f || unit.ArrayHostedVolumeCount > 0 ||
+                                   MsrHypervisorEngine.HasStorageAllocatedVolumes(unit.ReferenceId));
+            bool storSoleBacking = false;
+            if (unit.Kind == MsrUnitKind.Storage2U && !storHasVolumes && hasGroup)
+            {
+                MsrGroupSnapshot curGrp = MsrConsoleContext.FindGroup(snap, unit.GroupName);
+                if (curGrp != null && curGrp.OnlineStorageCount <= 1)
+                {
+                    MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, unit.GroupName);
+                    if (alloc.ActiveContractCount > 0 || alloc.RdStorageTb > 0.05f)
+                        storSoleBacking = true;
+                }
+            }
+            bool storLocked = storHasVolumes || storSoleBacking;
 
-            if (!ctx.ViewOnly && liveCustVms == 0)
+            if (!ctx.ViewOnly && liveCustVms == 0 && !storLocked)
             {
                 ImGui.SetNextItemWidth(comboOrBadgeW);
                 if (ImGui.BeginCombo("##UnitGroupCombo", comboPreview))
@@ -150,6 +165,24 @@ namespace ModularServerRack.UI
                     MsrKit.Tag(liveCustVms == 1 ? "Locked · 1 VM" : $"Locked · {liveCustVms} VM", MsrImGuiStyle.TextSecondary);
                     if (ImGui.IsItemHovered())
                         MsrImGuiWidgets.SetHoverHint($"Hosting {liveCustVms} live customer VM(s): enter Maintenance Mode (Drain) below before reassigning.", MsrHintTone.Info, "LOCK");
+                }
+                else if (storLocked)
+                {
+                    ImGui.SameLine(0f, 8f);
+                    MsrKit.CellAlignToFrame(MsrKit.PillHeight);
+                    string lockTag = storSoleBacking
+                        ? "Locked · Sole VDEV"
+                        : (unit.ArrayHostedVolumeCount > 0
+                            ? $"Locked · {unit.ArrayHostedVolumeCount} ZVOL"
+                            : "Locked · ZFS Used");
+                    MsrKit.Tag(lockTag, MsrImGuiStyle.StatusWarn);
+                    if (ImGui.IsItemHovered())
+                    {
+                        string lockHint = storSoleBacking
+                            ? $"Sole active VDEV shelf backing live data in '{unit.GroupName}' — assign a replacement 2U Storage Server first."
+                            : "Evacuate all hosted ZVOLs from this 2U VDEV Shelf in MSR-VE -> Storage before reassigning.";
+                        MsrImGuiWidgets.SetHoverHint(lockHint, MsrHintTone.Warn, "LOCKED");
+                    }
                 }
                 return;
             }

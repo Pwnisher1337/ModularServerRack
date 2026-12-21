@@ -139,6 +139,8 @@ namespace ModularServerRack.Simulation
             if (c.IsClearanceTrial)
             {
                 c.Phase = MsrContractPhase.Completed;
+                c.VolumeExtents.Clear();
+                c.MigrationDestExtents.Clear();
                 MsrTradingEngine.CompleteRouteCommissioning(c.ClearanceRouteId);
                 AwardReputation(c.Path, c.ReputationReward, countCompletion: true);
                 MsrTradingRouteDef route = MsrTradingCatalog.FindRoute(c.ClearanceRouteId);
@@ -200,6 +202,8 @@ namespace ModularServerRack.Simulation
             }
 
             c.Phase = MsrContractPhase.Completed;
+            c.VolumeExtents.Clear();
+            c.MigrationDestExtents.Clear();
             RecordHistory(
                 c,
                 succeeded: true,
@@ -267,6 +271,8 @@ namespace ModularServerRack.Simulation
         public static void CompleteBatchContract(MsrActiveContract c, List<MsrActiveContract> toRemove)
         {
             c.Phase = MsrContractPhase.Completed;
+            c.VolumeExtents.Clear();
+            c.MigrationDestExtents.Clear();
             if (c.IsClearanceTrial)
             {
                 MsrTradingEngine.CompleteRouteCommissioning(c.ClearanceRouteId);
@@ -372,6 +378,8 @@ namespace ModularServerRack.Simulation
             out int newRank)
         {
             c.Phase = MsrContractPhase.Failed;
+            c.VolumeExtents.Clear();
+            c.MigrationDestExtents.Clear();
             if (c.IsClearanceTrial)
             {
                 chargedFine = 0;

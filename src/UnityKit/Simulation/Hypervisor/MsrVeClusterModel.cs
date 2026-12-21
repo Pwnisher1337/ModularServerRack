@@ -151,6 +151,8 @@ namespace ModularServerRack.Simulation
             return s.Length == 0 ? "VLAN" : s;
         }
 
+        public static readonly MsrVlanConfig DefaultReadOnly = CreateDefault();
+
         public static MsrVlanConfig CreateDefault()
         {
             return new MsrVlanConfig
@@ -410,20 +412,106 @@ namespace ModularServerRack.Simulation
         }
     }
 
+    public sealed class MsrStoragePoolConfig
+    {
+        public string PoolName = string.Empty;
+        public MsrPlacementPolicy Policy = MsrPlacementPolicy.Balanced;
+        public MsrRaidMode VdevMode = MsrRaidMode.Raid5; // OpenZFS default: RAIDZ1
+    }
+
     /// <summary>
     /// Authoritative cluster configuration stored per (ScopeId, ClusterName), unifying overcommit,
-    /// placement policy, SAN thin provisioning, 3-node HA policy, Auto-DRS mode, and Cluster Role.
+    /// placement policy, SAN thin provisioning, 3-node HA policy, Auto-DRS mode, Cluster Role, and OpenZFS Pools (zpools).
     /// </summary>
     public sealed class MsrVeClusterConfig
     {
+        public const int MaxStoragePoolsPerCluster = 16;
+
         public int OvercommitRatio = 2;
         public MsrPlacementPolicy PlacementPolicy = MsrPlacementPolicy.Balanced;
+        public MsrPlacementPolicy DefaultStoragePolicy = MsrPlacementPolicy.Balanced;
+        public MsrRaidMode DefaultPoolVdevMode = MsrRaidMode.Raid5; // OpenZFS default: RAIDZ1
+        public string RdPreferredPool = string.Empty; // Empty = Auto zpool; "Default" = Default zpool; else named zpool
         public float SanThinRatio = 1.0f;
         public MsrClusterHaPolicy HaPolicy = MsrClusterHaPolicy.AutoQuorum;
         public MsrClusterDrsMode DrsMode = MsrClusterDrsMode.Manual;
         public MsrClusterRole Role = MsrClusterRole.Production;
         public int ColorIndex = -1; // -1 = Default/Auto; 0..15 = UI accent color (Stationeers 16-color palette)
         public float DrsCooldownRemainingSec;
+        public readonly List<MsrStoragePoolConfig> StoragePools = new List<MsrStoragePoolConfig>(4);
+
+        public MsrStoragePoolConfig FindStoragePool(string rawPoolName)
+        {
+            string clean = MsrStorageArrayMath.SanitizePoolName(rawPoolName);
+            if (string.IsNullOrEmpty(clean)) return null;
+            for (int i = 0; i < StoragePools.Count; i++)
+            {
+                if (string.Equals(StoragePools[i].PoolName, clean, StringComparison.OrdinalIgnoreCase))
+                    return StoragePools[i];
+            }
+            return null;
+        }
+
+        public MsrPlacementPolicy GetStoragePoolPolicy(string rawPoolName)
+        {
+            return MsrPlacementPolicy.Balanced; // Pure OpenZFS always stripes dynamically across active VDEVs
+        }
+
+        public MsrRaidMode GetStoragePoolVdevMode(string rawPoolName)
+        {
+            if (MsrStorageArrayMath.IsDefaultPoolName(rawPoolName))
+                return DefaultPoolVdevMode;
+            MsrStoragePoolConfig found = FindStoragePool(rawPoolName);
+            return found != null ? found.VdevMode : DefaultPoolVdevMode;
+        }
+
+        public MsrStoragePoolConfig UpsertStoragePool(string rawPoolName, MsrPlacementPolicy policy, MsrRaidMode? vdevMode = null)
+        {
+            string clean = MsrStorageArrayMath.SanitizePoolName(rawPoolName);
+            if (string.IsNullOrEmpty(clean))
+            {
+                DefaultStoragePolicy = MsrPlacementPolicy.Balanced;
+                if (vdevMode.HasValue)
+                    DefaultPoolVdevMode = vdevMode.Value;
+                return null;
+            }
+            MsrStoragePoolConfig existing = FindStoragePool(clean);
+            if (existing == null)
+            {
+                if (StoragePools.Count >= MaxStoragePoolsPerCluster)
+                    return null;
+                existing = new MsrStoragePoolConfig
+                {
+                    PoolName = clean,
+                    Policy = MsrPlacementPolicy.Balanced,
+                    VdevMode = vdevMode ?? DefaultPoolVdevMode
+                };
+                StoragePools.Add(existing);
+                StoragePools.Sort((a, b) => MsrSiteNetworkConfig.CompareNaturalNames(a.PoolName, b.PoolName));
+            }
+            else
+            {
+                existing.Policy = MsrPlacementPolicy.Balanced;
+                if (vdevMode.HasValue)
+                    existing.VdevMode = vdevMode.Value;
+            }
+            return existing;
+        }
+
+        public bool RemoveStoragePool(string rawPoolName)
+        {
+            string clean = MsrStorageArrayMath.SanitizePoolName(rawPoolName);
+            if (string.IsNullOrEmpty(clean)) return false;
+            for (int i = 0; i < StoragePools.Count; i++)
+            {
+                if (string.Equals(StoragePools[i].PoolName, clean, StringComparison.OrdinalIgnoreCase))
+                {
+                    StoragePools.RemoveAt(i);
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     public sealed class MsrHostMaintenanceRecord

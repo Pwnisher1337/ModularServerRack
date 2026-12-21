@@ -950,6 +950,9 @@ namespace ModularServerRack.UI
             ApplyHoldSubHeader(in target, $"{rackName} · U{u0 + 1:D2}–U{u0 + 2:D2}  |  Cluster: {(string.IsNullOrEmpty(cleanGrp) ? "Unassigned" : cleanGrp)}");
 
             MsrUnitCapacity unitCap = MsrHardwareSpecs.ComputeUnitCapacity(stor);
+            MsrStorageArrayState arr = MsrHypervisorEngine.GetStorageArrayState(stor.ReferenceId);
+            string raidShort = arr != null ? MsrStorageArrayMath.FormatRaidModeShort(arr.Mode) : "Stripe";
+            string arrHealthShort = arr != null ? MsrStorageArrayMath.FormatArrayHealthShort(arr.Health) : "OPTIMAL";
             int popSsds = 0;
             int healthySsds = 0;
             int warnSsds = 0;
@@ -972,11 +975,16 @@ namespace ModularServerRack.UI
                 }
             }
 
-            // Cluster-wide SAN utilization for this server's cluster
+            // ZPool-scoped SAN utilization for this server's own zpool (excluding Maintenance shelves)
+            string storPoolKey = arr != null ? MsrStorageArrayMath.SanitizePoolName(arr.PoolName) : string.Empty;
+            string storPoolDisp = string.IsNullOrEmpty(storPoolKey) ? MsrStorageArrayMath.DefaultPoolLabel : storPoolKey;
             CollectClusterStorageSummary(rack, cleanGrp, scopeId,
                 out float clusterOnlineTb, out float clusterOnlineIo, out float clusterUsedTb, out float clusterLiveTb,
-                out float clusterLiveIo, out float thinRatio, out bool sanFull, out bool sanHigh);
-            float sanDelay = string.IsNullOrEmpty(cleanGrp) ? 0f : MsrHypervisorEngine.GetGroupSanIoDelayMs(scopeId, cleanGrp);
+                out float clusterLiveIo, out float thinRatio, out bool sanFull, out bool sanHigh,
+                filterPoolName: storPoolKey);
+            float sanDelay = arr != null && arr.ArraySanIoDelayMs > 0.05f
+                ? arr.ArraySanIoDelayMs
+                : (string.IsNullOrEmpty(cleanGrp) ? 0f : MsrHypervisorEngine.GetGroupSanIoDelayMs(scopeId, cleanGrp));
 
             if (pageIndex == 0)
             {
@@ -985,7 +993,7 @@ namespace ModularServerRack.UI
                 string tbMid = clusterOnlineTb > 0.01f
                     ? $"{clusterLiveTb:F1}/{clusterOnlineTb:F1} TB Phys ({tbFrac * 100f:F0}%)"
                     : $"Local {unitCap.StorageTb:F0} TB (Assign to Cluster)";
-                SetVitalRow(ref _vitalRows[0], "SAN POOL", tbMid, $"Thin {MsrHypervisorEngine.FormatSanThinRatioShort(thinRatio)}", tbFrac, tbCol);
+                SetVitalRow(ref _vitalRows[0], "ZFS POOL", tbMid, $"Thin {MsrHypervisorEngine.FormatSanThinRatioShort(thinRatio)}", tbFrac, tbCol);
 
                 float refIo = clusterOnlineIo > 0.01f ? clusterOnlineIo : unitCap.StorageThroughputGbps;
                 float ioFrac = refIo > 0.01f ? clusterLiveIo / refIo : 0f;
@@ -1006,9 +1014,12 @@ namespace ModularServerRack.UI
                              : warnSsds > 0 ? MsrUiTheme.StatusWarn
                              : (popSsds > 0 ? MsrUiTheme.AccentCyan : MsrUiTheme.StatusWarn);
                 SetVitalRow(ref _vitalRows[2], "SSD BAYS",
-                    ssdMid,
-                    $"{unitCap.StorageTb:F0} TB Raw", (float)activeSsds / MsrStorageServer.DriveBayCount,
-                    ssdCol);
+                    $"{raidShort} {arrHealthShort} · {ssdMid}",
+                    $"{unitCap.StorageTb:F0} TB Usable", (float)activeSsds / MsrStorageServer.DriveBayCount,
+                    (arr != null && arr.Health == MsrArrayHealth.Offline) ? MsrUiTheme.StatusErr
+                    : (arr != null && arr.Health == MsrArrayHealth.Rebuilding) ? MsrUiTheme.AccentCyan
+                    : (arr != null && arr.Health == MsrArrayHealth.Degraded) ? MsrUiTheme.StatusWarn
+                    : ssdCol);
 
                 float uLoad = (online && !halted) ? MsrHypervisorEngine.GetUnitLoad(stor.ReferenceId) : 0f;
                 float estWatts = (online && !halted) ? Mathf.Lerp(unitCap.IdleWatts, unitCap.PeakLoadWatts, Mathf.Clamp01(uLoad)) : (online ? unitCap.IdleWatts : 0f);
@@ -1018,27 +1029,40 @@ namespace ModularServerRack.UI
                     unitCap.PeakLoadWatts > 1f ? estWatts / unitCap.PeakLoadWatts : 0f,
                     halted ? MsrUiTheme.StatusErr : MsrUiTheme.StatusOk);
 
+                bool vdevOffline = arr != null && arr.Health == MsrArrayHealth.Offline;
+                bool vdevFormatting = arr != null && arr.IsVdevFormatInit;
+                bool vdevResilvering = arr != null && !vdevFormatting && (arr.Health == MsrArrayHealth.Rebuilding || arr.RebuildingBayIndex >= 0);
+                bool vdevDegraded = arr != null && arr.Health == MsrArrayHealth.Degraded;
                 string line1 = string.IsNullOrEmpty(cleanGrp)
                     ? "Storage Server unassigned — Assign to an MSR-VE Cluster in Console"
-                    : $"Cluster '{cleanGrp}' Committed: {clusterUsedTb:F1} TB / Max {clusterOnlineTb * thinRatio:F1} TB (Thin {thinRatio:F1}:1)";
+                    : $"ZPool '{storPoolDisp}' ({cleanGrp}): {clusterUsedTb:F1} TB / Max {clusterOnlineTb * thinRatio:F1} TB (Thin {thinRatio:F1}:1)";
                 string line2 = halted
                     ? $"FAULT: Rack Halted ({statusTxt}) — Storage pool offline"
                     : popSsds == 0
                         ? "No SSDs installed — Slide Enterprise SSDs into the 8 front bays"
-                        : sanFull
-                            ? "CRITICAL: SAN FULL (100% Physical) — Growth & compaction stalled! Add SSDs"
-                            : failedSsds > 0
-                                ? $"CRITICAL: {failedSsds} SSD{(failedSsds == 1 ? "" : "s")} FAILED (0% SMART) — Hot-swap & recycle!"
-                                : warnSsds > 0
-                                    ? $"WARNING: {warnSsds} SSD{(warnSsds == 1 ? "" : "s")} SMART WARN (worst {worstPct}%) — Replace soon"
-                                    : sanHigh
-                                        ? "WARNING: SAN HIGH (>=85%) — Running low on physical SSD space"
-                                        : (sanDelay > 12f
-                                            ? $"SAN I/O CONTENTION (+{sanDelay:F1} ms) — Upgrade SSDs for higher GB/s"
-                                            : "Nominal All-Flash SAN Node");
-                Color line2Col = (halted || sanFull || popSsds == 0 || failedSsds > 0) ? MsrUiTheme.StatusErr
-                               : (sanHigh || warnSsds > 0 || sanDelay > 12f) ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
-                SetFaultBox((halted || sanFull || failedSsds > 0) ? MsrUiTheme.StatusErrBg : MsrUiTheme.BgPanel, line1, MsrUiTheme.TextPrimary, line2, line2Col);
+                        : vdevOffline
+                            ? $"CRITICAL: {raidShort} VDEV FAULTED — Exceeded fault tolerance! Replace SSDs & Resync"
+                            : sanFull
+                                ? "CRITICAL: ZPOOL FULL (100% Physical) — Growth & compaction stalled! Add SSDs"
+                                : failedSsds > 0
+                                    ? $"CRITICAL: {failedSsds} SSD{(failedSsds == 1 ? "" : "s")} FAILED (0% SMART) — Hot-swap & recycle!"
+                                    : vdevFormatting
+                                        ? $"INITIALIZING {raidShort} ({arr.RebuildProgress01 * 100f:F0}%) — Formatting VDEV (offline until 100%)"
+                                        : vdevResilvering
+                                            ? $"RESILVERING {raidShort} ({arr.RebuildProgress01 * 100f:F0}%) — Do not pull healthy member SSDs"
+                                            : vdevDegraded
+                                                ? $"WARNING: {raidShort} VDEV DEGRADED ({arr.ActiveLogicalFaults} fault) — Insert SSD or assign Hot Spare"
+                                                : warnSsds > 0
+                                                    ? $"WARNING: {warnSsds} SSD{(warnSsds == 1 ? "" : "s")} SMART WARN (worst {worstPct}%) — Replace soon"
+                                                    : sanHigh
+                                                        ? "WARNING: LOW CoW SLACK (>=80%) — Add 2U VDEV Shelf to zpool"
+                                                        : (sanDelay > 12f
+                                                            ? $"ZFS I/O CONTENTION (+{sanDelay:F1} ms) — Add VDEVs or upgrade SSDs"
+                                                            : "Nominal OpenZFS VDEV Shelf");
+                Color line2Col = (halted || vdevOffline || sanFull || popSsds == 0 || failedSsds > 0) ? MsrUiTheme.StatusErr
+                               : (vdevFormatting || vdevResilvering) ? MsrUiTheme.AccentCyan
+                               : (vdevDegraded || sanHigh || warnSsds > 0 || sanDelay > 12f) ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
+                SetFaultBox((halted || vdevOffline || sanFull || failedSsds > 0) ? MsrUiTheme.StatusErrBg : MsrUiTheme.BgPanel, line1, MsrUiTheme.TextPrimary, line2, line2Col);
             }
             else if (pageIndex == 1)
             {
@@ -1097,22 +1121,43 @@ namespace ModularServerRack.UI
                     {
                         MsrDriveSpec ds = MsrHardwareSpecs.GetDrive(drive.Tier);
                         int pct = drive.SmartHealthPct;
-                        if (drive.IsDriveFailed)
+                        MsrBayRole bRole = arr != null ? arr.BayRoles[b] : (drive.IsDriveFailed ? MsrBayRole.Failed : MsrBayRole.Data);
+                        string roleTag = MsrStorageArrayMath.FormatBayRoleShort(bRole);
+                        if (bRole == MsrBayRole.EvictedFailed)
                         {
                             SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.StatusErr,
-                                $"SSD {b + 1}", $"[T{drive.Tier}] FAILED 0% — Recycle",
+                                $"B{b + 1} EVICT", $"[T{drive.Tier}] Evicted 0% — Recycle",
                                 "0 TB · 0.0 GB/s");
+                        }
+                        else if (drive.IsDriveFailed)
+                        {
+                            SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.StatusErr,
+                                $"B{b + 1} FAIL", $"[T{drive.Tier}] FAILED 0% — Recycle",
+                                "0 TB · 0.0 GB/s");
+                        }
+                        else if (bRole == MsrBayRole.Rebuilding)
+                        {
+                            float rp = arr != null ? arr.RebuildProgress01 * 100f : 0f;
+                            SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.AccentCyan,
+                                $"B{b + 1} REBLD", $"[T{drive.Tier}] Rebuilding {rp:F0}%",
+                                $"{ds.CapacityTb:F0} TB · {pct}%");
+                        }
+                        else if (bRole == MsrBayRole.HotSpare)
+                        {
+                            SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.TextSecondary,
+                                $"B{b + 1} SPARE", $"[T{drive.Tier}] Hot Spare (Standby)",
+                                $"{ds.CapacityTb:F0} TB · {pct}%");
                         }
                         else if (drive.IsDriveSmartWarn)
                         {
                             SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.StatusWarn,
-                                $"SSD {b + 1}", $"[T{drive.Tier}] SMART {pct}% WARN",
+                                $"B{b + 1} {roleTag}", $"[T{drive.Tier}] SMART {pct}% WARN",
                                 $"{ds.CapacityTb:F0} TB · {pct}%");
                         }
                         else
                         {
                             SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.GetTierColor(drive.Tier),
-                                $"SSD {b + 1}", $"[T{drive.Tier}] Enterprise SSD",
+                                $"B{b + 1} {roleTag}", $"[T{drive.Tier}] Enterprise SSD",
                                 $"{ds.CapacityTb:F0} TB · {pct}%");
                         }
                     }
@@ -1831,7 +1876,8 @@ namespace ModularServerRack.UI
         private void CollectClusterStorageSummary(
             MsrRack12U targetRack, string cleanGrp, long scopeId,
             out float onlineTb, out float onlineIoGbps, out float usedTb, out float liveTb,
-            out float liveIo, out float thinRatio, out bool sanFull, out bool sanHigh)
+            out float liveIo, out float thinRatio, out bool sanFull, out bool sanHigh,
+            string filterPoolName = null)
         {
             onlineTb = 0f;
             onlineIoGbps = 0f;
@@ -1839,7 +1885,9 @@ namespace ModularServerRack.UI
             liveTb = 0f;
             liveIo = 0f;
             thinRatio = string.IsNullOrEmpty(cleanGrp) ? 1f : MsrHypervisorEngine.GetGroupSanThinRatio(scopeId, cleanGrp);
-            sanFull = !string.IsNullOrEmpty(cleanGrp) &&
+            bool poolScoped = filterPoolName != null;
+            string cleanPool = poolScoped ? MsrStorageArrayMath.SanitizePoolName(filterPoolName) : null;
+            sanFull = !poolScoped && !string.IsNullOrEmpty(cleanGrp) &&
                       MsrHypervisorContext.GroupSanFullActive.Contains(MsrHypervisorEngine.MakeScopedGroupKey(scopeId, cleanGrp));
             sanHigh = false;
             if (string.IsNullOrEmpty(cleanGrp)) return;
@@ -1856,28 +1904,51 @@ namespace ModularServerRack.UI
                     if (structs[i] is MsrStorageServer st && !st.IsBeingDestroyed &&
                         string.Equals(MsrServerGroups.SanitizeGroupName(st.GroupName), cleanGrp, StringComparison.OrdinalIgnoreCase))
                     {
+                        if (MsrHypervisorEngine.GetHostMaintenanceState(st.ReferenceId) != MsrHostMaintenanceState.Active)
+                            continue;
+
+                        MsrStorageArrayState stArr = MsrHypervisorEngine.GetStorageArrayState(st.ReferenceId);
+                        if (poolScoped)
+                        {
+                            string stPool = stArr != null ? MsrStorageArrayMath.SanitizePoolName(stArr.PoolName) : string.Empty;
+                            if (!string.Equals(stPool, cleanPool, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                        }
+
                         MsrUnitCapacity uc = MsrHardwareSpecs.ComputeUnitCapacity(st);
                         onlineTb += uc.StorageTb;
                         onlineIoGbps += uc.StorageThroughputGbps;
+                        if (poolScoped && stArr != null)
+                        {
+                            usedTb += stArr.AllocatedTb;
+                            liveTb += stArr.LiveUsedTb;
+                            liveIo += stArr.LiveIoGbps;
+                            if (stArr.IsSanFull)
+                                sanFull = true;
+                        }
                     }
                 }
             }
 
-            float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, cleanGrp);
-            usedTb += rdTb;
-            liveTb += rdTb;
-            if (MsrResearchEngine.TryGetGroupTelemetry(scopeId, cleanGrp, out MsrGroupRdTelemetry rdTel) && rdTel.RdEnabled && rdTel.FreeStorageIoGbps > 0.01f)
-                liveIo += rdTel.FreeStorageIoGbps * 0.25f;
-
-            CollectContractsForGroup(targetRack, cleanGrp, _contractScratch);
-            for (int i = 0; i < _contractScratch.Count; i++)
+            if (!poolScoped)
             {
-                MsrActiveContract c = _contractScratch[i];
-                usedTb += c.TotalStorageTb;
-                liveTb += c.TotalLiveStorageTb;
-                liveIo += c.TotalLiveStorageIoGbps;
+                float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, cleanGrp);
+                usedTb += rdTb;
+                liveTb += rdTb;
+                if (MsrResearchEngine.TryGetGroupTelemetry(scopeId, cleanGrp, out MsrGroupRdTelemetry rdTel) && rdTel.RdEnabled && rdTel.FreeStorageIoGbps > 0.01f)
+                    liveIo += rdTel.FreeStorageIoGbps * 0.25f;
+
+                CollectContractsForGroup(targetRack, cleanGrp, _contractScratch);
+                for (int i = 0; i < _contractScratch.Count; i++)
+                {
+                    MsrActiveContract c = _contractScratch[i];
+                    usedTb += c.TotalStorageTb;
+                    liveTb += c.TotalLiveStorageTb;
+                    liveIo += c.TotalLiveStorageIoGbps;
+                }
             }
-            if (!sanFull && onlineTb > 0.01f && liveTb >= onlineTb * 0.85f)
+
+            if (!sanFull && onlineTb > 0.01f && liveTb >= onlineTb * MsrStorageArrayMath.ZfsCowOptimalCeilingFrac)
                 sanHigh = true;
         }
 

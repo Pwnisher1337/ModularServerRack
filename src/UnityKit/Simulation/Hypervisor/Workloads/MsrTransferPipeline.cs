@@ -96,7 +96,22 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < activeTransfers.Count; i++)
             {
                 var (c, expVm) = activeTransfers[i];
-                float groupSanGBps = net.StorageIoByGroup.TryGetValue(c.GroupName, out float san) ? san : 0f;
+                bool hasBoundExtents = c.VolumeExtents.Count > 0;
+                float groupSanGBps;
+                bool extNeedsResync = false;
+                bool extUnreachable = false;
+                bool extSanFull = false;
+                if (hasBoundExtents)
+                {
+                    MsrStorageVolumeReconciler.ComputeExtentListSanState(
+                        c.VolumeExtents, net, c.GroupName,
+                        out extNeedsResync, out extUnreachable, out extSanFull, out _, out _, out groupSanGBps);
+                }
+                else
+                {
+                    groupSanGBps = net.StorageIoByGroup.TryGetValue(c.GroupName, out float san) ? san : 0f;
+                    extSanFull = net.SanFullGroups.Contains(c.GroupName);
+                }
 
                 if (totalWanGBps <= 0.001f)
                 {
@@ -107,21 +122,32 @@ namespace ModularServerRack.Simulation
                     continue;
                 }
 
-                if (groupSanGBps <= 0.001f)
+                if (extNeedsResync)
                 {
                     c.LastTransferRateGBps = 0f;
-                    c.TransferBottleneck = "Group SAN Offline";
-                    if (expVm != null) expVm.StatusNote = "Waiting for Group Storage";
-                    else c.HealthNote = $"Paused — no online Storage Server in '{c.GroupName}'";
+                    c.TransferBottleneck = "Volume Data Lost — Resync Required";
+                    if (expVm != null) expVm.StatusNote = "Volume Data Lost — Resync Required";
+                    else c.HealthNote = "VOLUME DATA LOST — Replace dead SSDs & Resync from WAN";
                     continue;
                 }
 
-                if ((expVm != null || c.Phase == MsrContractPhase.Downloading) && net.SanFullGroups.Contains(c.GroupName))
+                if (extUnreachable || groupSanGBps <= 0.001f)
                 {
                     c.LastTransferRateGBps = 0f;
-                    c.TransferBottleneck = "Group SAN FULL (100%)";
-                    if (expVm != null) expVm.StatusNote = "Paused — Group SAN FULL (100%)";
-                    else c.HealthNote = $"Paused — Group '{c.GroupName}' physical SAN is 100% FULL!";
+                    c.TransferBottleneck = hasBoundExtents ? "Volume Storage Server Offline" : "Group SAN Offline";
+                    if (expVm != null) expVm.StatusNote = "Waiting for Storage Server";
+                    else c.HealthNote = hasBoundExtents
+                        ? "Paused — Storage Server offline/unreachable"
+                        : $"Paused — no online Storage Server in '{c.GroupName}'";
+                    continue;
+                }
+
+                if ((expVm != null || c.Phase == MsrContractPhase.Downloading) && extSanFull)
+                {
+                    c.LastTransferRateGBps = 0f;
+                    c.TransferBottleneck = "Storage Server SAN FULL (100%)";
+                    if (expVm != null) expVm.StatusNote = "Paused — Storage Server SAN FULL (100%)";
+                    else c.HealthNote = "Paused — hosted Storage Server physical SAN is 100% FULL!";
                     continue;
                 }
 
@@ -165,8 +191,9 @@ namespace ModularServerRack.Simulation
                 net.ActiveWanTrafficGBps += rateGBps;
                 net.ActiveLanTrafficGBps += rateGBps;
                 net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curIo) ? curIo : 0f) + rateGBps;
+                MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, rateGBps);
                 if (expVm != null || c.Phase == MsrContractPhase.Downloading)
-                    MsrHypervisorContext.RecordSanWrittenGb(net.ScopeId, c.GroupName, rateGBps * dt);
+                    MsrDiskWearService.RecordContractWrittenGb(c, net, rateGBps * dt);
 
                 if (expVm != null)
                 {
@@ -281,8 +308,13 @@ namespace ModularServerRack.Simulation
                 string src = c.GroupName;
                 string dst = c.MigratingToGroup;
 
-                float srcSanGBps = net.StorageIoByGroup.TryGetValue(src, out float sIo) ? sIo : 0f;
-                float dstSanGBps = net.StorageIoByGroup.TryGetValue(dst, out float dIo) ? dIo : 0f;
+                float srcSanGBps = c.VolumeExtents.Count > 0
+                    ? GetExtentIoCap(c.VolumeExtents, net, src, out bool srcLost, out bool srcOff, out _)
+                    : (net.StorageIoByGroup.TryGetValue(src, out float sIo) ? sIo : 0f);
+                float dstSanGBps = c.MigrationDestExtents.Count > 0
+                    ? GetExtentIoCap(c.MigrationDestExtents, net, dst, out _, out bool dstOff, out bool dstFull)
+                    : (c.TotalStorageTb <= 0.01f && net.StorageIoByGroup.TryGetValue(dst, out float dIo) ? dIo : 0f);
+                bool useDstSanFull = c.MigrationDestExtents.Count > 0 ? GetExtentSanFull(c.MigrationDestExtents, net, dst) : net.SanFullGroups.Contains(dst);
 
                 if (lanTotalGBps <= 0.001f)
                 {
@@ -302,7 +334,7 @@ namespace ModularServerRack.Simulation
                     c.MigrationBottleneck = $"Dest '{dst}' Offline";
                     continue;
                 }
-                if (net.SanFullGroups.Contains(dst))
+                if (useDstSanFull)
                 {
                     c.LastMigrationRateGBps = 0f;
                     c.MigrationBottleneck = $"Dest '{dst}' SAN FULL";
@@ -323,14 +355,29 @@ namespace ModularServerRack.Simulation
                 net.ActiveLanTrafficGBps += rate;
                 net.StorageActiveIoByGroup[src] = (net.StorageActiveIoByGroup.TryGetValue(src, out float curS) ? curS : 0f) + rate;
                 net.StorageActiveIoByGroup[dst] = (net.StorageActiveIoByGroup.TryGetValue(dst, out float curD) ? curD : 0f) + rate;
-                MsrHypervisorContext.RecordSanWrittenGb(net.ScopeId, dst, rate * dt);
+                MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, rate);
+                MsrStorageVolumeReconciler.AddExtentListLiveIo(c.MigrationDestExtents, net, dst, rate);
+                MsrDiskWearService.RecordExtentListWrittenGb(c.MigrationDestExtents, net, dst, rate * dt);
 
                 if (c.MigrationDoneGb >= c.MigrationTotalGb - 0.001f)
                 {
                     // Atomic zero-downtime cutover to destination Cluster & VLAN!
                     c.GroupName = dst;
+                    c.PreferredStoragePool = MsrStorageArrayMath.NormalizePreferredPoolStored(c.MigratingToPool);
                     c.VlanId = c.MigratingToVlanId > 0 ? c.MigratingToVlanId : 1;
+                    if (c.MigrationDestExtents.Count > 0)
+                    {
+                        c.VolumeExtents.Clear();
+                        c.VolumeExtents.AddRange(c.MigrationDestExtents);
+                        c.MigrationDestExtents.Clear();
+                    }
+                    else if (c.TotalStorageTb > 0.01f)
+                    {
+                        // Never strand source-cluster extents on the destination cluster if MigrationDestExtents were absent
+                        c.VolumeExtents.Clear();
+                    }
                     c.MigratingToGroup = string.Empty;
+                    c.MigratingToPool = string.Empty;
                     c.MigratingToScopeId = 0L;
                     c.MigratingToVlanId = 1;
                     c.MigrationDoneGb = 0f;
@@ -402,8 +449,16 @@ namespace ModularServerRack.Simulation
                     continue;
                 }
 
-                float srcSanGBps = srcBucket.StorageIoByGroup.TryGetValue(srcCluster, out float sIo) ? sIo : 0f;
-                float dstSanGBps = dstBucket.StorageIoByGroup.TryGetValue(dstCluster, out float dIo) ? dIo : 0f;
+                float srcSanGBps = c.VolumeExtents.Count > 0
+                    ? GetExtentIoCap(c.VolumeExtents, srcBucket, srcCluster, out _, out _, out _)
+                    : (srcBucket.StorageIoByGroup.TryGetValue(srcCluster, out float sIo) ? sIo : 0f);
+                float dstSanGBps = c.MigrationDestExtents.Count > 0
+                    ? GetExtentIoCap(c.MigrationDestExtents, dstBucket, dstCluster, out _, out _, out _)
+                    : (c.TotalStorageTb <= 0.01f && dstBucket.StorageIoByGroup.TryGetValue(dstCluster, out float dIo) ? dIo : 0f);
+                bool dstSanFullCross = c.MigrationDestExtents.Count > 0
+                    ? GetExtentSanFull(c.MigrationDestExtents, dstBucket, dstCluster)
+                    : dstBucket.SanFullGroups.Contains(dstCluster);
+
                 if (srcSanGBps <= 0.001f)
                 {
                     c.LastMigrationRateGBps = 0f;
@@ -416,7 +471,7 @@ namespace ModularServerRack.Simulation
                     c.MigrationBottleneck = $"Dest '{dstCluster}' Offline";
                     continue;
                 }
-                if (dstBucket.SanFullGroups.Contains(dstCluster))
+                if (dstSanFullCross)
                 {
                     c.LastMigrationRateGBps = 0f;
                     c.MigrationBottleneck = $"Dest '{dstCluster}' SAN FULL";
@@ -466,7 +521,9 @@ namespace ModularServerRack.Simulation
                 dstBucket.ActiveWanTrafficGBps += rateGBps;
                 dstBucket.ActiveLanTrafficGBps += rateGBps;
                 dstBucket.StorageActiveIoByGroup[dstCluster] = (dstBucket.StorageActiveIoByGroup.TryGetValue(dstCluster, out float curDIo) ? curDIo : 0f) + rateGBps;
-                MsrHypervisorContext.RecordSanWrittenGb(dstBucket.ScopeId, dstCluster, rateGBps * dt);
+                MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, srcBucket, rateGBps);
+                MsrStorageVolumeReconciler.AddExtentListLiveIo(c.MigrationDestExtents, dstBucket, dstCluster, rateGBps);
+                MsrDiskWearService.RecordExtentListWrittenGb(c.MigrationDestExtents, dstBucket, dstCluster, rateGBps * dt);
 
                 // Reserve proportional destination SAN footprint during in-flight transfer
                 dstBucket.StorageUsedTbByGroup[dstCluster] = (dstBucket.StorageUsedTbByGroup.TryGetValue(dstCluster, out float dUsed) ? dUsed : 0f) + c.TotalStorageTb;
@@ -475,9 +532,22 @@ namespace ModularServerRack.Simulation
                 if (c.MigrationDoneGb >= c.MigrationTotalGb - 0.001f)
                 {
                     c.GroupName = dstCluster;
+                    c.PreferredStoragePool = MsrStorageArrayMath.NormalizePreferredPoolStored(c.MigratingToPool);
                     c.VlanId = dstVlanId;
+                    if (c.MigrationDestExtents.Count > 0)
+                    {
+                        c.VolumeExtents.Clear();
+                        c.VolumeExtents.AddRange(c.MigrationDestExtents);
+                        c.MigrationDestExtents.Clear();
+                    }
+                    else if (c.TotalStorageTb > 0.01f)
+                    {
+                        // Never strand source-cluster extents on the destination cluster if MigrationDestExtents were absent
+                        c.VolumeExtents.Clear();
+                    }
                     c.AnchorRackRefId = FindClusterAnchorRackIdInBucket(dstBucket, dstCluster);
                     c.MigratingToGroup = string.Empty;
+                    c.MigratingToPool = string.Empty;
                     c.MigratingToScopeId = 0L;
                     c.MigratingToVlanId = 1;
                     c.MigrationDoneGb = 0f;
@@ -506,6 +576,26 @@ namespace ModularServerRack.Simulation
                     MsrHypervisorContext.StateRevision++;
                 }
             }
+        }
+
+        private static float GetExtentIoCap(
+            List<MsrVolumeExtent> extents,
+            MsrNetworkBucket net,
+            string groupName,
+            out bool anyLost,
+            out bool anyOffline,
+            out bool anySanFull)
+        {
+            MsrStorageVolumeReconciler.ComputeExtentListSanState(
+                extents, net, groupName, out anyLost, out anyOffline, out anySanFull, out _, out _, out float capIo);
+            return (anyLost || anyOffline) ? 0f : capIo;
+        }
+
+        private static bool GetExtentSanFull(List<MsrVolumeExtent> extents, MsrNetworkBucket net, string groupName)
+        {
+            MsrStorageVolumeReconciler.ComputeExtentListSanState(
+                extents, net, groupName, out _, out _, out bool anyFull, out _, out _, out _);
+            return anyFull;
         }
 
         private static long FindClusterAnchorRackIdInBucket(MsrNetworkBucket bucket, string clusterName)

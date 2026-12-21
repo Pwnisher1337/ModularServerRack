@@ -1320,9 +1320,10 @@ namespace ModularServerRack.UI
             string rightBadge,
             Vector4 rightBadgeCol,
             string badgeTooltip,
-            Vector4 titleCol)
+            Vector4 titleCol,
+            float rightInset = 0f)
         {
-            float avail = ImGui.GetContentRegionAvail().x;
+            float avail = Mathf.Max(80f, ImGui.GetContentRegionAvail().x - rightInset);
             float badgeW = MeasureBadgeWidth(rightBadge);
             float rightW = badgeW + 4f;
             float titleBudget = Mathf.Max(80f, avail - rightW - 12f);
@@ -1340,7 +1341,7 @@ namespace ModularServerRack.UI
             }
 
             ImGui.SameLine();
-            AlignRight(rightW, minGap: 8f);
+            AlignRight(rightW + rightInset, minGap: 8f);
             Badge(rightBadge, rightBadgeCol);
             if (ImGui.IsItemHovered() && MsrUiRuntime.CursorVisible && !string.IsNullOrEmpty(badgeTooltip))
                 SetHoverHint(badgeTooltip, MsrHintTone.Info, rightBadge);
@@ -1600,6 +1601,38 @@ namespace ModularServerRack.UI
                 MsrImGuiWidgets.TextColored(col, _text);
 
             if (spacingAfter) ImGui.Spacing();
+            return true;
+        }
+
+        /// <summary>
+        /// Renders a non-shifting floating toast pinned to the bottom-right corner of the active ImGui pane/window,
+        /// so action confirmations never push tables or buttons up/down under the cursor.
+        /// </summary>
+        public bool DrawOverlayToast(float bottomOffset = 0f)
+        {
+            if (!IsActive) return false;
+            float rem = _expireTime - MsrUiRuntime.UnscaledTime;
+            float alpha = rem < 0.35f ? Mathf.Clamp01(rem / 0.35f) : 1.0f;
+            Vector4 col = _hasColor ? _color : MsrImGuiStyle.AccentCyan;
+
+            Vector2 winPos = ImGui.GetWindowPos();
+            Vector2 winSize = ImGui.GetWindowSize();
+            float maxTextW = Mathf.Max(140f, winSize.x - 56f);
+            string shown = MsrImGuiWidgets.TruncateToWidth(_text, maxTextW);
+            Vector2 ts = ImGui.CalcTextSize(shown);
+
+            const float padX = 12f;
+            const float padY = 7f;
+            float boxW = ts.x + padX * 2f + 4f;
+            float boxH = ts.y + padY * 2f;
+            Vector2 bMax = new Vector2(winPos.x + winSize.x - 14f, winPos.y + winSize.y - 12f - Mathf.Max(0f, bottomOffset));
+            Vector2 bMin = new Vector2(Mathf.Max(winPos.x + 12f, bMax.x - boxW), bMax.y - boxH);
+
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+            dl.AddRectFilled(bMin, bMax, MsrImGuiStyle.WithAlpha(MsrImGuiStyle.WindowBg, 0.96f * alpha), 4f);
+            dl.AddRectFilled(bMin, new Vector2(bMin.x + 3.5f, bMax.y), MsrImGuiStyle.WithAlpha(col, 0.95f * alpha), 2f);
+            dl.AddRect(bMin, bMax, MsrImGuiStyle.WithAlpha(col, 0.55f * alpha), 4f, 0, 1.0f);
+            dl.AddText(new Vector2(bMin.x + padX + 2f, bMin.y + padY), MsrImGuiStyle.WithAlpha(MsrImGuiStyle.TextPrimary, alpha), shown);
             return true;
         }
     }

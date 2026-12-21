@@ -36,6 +36,7 @@ namespace ModularServerRack.Simulation
             public MsrVmInstance Vm;
             public long ScopeId;
             public string GroupName;
+            public string ScopedGroupKey;
             public string ProjectTitle;
             public MsrResearchNodeId NodeId;
             public string SlotKey;
@@ -192,8 +193,16 @@ namespace ModularServerRack.Simulation
             }
             if (profOn) MsrPerfProfiler.End(MsrPerfSection.SimTopology, topoT0);
 
-            // 3. Pass A: SAN + WAN + same-site transfers across buckets, then cross-site drains & tunnel migrations
             long sanTicks = 0L, xferTicks = 0L, vmSlaTicks = 0L, rdTicks = 0L;
+
+            // 2b. Evaluate hardware RAID geometry -> reconcile LUNs & LiveUsedTb -> step Hot Spares/rebuilds
+            long tSanArr = profOn ? Stopwatch.GetTimestamp() : 0L;
+            MsrStorageArrayService.EvaluateArrayGeometryAndHealth(buckets);
+            MsrStorageVolumeReconciler.ReconcileAllVolumes(buckets, _contractsByBucket, dt);
+            MsrStorageArrayService.StepArraySparesAndRebuilds(buckets, dt);
+            if (profOn) sanTicks += Stopwatch.GetTimestamp() - tSanArr;
+
+            // 3. Pass A: SAN + WAN + same-site transfers across buckets, then cross-site drains & tunnel migrations
             for (int b = 0; b < buckets.Count; b++)
             {
                 MsrNetworkBucket net = buckets[b];
@@ -236,6 +245,13 @@ namespace ModularServerRack.Simulation
             MsrResearchWorkerScheduler.TickAllResearchLabs(buckets, dt);
             MsrResearchWorkerScheduler.FinalizeRdWorkerShutdownsAndIndices(buckets, dt);
             if (profOn) rdTicks += Stopwatch.GetTimestamp() - tRd;
+
+            // Pass D: Storage vMotion & Storage DRS strictly AFTER foreground VM/WAN/R&D LiveIoGbps is accumulated
+            // (eliminates 0.5 s feedback oscillation and guarantees background DRS moves use true spare zero-lag headroom!)
+            long tSanMoves = profOn ? Stopwatch.GetTimestamp() : 0L;
+            MsrStorageMigrationService.TickStorageVolumeMoves(buckets, _contractsByBucket, dt);
+            MsrStorageDrsEngine.TickStorageDrs(buckets, _contractsByBucket, dt);
+            if (profOn) sanTicks += Stopwatch.GetTimestamp() - tSanMoves;
 
             // Enterprise SSD SMART TBW wear batch flush (every 5.0 s, zero-GC)
             MsrHypervisorContext.DiskWearAccumSec += dt;
@@ -602,8 +618,9 @@ namespace ModularServerRack.Simulation
 
         internal static bool CanMigrateContractTo(
             MsrNetworkSnapshot srcSnap, MsrNetworkSnapshot dstSnap, MsrActiveContract contract,
-            string destGroup, int destVlanId, bool autoCreateIsolatedVlan, out string reason) =>
-            MsrGroupAdmissionService.CanMigrateContractTo(srcSnap, dstSnap, contract, destGroup, destVlanId, autoCreateIsolatedVlan, out reason);
+            string destGroup, int destVlanId, bool autoCreateIsolatedVlan, out string reason,
+            string destPoolName = null) =>
+            MsrGroupAdmissionService.CanMigrateContractTo(srcSnap, dstSnap, contract, destGroup, destVlanId, autoCreateIsolatedVlan, out reason, destPoolName);
 
         internal static bool CanApproveChangeOrder(MsrNetworkSnapshot snap, MsrActiveContract contract, out string reason) =>
             MsrGroupAdmissionService.CanApproveChangeOrder(snap, contract, out reason);
@@ -613,16 +630,18 @@ namespace ModularServerRack.Simulation
 
         internal static bool AcceptOffer(
             MsrNetworkSnapshot snap, int offerId, string groupName, int vlanId, bool autoCreateIsolatedVlan,
-            Dictionary<int, long> initialVmHosts, Dictionary<int, bool> initialVmPins, out string feedback) =>
-            MsrContractCommandService.AcceptOffer(snap, offerId, groupName, vlanId, autoCreateIsolatedVlan, initialVmHosts, initialVmPins, out feedback);
+            Dictionary<int, long> initialVmHosts, Dictionary<int, bool> initialVmPins, out string feedback,
+            string preferredPoolName = null) =>
+            MsrContractCommandService.AcceptOffer(snap, offerId, groupName, vlanId, autoCreateIsolatedVlan, initialVmHosts, initialVmPins, out feedback, preferredPoolName);
 
         internal static bool StartContractMigration(MsrNetworkSnapshot snap, int contractId, string destGroup, out string feedback) =>
             MsrContractCommandService.StartContractMigration(snap, contractId, destGroup, out feedback);
 
         internal static bool StartContractMigration(
             MsrNetworkSnapshot srcSnap, MsrNetworkSnapshot dstSnap, int contractId,
-            string destGroup, int destVlanId, bool autoCreateIsolatedVlan, out string feedback) =>
-            MsrContractCommandService.StartContractMigration(srcSnap, dstSnap, contractId, destGroup, destVlanId, autoCreateIsolatedVlan, out feedback);
+            string destGroup, int destVlanId, bool autoCreateIsolatedVlan, out string feedback,
+            string destPoolName = null) =>
+            MsrContractCommandService.StartContractMigration(srcSnap, dstSnap, contractId, destGroup, destVlanId, autoCreateIsolatedVlan, out feedback, destPoolName);
 
         internal static bool CancelContractMigration(int contractId, out string feedback) =>
             MsrContractCommandService.CancelContractMigration(contractId, out feedback);
@@ -640,7 +659,10 @@ namespace ModularServerRack.Simulation
             MsrContractCommandService.NotifyRecklessHostPull(pulledHostRefId, hostName);
 
         public static bool TryCheckSsdHotPullSanFull(MsrRack12U rack, string clusterName, int ssdTier, int replacementSsdTier = 0) =>
-            MsrContractCommandService.TryCheckSsdHotPullSanFull(rack, clusterName, ssdTier, replacementSsdTier);
+            MsrContractCommandService.TryCheckSsdHotPullSanFull(null, -1, rack, clusterName, ssdTier, replacementSsdTier);
+
+        public static bool TryCheckSsdHotPullSanFull(MsrStorageServer srv, int bayIdx, MsrRack12U rack, string clusterName, int ssdTier, int replacementSsdTier = 0) =>
+            MsrContractCommandService.TryCheckSsdHotPullSanFull(srv, bayIdx, rack, clusterName, ssdTier, replacementSsdTier);
 
         internal static int EvacuateGroup(MsrNetworkSnapshot snap, string srcGroup, string destGroup, out string feedback) =>
             MsrContractCommandService.EvacuateGroup(snap, srcGroup, destGroup, out feedback);
@@ -683,6 +705,56 @@ namespace ModularServerRack.Simulation
 
         internal static bool CancelContract(int contractId, out string feedback, bool forceImmediate = false) =>
             MsrContractCommandService.CancelContract(contractId, out feedback, forceImmediate);
+
+        internal static bool SetStorageArrayMode(MsrStorageServer srv, MsrRaidMode newMode, out string feedback) =>
+            MsrStorageCommandService.TrySetArrayMode(srv, newMode, out feedback);
+
+        internal static bool SetStorageHotSpare(MsrStorageServer srv, int bayIdx, out string feedback) =>
+            MsrStorageCommandService.TrySetHotSpare(srv, bayIdx, out feedback);
+
+        internal static bool MoveStorageVolume(long srcStorageRefId, int contractId, long dstStorageRefId, int srcBayIdx, out string feedback) =>
+            MsrStorageMigrationService.TryStartMoveVolume(srcStorageRefId, contractId, dstStorageRefId, srcBayIdx, out feedback);
+
+        internal static bool ResyncFailedVolume(int contractId, out string feedback) =>
+            MsrStorageCommandService.TryResyncFailedVolume(contractId, out feedback);
+
+        internal static bool ExecuteBatchStorageAction(
+            MsrBatchStorageOp op,
+            int modeOrArg,
+            IReadOnlyList<MsrStorageServer> targets,
+            out int changedCount,
+            out int skippedCount,
+            out string feedback) =>
+            MsrStorageCommandService.ExecuteBatchStorageAction(op, modeOrArg, targets, out changedCount, out skippedCount, out feedback);
+
+        public static MsrPlacementPolicy GetStoragePoolPolicy(long scopeId, string groupName, string poolName) =>
+            MsrHypervisorContext.GetStoragePoolPolicy(scopeId, groupName, poolName);
+
+        public static MsrRaidMode GetStoragePoolVdevMode(long scopeId, string groupName, string poolName) =>
+            MsrHypervisorContext.GetStoragePoolVdevMode(scopeId, groupName, poolName);
+
+        public static string GetGroupRdStoragePool(long scopeId, string groupName) =>
+            MsrHypervisorContext.GetGroupRdStoragePool(scopeId, groupName);
+
+        internal static bool ExecuteStoragePoolAction(
+            long scopeId,
+            string groupName,
+            MsrStoragePoolOp op,
+            string poolName,
+            MsrPlacementPolicy policy,
+            IReadOnlyList<MsrStorageServer> targetServers,
+            int contractId,
+            out string feedback,
+            MsrRaidMode vdevMode = MsrRaidMode.Raid5,
+            string destPoolName = null) =>
+            MsrStoragePoolService.ExecuteStoragePoolAction(
+                scopeId, groupName, op, poolName, policy, targetServers, contractId, out feedback, vdevMode, destPoolName);
+
+        internal static bool HasStorageAllocatedVolumes(long storageRefId) =>
+            MsrHypervisorContext.HasStorageAllocatedVolumes(storageRefId);
+
+        internal static MsrStorageArrayState GetStorageArrayState(long storageRefId) =>
+            MsrHypervisorContext.GetStorageArrayState(storageRefId);
 
         internal static bool ExecuteCardPayout(
             int txId, long requestedAmount, long[] cardRefIds, out long totalPaid, out int cardsCredited, out string feedback) =>

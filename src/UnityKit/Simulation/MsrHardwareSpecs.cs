@@ -275,7 +275,7 @@ namespace ModularServerRack.Simulation
         // Hot-Swap Enterprise SSDs (8 bays per 2U Storage Server)
         private static readonly MsrDriveSpec[] DriveTiers =
         {
-            new MsrDriveSpec(1,  4f,  1.0f,    20_000f, 2f,  5f),
+            new MsrDriveSpec(1,  4f,  1.0f,    36_000f, 2f,  5f),
             new MsrDriveSpec(2, 12f,  2.5f,   140_000f, 3f,  7f),
             new MsrDriveSpec(3, 32f,  6.0f,   950_000f, 4f, 10f),
             new MsrDriveSpec(4, 80f, 14.0f, 5_000_000f, 5f, 14f),
@@ -431,7 +431,7 @@ namespace ModularServerRack.Simulation
                     for (int b = 0; b < MsrBladeChassis4U.BayCount; b++)
                     {
                         MsrComputeBladeItem blade = enclosure.GetBladeInBay(b);
-                        if (blade == null || blade.IsBeingDestroyed) continue;
+                        if (ReferenceEquals(blade, null) || blade.IsBeingDestroyed) continue;
                         MsrUnitCapacity bc = ComputeBladeCapacity(blade);
                         cap.CpuCores += bc.CpuCores;
                         cap.CpuMhz += bc.CpuMhz;
@@ -454,30 +454,94 @@ namespace ModularServerRack.Simulation
                 cap.IdleWatts = StorageChassisIdleWatts;
                 cap.PeakLoadWatts = StorageChassisIdleWatts;
 
+                // Thread-safe local copy of mirror: NEVER touch MsrHypervisorContext dictionaries on OnAtmosphericTick!
+                MsrStorageUnitArrayMirror mirror = storage.ArrayMirror;
+                byte t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0, t6 = 0, t7 = 0;
+                bool h0 = false, h1 = false, h2 = false, h3 = false, h4 = false, h5 = false, h6 = false, h7 = false;
+                bool isVdevFormat = mirror.HasInitializedState &&
+                                    mirror.RebuildingBayIndex == MsrStorageArrayState.VdevFormatInitIndex;
+                bool useRaidMath = mirror.HasInitializedState && (mirror.Mode != MsrRaidMode.Jbod || isVdevFormat);
+
                 if (storage.Slots != null)
                 {
                     int count = Math.Min(storage.Slots.Count, MsrStorageServer.DriveBayCount);
                     for (int i = 0; i < count; i++)
                     {
                         if (!(storage.Slots[i]?.Get() is MsrComponentItem comp)) continue;
-                        if (comp.Kind == MsrComponentKind.Drive)
-                        {
-                            if (comp.IsDriveFailed)
-                            {
-                                cap.FailedDriveCount++;
-                                continue; // Dead SSD contributes 0 TB, 0 GB/s, and 0 W!
-                            }
-                            if (comp.IsDriveSmartWarn)
-                                cap.WarnDriveCount++;
+                        if (comp.Kind != MsrComponentKind.Drive) continue;
 
-                            var s = GetDrive(comp.Tier);
-                            cap.StorageTb += s.CapacityTb;
-                            cap.StorageThroughputGbps += s.ThroughputGbps;
+                        if (comp.IsDriveFailed)
+                        {
+                            cap.FailedDriveCount++;
+                            continue; // Dead SSD contributes 0 TB, 0 GB/s, and 0 W!
+                        }
+                        if (comp.IsDriveSmartWarn)
+                            cap.WarnDriveCount++;
+
+                        byte tier = (byte)Mathf.Clamp(comp.Tier, 1, 4);
+                        var s = GetDrive(tier);
+                        bool isUnassignedRaidBay = false;
+                        if (useRaidMath && mirror.Mode != MsrRaidMode.Jbod && i != mirror.SpareBayIndex)
+                        {
+                            bool inMembers = false;
+                            int mCnt = Math.Min((int)mirror.MemberCount, MsrStorageServer.DriveBayCount);
+                            for (int m = 0; m < mCnt; m++)
+                            {
+                                if (MsrStorageArrayMath.UnpackSignedNibble(mirror.PackedLogicalBays, m) == i)
+                                {
+                                    inMembers = true;
+                                    break;
+                                }
+                            }
+                            isUnassignedRaidBay = !inMembers;
+                        }
+                        bool isStandbySpare = useRaidMath && (i == mirror.SpareBayIndex || isUnassignedRaidBay);
+                        if (isStandbySpare)
+                        {
+                            cap.IdleWatts += s.IdleWatts;
+                            cap.PeakLoadWatts += s.IdleWatts;
+                            // Standby Hot Spare or unassigned RAIDZ/Mirror bay draws idle watts only (0 SsdDeltaWatts).
+                        }
+                        else
+                        {
                             cap.IdleWatts += s.IdleWatts;
                             cap.PeakLoadWatts += s.LoadWatts;
                             cap.SsdDeltaWatts += s.LoadWatts - s.IdleWatts;
                         }
+
+                        if (!useRaidMath)
+                        {
+                            cap.StorageTb += s.CapacityTb;
+                            cap.StorageThroughputGbps += s.ThroughputGbps;
+                        }
+
+                        switch (i)
+                        {
+                            case 0: t0 = tier; h0 = true; break;
+                            case 1: t1 = tier; h1 = true; break;
+                            case 2: t2 = tier; h2 = true; break;
+                            case 3: t3 = tier; h3 = true; break;
+                            case 4: t4 = tier; h4 = true; break;
+                            case 5: t5 = tier; h5 = true; break;
+                            case 6: t6 = tier; h6 = true; break;
+                            case 7: t7 = tier; h7 = true; break;
+                        }
                     }
+                }
+
+                if (useRaidMath)
+                {
+                    MsrStorageArrayMath.ComputeCapacityFromMirror(
+                        in mirror,
+                        t0, t1, t2, t3, t4, t5, t6, t7,
+                        h0, h1, h2, h3, h4, h5, h6, h7,
+                        out float usableTb,
+                        out float effIoGbps,
+                        out _,
+                        out _,
+                        out _);
+                    cap.StorageTb = usableTb;
+                    cap.StorageThroughputGbps = effIoGbps;
                 }
             }
             else if (unit is MsrNetworkChassis net)

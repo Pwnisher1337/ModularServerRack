@@ -443,8 +443,20 @@ namespace ModularServerRack.UI
                         drewAnyLeft = true;
                     }
 
-                    // Unassign all servers when no active contracts are running
-                    bool canUnassignAll = !ctx.ViewOnly && grp.Members.Count > 0 && grpAlloc.ActiveContractCount == 0;
+                    // Unassign all servers when no active contracts or allocated LUNs are hosted
+                    bool anyStorageHasVolumes = false;
+                    for (int i = 0; i < grp.Members.Count; i++)
+                    {
+                        MsrUnitSnapshot mu = grp.Members[i].Unit;
+                        if (mu != null && mu.Kind == MsrUnitKind.Storage2U &&
+                            (mu.ArrayAllocatedTb > 0.01f || mu.ArrayHostedVolumeCount > 0 ||
+                             MsrHypervisorEngine.HasStorageAllocatedVolumes(mu.ReferenceId)))
+                        {
+                            anyStorageHasVolumes = true;
+                            break;
+                        }
+                    }
+                    bool canUnassignAll = !ctx.ViewOnly && grp.Members.Count > 0 && grpAlloc.ActiveContractCount == 0 && !anyStorageHasVolumes;
                     if (canUnassignAll)
                     {
                         if (drewAnyLeft) ImGui.SameLine(0f, 8f);

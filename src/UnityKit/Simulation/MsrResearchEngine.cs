@@ -1403,6 +1403,63 @@ namespace ModularServerRack.Simulation
                 TotalWorldRdWanGBps += wanGBps;
         }
 
+        internal static void OnRdScratchVolumeLost(string scopedGroupKey, float lostFraction)
+        {
+            if (string.IsNullOrEmpty(scopedGroupKey)) return;
+            float frac = Mathf.Clamp01(lostFraction);
+            float totalBefore = GetTotalAccumulatedRdStorageTb();
+            float grpBefore = RdStorageUsedByGroup.TryGetValue(scopedGroupKey, out float gtb) ? gtb : totalBefore;
+            float worldFrac = totalBefore > 0.05f ? frac * Mathf.Clamp01(grpBefore / totalBefore) : frac;
+            float rollbackScale = Mathf.Clamp(0.10f * Math.Max(0.25f, worldFrac), 0.02f, 0.10f);
+
+            var activeList = FillActiveNodes();
+            bool anyChanged = false;
+            for (int i = 0; i < activeList.Count; i++)
+            {
+                MsrResearchNode n = activeList[i];
+                if (n == null || n.Unlocked) continue;
+                if (n.Phase == MsrResearchPhase.Computing && n.ProgressRp > 0.0)
+                {
+                    double loss = n.RequiredRp * rollbackScale;
+                    n.ProgressRp = Math.Max(0.0, n.ProgressRp - loss);
+                    n.AccumulatedStorageTb = Math.Max(0.5f, n.AccumulatedStorageTb * (1f - rollbackScale));
+                    n.PhaseStatusNote = "Lab scratch drive failed — rolled back 10% & re-bound to surviving SAN";
+                    n.InvalidatePhaseNoteCache();
+                    anyChanged = true;
+                }
+                else if (n.Phase == MsrResearchPhase.Downloading && n.DownloadDoneGb > 0.1f)
+                {
+                    n.DownloadDoneGb = Math.Max(0f, n.DownloadDoneGb * (1f - rollbackScale));
+                    n.PhaseStatusNote = "Lab scratch drive failed — re-downloading damaged scratch chunk";
+                    n.InvalidatePhaseNoteCache();
+                    anyChanged = true;
+                }
+            }
+            if (anyChanged)
+            {
+                if (GroupTelemetry.Count > 0)
+                {
+                    DistributeRdStorageToGroups();
+                }
+                else
+                {
+                    // Mid-tick invocation (GroupTelemetry cleared by BeginSimTick): scale existing group allocations in-place!
+                    float totalAfter = GetTotalAccumulatedRdStorageTb();
+                    float ratio = totalBefore > 0.01f ? Mathf.Clamp01(totalAfter / totalBefore) : 0f;
+                    var keys = _distKeysScratch;
+                    keys.Clear();
+                    foreach (string k in RdStorageUsedByGroup.Keys)
+                        keys.Add(k);
+                    for (int i = 0; i < keys.Count; i++)
+                    {
+                        string k = keys[i];
+                        RdStorageUsedByGroup[k] = RdStorageUsedByGroup[k] * ratio;
+                    }
+                }
+                ResearchRevision++;
+            }
+        }
+
         internal static void RecordGroupContribution(long scopeId, MsrGroupRdTelemetry tel)
         {
             if (string.IsNullOrEmpty(tel.GroupName)) return;

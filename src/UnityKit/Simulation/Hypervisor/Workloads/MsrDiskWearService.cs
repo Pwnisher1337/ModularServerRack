@@ -5,9 +5,9 @@ using UnityEngine;
 namespace ModularServerRack.Simulation
 {
     /// <summary>
-    /// Enterprise SSD SMART TBW write-endurance physics and zero-GC 5-second batch flush.
-    /// Drives only wear from actual SAN write traffic x thermal stress x difficulty/config multiplier
-    /// x deterministic per-drive SplitMix64 variance ([0.80x, 1.20x]).
+    /// Enterprise SSD SMART TBW write-endurance physics and zero-GC 5-second per-bay batch flush.
+    /// Drives only wear from actual LUN writes routed to their hosted MsrStorageArrayState bays
+    /// x RAID write amp x degraded stress x thermal stress x difficulty mult x SplitMix64 silicon lottery ([0.50x..2.60x]).
     /// </summary>
     internal static class MsrDiskWearService
     {
@@ -15,6 +15,9 @@ namespace ModularServerRack.Simulation
         public const float OperationalWriteFraction = 0.40f;
 
         public static float GetEffectiveWearMultiplier() => MsrDifficultyProfile.EffectiveDiskWearMult;
+
+        public static float GetOperationalWriteFraction(MsrHostingPathKind path, MsrWorkloadMode mode, MsrVmClass vmClass)
+            => MsrStorageArrayMath.GetOperationalWriteFraction(path, mode, vmClass);
 
         /// <summary>
         /// Aligns strictly with <see cref="MsrRackThermalState"/> thresholds:
@@ -43,39 +46,115 @@ namespace ModularServerRack.Simulation
         }
 
         public static float ComputeDriveWearDelta(
-            float groupWrittenGb,
+            float bayWrittenGb,
             float driveThroughputGbps,
-            float totalHealthyIoGBps,
             float driveEnduranceGb,
             float chassisTempC,
             float effectiveWearMult,
             long driveReferenceId,
             float flushWindowSec = FlushIntervalSeconds)
         {
-            if (groupWrittenGb <= 0f || totalHealthyIoGBps <= 0.0001f || driveEnduranceGb <= 0.0001f || effectiveWearMult <= 0f)
+            if (bayWrittenGb <= 0f || driveEnduranceGb <= 0.0001f || effectiveWearMult <= 0f)
                 return 0f;
 
-            float bayShareGb = groupWrittenGb * (driveThroughputGbps / totalHealthyIoGBps);
-            float bayMaxPhysicalGb = flushWindowSec > 0f ? (driveThroughputGbps * flushWindowSec) : bayShareGb;
-            float bayWrittenGb = Mathf.Min(bayShareGb, bayMaxPhysicalGb);
+            float bayMaxPhysicalGb = flushWindowSec > 0f ? (driveThroughputGbps * flushWindowSec) : bayWrittenGb;
+            float clampedGb = Mathf.Min(bayWrittenGb, bayMaxPhysicalGb);
             float thermalMult = ComputeThermalWearMultiplier(chassisTempC);
-            float variance = MsrComponentItem.ComputeDriveWearFactor(driveReferenceId);
-            return (bayWrittenGb / driveEnduranceGb) * thermalMult * effectiveWearMult * variance;
+            float variance = MsrStorageArrayMath.ComputeDriveWearFactor(driveReferenceId);
+            return (clampedGb / driveEnduranceGb) * thermalMult * effectiveWearMult * variance;
+        }
+
+        private static bool IsArrayReachableInGroup(MsrNetworkBucket net, string expectedGroup, long storageRefId, out MsrStorageArrayState arr)
+        {
+            arr = null;
+            if (net == null || storageRefId == 0L || string.IsNullOrEmpty(expectedGroup)) return false;
+            MsrStorageArrayState candidate = MsrHypervisorContext.GetStorageArrayState(storageRefId);
+            if (candidate == null || !candidate.IsOnlineThisTick)
+                return false;
+            if (candidate.HasActiveBucketStamp)
+            {
+                if (candidate.ActiveScopeId == net.ScopeId &&
+                    string.Equals(candidate.ActiveGroupName, expectedGroup, StringComparison.OrdinalIgnoreCase))
+                {
+                    arr = candidate;
+                    return true;
+                }
+                return false;
+            }
+            if (!net.StorageByGroup.TryGetValue(expectedGroup, out var list) || list == null) return false;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i] != null && list[i].HostRefId == storageRefId)
+                {
+                    arr = candidate;
+                    return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>
-        /// Applies all accumulated write-only SAN Gigabytes to healthy seated SSDs across online Storage Servers.
+        /// Zero-GC write wear routing for a contract's hosted LUN extents.
+        /// Validates every extent against net.StorageByGroup[c.GroupName] so disconnected servers never leak writes.
+        /// </summary>
+        public static void RecordContractWrittenGb(MsrActiveContract c, MsrNetworkBucket net, float writtenGb)
+        {
+            if (c == null || net == null || writtenGb <= 0f) return;
+            if (GetEffectiveWearMultiplier() <= 0f) return;
+            RecordExtentListWrittenGb(c.VolumeExtents, net, c.GroupName, writtenGb);
+        }
+
+        public static void RecordExtentListWrittenGb(List<MsrVolumeExtent> extents, MsrNetworkBucket net, string expectedGroup, float writtenGb)
+        {
+            if (extents == null || net == null || writtenGb <= 0f || extents.Count == 0) return;
+            if (GetEffectiveWearMultiplier() <= 0f) return;
+
+            for (int i = 0; i < extents.Count; i++)
+            {
+                MsrVolumeExtent ext = extents[i];
+                if (ext.NeedsResync) continue;
+                if (!IsArrayReachableInGroup(net, expectedGroup, ext.StorageRefId, out MsrStorageArrayState srcArr))
+                    continue;
+                if (srcArr.Health == MsrArrayHealth.Offline) continue;
+
+                float shareGb = writtenGb * ext.ShareWeight;
+                if (shareGb <= 0f) continue;
+
+                if (ext.IsMoving && !ext.IsIntraServerBayMove &&
+                    IsArrayReachableInGroup(net, expectedGroup, ext.MovingToStorageRefId, out MsrStorageArrayState dstArr) &&
+                    dstArr.Health != MsrArrayHealth.Offline)
+                {
+                    // Mirror active live writes 50/50 during Storage vMotion cutover
+                    MsrStorageTopologyMath.AccumulateWriteGb(srcArr, ext.BayMask, shareGb * 0.5f, allowWriteAmp: true);
+                    MsrStorageTopologyMath.AccumulateWriteGb(dstArr, ext.MovingToBayMask, shareGb * 0.5f, allowWriteAmp: true);
+                }
+                else
+                {
+                    MsrStorageTopologyMath.AccumulateWriteGb(srcArr, ext.BayMask, shareGb, allowWriteAmp: true);
+                }
+            }
+        }
+
+        public static void RecordRdWrittenGb(long scopeId, string groupName, MsrNetworkBucket net, float writtenGb)
+        {
+            if (net == null || writtenGb <= 0f || string.IsNullOrEmpty(groupName)) return;
+            if (GetEffectiveWearMultiplier() <= 0f) return;
+            string scopedKey = MsrHypervisorContext.MakeScopedGroupKey(scopeId, groupName);
+            if (string.IsNullOrEmpty(scopedKey)) return;
+            if (MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(scopedKey, out var extents) && extents != null && extents.Count > 0)
+            {
+                RecordExtentListWrittenGb(extents, net, groupName, writtenGb);
+            }
+        }
+
+        /// <summary>
+        /// Applies all accumulated per-bay write-only SAN Gigabytes directly onto healthy seated SSDs.
         /// Runs once every 5.0 s with zero heap allocations.
         /// </summary>
         public static void FlushAccumulatedWear(List<MsrNetworkBucket> buckets, float flushWindowSec = FlushIntervalSeconds)
         {
             float wearMult = GetEffectiveWearMultiplier();
-            if (wearMult <= 0f)
-            {
-                MsrHypervisorContext.StorageWrittenGbByScopedGroup.Clear();
-                return;
-            }
-            if (buckets == null || buckets.Count == 0 || MsrHypervisorContext.StorageWrittenGbByScopedGroup.Count == 0)
+            if (buckets == null || buckets.Count == 0)
                 return;
 
             for (int b = 0; b < buckets.Count; b++)
@@ -85,48 +164,26 @@ namespace ModularServerRack.Simulation
 
                 foreach (var kv in net.StorageByGroup)
                 {
-                    string groupName = kv.Key;
                     List<IMsrStorageHost> storList = kv.Value;
-                    if (storList == null || storList.Count == 0) continue;
-
-                    string scopedKey = MsrHypervisorContext.MakeScopedGroupKey(net.ScopeId, groupName);
-                    if (string.IsNullOrEmpty(scopedKey)) continue;
-
-                    if (!MsrHypervisorContext.StorageWrittenGbByScopedGroup.TryGetValue(scopedKey, out float groupWrittenGb) ||
-                        groupWrittenGb <= 0.0001f)
-                    {
-                        if (groupWrittenGb > 0f)
-                            MsrHypervisorContext.StorageWrittenGbByScopedGroup[scopedKey] = 0f;
-                        continue;
-                    }
-
-                    // Consume accumulated written GB atomically for this 5s flush window
-                    MsrHypervisorContext.StorageWrittenGbByScopedGroup[scopedKey] = 0f;
-
-                    float totalHealthyIoGBps = net.StorageIoByGroup.TryGetValue(groupName, out float cachedIo) ? cachedIo : 0f;
-                    if (totalHealthyIoGBps <= 0.0001f)
-                    {
-                        for (int i = 0; i < storList.Count; i++)
-                        {
-                            if (!(storList[i] is MsrStorageServer srv) || srv.Slots == null) continue;
-                            int bayCount = Math.Min(srv.Slots.Count, MsrStorageServer.DriveBayCount);
-                            for (int s = 0; s < bayCount; s++)
-                            {
-                                if (srv.Slots[s]?.Get() is MsrComponentItem drive &&
-                                    drive.Kind == MsrComponentKind.Drive &&
-                                    !drive.IsDriveFailed)
-                                {
-                                    totalHealthyIoGBps += MsrHardwareSpecs.GetDrive(drive.Tier).ThroughputGbps;
-                                }
-                            }
-                        }
-                    }
-                    if (totalHealthyIoGBps <= 0.0001f) continue;
+                    if (storList == null) continue;
 
                     for (int i = 0; i < storList.Count; i++)
                     {
                         if (!(storList[i] is MsrStorageServer srv) || srv.IsBeingDestroyed || srv.Slots == null)
                             continue;
+
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                        if (arr == null) continue;
+
+                        if (wearMult <= 0f)
+                        {
+                            for (int s = 0; s < MsrStorageArrayState.BayCount; s++)
+                            {
+                                arr.LastFlushWriteGbByBay[s] = arr.PendingWriteGbByBay[s];
+                                arr.PendingWriteGbByBay[s] = 0f;
+                            }
+                            continue;
+                        }
 
                         bool rackOnline = false;
                         float chassisTempC = 20f;
@@ -140,49 +197,47 @@ namespace ModularServerRack.Simulation
 
                         float thermalMult = ComputeThermalWearMultiplier(chassisTempC);
                         int bayCount = Math.Min(srv.Slots.Count, MsrStorageServer.DriveBayCount);
-                        bool srvStateChanged = false;
-                        float lostTb = 0f;
-                        float lostIo = 0f;
+                        bool anyThresholdChanged = false;
+
                         for (int s = 0; s < bayCount; s++)
                         {
+                            float pendingGb = arr.PendingWriteGbByBay[s];
+                            arr.LastFlushWriteGbByBay[s] = pendingGb;
+                            arr.PendingWriteGbByBay[s] = 0f;
+                            if (pendingGb <= 0.0001f) continue;
+
+                            MsrBayRole role = arr.BayRoles[s];
+                            if (role == MsrBayRole.HotSpare || role == MsrBayRole.Failed ||
+                                role == MsrBayRole.EvictedFailed || role == MsrBayRole.Empty)
+                                continue;
+
                             if (!(srv.Slots[s]?.Get() is MsrComponentItem drive) ||
                                 drive.Kind != MsrComponentKind.Drive ||
                                 drive.IsDriveFailed)
                                 continue;
 
                             MsrDriveSpec spec = MsrHardwareSpecs.GetDrive(drive.Tier);
-                            float bayShareGb = groupWrittenGb * (spec.ThroughputGbps / totalHealthyIoGBps);
-                            float bayMaxPhysicalGb = flushWindowSec > 0f ? (spec.ThroughputGbps * flushWindowSec) : bayShareGb;
-                            float bayWrittenGb = Mathf.Min(bayShareGb, bayMaxPhysicalGb);
-                            float variance = MsrComponentItem.ComputeDriveWearFactor(drive.ReferenceId);
-                            float wearDelta = (bayWrittenGb / spec.EnduranceGb) * thermalMult * wearMult * variance;
+                            float bayMaxPhysicalGb = flushWindowSec > 0f ? (spec.ThroughputGbps * 1.55f * flushWindowSec) : pendingGb;
+                            float clampedGb = Mathf.Min(pendingGb, bayMaxPhysicalGb);
+                            float variance = MsrStorageArrayMath.ComputeDriveWearFactor(drive.ReferenceId);
+                            float wearDelta = (clampedGb / spec.EnduranceGb) * thermalMult * wearMult * variance;
                             if (wearDelta <= 0f) continue;
 
                             MsrDriveHealthState prevState = drive.DriveHealthState;
                             drive.SmartHealth01 = Mathf.Max(0f, drive.SmartHealth01 - wearDelta);
                             drive.OnSmartHealthUpdated(rackOnline, srv);
                             if (drive.DriveHealthState != prevState)
-                            {
-                                srvStateChanged = true;
-                                if (drive.IsDriveFailed)
-                                {
-                                    lostTb += spec.CapacityTb;
-                                    lostIo += spec.ThroughputGbps;
-                                }
-                            }
+                                anyThresholdChanged = true;
                         }
 
-                        if (srvStateChanged)
+                        if (anyThresholdChanged)
                         {
-                            net.UnitCapByRefId[srv.ReferenceId] = srv.ComputeHostCapacity();
-                            if (lostTb > 0f && net.StorageTbByGroup.TryGetValue(groupName, out float curTb))
-                                net.StorageTbByGroup[groupName] = Mathf.Max(0f, curTb - lostTb);
-                            if (lostIo > 0f && net.StorageIoByGroup.TryGetValue(groupName, out float curIo))
-                                net.StorageIoByGroup[groupName] = Mathf.Max(0f, curIo - lostIo);
+                            MsrStorageArrayService.OnDriveHealthThresholdChanged(srv, rackOnline);
                         }
                     }
                 }
             }
+            MsrHypervisorContext.StorageWrittenGbByScopedGroup.Clear();
         }
     }
 }

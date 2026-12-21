@@ -1154,6 +1154,42 @@ namespace ModularServerRack.Simulation
             foreach (string renamedGrp in renameMap.Values)
                 MsrHypervisorContext.GetOrCreateClusterConfig(resolvedScopeId, renamedGrp, allowAutoDrsDefault: false);
 
+            // Consolidate R&D Lab volumes (RVOL|) onto resolvedScopeId using renameMap & re-normalize merged ShareWeights
+            var rvolToMove = new List<(string oldKey, long oldScope, string group, List<MsrVolumeExtent> extents)>();
+            foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
+            {
+                if (MsrHypervisorContext.TryParseScopedGroupKey(kv.Key, out long ks, out string grp) &&
+                    ks > 0L && memberIds.Contains(ks))
+                {
+                    rvolToMove.Add((kv.Key, ks, grp, kv.Value));
+                }
+            }
+            for (int i = 0; i < rvolToMove.Count; i++)
+                MsrHypervisorContext.RdVolumeExtentsByGroup.Remove(rvolToMove[i].oldKey);
+            for (int i = 0; i < rvolToMove.Count; i++)
+            {
+                var item = rvolToMove[i];
+                if (item.extents == null || item.extents.Count == 0) continue;
+                string targetGroup = item.group;
+                if (item.oldScope != primaryScope &&
+                    renameMap.TryGetValue((item.oldScope, item.group.ToLowerInvariant()), out string mapped))
+                {
+                    targetGroup = mapped;
+                }
+                string newKey = MsrHypervisorContext.MakeScopedGroupKey(resolvedScopeId, targetGroup);
+                if (string.IsNullOrEmpty(newKey)) continue;
+
+                if (MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(newKey, out List<MsrVolumeExtent> existingRvol))
+                {
+                    existingRvol.AddRange(item.extents);
+                    MsrHypervisorContext.NormalizeExtentShareWeights(existingRvol);
+                }
+                else
+                {
+                    MsrHypervisorContext.RdVolumeExtentsByGroup[newKey] = item.extents;
+                }
+            }
+
             // Replace all old SiteNetworkConfigs on this wire with the unified mergedSite at resolvedScopeId
             var oldSiteKeys = new List<long>();
             foreach (long k in MsrHypervisorContext.SiteNetworkConfigs.Keys)
@@ -1219,7 +1255,7 @@ namespace ModularServerRack.Simulation
                 {
                     string g = MsrServerGroups.SanitizeGroupName(ga.HostGroupName);
                     if (!string.IsNullOrEmpty(g) && renameMap.TryGetValue((origScope, g.ToLowerInvariant()), out string newG))
-                        ga.SetHostGroupName(newG);
+                        unit.SetGroupName(newG, preserveStoragePool: true);
                 }
                 if (unit is IMsrComputeHostContainer cont)
                 {

@@ -77,6 +77,26 @@ namespace ModularServerRack
         private volatile float _powerHoldupSec;
         private CableNetwork _lastPowerNetwork;
         private bool _wasEffectivelyPowered;
+        private string _cachedRawCustomName;
+        private string _cachedFastDisplayName;
+
+        /// <summary>
+        /// Zero-allocation cached display name for 0.5 s hypervisor ticks (updates automatically when CustomName reference changes).
+        /// </summary>
+        public string FastDisplayName
+        {
+            get
+            {
+                string raw = CustomName;
+                if (_cachedFastDisplayName != null && ReferenceEquals(raw, _cachedRawCustomName))
+                    return _cachedFastDisplayName;
+                _cachedRawCustomName = raw;
+                _cachedFastDisplayName = DiegeticLabelKit.TryGetCustomLabel(this, out string custom)
+                    ? custom
+                    : "12U Server Rack";
+                return _cachedFastDisplayName;
+            }
+        }
 
         /// <summary>
         /// True when the rack is completed, switched ON, and either has live electrical power or is
@@ -260,7 +280,11 @@ namespace ModularServerRack
 
         private long _lastShadowProxyKey = -1L;
         private MeshFilter _shadowProxyMf;
-        private bool _shadowProxyDirty;
+        private volatile bool _shadowProxyDirty;
+
+        internal static bool CurrentRebuildBlinkOn { get; private set; } = true;
+        private static bool _lastGlobalRebuildBlink = true;
+        internal bool HasActiveStorageRebuild { get; private set; }
 
         public void NotifyHardwareChanged()
         {
@@ -280,6 +304,7 @@ namespace ModularServerRack
                 _hardwareWattsDirty = false;
                 Thermal.RecalculatePower(this);
                 RefreshChildHardwareWarnCache();
+                RefreshStorageRebuildFlag();
                 RefreshShadowProxyMesh();
             }
             else
@@ -467,6 +492,35 @@ namespace ModularServerRack
             }
         }
 
+        internal void RefreshStorageRebuildFlag()
+        {
+            bool rebuilding = false;
+            var list = RailBoard?.Structures;
+            if (list != null)
+            {
+                for (int i = 0; i < list.Count; i++)
+                {
+                    if (list[i] is MsrStorageServer stor && !stor.IsBeingDestroyed && stor.HasActiveRebuild)
+                    {
+                        rebuilding = true;
+                        break;
+                    }
+                }
+            }
+            HasActiveStorageRebuild = rebuilding;
+        }
+
+        internal void TickStorageRebuildLeds(bool blinkOn)
+        {
+            var list = RailBoard?.Structures;
+            if (list == null) return;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i] is MsrStorageServer stor && !stor.IsBeingDestroyed && stor.HasActiveRebuild)
+                    stor.TickRebuildBayLeds(blinkOn);
+            }
+        }
+
         /// <summary>
         /// Centralized per-frame rack manager tick (called once from HypervisorGameUpdatePatch)
         /// replacing N separate Unity MonoBehaviour.Update() native->managed callbacks.
@@ -480,11 +534,20 @@ namespace ModularServerRack
             bool locateActive = MsrLocateBeacon.IsActive;
             long locateRackId = locateActive ? MsrLocateBeacon.TargetRackRefId : 0L;
             bool locateBlink = locateActive && MsrLocateBeacon.IsBlinkPhaseOn;
+            bool rebuildBlink = ((int)(Time.unscaledTime * 4f) & 1) == 0;
+            bool rebuildPhaseFlipped = rebuildBlink != _lastGlobalRebuildBlink;
+            if (rebuildPhaseFlipped)
+            {
+                _lastGlobalRebuildBlink = rebuildBlink;
+                CurrentRebuildBlinkOn = rebuildBlink;
+            }
 
             foreach (MsrRack12U rack in ActiveRacks)
             {
                 if (rack == null || rack.IsBeingDestroyed || rack.IsCursor) continue;
                 rack.TickFrame(running, clampedDt, isServer, locateRackId, locateBlink);
+                if (rebuildPhaseFlipped && rack.HasActiveStorageRebuild && rack.IsEffectivelyOnline)
+                    rack.TickStorageRebuildLeds(rebuildBlink);
             }
         }
 
@@ -498,6 +561,7 @@ namespace ModularServerRack
                 _hardwareWattsDirty = false;
                 Thermal.RecalculatePower(this);
                 RefreshChildHardwareWarnCache();
+                RefreshStorageRebuildFlag();
             }
 
             bool isLocateRack = locateRackId != 0L && locateRackId == ReferenceId;
@@ -1008,11 +1072,24 @@ namespace ModularServerRack
             return _cachedCapacity;
         }
 
-        public void SetGroupName(string rawGroup)
+        public void SetGroupName(string rawGroup) => SetGroupName(rawGroup, preserveStoragePool: false);
+
+        public void SetGroupName(string rawGroup, bool preserveStoragePool)
         {
-            GroupName = MsrServerGroups.CanBelongToGroup(this)
+            string nextGroup = MsrServerGroups.CanBelongToGroup(this)
                 ? MsrServerGroups.SanitizeGroupName(rawGroup)
                 : string.Empty;
+            if (!preserveStoragePool && !string.Equals(GroupName, nextGroup, StringComparison.OrdinalIgnoreCase))
+            {
+                MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(ReferenceId);
+                if (arr != null && !string.IsNullOrEmpty(arr.PoolName))
+                {
+                    arr.PoolName = string.Empty;
+                    MsrHypervisorContext.RequestImmediateNetworkSync();
+                }
+            }
+            GroupName = nextGroup;
+            MsrHypervisorContext.RdEvacuatedStorageRefIds.Remove(ReferenceId);
             MsrRack12U.BumpHardwareRevision();
             if (NetworkManager.IsServer)
                 NetworkUpdateFlags |= NetFlagUnitGroup;

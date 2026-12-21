@@ -18,5 +18,9 @@
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Workloads\MsrComputePhysics.cs" Link="Sim\MsrComputePhysics.cs" />
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Billing\MsrMeteredBilling.cs" Link="Sim\MsrMeteredBilling.cs" />
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Billing\MsrCalendarAndMarketMath.cs" Link="Sim\MsrCalendarAndMarketMath.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStorageArrayModel.cs" Link="Sim\MsrStorageArrayModel.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStorageArrayMath.cs" Link="Sim\MsrStorageArrayMath.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStorageTopologyMath.cs" Link="Sim\MsrStorageTopologyMath.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStoragePlacementMath.cs" Link="Sim\MsrStoragePlacementMath.cs" />
   </ItemGroup>
 </Project>

@@ -951,14 +951,26 @@ namespace ModularServerRack.UI
             }
             else if (unit.Kind == MsrUnitKind.Storage2U && !string.IsNullOrEmpty(grpName))
             {
-                MsrGroupSnapshot curGrp = MsrConsoleContext.FindGroup(snap, grpName);
-                if (curGrp != null && curGrp.OnlineStorageCount <= 1)
+                bool hasAllocatedVolumes = unit.ArrayAllocatedTb > 0.01f || unit.ArrayHostedVolumeCount > 0 ||
+                                           MsrHypervisorEngine.HasStorageAllocatedVolumes(unit.ReferenceId);
+                if (hasAllocatedVolumes)
                 {
-                    MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grpName);
-                    if (alloc.ActiveContractCount > 0 || alloc.RdStorageTb > 0.05f)
+                    locked = true;
+                    lockReason = unit.ArrayHostedVolumeCount > 0
+                        ? $"Hosting {unit.ArrayHostedVolumeCount} SAN volume(s) — evacuate in MSR-VE -> Storage before reassigning."
+                        : $"Hosting allocated SAN storage ({MsrHardwareSpecs.FormatStorageTb(unit.ArrayAllocatedTb)}) — evacuate first.";
+                }
+                else
+                {
+                    MsrGroupSnapshot curGrp = MsrConsoleContext.FindGroup(snap, grpName);
+                    if (curGrp != null && curGrp.OnlineStorageCount <= 1)
                     {
-                        locked = true;
-                        lockReason = $"Sole active SAN backing live data in '{grpName}' — assign a replacement 2U Storage server first.";
+                        MsrGroupAllocation alloc = MsrHypervisorEngine.ComputeGroupAllocation(snap, grpName);
+                        if (alloc.ActiveContractCount > 0 || alloc.RdStorageTb > 0.05f)
+                        {
+                            locked = true;
+                            lockReason = $"Sole active SAN backing live data in '{grpName}' — assign a replacement 2U Storage server first.";
+                        }
                     }
                 }
             }

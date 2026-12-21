@@ -233,7 +233,8 @@ namespace ModularServerRack.UiPreview
             var rackA1 = CreateRack(localScopeId, "RACK-A1", tempC: 24.4f, ambientC: 19.2f, kpa: 101.4f, MsrThermalStatus.Nominal);
             rackA1.PaintColorIndex = 15; // Metallic Gold
             AddUnit(rackA1, BuildNetwork1U("NET-CORE-01", 11, lanTiers: new[] { 3, 2 }, wanTiers: new[] { 3 }, hasFirewall: true));
-            var sanProd01 = BuildStorage2U("SAN-PROD-01", 9, "COM-NOGPU", ssdTier: 2, ssdCount: 8);
+            var sanProd01 = BuildStorage2U("SAN-PROD-01", 9, "COM-NOGPU", ssdTier: 2, ssdCount: 8,
+                smartHealthPcts: new byte[] { 86, 0, 82, 79, 88, 91, 99, 100 });
             sanProd01.PaintColorIndex = 15; // Metallic Gold
             AddUnit(rackA1, sanProd01);
             var srvApp01 = BuildCompute2U("SRV-APP-01", 7, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2, affinity: MsrHostAffinityRole.ControlAndLatency);
@@ -257,7 +258,9 @@ namespace ModularServerRack.UiPreview
             var rackA2 = CreateRack(localScopeId + 1, "RACK-A2", tempC: 27.6f, ambientC: 19.8f, kpa: 101.2f, MsrThermalStatus.Nominal);
             rackA2.PaintColorIndex = 0; // Blue
             AddUnit(rackA2, BuildNetwork1U("NET-CORE-02", 11, lanTiers: new[] { 3 }, wanTiers: new[] { 2 }, hasFirewall: false));
-            AddUnit(rackA2, BuildStorage2U("SAN-PROD-02", 9, "COM-NOGPU", ssdTier: 2, ssdCount: 8));
+            var sanProd02 = BuildStorage2U("SAN-PROD-02", 9, "COM-NOGPU", ssdTier: 2, ssdCount: 7,
+                smartHealthPcts: new byte[] { 92, 90, 94, 88, 91, 89, 100 });
+            AddUnit(rackA2, sanProd02);
             var blEnc01 = BuildBladeEnclosure4U("4U Twin-Node Blade Enclosure", 5);
             blEnc01.PaintColorIndex = 13; // Metallic Silver
             var blRd1 = SeatBlade(blEnc01, 0, "SRV-BL-01", BladeModelKind.Heavy, "Research-Lab", cpuTier: 2, ramTier: 2, gpuTier: 0, MsrHostAffinityRole.ControlAndLatency);
@@ -389,6 +392,98 @@ namespace ModularServerRack.UiPreview
                     MakeVm("tych-cfd-mesh-02", 8, 16, 16, 16, 4.0f, 1.20f, 0.30f, blProd4,  rackB1, 0.89f, delayMs: 2.7f),
                     MakeVm("tych-cfd-vis-01",  4, 16,  8, 12, 2.0f, 0.80f, 0.40f, srvApp03, rackA1, 0.72f, delayMs: 2.1f),
                 });
+
+            // Seed realistic OpenZFS RAIDZ1 VDEV shelves (Resilvering + EvictedFailed + HotSpare, dual-layer >80% quota, striped ZVOLs & live move!)
+            var arrProd1 = new MsrStorageArrayState
+            {
+                StorageRefId = sanProd01.ReferenceId,
+                Mode = MsrRaidMode.Raid5,
+                MemberCount = 6,
+                SpareBayIndex = 7,
+                EvictedFailedBayMask = (byte)(1 << 1),
+                RebuildingBayIndex = 6,
+                RebuildDoneGb = 110f,
+                RebuildTotalGb = 240f,
+                IsProactiveRebuild = false,
+                LastRebuildRateGBps = 2.1f,
+                UsableTb = 60f,
+                RawOnlineTb = 72f,
+                EffectiveIoGbps = 9.375f,
+                AllocatedTb = 50.4f,
+                LiveUsedTb = 34.2f,
+                LiveIoGbps = 5.9f,
+                ArraySanIoDelayMs = 0f,
+                HostedVolumeCount = 2,
+                HasMovingVolume = true,
+                ActiveLogicalMembers = 5,
+                ActiveLogicalFaults = 1,
+                Health = MsrArrayHealth.Rebuilding,
+                IsOnlineThisTick = true,
+                HasTelemetryFromSync = true
+            };
+            arrProd1.LogicalMemberBays[0] = 0; arrProd1.LogicalMemberBays[1] = 6; arrProd1.LogicalMemberBays[2] = 2;
+            arrProd1.LogicalMemberBays[3] = 3; arrProd1.LogicalMemberBays[4] = 4; arrProd1.LogicalMemberBays[5] = 5;
+            for (int m = 0; m < 6; m++) arrProd1.LastKnownMemberTiers[m] = 2;
+            for (int b = 0; b < 8; b++)
+            {
+                arrProd1.LastBayTier[b] = 2;
+                arrProd1.LastBayDriveRefId[b] = b == 0 ? 3L : (b == 3 ? 11L : 100L + b);
+                arrProd1.LastBaySmartPct[b] = sanProd01.Slots[b].SmartHealthPct;
+                arrProd1.BayRoles[b] = b == 1 ? MsrBayRole.EvictedFailed
+                                     : b == 6 ? MsrBayRole.Rebuilding
+                                     : b == 7 ? MsrBayRole.HotSpare
+                                     : b == 5 ? MsrBayRole.Parity
+                                     : MsrBayRole.Data;
+                arrProd1.LastFlushWriteGbByBay[b] = (b == 1 || b == 7) ? 0f : 4.2f;
+            }
+            MsrHypervisorContext.StorageArraysByRefId[sanProd01.ReferenceId] = arrProd1;
+
+            var arrProd2 = new MsrStorageArrayState
+            {
+                StorageRefId = sanProd02.ReferenceId,
+                Mode = MsrRaidMode.Raid5,
+                MemberCount = 6,
+                SpareBayIndex = 6,
+                UsableTb = 60f,
+                RawOnlineTb = 72f,
+                EffectiveIoGbps = 12.5f,
+                AllocatedTb = 28.6f,
+                LiveUsedTb = 21.8f,
+                LiveIoGbps = 3.4f,
+                ArraySanIoDelayMs = 0f,
+                HostedVolumeCount = 2,
+                ActiveLogicalMembers = 6,
+                ActiveLogicalFaults = 0,
+                Health = MsrArrayHealth.Optimal,
+                IsOnlineThisTick = true,
+                HasTelemetryFromSync = true
+            };
+            for (int m = 0; m < 6; m++) { arrProd2.LogicalMemberBays[m] = (sbyte)m; arrProd2.LastKnownMemberTiers[m] = 2; }
+            for (int b = 0; b < 7; b++)
+            {
+                arrProd2.LastBayTier[b] = 2;
+                arrProd2.LastBayDriveRefId[b] = 200L + b;
+                arrProd2.LastBaySmartPct[b] = sanProd02.Slots[b].SmartHealthPct;
+                arrProd2.BayRoles[b] = b == 6 ? MsrBayRole.HotSpare : (b == 5 ? MsrBayRole.Parity : MsrBayRole.Data);
+            }
+            MsrHypervisorContext.StorageArraysByRefId[sanProd02.ReferenceId] = arrProd2;
+
+            c1.VolumeExtents.Add(new MsrVolumeExtent { StorageRefId = sanProd01.ReferenceId, BayMask = 0xFF, ShareWeight = 0.60f });
+            c1.VolumeExtents.Add(new MsrVolumeExtent { StorageRefId = sanProd02.ReferenceId, BayMask = 0xFF, ShareWeight = 0.40f });
+            c2.VolumeExtents.Add(new MsrVolumeExtent
+            {
+                StorageRefId = sanProd01.ReferenceId,
+                BayMask = 0xFF,
+                ShareWeight = 1f,
+                MovingToStorageRefId = sanProd02.ReferenceId,
+                MovingToBayMask = 0xFF,
+                MoveDoneGb = 78f,
+                MoveTotalGb = 140f,
+                LastMoveRateGBps = 3.2f
+            });
+            MsrActiveContract cBatchSeed = MsrHypervisorContext.FindActiveContract(3);
+            if (cBatchSeed != null)
+                cBatchSeed.VolumeExtents.Add(new MsrVolumeExtent { StorageRefId = sanProd02.ReferenceId, BayMask = 0xFF, ShareWeight = 1f });
 
             AddSlaContract(
                 id: 4, client: "Europa Deep Relay", title: "Cryo Telemetry Archive", prefix: "eurp-sto",
@@ -678,14 +773,16 @@ namespace ModularServerRack.UiPreview
             var rackHot = CreateRack(scopeId, "RACK-HOT-01", tempC: 68.4f, ambientC: 44.2f, kpa: 92.0f, MsrThermalStatus.Throttling);
             rackHot.PerformanceScale = 0.61f;
             AddUnit(rackHot, BuildNetwork1U("NET-EDGE-01", 11, lanTiers: new[] { 1 }, wanTiers: new[] { 2 }, hasFirewall: true));
-            AddUnit(rackHot, BuildStorage2U("SAN-TIGHT-01", 9, "PROD-HOT", ssdTier: 1, ssdCount: 7,
-                smartHealthPcts: new byte[] { 88, 74, 42, 22, 12, 7, 0 })); // 6 healthy T1 = 24 TB physical + 1 failed
+            var sanTight01 = BuildStorage2U("SAN-TIGHT-01", 9, "PROD-HOT", ssdTier: 1, ssdCount: 7,
+                smartHealthPcts: new byte[] { 88, 74, 42, 22, 12, 7, 0 }); // 6 healthy T1 = 24 TB physical + 1 failed
+            AddUnit(rackHot, sanTight01);
             var srvOver = BuildCompute2U("SRV-OVERCOMMIT", 7, "PROD-HOT", cpuTier: 1, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 1, gpuCount: 2);
             var srvSplit1 = BuildCompute2U("SRV-HA-01", 5, "SPLIT-HA", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 6, gpuTier: 0, gpuCount: 0);
             AddUnit(rackHot, srvOver);
             AddUnit(rackHot, srvSplit1);
-            AddUnit(rackHot, BuildStorage2U("SAN-HA-01", 3, "SPLIT-HA", ssdTier: 2, ssdCount: 4,
-                smartHealthPcts: new byte[] { 96, 82, 64, 14 }));
+            var sanHa01 = BuildStorage2U("SAN-HA-01", 3, "SPLIT-HA", ssdTier: 2, ssdCount: 4,
+                smartHealthPcts: new byte[] { 96, 82, 64, 14 });
+            AddUnit(rackHot, sanHa01);
             FinalizeRackTotals(rackHot, loadFactor: 0.96f);
             snap.Racks.Add(rackHot);
 
@@ -750,6 +847,67 @@ namespace ModularServerRack.UiPreview
                 });
             cSplit.SlaFaultSeverity = MsrSlaFaultSeverity.SevereFault;
             cSplit.HealthNote = "Split-Quorum Fault: 2/3 VMs offline after RACK-VAC-02 depressurization";
+
+            // Seed JBOD Faults: SMART WARN w/ Evacuate Bay, FAST/LOW silicon lottery tags, SAN FULL, and NeedsResync!
+            var arrTight = new MsrStorageArrayState
+            {
+                StorageRefId = sanTight01.ReferenceId,
+                Mode = MsrRaidMode.Jbod,
+                MemberCount = 6,
+                UsableTb = 24f,
+                RawOnlineTb = 24f,
+                EffectiveIoGbps = 6.0f,
+                AllocatedTb = 22.8f,
+                LiveUsedTb = 23.95f,
+                LiveIoGbps = 6.0f,
+                ArraySanIoDelayMs = 55f,
+                IsSanFull = true,
+                HostedVolumeCount = 2,
+                Health = MsrArrayHealth.Optimal,
+                IsOnlineThisTick = true,
+                HasTelemetryFromSync = true
+            };
+            for (int b = 0; b < 7; b++)
+            {
+                arrTight.LastBayTier[b] = 1;
+                arrTight.LastBayDriveRefId[b] = b == 0 ? 1L : (b == 4 ? 11L : (b == 5 ? 12L : 300L + b));
+                arrTight.LastBaySmartPct[b] = sanTight01.Slots[b].SmartHealthPct;
+                arrTight.BayRoles[b] = b == 6 ? MsrBayRole.Failed : MsrBayRole.Data;
+                arrTight.LastFlushWriteGbByBay[b] = b < 6 ? 2.5f : 0f;
+            }
+            arrTight.JbodBayAllocatedTb[4] = 3.8f; arrTight.JbodBayLiveUsedTb[4] = 3.4f;
+            arrTight.JbodBayAllocatedTb[5] = 3.5f; arrTight.JbodBayLiveUsedTb[5] = 3.1f;
+            MsrHypervisorContext.StorageArraysByRefId[sanTight01.ReferenceId] = arrTight;
+            cFin.VolumeExtents.Add(new MsrVolumeExtent { StorageRefId = sanTight01.ReferenceId, BayMask = (byte)(1 << 4), ShareWeight = 1f });
+            cAi.VolumeExtents.Add(new MsrVolumeExtent { StorageRefId = sanTight01.ReferenceId, BayMask = (byte)(1 << 6), ShareWeight = 1f, NeedsResync = true });
+
+            var arrHa = new MsrStorageArrayState
+            {
+                StorageRefId = sanHa01.ReferenceId,
+                Mode = MsrRaidMode.Raid5,
+                MemberCount = 4,
+                UsableTb = 36f,
+                RawOnlineTb = 48f,
+                EffectiveIoGbps = 5.625f,
+                AllocatedTb = 8f,
+                LiveUsedTb = 6.2f,
+                LiveIoGbps = 1.4f,
+                HostedVolumeCount = 1,
+                ActiveLogicalMembers = 3,
+                ActiveLogicalFaults = 1,
+                Health = MsrArrayHealth.Degraded,
+                IsOnlineThisTick = true,
+                HasTelemetryFromSync = true
+            };
+            for (int m = 0; m < 4; m++) { arrHa.LogicalMemberBays[m] = (sbyte)m; arrHa.LastKnownMemberTiers[m] = 2; }
+            for (int b = 0; b < 4; b++)
+            {
+                arrHa.LastBayTier[b] = 2;
+                arrHa.LastBayDriveRefId[b] = 400L + b;
+                arrHa.LastBaySmartPct[b] = sanHa01.Slots[b].SmartHealthPct;
+                arrHa.BayRoles[b] = b == 3 ? MsrBayRole.Parity : MsrBayRole.Data;
+            }
+            MsrHypervisorContext.StorageArraysByRefId[sanHa01.ReferenceId] = arrHa;
 
             SyncHostTelemetryFromVms();
             MsrHypervisorContext.HostCpuDelayMsByRefId[srvOver.ReferenceId] = 42.5f;

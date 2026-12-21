@@ -46,6 +46,7 @@ namespace ModularServerRack.UI
             inst._ctx.MsrVeSelection = default;
             inst._ctx.HardwareAssignPopup.Close();
             inst._ctx.ClusterCreatePopup.Close();
+            inst._ctx.ZpoolCreatePopup.Close();
             inst._ctx.AutoNamePopup.Close();
             for (int i = 0; i < inst._tabs.Length; i++)
                 inst._tabs[i].OnComputerChanged(inst._ctx);
@@ -60,6 +61,18 @@ namespace ModularServerRack.UI
                 if (Instance._tabs[i] is MsrVeTab ve)
                 {
                     ve.SetPreviewNodesGroupByRack(groupByRack);
+                    break;
+                }
+            }
+        }
+
+        internal static void SetPreviewSelectedStorageServer(long storageRefId, string groupName)
+        {
+            for (int i = 0; i < Instance._tabs.Length; i++)
+            {
+                if (Instance._tabs[i] is MsrVeTab ve)
+                {
+                    ve.SetPreviewSelectedStorageServer(storageRefId, groupName);
                     break;
                 }
             }
@@ -285,6 +298,7 @@ namespace ModularServerRack.UI
             _popupWindows.Add(_ctx.NetworkMergePopup);
             _popupWindows.Add(_ctx.FreightOrderPopup);
             _popupWindows.Add(_ctx.ClusterCreatePopup);
+            _popupWindows.Add(_ctx.ZpoolCreatePopup);
             _popupWindows.Add(_ctx.AutoNamePopup);
             _popupWindows.Add(_ctx.ComponentGallery);
         }
@@ -315,6 +329,8 @@ namespace ModularServerRack.UI
             if (Instance._ctx.FreightOrderPopup.TryHandleEscape())
                 return;
             if (Instance._ctx.ClusterCreatePopup.TryHandleEscape())
+                return;
+            if (Instance._ctx.ZpoolCreatePopup.TryHandleEscape())
                 return;
             if (Instance._ctx.AutoNamePopup.TryHandleEscape())
                 return;
@@ -442,6 +458,7 @@ namespace ModularServerRack.UI
             _ctx.NetworkMergePopup?.Close();
             _ctx.FreightOrderPopup?.Close();
             _ctx.ClusterCreatePopup?.Close();
+            _ctx.ZpoolCreatePopup?.Close();
             _ctx.AutoNamePopup?.Close();
 
             for (int i = 0; i < _tabs.Length; i++)
@@ -486,7 +503,7 @@ namespace ModularServerRack.UI
             long snapT0 = MsrPerfProfiler.Begin();
             _ctx.Snapshot = _activeMotherboard.CaptureSnapshot();
             Simulation.MsrSiteTunnelService.CaptureLinkedSites(_ctx.Snapshot, _ctx.LinkedSites);
-            _activeMotherboard.RefreshMonitorNow(force: force);
+            _activeMotherboard.RefreshMonitorWithSnapshot(_ctx.Snapshot, force: force);
             _ctx.EnsureValidSelections();
             _ctx.Telemetry.RecordSample(_ctx.Snapshot);
             MsrPerfProfiler.End(MsrPerfSection.SnapshotCapture, snapT0);

@@ -44,6 +44,7 @@ namespace ModularServerRack.UI
         public MsrNetworkMergePopup NetworkMergePopup { get; } = new MsrNetworkMergePopup();
         public MsrFreightOrderPopup FreightOrderPopup { get; } = new MsrFreightOrderPopup();
         public MsrClusterCreatePopup ClusterCreatePopup { get; } = new MsrClusterCreatePopup();
+        public MsrZpoolCreatePopup ZpoolCreatePopup { get; } = new MsrZpoolCreatePopup();
         public MsrAutoNamePopup AutoNamePopup { get; } = new MsrAutoNamePopup();
         public MsrComponentGalleryPopup ComponentGallery { get; } = new MsrComponentGalleryPopup();
 
@@ -131,14 +132,14 @@ namespace ModularServerRack.UI
             _requestRefresh?.Invoke(refreshWireless);
         }
 
-        public bool ControlButton(string label, MsrButtonTone tone, float minWidth = 0f)
+        public bool ControlButton(string label, MsrButtonTone tone, float minWidth = 0f, float fixedHeight = 0f)
         {
-            return ControlButton(label, tone, disabled: false, minWidth: minWidth);
+            return ControlButton(label, tone, disabled: false, minWidth: minWidth, fixedHeight: fixedHeight);
         }
 
-        public bool ControlButton(string label, MsrButtonTone tone, bool disabled, float minWidth = 0f)
+        public bool ControlButton(string label, MsrButtonTone tone, bool disabled, float minWidth = 0f, float fixedHeight = 0f)
         {
-            bool clicked = MsrImGuiWidgets.ControlButton(label, tone, ViewOnly || disabled, minWidth);
+            bool clicked = MsrImGuiWidgets.ControlButton(label, tone, ViewOnly || disabled, minWidth, fixedHeight);
             if (clicked && MsrUiRuntime.IsPreviewMode && Motherboard == null)
             {
                 MsrUiRuntime.OnPreviewControlAction?.Invoke(label);
@@ -636,6 +637,7 @@ namespace ModularServerRack.UI
             TelemetryPopup?.Close();
             HardwareAssignPopup?.Close();
             ClusterCreatePopup?.Close();
+            ZpoolCreatePopup?.Close();
             AutoNamePopup?.Close();
             ContractDeployPopup?.Reset();
             HostMigratePopup?.Close();

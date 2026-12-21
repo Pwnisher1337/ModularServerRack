@@ -18,7 +18,10 @@ namespace ModularServerRack.Simulation
             public long ScopeId;
             public string SiteName;
             public string GroupName;
+            public string ScopedGroupKey;
             public MsrNetworkBucket Bucket;
+            public float PendingLiveSanIoGBps;
+            public float PendingWrittenSanGb;
             public float CapStorageTb;
             public float UsedStorageTb;
             public float LiveCustStorageTb;
@@ -80,6 +83,7 @@ namespace ModularServerRack.Simulation
         private static readonly List<ScheduledLabVm> _activeLabVms = new List<ScheduledLabVm>(64);
 
         private static readonly List<MsrResearchNode> _activeNodesBuf = new List<MsrResearchNode>(2);
+        private static readonly List<LabHostSlot> _scaleCandidatesScratch = new List<LabHostSlot>(64);
         private static readonly Dictionary<string, MsrHypervisorEngine.MsrRdVmEntry> _existingBySlotScratch =
             new Dictionary<string, MsrHypervisorEngine.MsrRdVmEntry>(32, StringComparer.OrdinalIgnoreCase);
 
@@ -282,8 +286,8 @@ namespace ModularServerRack.Simulation
                 return siteCfg.GetDisplayName(fwCustom);
             if (!string.IsNullOrWhiteSpace(fwCustom))
                 return fwCustom.Trim();
-            if (net.Racks.Count > 0 && !string.IsNullOrWhiteSpace(net.Racks[0].DisplayName))
-                return net.Racks[0].DisplayName.Trim();
+            if (net.Racks.Count > 0 && !string.IsNullOrWhiteSpace(net.Racks[0].FastDisplayName))
+                return net.Racks[0].FastDisplayName;
             return net.ScopeId > 0L ? MsrSiteNetworkConfig.FormatDefaultNetworkCode(1) : "Local Site";
         }
 
@@ -319,22 +323,126 @@ namespace ModularServerRack.Simulation
                     float liveCustTb = net.StorageLiveTbByGroup.TryGetValue(g, out float lct) ? lct : 0f;
                     float capIo = net.StorageIoByGroup.TryGetValue(g, out float ci) ? ci : 0f;
                     float usedIo = net.StorageActiveIoByGroup.TryGetValue(g, out float ui) ? ui : 0f;
-                    float freeTb = Math.Min(Math.Max(0f, capTb - usedTb), Math.Max(0f, capTb * 0.85f - liveCustTb));
-                    float freeIo = Math.Max(0f, capIo - usedIo);
                     int storSrvCount = net.StorageByGroup.TryGetValue(g, out var stList) ? stList.Count : 0;
 
-                    if (!isLab)
+                    // Exclude drained / Maintenance R&D Storage Servers and scope to selected Lab zpool (if set and online)
+                    bool allLabStorageInMaint = false;
+                    if (isLab && stList != null && stList.Count > 0)
+                    {
+                        string rdPrefPool = MsrHypervisorContext.GetGroupRdStoragePool(net.ScopeId, g);
+                        bool filterPool = !string.IsNullOrEmpty(rdPrefPool);
+                        string wantPoolNorm = filterPool && !MsrStorageArrayMath.IsDefaultPoolName(rdPrefPool)
+                            ? MsrStorageArrayMath.SanitizePoolName(rdPrefPool)
+                            : string.Empty;
+
+                        float nonEvacTb = 0f;
+                        float nonEvacIo = 0f;
+                        int nonEvacCnt = 0;
+                        float poolTb = 0f;
+                        float poolIo = 0f;
+                        float poolAllocTb = 0f;
+                        float poolLiveTb = 0f;
+                        float poolLiveIo = 0f;
+                        int poolCnt = 0;
+                        int maintCnt = 0;
+                        bool anyExcluded = false;
+                        for (int si = 0; si < stList.Count; si++)
+                        {
+                            IMsrStorageHost sh = stList[si];
+                            if (sh == null) continue;
+                            bool inMaint = MsrHypervisorContext.GetHostMaintenanceState(sh.HostRefId) != MsrHostMaintenanceState.Active;
+                            if (inMaint) maintCnt++;
+                            MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(sh.HostRefId);
+                            bool isDrainedEvac = MsrHypervisorContext.RdEvacuatedStorageRefIds.Contains(sh.HostRefId) &&
+                                                 (arr == null || arr.HostedVolumeCount == 0);
+                            if (inMaint || isDrainedEvac)
+                            {
+                                anyExcluded = true;
+                                continue;
+                            }
+                            if (net.UnitCapByRefId.TryGetValue(sh.HostRefId, out MsrUnitCapacity sCap))
+                            {
+                                nonEvacTb += sCap.StorageTb;
+                                nonEvacIo += sCap.StorageThroughputGbps;
+                                if (filterPool)
+                                {
+                                    string arrPoolNorm = arr != null ? MsrStorageArrayMath.SanitizePoolName(arr.PoolName) : string.Empty;
+                                    if (string.Equals(arrPoolNorm, wantPoolNorm, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        poolTb += sCap.StorageTb;
+                                        poolIo += sCap.StorageThroughputGbps;
+                                        if (arr != null)
+                                        {
+                                            poolAllocTb += arr.AllocatedTb;
+                                            poolLiveTb += arr.LiveUsedTb;
+                                            poolLiveIo += arr.LiveIoGbps;
+                                        }
+                                        poolCnt++;
+                                    }
+                                }
+                            }
+                            nonEvacCnt++;
+                        }
+                        if (maintCnt > 0 && nonEvacCnt == 0)
+                        {
+                            allLabStorageInMaint = true;
+                            capTb = 0f;
+                            capIo = 0f;
+                            storSrvCount = 0;
+                        }
+                        else if (filterPool && poolCnt > 0 && poolTb > 0.01f)
+                        {
+                            // Exclude THIS R&D Lab's own RVOL reservation from poolAllocTb/poolLiveTb so MsrResearchEngine
+                            // does not double-subtract R&D's own scratch storage (which caused false SAN FULL at <=50% fill!)
+                            float rdOnPoolTb = 0f;
+                            float rdGroupUsedTb = MsrResearchEngine.GetGroupRdStorageUsedTb(net.ScopeId, g);
+                            if (rdGroupUsedTb > 0.01f)
+                            {
+                                string rdPoolKey = MsrHypervisorEngine.MakeScopedGroupKey(net.ScopeId, g);
+                                if (MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(rdPoolKey, out var rdExtList) && rdExtList != null)
+                                {
+                                    for (int ei = 0; ei < rdExtList.Count; ei++)
+                                    {
+                                        MsrStorageArrayState eArr = MsrHypervisorContext.GetStorageArrayState(rdExtList[ei].StorageRefId);
+                                        if (eArr == null) continue;
+                                        string ePool = MsrStorageArrayMath.SanitizePoolName(eArr.PoolName);
+                                        if (string.Equals(ePool, wantPoolNorm, StringComparison.OrdinalIgnoreCase))
+                                            rdOnPoolTb += rdGroupUsedTb * rdExtList[ei].ShareWeight;
+                                    }
+                                }
+                            }
+                            capTb = poolTb;
+                            capIo = poolIo;
+                            usedTb = Math.Max(0f, poolAllocTb - rdOnPoolTb);
+                            liveCustTb = Math.Max(0f, poolLiveTb - rdOnPoolTb);
+                            usedIo = poolLiveIo;
+                            storSrvCount = poolCnt;
+                        }
+                        else if (anyExcluded)
+                        {
+                            capTb = nonEvacTb;
+                            capIo = nonEvacIo;
+                            storSrvCount = nonEvacCnt;
+                        }
+                    }
+
+                    float freeTb = Math.Min(Math.Max(0f, capTb - usedTb), Math.Max(0f, capTb * 0.85f - liveCustTb));
+                    float freeIo = Math.Max(0f, capIo - usedIo);
+
+                    if (!isLab || allLabStorageInMaint)
                     {
                         MsrResearchEngine.RecordGroupContribution(net.ScopeId, new MsrGroupRdTelemetry
                         {
                             ScopeId = net.ScopeId,
                             SiteName = siteName,
                             GroupName = g,
-                            RdEnabled = false,
+                            RdEnabled = isLab,
                             PhysicalStorageTb = capTb,
                             FreeStorageTb = freeTb,
                             FreeStorageIoGbps = freeIo,
-                            StatusNote = blackBoxLocked ? "Locked: Black-Box Dedicated" : "Production Role (Contracts)"
+                            StatusNote = allLabStorageInMaint
+                                ? "Paused (Storage Server in Maintenance - 0% scratch loss)"
+                                : (blackBoxLocked ? "Locked: Black-Box Dedicated" : "Production Role (Contracts)")
                         });
                         continue;
                     }
@@ -357,11 +465,15 @@ namespace ModularServerRack.Simulation
                         addedWanForBucket = true;
                     }
 
+                    string skey = MsrHypervisorEngine.MakeScopedGroupKey(net.ScopeId, g);
                     LabClusterState cs = _clusterPool.Count > 0 ? _clusterPool.Pop() : new LabClusterState();
                     cs.ScopeId = net.ScopeId;
                     cs.SiteName = siteName;
                     cs.GroupName = g;
+                    cs.ScopedGroupKey = skey;
                     cs.Bucket = net;
+                    cs.PendingLiveSanIoGBps = 0f;
+                    cs.PendingWrittenSanGb = 0f;
                     cs.CapStorageTb = capTb;
                     cs.UsedStorageTb = usedTb;
                     cs.LiveCustStorageTb = liveCustTb;
@@ -418,8 +530,8 @@ namespace ModularServerRack.Simulation
                             lhs.AvgCpuClockGhz = h.Cap.CpuCores > 0 ? Math.Max(0.5f, h.Cap.CpuMhz / (h.Cap.CpuCores * 1000f)) : 2.4f;
                             lhs.AvgGpuClockGhz = h.Cap.GpuCores > 0 ? Math.Max(0.5f, h.Cap.GpuMhz / (h.Cap.GpuCores * 1000f)) : 1.5f;
                             lhs.IsOnlineGpu = h.Cap.GpuCores > 0 && h.Cap.GpuVramGb > 0;
-                            lhs.HostDisplayName = null;
-                            lhs.RackDisplayName = null;
+                            lhs.HostDisplayName = h.HostDisplayName ?? "Compute Host";
+                            lhs.RackDisplayName = h.RackDisplayName ?? "12U Server Rack";
                             if (lhs.IsOnlineGpu) anyLabGpuHostOnline = true;
 
                             cs.Hosts.Add(lhs);
@@ -429,7 +541,6 @@ namespace ModularServerRack.Simulation
                     }
 
                     _labClusters.Add(cs);
-                    string skey = MsrHypervisorEngine.MakeScopedGroupKey(net.ScopeId, g);
                     if (!string.IsNullOrEmpty(skey))
                         _clusterByScopedKey[skey] = cs;
                 }
@@ -480,7 +591,47 @@ namespace ModularServerRack.Simulation
                 }
             }
 
-            // 3. Evaluate Closed-Form O(H) Lab Host Scheduling Delays + Live VM Telemetry & Exact RP/s!
+            // 3. Flush batched per-cluster live R&D SAN I/O + SSD wear & compute per-array SAN queue delay (transfers + compute!)
+            for (int ci = 0; ci < _labClusters.Count; ci++)
+            {
+                LabClusterState cs = _labClusters[ci];
+                string skey = cs.ScopedGroupKey;
+                List<MsrVolumeExtent> rvolExt = null;
+                if (!string.IsNullOrEmpty(skey))
+                    MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(skey, out rvolExt);
+
+                if (cs.PendingLiveSanIoGBps > 0f && rvolExt != null && rvolExt.Count > 0)
+                    MsrStorageVolumeReconciler.AddExtentListLiveIo(rvolExt, cs.Bucket, cs.GroupName, cs.PendingLiveSanIoGBps);
+                if (cs.PendingWrittenSanGb > 0f && rvolExt != null && rvolExt.Count > 0)
+                    MsrDiskWearService.RecordExtentListWrittenGb(rvolExt, cs.Bucket, cs.GroupName, cs.PendingWrittenSanGb);
+
+                float actIo = cs.Bucket.StorageActiveIoByGroup.TryGetValue(cs.GroupName, out float sAct) ? sAct : 0f;
+                MsrHypervisorContext.RecordRdGroupIoGbps(skey, actIo);
+
+                float sanDelayMs = 0f;
+                bool anyRvolArr = false;
+                if (rvolExt != null)
+                {
+                    for (int ei = 0; ei < rvolExt.Count; ei++)
+                    {
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(rvolExt[ei].StorageRefId);
+                        if (arr == null || !arr.IsOnlineThisTick || arr.Health == MsrArrayHealth.Offline) continue;
+                        float fill01 = arr.UsableTb > 0.01f ? (arr.LiveUsedTb / arr.UsableTb) : 0f;
+                        float arrDelay = MsrStorageArrayMath.ComputeArraySanIoDelayMs(arr.LiveIoGbps, arr.EffectiveIoGbps, arr.IsSanFull, fill01);
+                        arr.ArraySanIoDelayMs = arrDelay;
+                        if (arrDelay > sanDelayMs) sanDelayMs = arrDelay;
+                        anyRvolArr = true;
+                    }
+                }
+                if (!anyRvolArr)
+                    sanDelayMs = MsrComputePhysics.EvaluateGroupSanIoDelayMs(actIo, cs.CapIoGBps, isSanFull: false);
+
+                cs.SanDelayMs = sanDelayMs;
+                if (!string.IsNullOrEmpty(skey))
+                    MsrHypervisorContext.GroupSanIoDelayMsByKey[skey] = sanDelayMs;
+            }
+
+            // 4. Evaluate Closed-Form O(H) Lab Host Scheduling Delays + Live VM Telemetry & Exact RP/s!
             if (_activeLabVms.Count > 0)
             {
                 float schedDelayMult = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.SchedTuningT3) ? 0.80f : 1.0f;
@@ -510,18 +661,6 @@ namespace ModularServerRack.Simulation
                     h.GpuFairShare = (h.UsedGpuMhz > effGpuCap && h.UsedGpuMhz > 1f)
                         ? Mathf.Clamp01(effGpuCap / h.UsedGpuMhz)
                         : 1.0f;
-                }
-
-                // Compute SAN I/O Delay per R&D Lab Cluster
-                for (int ci = 0; ci < _labClusters.Count; ci++)
-                {
-                    LabClusterState cs = _labClusters[ci];
-                    float actIo = cs.Bucket.StorageActiveIoByGroup.TryGetValue(cs.GroupName, out float sAct) ? sAct : 0f;
-                    float sanDelayMs = MsrComputePhysics.EvaluateGroupSanIoDelayMs(actIo, cs.CapIoGBps, isSanFull: false);
-                    cs.SanDelayMs = sanDelayMs;
-                    string skey = MsrHypervisorEngine.MakeScopedGroupKey(cs.ScopeId, cs.GroupName);
-                    if (!string.IsNullOrEmpty(skey))
-                        MsrHypervisorContext.GroupSanIoDelayMsByKey[skey] = sanDelayMs;
                 }
 
                 // Pass B: Apply Fair-Share MHz, Delay (ms), Clock Cap diagnostics & RP/s output per Lab VM
@@ -740,7 +879,7 @@ namespace ModularServerRack.Simulation
                     totalQueuedWorld += activeNodes[ni].QueuedVms.Count;
                 cs.QueuedVmCount = cs.Hosts.Count > 0 ? totalQueuedWorld : 0;
 
-                string skeyForNote = MsrHypervisorEngine.MakeScopedGroupKey(cs.ScopeId, cs.GroupName);
+                string skeyForNote = cs.ScopedGroupKey;
                 string note;
                 if (cs.Hosts.Count == 0)
                     note = "Add >= 1 online Compute Host";
@@ -858,8 +997,9 @@ namespace ModularServerRack.Simulation
                 cs.Bucket.ActiveWanTrafficGBps += actualXferGBps;
                 cs.Bucket.ActiveLanTrafficGBps += actualXferGBps;
                 cs.Bucket.StorageActiveIoByGroup[cs.GroupName] = curIo + actualXferGBps;
+                cs.PendingLiveSanIoGBps += actualXferGBps;
                 if (isDl)
-                    MsrHypervisorContext.RecordSanWrittenGb(cs.Bucket.ScopeId, cs.GroupName, actualXferGBps * dt);
+                    cs.PendingWrittenSanGb += actualXferGBps * dt;
                 cs.NetWanCapFreeRemainingGBps = Math.Max(0f, cs.NetWanCapFreeRemainingGBps - actualXferGBps);
                 cs.RunningVmCount++;
                 vm.StatusNote = isDl
@@ -966,28 +1106,29 @@ namespace ModularServerRack.Simulation
                 int extDbIdx = 1;
                 bool stopScaling = false;
 
-                bool anyPlacedInPass = true;
+                _scaleCandidatesScratch.Clear();
+                for (int hi = 0; hi < _allLabHosts.Count; hi++)
+                {
+                    LabHostSlot cand = _allLabHosts[hi];
+                    MsrComputeHostSlot ch = cand.HostSlot;
+                    if (ch.Rack.Thermal.Status == MsrThermalStatus.Throttling) continue;
+                    if (ch.AffinityRole != MsrHostAffinityRole.Any && ch.AffinityRole != sweepAff) continue;
+                    if (!CanFitLabBpOnHost1To1(cand, sweepBp)) continue;
+                    _scaleCandidatesScratch.Add(cand);
+                }
+
+                bool anyPlacedInPass = _scaleCandidatesScratch.Count > 0;
                 while (anyPlacedInPass && !stopScaling && placedCount < MsrResearchLabFleet.MaxLabVmsPerProject)
                 {
                     anyPlacedInPass = false;
-                    for (int hi = 0; hi < _allLabHosts.Count && !stopScaling && placedCount < MsrResearchLabFleet.MaxLabVmsPerProject; hi++)
+                    int writeIdx = 0;
+                    for (int ci = 0; ci < _scaleCandidatesScratch.Count; ci++)
                     {
-                        LabHostSlot lhs = _allLabHosts[hi];
-                        MsrComputeHostSlot h = lhs.HostSlot;
-                        if (h.Rack.Thermal.Status == MsrThermalStatus.Throttling)
+                        LabHostSlot lhs = _scaleCandidatesScratch[ci];
+                        if (stopScaling || placedCount >= MsrResearchLabFleet.MaxLabVmsPerProject)
+                            break;
+                        if (!CanFitLabBpOnHost1To1(lhs, sweepBp))
                             continue;
-                        if (h.AffinityRole != MsrHostAffinityRole.Any && h.AffinityRole != sweepAff)
-                            continue;
-                        if (!CanFitLabBpOnHost(lhs, sweepBp))
-                            continue;
-
-                        int allocVcpuPre = Math.Max(0, h.MaxVcpu - h.FreeCpu);
-                        if (allocVcpuPre + sweepBp.CpuCores > h.Cap.CpuCores) continue;
-                        if (sweepBp.GpuCores > 0)
-                        {
-                            int allocVgpuPre = Math.Max(0, h.MaxVgpu - h.FreeGpuCores);
-                            if (allocVgpuPre + sweepBp.GpuCores > h.Cap.GpuCores) continue;
-                        }
 
                         // Spawn coupled Control Coordinator (+1 per 6 workers) & DB Shard (+1 per 8 workers) before extra worker
                         int nextWorkers = activeWorkers + 1;
@@ -997,7 +1138,7 @@ namespace ModularServerRack.Simulation
                             if (placedCount >= MsrResearchLabFleet.MaxLabVmsPerProject) { stopScaling = true; break; }
                             string ctrlSlot = GetIndexedSlotKey(_extCtrlSlotKeys, "extc", extCtrlIdx);
                             MsrLabVmBlueprint ctrlBp = MsrResearchLabFleet.GetScaleCoordinatorBlueprint(node, ctrlSlot);
-                            LabHostSlot ctrlHost = PickBestLabHostForBlueprint(ctrlBp, needGpuOverall, strictPhysical1To1: true);
+                            LabHostSlot ctrlHost = PickBestOrStickyLabHost(ctrlSlot, ctrlBp, needGpuOverall, strictPhysical1To1: true);
                             if (ctrlHost == null) { stopScaling = true; break; }
 
                             MsrHypervisorEngine.MsrRdVmEntry ctrlEnt = FindOrSpawnWorker(
@@ -1017,7 +1158,7 @@ namespace ModularServerRack.Simulation
                             if (placedCount >= MsrResearchLabFleet.MaxLabVmsPerProject) { stopScaling = true; break; }
                             string dbSlot = GetIndexedSlotKey(_extDbSlotKeys, "extd", extDbIdx);
                             MsrLabVmBlueprint dbBp = MsrResearchLabFleet.GetScaleDataShardBlueprint(node, dbSlot);
-                            LabHostSlot dbHost = PickBestLabHostForBlueprint(dbBp, needGpuOverall, strictPhysical1To1: true);
+                            LabHostSlot dbHost = PickBestOrStickyLabHost(dbSlot, dbBp, needGpuOverall, strictPhysical1To1: true);
                             if (dbHost == null) { stopScaling = true; break; }
 
                             MsrHypervisorEngine.MsrRdVmEntry dbEnt = FindOrSpawnWorker(
@@ -1032,14 +1173,7 @@ namespace ModularServerRack.Simulation
                         if (stopScaling || placedCount >= MsrResearchLabFleet.MaxLabVmsPerProject) break;
 
                         // Re-verify physical 1:1 headroom on lhs (a coupled Ctrl/DB VM may have landed here)
-                        if (!CanFitLabBpOnHost(lhs, sweepBp)) continue;
-                        int allocVcpuPost = Math.Max(0, h.MaxVcpu - h.FreeCpu);
-                        if (allocVcpuPost + sweepBp.CpuCores > h.Cap.CpuCores) continue;
-                        if (sweepBp.GpuCores > 0)
-                        {
-                            int allocVgpuPost = Math.Max(0, h.MaxVgpu - h.FreeGpuCores);
-                            if (allocVgpuPost + sweepBp.GpuCores > h.Cap.GpuCores) continue;
-                        }
+                        if (!CanFitLabBpOnHost1To1(lhs, sweepBp)) continue;
 
                         string slotKey = GetIndexedSlotKey(_extWorkSlotKeys, "ext", extWorkIdx);
                         var bpCopy = new MsrLabVmBlueprint(
@@ -1056,7 +1190,12 @@ namespace ModularServerRack.Simulation
                         extWorkIdx++;
                         activeWorkers++;
                         anyPlacedInPass = true;
+
+                        if (CanFitLabBpOnHost1To1(lhs, sweepBp))
+                            _scaleCandidatesScratch[writeIdx++] = lhs;
                     }
+                    if (writeIdx < _scaleCandidatesScratch.Count)
+                        _scaleCandidatesScratch.RemoveRange(writeIdx, _scaleCandidatesScratch.Count - writeIdx);
                 }
             }
         }
@@ -1069,6 +1208,42 @@ namespace ModularServerRack.Simulation
             if (bp.GpuCores > 0 && h.FreeGpuCores < bp.GpuCores) return false;
             if (bp.GpuVramGb > 0 && h.FreeGpuVram < bp.GpuVramGb) return false;
             return true;
+        }
+
+        private static bool CanFitLabBpOnHost1To1(LabHostSlot lhs, MsrLabVmBlueprint bp)
+        {
+            if (!CanFitLabBpOnHost(lhs, bp)) return false;
+            MsrComputeHostSlot h = lhs.HostSlot;
+            int allocVcpu = Math.Max(0, h.MaxVcpu - h.FreeCpu);
+            if (allocVcpu + bp.CpuCores > h.Cap.CpuCores) return false;
+            if (bp.GpuCores > 0)
+            {
+                int allocVgpu = Math.Max(0, h.MaxVgpu - h.FreeGpuCores);
+                if (allocVgpu + bp.GpuCores > h.Cap.GpuCores) return false;
+            }
+            return true;
+        }
+
+        private static LabHostSlot PickBestOrStickyLabHost(
+            string slotKey, MsrLabVmBlueprint bp, bool preserveGpuHostsForGpuVms, bool strictPhysical1To1)
+        {
+            if (!string.IsNullOrEmpty(slotKey) &&
+                _existingBySlotScratch.TryGetValue(slotKey, out var prevEnt) &&
+                prevEnt.Vm.HostComputeRefId != 0L &&
+                _labHostByRefId.TryGetValue(prevEnt.Vm.HostComputeRefId, out LabHostSlot prevLhs))
+            {
+                MsrHostAffinityRole bpAff = MsrHostAffinityHelper.ClassifyLabRoleAffinity(bp.RoleKind);
+                MsrHostAffinityRole hAff = prevLhs.HostSlot.AffinityRole;
+                bool affMatches = hAff == bpAff || hAff == MsrHostAffinityRole.Any;
+                if (affMatches &&
+                    prevLhs.HostSlot.Rack.Thermal.Status != MsrThermalStatus.Throttling &&
+                    (strictPhysical1To1 ? CanFitLabBpOnHost1To1(prevLhs, bp) : CanFitLabBpOnHost(prevLhs, bp)))
+                {
+                    if (hAff == bpAff)
+                        return prevLhs;
+                }
+            }
+            return PickBestLabHostForBlueprint(bp, preserveGpuHostsForGpuVms, strictPhysical1To1);
         }
 
         private static LabHostSlot PickBestLabHostForBlueprint(
@@ -1130,15 +1305,9 @@ namespace ModularServerRack.Simulation
         private static void EnsureHostDisplayNames(LabHostSlot lhs)
         {
             if (lhs.HostDisplayName == null)
-            {
-                string rawHost = lhs.HostSlot.Host.HostDisplayName;
-                lhs.HostDisplayName = string.IsNullOrWhiteSpace(rawHost) ? "Compute Host" : rawHost;
-            }
+                lhs.HostDisplayName = lhs.HostSlot.HostDisplayName ?? "Compute Host";
             if (lhs.RackDisplayName == null)
-            {
-                string rawRack = lhs.HostSlot.Rack.DisplayName;
-                lhs.RackDisplayName = string.IsNullOrWhiteSpace(rawRack) ? "12U Rack" : rawRack;
-            }
+                lhs.RackDisplayName = lhs.HostSlot.RackDisplayName ?? "12U Server Rack";
         }
 
         private static string FormatNewRdVmName(string rolePrefix, string shortPrefix, string slotSuffix, int indexedSuffix)
@@ -1233,6 +1402,7 @@ namespace ModularServerRack.Simulation
                     Vm = vm,
                     ScopeId = cs.ScopeId,
                     GroupName = cs.GroupName,
+                    ScopedGroupKey = cs.ScopedGroupKey,
                     ProjectTitle = node.Title,
                     NodeId = node.Id,
                     SlotKey = slotKey,
@@ -1258,6 +1428,7 @@ namespace ModularServerRack.Simulation
                 }
                 existing.ScopeId = cs.ScopeId;
                 existing.GroupName = cs.GroupName;
+                existing.ScopedGroupKey = cs.ScopedGroupKey;
                 existing.ProjectTitle = node.Title;
                 existing.HostRackRefId = lhs.HostSlot.Rack.ReferenceId;
                 existing.IsCoreFleet = isCoreFleet;
@@ -1373,7 +1544,8 @@ namespace ModularServerRack.Simulation
                     h.UsedGpuMhz += bootEval.HostRunnableGpuMhz;
                     cs.Bucket.StorageActiveIoByGroup[cs.GroupName] =
                         (cs.Bucket.StorageActiveIoByGroup.TryGetValue(cs.GroupName, out float curCloneIo) ? curCloneIo : 0f) + 0.45f;
-                    MsrHypervisorContext.RecordSanWrittenGb(cs.Bucket.ScopeId, cs.GroupName, 0.45f * dt);
+                    cs.PendingLiveSanIoGBps += 0.45f;
+                    cs.PendingWrittenSanGb += 0.45f * dt;
                     cs.Bucket.ActiveLanTrafficGBps += 0.45f;
 
                     ScheduledLabVm cloneSv = _schedPool.Count > 0 ? _schedPool.Pop() : new ScheduledLabVm();
@@ -1443,8 +1615,8 @@ namespace ModularServerRack.Simulation
             if (sanShare > 0.005f)
             {
                 cs.Bucket.StorageActiveIoByGroup[cs.GroupName] = actUsedIo + sanShare;
-                MsrHypervisorContext.RecordSanWrittenGb(
-                    cs.Bucket.ScopeId, cs.GroupName, sanShare * MsrDiskWearService.OperationalWriteFraction * dt);
+                cs.PendingLiveSanIoGBps += sanShare;
+                cs.PendingWrittenSanGb += sanShare * MsrStorageArrayMath.RdComputeWriteFraction * dt;
                 cs.Bucket.ActiveLanTrafficGBps += sanShare * 0.45f;
             }
             vm.LiveStorageIoGbps = sanShare;

@@ -124,7 +124,7 @@ namespace ModularServerRack
         {
             new SectionRing("Sim Tick Total",      "0.5 s",     false),
             new SectionRing("  Topology & Buckets","0.5 s",     true),
-            new SectionRing("  SAN Thin / Full",   "0.5 s",     true),
+            new SectionRing("  SAN & RAID Arrays", "0.5 s",     true),
             new SectionRing("  WAN & Migrations",  "0.5 s",     true),
             new SectionRing("  VMs, DRS & Billing","0.5 s",     true),
             new SectionRing("  R&D Workers",       "0.5 s",     true),
@@ -348,17 +348,19 @@ namespace ModularServerRack
         {
             MsrPerfSectionSnapshot sim   = GetSnapshot(MsrPerfSection.SimTotal);
             MsrPerfSectionSnapshot topo  = GetSnapshot(MsrPerfSection.SimTopology);
+            MsrPerfSectionSnapshot san   = GetSnapshot(MsrPerfSection.SimSanState);
             MsrPerfSectionSnapshot vmSla = GetSnapshot(MsrPerfSection.SimVmSla);
             MsrPerfSectionSnapshot rd    = GetSnapshot(MsrPerfSection.SimResearch);
             MsrPerfSectionSnapshot pwr   = GetSnapshot(MsrPerfSection.SimPower);
             MsrPerfSectionSnapshot aud   = GetSnapshot(MsrPerfSection.RackAudio);
             MsrPerfSectionSnapshot atmo  = GetSnapshot(MsrPerfSection.RackAtmoBatch);
+            MsrPerfSectionSnapshot snap  = GetSnapshot(MsrPerfSection.SnapshotCapture);
             MsrPerfSectionSnapshot ui    = GetSnapshot(MsrPerfSection.ConsoleUi);
 
             return $"Scale[Racks={LastRackCount} C={LastComputeCount} S={LastStorageCount} Grp={LastGroupCount} Con={LastContractCount} VMs={LastVmCount}+{LastRdVmCount}RD] " +
-                   $"Sim0.5s[avg={sim.AvgMs:F2}ms p95={sim.P95Ms:F2}ms max={sim.MaxMs:F2}ms | topo={topo.AvgMs:F2} vm={vmSla.AvgMs:F2} rd={rd.AvgMs:F2} pwr={pwr.AvgMs:F2}] " +
+                   $"Sim0.5s[avg={sim.AvgMs:F2}ms p95={sim.P95Ms:F2}ms max={sim.MaxMs:F2}ms | topo={topo.AvgMs:F2} san={san.AvgMs:F2} vm={vmSla.AvgMs:F2} rd={rd.AvgMs:F2} pwr={pwr.AvgMs:F2}] " +
                    $"Audio[avg={aud.AvgMs:F3}ms p95={aud.P95Ms:F3}ms] AtmoSum[avg={atmo.AvgMs:F2}ms/{LastAtmoRackTicks}r] " +
-                   $"UI[avg={ui.AvgMs:F2}ms] Alloc[avg={AvgTickAllocKb:F1}KB/tick max={MaxTickAllocKb:F1}KB GC={Gen0Delta}/{Gen1Delta}/{Gen2Delta}] " +
+                   $"Snap[avg={snap.AvgMs:F2}ms] UI[avg={ui.AvgMs:F2}ms] Alloc[avg={AvgTickAllocKb:F1}KB/tick max={MaxTickAllocKb:F1}KB GC={Gen0Delta}/{Gen1Delta}/{Gen2Delta}] " +
                    MsrRenderPerfMonitor.FormatShortSummary();
         }
 

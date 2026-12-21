@@ -230,6 +230,26 @@ namespace ModularServerRack.UI
                         liveSanIo += Math.Max(0f, con.LastMigrationRateGBps) * 2f;
                     }
 
+                    if (con.HasAnyVolumeNeedingResync)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Critical,
+                            Category = MsrBottleneckCategory.SanStorageAndIo,
+                            SortScore = 99f,
+                            SiteNetworkId = conSiteId,
+                            BadgeText = "VOLUME LOST",
+                            BadgeColor = MsrImGuiStyle.StatusErr,
+                            TargetLabel = PrefixSite(multiSite, conSiteId, $"{con.Title} ({con.GroupName})"),
+                            Diagnosis = "Contract ZVOL lost due to failed Stripe SSD or faulted VDEV — open MSR-VE -> Storage and click Resync from WAN (35%).",
+                            JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                            JumpSiteScopeId = conScopeId,
+                            JumpGroupName = con.GroupName,
+                            JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                            PrimaryActionLabel = "Resync"
+                        });
+                    }
+
                     // Site-wide VLAN & Security Compliance + WAN QoS Cap checks
                     if ((con.Phase == MsrContractPhase.Running || con.Phase == MsrContractPhase.Downloading || con.Phase == MsrContractPhase.Uploading) &&
                         conSnap != null && !string.IsNullOrEmpty(con.GroupName))
@@ -906,8 +926,11 @@ namespace ModularServerRack.UI
 
                 if (vm.Status == MsrVmStatus.Running)
                 {
-                    bool victimMatch = (arch == MsrWorkloadArchetype.LatencyCritical && vm.EffectiveDelayMs > 12f) ||
-                                       (arch == MsrWorkloadArchetype.InteractiveBurst && vm.EffectiveDelayMs > 22f);
+                    // Only attribute victim delay to host noisy-neighbor contention when this Compute Host actually has CPU/GPU ready-queue delay!
+                    // (SAN I/O wait is diagnosed once at cluster level via SAN I/O WAIT, and clock caps via CLOCK CAP.)
+                    bool victimMatch = hDelay >= 5f &&
+                                       ((arch == MsrWorkloadArchetype.LatencyCritical && vm.EffectiveDelayMs > 12f) ||
+                                        (arch == MsrWorkloadArchetype.InteractiveBurst && vm.EffectiveDelayMs > 22f));
                     if (victimMatch && vm.EffectiveDelayMs > worstVictimDelay)
                     {
                         worstVictim = vm;
@@ -933,9 +956,11 @@ namespace ModularServerRack.UI
             bool isLabHostOnly = rdVmCountOnHost > 0 && rdVmCountOnHost == hs.HostedVms.Count;
             if (isLabHostOnly)
             {
-                if (hDelay >= 15f || worstRdDelay >= 15f)
+                // LAB DELAY strictly diagnoses Compute Host CPU/GPU ready-queue contention (hDelay).
+                // Cluster SAN queue delay is reported once via SAN I/O WAIT, and silicon GHz caps via LAB CLOCK CAP below.
+                if (hDelay >= 15f)
                 {
-                    float dShow = Math.Max(hDelay, worstRdDelay);
+                    float dShow = hDelay;
                     bool crit = dShow >= 30f;
                     AddItem(new MsrBottleneckItem
                     {
@@ -1068,7 +1093,127 @@ namespace ModularServerRack.UI
 
         private void EvaluateStorageServerDiskWear(string siteId, MsrRackSnapshot rack, MsrUnitSnapshot unit, bool multiSite)
         {
-            if (rack == null || unit == null || (unit.FailedDriveCount == 0 && unit.WarnDriveCount == 0))
+            if (rack == null || unit == null)
+                return;
+
+            string targetLabel = PrefixSite(multiSite, siteId, FormatUnitTargetLabel(rack, unit));
+            string locLabel = $"{unit.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(unit)} on {rack.DisplayName})";
+
+            // Array-level health & per-server ZPOOL FULL diagnostics
+            if (unit.ArrayHealth == MsrArrayHealth.Offline)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Critical,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 96f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "VDEV FAULTED",
+                    BadgeColor = MsrImGuiStyle.StatusErr,
+                    TargetLabel = targetLabel,
+                    Diagnosis = $"{MsrStorageArrayMath.FormatRaidModeShort(unit.ArrayMode)} VDEV faulted — exceeded fault tolerance. Replace failed SSDs and resync lost ZVOLs from WAN.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.InspectHost,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    PrimaryActionLabel = "Inspect"
+                });
+            }
+            else if (unit.ArrayHealth == MsrArrayHealth.Rebuilding || unit.ArrayRebuildingBayIndex >= 0)
+            {
+                bool isFmtInit = unit.ArrayRebuildingBayIndex == MsrStorageArrayState.VdevFormatInitIndex;
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Advisory,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 30f,
+                    SiteNetworkId = siteId,
+                    BadgeText = isFmtInit ? "INITIALIZING" : "RESILVERING",
+                    BadgeColor = MsrImGuiStyle.AccentCyan,
+                    TargetLabel = targetLabel,
+                    Diagnosis = isFmtInit
+                        ? $"Initializing / formatting {MsrStorageArrayMath.FormatRaidModeShort(unit.ArrayMode)} VDEV ({unit.ArrayRebuildProgress01 * 100f:F0}%) — unavailable for ZVOL placement until 100%."
+                        : $"Resilvering {MsrStorageArrayMath.FormatRaidModeShort(unit.ArrayMode)} ({unit.ArrayRebuildProgress01 * 100f:F0}%{(unit.ArrayIsProactiveRebuild ? " · 1.5x proactive" : "")}) — avoid pulling healthy members.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.InspectHost,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    PrimaryActionLabel = "Inspect"
+                });
+            }
+            else if (unit.ArrayHealth == MsrArrayHealth.Degraded)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Warning,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 72f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "VDEV DEGRADED",
+                    BadgeColor = MsrImGuiStyle.StatusWarn,
+                    TargetLabel = targetLabel,
+                    Diagnosis = $"{MsrStorageArrayMath.FormatRaidModeShort(unit.ArrayMode)} VDEV degraded ({unit.ArrayFaultCount} fault) — insert replacement SSD or assign Hot Spare.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.InspectHost,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    PrimaryActionLabel = "Inspect"
+                });
+            }
+
+            if (unit.ArrayIsSanFull)
+            {
+                float uUsable = unit.ArrayUsableTb > 0.01f ? unit.ArrayUsableTb : unit.Specs.StorageTb;
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Critical,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 93f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "ZPOOL FULL",
+                    BadgeColor = MsrImGuiStyle.StatusErr,
+                    TargetLabel = targetLabel,
+                    Diagnosis = $"VDEV shelf full ({MsrHardwareSpecs.FormatStorageTb(unit.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(uUsable)}) — add SSDs, add a 2U VDEV shelf, or Rebalance in MSR-VE -> Storage.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.InspectHost,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    PrimaryActionLabel = "Inspect"
+                });
+            }
+
+            int evictedCount = MsrStorageArrayMath.CountBits(unit.ArrayEvictedFailedBayMask);
+            if (evictedCount > 0)
+            {
+                AddItem(new MsrBottleneckItem
+                {
+                    Severity = MsrBottleneckSeverity.Warning,
+                    Category = MsrBottleneckCategory.SanStorageAndIo,
+                    SortScore = 44f,
+                    SiteNetworkId = siteId,
+                    BadgeText = "EVICTED SSD",
+                    BadgeColor = MsrImGuiStyle.StatusWarn,
+                    TargetLabel = targetLabel,
+                    Diagnosis = $"{evictedCount} evicted 0% SSD{(evictedCount == 1 ? "" : "s")} seated after Hot Spare promotion — safe to pull & recycle.",
+                    LocateRackRefId = rack.ReferenceId,
+                    LocateUnitRefId = unit.ReferenceId,
+                    LocateLabel = locLabel,
+                    JumpKind = MsrBottleneckJumpKind.InspectHost,
+                    JumpRackRefId = rack.ReferenceId,
+                    JumpUnitRefId = unit.ReferenceId,
+                    PrimaryActionLabel = "Inspect"
+                });
+            }
+
+            if (unit.FailedDriveCount == 0 && unit.WarnDriveCount == 0)
                 return;
 
             int worstFailBay = -1;
@@ -1078,6 +1223,7 @@ namespace ModularServerRack.UI
             {
                 MsrSlotSnapshot ss = unit.Slots[b];
                 if (ss == null || !ss.IsOccupied || ss.InstalledKind != MsrComponentKind.Drive) continue;
+                if (ss.BayRole == MsrBayRole.EvictedFailed) continue;
                 if (ss.SmartHealthPct == 0)
                 {
                     if (worstFailBay < 0) worstFailBay = b + 1;
@@ -1089,13 +1235,10 @@ namespace ModularServerRack.UI
                 }
             }
 
-            string targetLabel = PrefixSite(multiSite, siteId, FormatUnitTargetLabel(rack, unit));
-            string locLabel = $"{unit.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(unit)} on {rack.DisplayName})";
-
-            if (unit.FailedDriveCount > 0)
+            if (worstFailBay > 0)
             {
                 string plural = unit.FailedDriveCount == 1 ? "" : "s";
-                string bayInfo = worstFailBay > 0 ? $"Bay {worstFailBay} at 0% SMART" : "0% SMART";
+                string bayInfo = $"Bay {worstFailBay} at 0% SMART";
                 AddItem(new MsrBottleneckItem
                 {
                     Severity = MsrBottleneckSeverity.Critical,
@@ -1210,14 +1353,81 @@ namespace ModularServerRack.UI
 
             MsrRackSnapshot primStorRack = null;
             MsrUnitSnapshot primStorUnit = null;
+            MsrRackSnapshot hotStorRack = null;
+            MsrUnitSnapshot hotStorUnit = null;
+            MsrRackSnapshot fullStorRack = null;
+            MsrUnitSnapshot fullStorUnit = null;
+            bool anyPerVdevFull = false;
+
             for (int mi = 0; mi < grp.Members.Count; mi++)
             {
                 MsrGroupMemberSnapshot gm = grp.Members[mi];
-                if (gm.Unit == null || gm.Unit.Kind != MsrUnitKind.Storage2U) continue;
-                if (primStorUnit == null || gm.Unit.Specs.StorageTb > primStorUnit.Specs.StorageTb)
+                MsrUnitSnapshot u = gm.Unit;
+                if (u == null || u.Kind != MsrUnitKind.Storage2U) continue;
+                if (u.ArrayIsSanFull)
+                    anyPerVdevFull = true;
+                if (u.IsInMaintenance || u.IsDraining) continue;
+
+                if (primStorUnit == null || u.Specs.StorageTb > primStorUnit.Specs.StorageTb)
                 {
-                    primStorUnit = gm.Unit;
+                    primStorUnit = u;
                     primStorRack = gm.Rack;
+                }
+
+                bool rackOk = gm.Rack != null && gm.Rack.IsOnline && !gm.Rack.IsHalted;
+                if (!rackOk || u.ArrayHealth == MsrArrayHealth.Offline) continue;
+
+                float effTb = u.ArrayUsableTb > 0.01f ? u.ArrayUsableTb : u.Specs.StorageTb;
+                if (effTb <= 0.05f) continue;
+
+                if (u.ArraySanIoDelayMs >= 10f && (hotStorUnit == null || u.ArraySanIoDelayMs > hotStorUnit.ArraySanIoDelayMs))
+                {
+                    hotStorUnit = u;
+                    hotStorRack = gm.Rack;
+                }
+                if (u.ArrayIsSanFull && fullStorUnit == null)
+                {
+                    fullStorUnit = u;
+                    fullStorRack = gm.Rack;
+                }
+            }
+
+            // Count active non-Maintenance sibling VDEVs within the SAME zpool as hotStorUnit / fullStorUnit
+            int hotIdleSiblings = 0;
+            int hotFreeSpaceSiblings = 0;
+            int fullFreeSpaceSiblings = 0;
+            string hotPool = hotStorUnit != null ? MsrStorageArrayMath.SanitizePoolName(hotStorUnit.ArrayPoolName) : null;
+            string fullPool = fullStorUnit != null ? MsrStorageArrayMath.SanitizePoolName(fullStorUnit.ArrayPoolName) : null;
+            if (hotStorUnit != null || fullStorUnit != null)
+            {
+                for (int mi = 0; mi < grp.Members.Count; mi++)
+                {
+                    MsrGroupMemberSnapshot gm = grp.Members[mi];
+                    MsrUnitSnapshot u = gm.Unit;
+                    if (u == null || u.Kind != MsrUnitKind.Storage2U) continue;
+                    if (u.IsInMaintenance || u.IsDraining) continue;
+                    bool rackOk = gm.Rack != null && gm.Rack.IsOnline && !gm.Rack.IsHalted;
+                    if (!rackOk || u.ArrayHealth == MsrArrayHealth.Offline || u.ArrayIsSanFull) continue;
+
+                    float effTb = u.ArrayUsableTb > 0.01f ? u.ArrayUsableTb : u.Specs.StorageTb;
+                    float effIo = u.ArrayEffectiveIoGbps > 0.01f ? u.ArrayEffectiveIoGbps : u.Specs.StorageThroughputGbps;
+                    if (effTb <= 0.05f) continue;
+
+                    string uPool = MsrStorageArrayMath.SanitizePoolName(u.ArrayPoolName);
+                    if (hotStorUnit != null && u.ReferenceId != hotStorUnit.ReferenceId &&
+                        string.Equals(uPool, hotPool, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (effIo > 0.1f && u.ArrayLiveIoGbps < effIo * 0.65f)
+                            hotIdleSiblings++;
+                        if ((effTb - u.ArrayLiveUsedTb) >= 1.0f)
+                            hotFreeSpaceSiblings++;
+                    }
+                    if (fullStorUnit != null && u.ReferenceId != fullStorUnit.ReferenceId &&
+                        string.Equals(uPool, fullPool, StringComparison.OrdinalIgnoreCase) &&
+                        (effTb - u.ArrayLiveUsedTb) >= 1.0f)
+                    {
+                        fullFreeSpaceSiblings++;
+                    }
                 }
             }
 
@@ -1228,69 +1438,119 @@ namespace ModularServerRack.UI
 
             if (alloc.IsSanFull)
             {
-                AddItem(new MsrBottleneckItem
+                // Avoid duplicate ZPOOL FULL cards when per-VDEV ZPOOL FULL already fired for a shelf in this cluster
+                if (!anyPerVdevFull)
                 {
-                    Severity = MsrBottleneckSeverity.Critical,
-                    Category = MsrBottleneckCategory.SanStorageAndIo,
-                    SortScore = 93f,
-                    SiteNetworkId = siteId,
-                    BadgeText = "SAN FULL",
-                    BadgeColor = MsrImGuiStyle.StatusErr,
-                    TargetLabel = clusTarget,
-                    Diagnosis = $"Physical SAN at 100% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}) — checkpoints & downloads stalled!",
-                    LocateRackRefId = primStorRack != null ? primStorRack.ReferenceId : 0L,
-                    LocateUnitRefId = primStorUnit != null ? primStorUnit.ReferenceId : 0L,
-                    LocateLabel = locLbl,
-                    JumpKind = MsrBottleneckJumpKind.OpenGroup,
-                    JumpSiteScopeId = scopeId,
-                    JumpGroupName = grp.GroupName,
-                    JumpVeKind = MsrVeNodeKind.ClusterStorage,
-                    PrimaryActionLabel = "Cluster"
-                });
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = MsrBottleneckSeverity.Critical,
+                        Category = MsrBottleneckCategory.SanStorageAndIo,
+                        SortScore = 93f,
+                        SiteNetworkId = siteId,
+                        BadgeText = "ZPOOL FULL",
+                        BadgeColor = MsrImGuiStyle.StatusErr,
+                        TargetLabel = clusTarget,
+                        Diagnosis = $"Physical ZFS pool at 100% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}) — checkpoints & downloads stalled!",
+                        LocateRackRefId = primStorRack != null ? primStorRack.ReferenceId : 0L,
+                        LocateUnitRefId = primStorUnit != null ? primStorUnit.ReferenceId : 0L,
+                        LocateLabel = locLbl,
+                        JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                        JumpSiteScopeId = scopeId,
+                        JumpGroupName = grp.GroupName,
+                        JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                        PrimaryActionLabel = "Storage"
+                    });
+                }
             }
             else if (sanDelay >= 10f)
             {
                 bool crit = sanDelay > 25f;
+                bool singleHotWithIdleSiblings = hotStorUnit != null &&
+                                                 (hotIdleSiblings > 0 || (hotStorUnit.ArrayIsSanFull && hotFreeSpaceSiblings > 0));
+                MsrRackSnapshot targetRk = singleHotWithIdleSiblings && hotStorRack != null ? hotStorRack : primStorRack;
+                MsrUnitSnapshot targetUn = singleHotWithIdleSiblings ? hotStorUnit : primStorUnit;
+                string targetLocLbl = targetUn != null && targetRk != null
+                    ? $"{targetUn.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(targetUn)} on {targetRk.DisplayName})"
+                    : locLbl;
+
+                string diag;
+                if (singleHotWithIdleSiblings)
+                {
+                    float hotTb = hotStorUnit.ArrayUsableTb > 0.01f ? hotStorUnit.ArrayUsableTb : hotStorUnit.Specs.StorageTb;
+                    float hotIo = hotStorUnit.ArrayEffectiveIoGbps > 0.01f ? hotStorUnit.ArrayEffectiveIoGbps : hotStorUnit.Specs.StorageThroughputGbps;
+                    if (hotStorUnit.ArrayIsSanFull)
+                    {
+                        diag = $"'{hotStorUnit.DisplayName}' is 100% full ({MsrHardwareSpecs.FormatStorageTb(hotStorUnit.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(hotTb)}) — click Rebalance in MSR-VE -> Storage to spread ZVOL blocks onto free sibling VDEVs!";
+                    }
+                    else if (hotStorUnit.ArrayHealth == MsrArrayHealth.Rebuilding || hotStorUnit.ArrayRebuildingBayIndex != -1)
+                    {
+                        diag = $"'{hotStorUnit.DisplayName}' I/O queue at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s during ZFS resilver; {hotIdleSiblings} sibling VDEV(s) idle) — Rebalance or Evacuate VDEV if latency-sensitive.";
+                    }
+                    else
+                    {
+                        diag = $"'{hotStorUnit.DisplayName}' I/O hot-spot at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s; {hotIdleSiblings} sibling VDEV(s) have headroom) — click Rebalance in MSR-VE -> Storage.";
+                    }
+                }
+                else
+                {
+                    float fillFrac = grp.OnlineStorageTb > 0.01f ? (alloc.LiveTotalStorageTb / grp.OnlineStorageTb) : 0f;
+                    diag = fillFrac >= MsrStorageArrayMath.ZfsCowOptimalCeilingFrac
+                        ? $"ZFS CoW low-slack wait at +{sanDelay:F0} ms ({fillFrac * 100f:F0}% written >= 80% CoW ceiling) — add a 2U VDEV shelf or higher-tier NVMe SSDs."
+                        : $"ZFS Pool I/O queue at +{sanDelay:F0} ms ({alloc.LiveStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s) — add a 2U VDEV shelf or NVMe SSDs.";
+                }
+
                 AddItem(new MsrBottleneckItem
                 {
                     Severity = crit ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
                     Category = MsrBottleneckCategory.SanStorageAndIo,
                     SortScore = 45f + sanDelay,
                     SiteNetworkId = siteId,
-                    BadgeText = "SAN I/O WAIT",
-                    BadgeColor = crit ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                    BadgeText = singleHotWithIdleSiblings && hotStorUnit.ArrayIsSanFull ? "VDEV FULL" : "ZFS I/O WAIT",
+                    BadgeColor = crit || (singleHotWithIdleSiblings && hotStorUnit.ArrayIsSanFull) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
                     TargetLabel = clusTarget,
-                    Diagnosis = $"SAN Disk I/O queue at {sanDelay:F0} ms ({alloc.LiveStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s) — add NVMe SSDs or 2U Storage servers.",
-                    LocateRackRefId = primStorRack != null ? primStorRack.ReferenceId : 0L,
-                    LocateUnitRefId = primStorUnit != null ? primStorUnit.ReferenceId : 0L,
-                    LocateLabel = locLbl,
+                    Diagnosis = diag,
+                    LocateRackRefId = targetRk != null ? targetRk.ReferenceId : 0L,
+                    LocateUnitRefId = targetUn != null ? targetUn.ReferenceId : 0L,
+                    LocateLabel = targetLocLbl,
                     JumpKind = MsrBottleneckJumpKind.OpenGroup,
                     JumpSiteScopeId = scopeId,
                     JumpGroupName = grp.GroupName,
                     JumpVeKind = MsrVeNodeKind.ClusterStorage,
-                    PrimaryActionLabel = "Cluster"
+                    PrimaryActionLabel = "Storage"
                 });
             }
             else if (alloc.IsSanHigh)
             {
+                bool singleVdevSkewed = fullStorUnit != null && fullFreeSpaceSiblings > 0;
+                MsrRackSnapshot targetRk = singleVdevSkewed && fullStorRack != null ? fullStorRack : primStorRack;
+                MsrUnitSnapshot targetUn = singleVdevSkewed ? fullStorUnit : primStorUnit;
+                string targetLocLbl = targetUn != null && targetRk != null
+                    ? $"{targetUn.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(targetUn)} on {targetRk.DisplayName})"
+                    : locLbl;
+                float fullTb = singleVdevSkewed
+                    ? (fullStorUnit.ArrayUsableTb > 0.01f ? fullStorUnit.ArrayUsableTb : fullStorUnit.Specs.StorageTb)
+                    : 0f;
+
                 AddItem(new MsrBottleneckItem
                 {
                     Severity = MsrBottleneckSeverity.Warning,
                     Category = MsrBottleneckCategory.SanStorageAndIo,
-                    SortScore = 42f,
+                    SortScore = singleVdevSkewed ? 76f : 42f,
                     SiteNetworkId = siteId,
-                    BadgeText = "SAN HIGH",
+                    BadgeText = singleVdevSkewed ? "VDEV SKEWED" : "ZFS CoW HIGH",
                     BadgeColor = MsrImGuiStyle.StatusWarn,
                     TargetLabel = clusTarget,
-                    Diagnosis = $"Physical SAN fill >= 85% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}; {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} virt reserved).",
-                    LocateRackRefId = primStorRack != null ? primStorRack.ReferenceId : 0L,
-                    LocateUnitRefId = primStorUnit != null ? primStorUnit.ReferenceId : 0L,
-                    LocateLabel = locLbl,
+                    Diagnosis = singleVdevSkewed
+                        ? $"'{fullStorUnit.DisplayName}' is 100% full ({MsrHardwareSpecs.FormatStorageTb(fullStorUnit.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(fullTb)}) with {fullFreeSpaceSiblings} sibling VDEV(s) free — click Rebalance in MSR-VE -> Storage."
+                        : $"Physical ZFS fill >= 80% CoW ceiling ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}; {MsrHardwareSpecs.FormatStorageTb(alloc.CommittedStorageTb)} virt reserved).",
+                    LocateRackRefId = targetRk != null ? targetRk.ReferenceId : 0L,
+                    LocateUnitRefId = targetUn != null ? targetUn.ReferenceId : 0L,
+                    LocateLabel = targetLocLbl,
                     JumpKind = MsrBottleneckJumpKind.OpenGroup,
                     JumpSiteScopeId = scopeId,
                     JumpGroupName = grp.GroupName,
                     JumpVeKind = MsrVeNodeKind.ClusterStorage,
-                    PrimaryActionLabel = "Cluster"
+                    PrimaryActionLabel = "Storage"
                 });
             }
         }

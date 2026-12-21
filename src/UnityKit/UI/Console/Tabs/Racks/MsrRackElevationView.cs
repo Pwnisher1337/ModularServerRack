@@ -282,13 +282,21 @@ namespace ModularServerRack.UI
                             MsrHardwareVisuals.DrawSlotPip(dl, bMin, bMax, ss, rackOnline);
                             if (ss != null && ss.IsOccupied && bayH >= 10f)
                             {
-                                Vector4 driveLed = (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct == 0)
+                                bool isEvicted = ss.BayRole == MsrBayRole.EvictedFailed;
+                                bool isSpare = ss.BayRole == MsrBayRole.HotSpare;
+                                bool isUnassigned = ss.BayRole == MsrBayRole.Unassigned;
+                                bool isRebuilding = ss.BayRole == MsrBayRole.Rebuilding;
+                                Vector4 driveLed = (isEvicted || (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct == 0))
                                                  ? (rackOnline ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOff)
-                                                 : (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct < 15)
-                                                     ? (rackOnline ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOff)
-                                                     : busyLit ? MsrImGuiStyle.AccentCyan
-                                                     : rackOnline ? MsrImGuiStyle.StatusOk
-                                                     : MsrImGuiStyle.StatusOff;
+                                                 : isRebuilding
+                                                     ? (rackOnline ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusOff)
+                                                     : (isSpare || isUnassigned)
+                                                         ? MsrImGuiStyle.StatusOff
+                                                         : (ss.InstalledKind == MsrComponentKind.Drive && ss.SmartHealthPct < 15)
+                                                             ? (rackOnline ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOff)
+                                                             : busyLit ? MsrImGuiStyle.AccentCyan
+                                                             : rackOnline ? MsrImGuiStyle.StatusOk
+                                                             : MsrImGuiStyle.StatusOff;
                                 dl.AddCircleFilled(new Vector2((bMin.x + bMax.x) * 0.5f, bMax.y - 3f), 1.3f,
                                     MsrImGuiStyle.ToU32(driveLed), 8);
                             }
@@ -362,7 +370,34 @@ namespace ModularServerRack.UI
                     }
                     else if (unit.Kind == MsrUnitKind.Storage2U)
                     {
-                        if (unit.FailedDriveCount > 0 || unit.WarnDriveCount > 0)
+                        if (unit.IsDraining)
+                        {
+                            r3Right = $"DRAINING {unit.MaintenanceDrainProgress01 * 100f:F0}%";
+                            r3RightCol = MsrImGuiStyle.AccentCyan;
+                        }
+                        else if (unit.IsInMaintenance)
+                        {
+                            r3Right = "MAINT (SAFE)";
+                            r3RightCol = MsrImGuiStyle.StatusWarn;
+                        }
+                        else if (unit.ArrayHealth == MsrArrayHealth.Offline)
+                        {
+                            r3Right = "VDEV FAULTED";
+                            r3RightCol = MsrImGuiStyle.StatusErr;
+                        }
+                        else if (unit.ArrayHealth == MsrArrayHealth.Rebuilding || unit.ArrayRebuildingBayIndex >= 0)
+                        {
+                            r3Right = unit.ArrayRebuildingBayIndex == MsrStorageArrayState.VdevFormatInitIndex
+                                ? $"INIT {unit.ArrayRebuildProgress01 * 100f:F0}%"
+                                : $"RESLV {unit.ArrayRebuildProgress01 * 100f:F0}%";
+                            r3RightCol = MsrImGuiStyle.AccentCyan;
+                        }
+                        else if (unit.ArrayHealth == MsrArrayHealth.Degraded)
+                        {
+                            r3Right = "DEGRADED";
+                            r3RightCol = MsrImGuiStyle.StatusWarn;
+                        }
+                        else if (unit.FailedDriveCount > 0 || unit.WarnDriveCount > 0)
                         {
                             string full = MsrConsoleFormatters.FormatStorageSsdStatus(unit);
                             r3Right = ImGui.CalcTextSize(full).x <= rowContentW * 0.55f
@@ -402,12 +437,12 @@ namespace ModularServerRack.UI
                         MsrImGuiWidgets.TruncateToWidth(unit.DisplayName, titleBudget));
                     string r2Right;
                     Vector4 r2RightCol;
-                    if (unit.Kind == MsrUnitKind.Compute2U && unit.IsDraining)
+                    if ((unit.Kind == MsrUnitKind.Compute2U || unit.Kind == MsrUnitKind.Storage2U) && unit.IsDraining)
                     {
                         r2Right = $"DRAIN {unit.MaintenanceDrainProgress01 * 100f:F0}%";
                         r2RightCol = MsrImGuiStyle.AccentCyan;
                     }
-                    else if (unit.Kind == MsrUnitKind.Compute2U && unit.IsInMaintenance)
+                    else if ((unit.Kind == MsrUnitKind.Compute2U || unit.Kind == MsrUnitKind.Storage2U) && unit.IsInMaintenance)
                     {
                         r2Right = "MAINT";
                         r2RightCol = MsrImGuiStyle.StatusWarn;

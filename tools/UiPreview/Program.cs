@@ -609,8 +609,10 @@ namespace ModularServerRack.UiPreview
                     Configure = (c, s) =>
                     {
                         c.HostMigratePopup.Close();
+                        c.ZpoolCreatePopup.Close();
                         string targetCluster = firstCluster;
                         int bestScore = -1;
+                        long pickStorId = 0L;
                         for (int r = 0; r < s.PrimarySnapshot.Racks.Count; r++)
                         {
                             MsrRackSnapshot rk = s.PrimarySnapshot.Racks[r];
@@ -619,15 +621,37 @@ namespace ModularServerRack.UiPreview
                                 MsrUnitSnapshot un = rk.Units[u];
                                 if (un.Kind == MsrUnitKind.Storage2U && !string.IsNullOrEmpty(un.GroupName))
                                 {
-                                    int score = un.FailedDriveCount * 10 + un.WarnDriveCount;
-                                    if (score > bestScore) { bestScore = score; targetCluster = un.GroupName; }
+                                    int score = (un.ArrayHealth == MsrArrayHealth.Rebuilding ? 50 : 0)
+                                              + (un.ArrayIsSanFull ? 40 : 0)
+                                              + un.FailedDriveCount * 10 + un.WarnDriveCount;
+                                    if (score > bestScore) { bestScore = score; targetCluster = un.GroupName; pickStorId = un.ReferenceId; }
                                 }
                             }
                         }
                         if (!string.IsNullOrEmpty(targetCluster))
+                        {
                             c.OpenCluster(targetCluster, MsrVeNodeKind.ClusterStorage, s.PrimarySnapshot.ScopeId);
+                            MsrDatacenterConsole.SetPreviewSelectedStorageServer(pickStorId, targetCluster);
+                        }
                         else
+                        {
                             c.OpenCluster(string.Empty, MsrVeNodeKind.SiteUnassigned, s.PrimarySnapshot.ScopeId);
+                        }
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04e2_MsrVe_ZpoolCreatePopup.png",
+                    Configure = (c, s) =>
+                    {
+                        c.HostMigratePopup.Close();
+                        c.ClusterCreatePopup.Close();
+                        c.AutoNamePopup.Close();
+                        if (!string.IsNullOrEmpty(firstCluster))
+                        {
+                            c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterStorage, s.PrimarySnapshot.ScopeId);
+                            c.ZpoolCreatePopup.Open(s.PrimarySnapshot, firstCluster, MsrRaidMode.Raid5);
+                        }
                     }
                 },
                 new CaptureShot
@@ -776,10 +800,22 @@ namespace ModularServerRack.UiPreview
                             string pickCluster = firstCluster;
                             for (int g = 0; g < s.PrimarySnapshot.Groups.Count; g++)
                             {
-                                if (s.PrimarySnapshot.Groups[g].Role != MsrClusterRole.ResearchLab)
+                                MsrGroupSnapshot gCand = s.PrimarySnapshot.Groups[g];
+                                if (gCand.Role != MsrClusterRole.ResearchLab && gCand.HasUnprotectedJbodOnly)
                                 {
-                                    pickCluster = s.PrimarySnapshot.Groups[g].GroupName;
+                                    pickCluster = gCand.GroupName;
                                     break;
+                                }
+                            }
+                            if (pickCluster == firstCluster)
+                            {
+                                for (int g = 0; g < s.PrimarySnapshot.Groups.Count; g++)
+                                {
+                                    if (s.PrimarySnapshot.Groups[g].Role != MsrClusterRole.ResearchLab)
+                                    {
+                                        pickCluster = s.PrimarySnapshot.Groups[g].GroupName;
+                                        break;
+                                    }
                                 }
                             }
                             c.ContractDeployPopup.OpenSeeded(pick, s.PrimarySnapshot.ScopeId, pickCluster, 1);
@@ -935,6 +971,7 @@ namespace ModularServerRack.UiPreview
                 ctx.Snapshot = scenario.PrimarySnapshot;
                 ctx.HardwareAssignPopup.Close();
                 ctx.ClusterCreatePopup.Close();
+                ctx.ZpoolCreatePopup.Close();
                 ctx.AutoNamePopup.Close();
                 ctx.ContractDeployPopup.Close();
                 ctx.HostMigratePopup.Close();

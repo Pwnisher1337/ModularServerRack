@@ -65,28 +65,13 @@ namespace ModularServerRack.Simulation
                 }
             }
 
-            // 2. 2U Storage Servers: driven purely by live SAN I/O (static TB never heats idle SSDs)
+            // 2. 2U Storage Servers: per-server load, watts & LEDs driven purely by THAT server's LiveIoGbps (idle servers stay idle!)
             bool rdSanStalled = MsrResearchEngine.AnyActiveStorageStalled();
 
             foreach (var kv in net.StorageByGroup)
             {
                 bool rdComputeBusy = net.RdActiveGroups.Contains(kv.Key);
                 bool rdTransferBusy = net.RdTransferGroups.Contains(kv.Key);
-                float capTb = net.StorageTbByGroup.TryGetValue(kv.Key, out float t) ? t : 0f;
-                float rdUsedTb = MsrResearchEngine.GetGroupRdStorageUsedTb(net.ScopeId, kv.Key);
-                float custLiveTb = net.StorageLiveTbByGroup.TryGetValue(kv.Key, out float lu)
-                    ? lu
-                    : (net.StorageUsedTbByGroup.TryGetValue(kv.Key, out float uFallback) ? uFallback : 0f);
-                float custCommittedTb = net.StorageUsedTbByGroup.TryGetValue(kv.Key, out float u) ? u : 0f;
-                float liveUsedTb = custLiveTb + rdUsedTb;
-                float committedTotalTb = custCommittedTb + rdUsedTb;
-                float capIo = net.StorageIoByGroup.TryGetValue(kv.Key, out float ci) ? ci : 0f;
-                float actIo = net.StorageActiveIoByGroup.TryGetValue(kv.Key, out float ai) ? ai : 0f;
-
-                float liveSanIoRatio = capIo > 0.01f ? Mathf.Clamp01(actIo / capIo) : 0f;
-                bool isSanFull = net.SanFullGroups.Contains(kv.Key) || (capTb > 0.01f && liveUsedTb >= capTb - 0.005f);
-                bool isSanHighAtRisk = capTb > 0.01f && liveUsedTb >= capTb * 0.85f && committedTotalTb > capTb + 0.05f;
-                bool storWarn = isSanFull || isSanHighAtRisk || (rdSanStalled && (rdComputeBusy || rdTransferBusy));
 
                 for (int i = 0; i < kv.Value.Count; i++)
                 {
@@ -94,16 +79,38 @@ namespace ModularServerRack.Simulation
                     MsrUnitCapacity sCap = net.UnitCapByRefId.TryGetValue(sHost.HostRefId, out MsrUnitCapacity cachedStorCap)
                         ? cachedStorCap
                         : sHost.ComputeHostCapacity();
-                    float unitWatts = sCap.IdleWatts + sCap.SsdDeltaWatts * liveSanIoRatio;
+
+                    MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(sHost.HostRefId);
+                    float srvCapIo = arr != null && arr.EffectiveIoGbps > 0.01f ? arr.EffectiveIoGbps : sCap.StorageThroughputGbps;
+                    float srvActIo = arr != null ? arr.LiveIoGbps : 0f;
+                    if (arr != null)
+                    {
+                        float delayEvalIo = Mathf.Max(0f, arr.LiveIoGbps - arr.BackgroundMoveIoGbps);
+                        float fill01 = arr.UsableTb > 0.01f ? (arr.LiveUsedTb / arr.UsableTb) : 0f;
+                        arr.ArraySanIoDelayMs = MsrStorageArrayMath.ComputeArraySanIoDelayMs(delayEvalIo, srvCapIo, arr.IsSanFull, fill01);
+                    }
+                    bool isStandby = arr != null && arr.IsNvmeStandby;
+                    float liveSanIoRatio = (!isStandby && srvCapIo > 0.01f) ? Mathf.Clamp01(srvActIo / srvCapIo) : 0f;
+
+                    float effIdleWatts = isStandby
+                        ? (sCap.IdleWatts * MsrStorageArrayMath.NvmeStandbyIdleWattFactor)
+                        : sCap.IdleWatts;
+                    float unitWatts = effIdleWatts + (isStandby ? 0f : (sCap.SsdDeltaWatts * liveSanIoRatio));
                     float unitDeltaPeak = sCap.PeakLoadWatts - sCap.IdleWatts;
-                    float storLoad = unitDeltaPeak > 0.01f
+                    float storLoad = (!isStandby && unitDeltaPeak > 0.01f)
                         ? Mathf.Clamp01((unitWatts - sCap.IdleWatts) / unitDeltaPeak)
                         : 0f;
 
-                    bool storBusy = storLoad > 0.005f || (unitDeltaPeak > 0.01f && actIo > 0.005f);
+                    bool arrFault = arr != null && (arr.Health == MsrArrayHealth.Degraded || arr.Health == MsrArrayHealth.Offline || arr.IsSanFull || arr.IsSanHigh);
+                    bool storBusy = !isStandby && (storLoad > 0.005f || (unitDeltaPeak > 0.01f && srvActIo > 0.005f) || (arr != null && arr.IsAnyRebuildActive));
                     bool storDriveFault = sCap.WarnDriveCount > 0 || sCap.FailedDriveCount > 0;
-                    byte storFlags = (byte)((storBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | ((storWarn || storDriveFault) ? MsrHypervisorEngine.LedFlagWarn : 0));
+                    bool storMaint = MsrHypervisorContext.GetHostMaintenanceState(sHost.HostRefId) != MsrHostMaintenanceState.Active;
+                    byte storFlags = (byte)(
+                        (storBusy ? MsrHypervisorEngine.LedFlagBusy : 0) |
+                        ((arrFault || storDriveFault || (rdSanStalled && (rdComputeBusy || rdTransferBusy))) ? MsrHypervisorEngine.LedFlagWarn : 0) |
+                        (storMaint ? MsrHypervisorEngine.LedFlagMaint : 0));
 
+                    MsrHypervisorContext.StorageServerLoadByRefId[sHost.HostRefId] = storLoad;
                     MsrHypervisorContext.UnitLoadByRefId[sHost.HostRefId] = storLoad;
                     MsrHypervisorContext.UnitLedFlagsByRefId[sHost.HostRefId] = storFlags;
                 }
@@ -221,12 +228,38 @@ namespace ModularServerRack.Simulation
                     else
                     {
                         float uLoad = MsrHypervisorContext.GetUnitLoad(unit.ReferenceId);
-                        unitWatts = Mathf.Lerp(uCap.IdleWatts, uCap.PeakLoadWatts, Mathf.Clamp01(uLoad));
+                        float effUnitIdle = uCap.IdleWatts;
+                        if (unit is MsrStorageServer)
+                        {
+                            MsrStorageArrayState uArr = MsrHypervisorContext.GetStorageArrayState(unit.ReferenceId);
+                            if (uArr != null && uArr.IsNvmeStandby)
+                            {
+                                effUnitIdle = uCap.IdleWatts * MsrStorageArrayMath.NvmeStandbyIdleWattFactor;
+                                unitWatts = effUnitIdle;
+                            }
+                            else
+                            {
+                                unitWatts = Mathf.Lerp(uCap.IdleWatts, uCap.PeakLoadWatts, Mathf.Clamp01(uLoad));
+                            }
+                        }
+                        else
+                        {
+                            unitWatts = Mathf.Lerp(uCap.IdleWatts, uCap.PeakLoadWatts, Mathf.Clamp01(uLoad));
+                        }
                         if (MsrHypervisorContext.GetHostMaintenanceState(unit.ReferenceId) != MsrHostMaintenanceState.Active)
                         {
                             byte existingF = MsrHypervisorContext.GetUnitLedFlags(unit.ReferenceId);
                             MsrHypervisorContext.UnitLedFlagsByRefId[unit.ReferenceId] = (byte)(existingF | MsrHypervisorEngine.LedFlagMaint);
                         }
+
+                        byte curFSingle = MsrHypervisorContext.GetUnitLedFlags(unit.ReferenceId);
+                        byte prevFSingle = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(unit.ReferenceId, out byte pfs) ? pfs : (byte)0;
+                        if (curFSingle != prevFSingle) anyUnitLedChanged = true;
+
+                        rackIdleWatts += effUnitIdle;
+                        rackPeakWatts += uCap.PeakLoadWatts;
+                        rackCurrentWatts += unitWatts;
+                        continue;
                     }
 
                     byte curF = MsrHypervisorContext.GetUnitLedFlags(unit.ReferenceId);

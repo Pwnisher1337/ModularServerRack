@@ -87,6 +87,8 @@ namespace ModularServerRack.Simulation
         public float GpuFairShare = 1f;
         public bool IsDraining;
         public MsrHostAffinityRole AffinityRole;
+        public string HostDisplayName;
+        public string RackDisplayName;
 
         public float FreeCpuMhz => Math.Max(0f, TotalCpuMhz - UsedCpuMhz);
         public float FreeGpuMhz => Math.Max(0f, TotalGpuMhz - UsedGpuMhz);
@@ -119,6 +121,8 @@ namespace ModularServerRack.Simulation
             GpuFairShare = 1f;
             IsDraining = false;
             AffinityRole = MsrHostAffinityRole.Any;
+            HostDisplayName = null;
+            RackDisplayName = null;
         }
     }
 
@@ -254,6 +258,24 @@ namespace ModularServerRack.Simulation
         /// Most recent tick's network buckets (reused in-place each 0.5 s tick; read-only outside topology).
         /// </summary>
         public static List<MsrNetworkBucket> LastBuckets => _allBuckets;
+
+        public static void ResetCache()
+        {
+            for (int i = 0; i < _allBuckets.Count; i++)
+            {
+                MsrNetworkBucket prev = _allBuckets[i];
+                if (prev != null)
+                    prev.Reset(_slotPool, _slotListPool, _storListPool);
+            }
+            _allBuckets.Clear();
+            _byCable.Clear();
+            _bladeScratch.Clear();
+            _rackHostCountsScratch.Clear();
+            _bucketPool.Clear();
+            _slotPool.Clear();
+            _slotListPool.Clear();
+            _storListPool.Clear();
+        }
 
         private struct RackHostCount
         {
@@ -490,6 +512,8 @@ namespace ModularServerRack.Simulation
                         }
                         else if (unit is IMsrStorageHost storHost)
                         {
+                            if (storHost is MsrStorageServer storSrv)
+                                MsrHypervisorContext.StorageServerByRefId[storSrv.ReferenceId] = storSrv;
                             MsrUnitCapacity cap = storHost.ComputeHostCapacity();
                             bucket.UnitCapByRefId[storHost.HostRefId] = cap;
                             bucket.ManagedServers++;
@@ -505,8 +529,11 @@ namespace ModularServerRack.Simulation
                                         bucket.StorageByGroup[g] = slist;
                                     }
                                     slist.Add(storHost);
-                                    bucket.StorageTbByGroup[g] = (bucket.StorageTbByGroup.TryGetValue(g, out float tb) ? tb : 0f) + cap.StorageTb;
-                                    bucket.StorageIoByGroup[g] = (bucket.StorageIoByGroup.TryGetValue(g, out float io) ? io : 0f) + cap.StorageThroughputGbps;
+                                    if (MsrHypervisorContext.GetHostMaintenanceState(storHost.HostRefId) == MsrHostMaintenanceState.Active)
+                                    {
+                                        bucket.StorageTbByGroup[g] = (bucket.StorageTbByGroup.TryGetValue(g, out float tb) ? tb : 0f) + cap.StorageTb;
+                                        bucket.StorageIoByGroup[g] = (bucket.StorageIoByGroup.TryGetValue(g, out float io) ? io : 0f) + cap.StorageThroughputGbps;
+                                    }
                                 }
                             }
                         }
@@ -670,6 +697,10 @@ namespace ModularServerRack.Simulation
             slot.GpuFairShare = 1f;
             slot.IsDraining = (maintState == MsrHostMaintenanceState.Draining);
             slot.AffinityRole = MsrHypervisorContext.GetHostAffinityRole(compHost.HostRefId);
+            string hDisp = compHost.HostDisplayName;
+            slot.HostDisplayName = string.IsNullOrWhiteSpace(hDisp) ? "2U Compute Server" : hDisp;
+            string rDisp = rack.FastDisplayName;
+            slot.RackDisplayName = string.IsNullOrWhiteSpace(rDisp) ? "12U Server Rack" : rDisp;
             list.Add(slot);
         }
 

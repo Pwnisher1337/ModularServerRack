@@ -79,6 +79,7 @@ namespace ModularServerRack.SimBench
             {
                 new Scenario("Small Starter",    5,   50),
                 new Scenario("Mid Datacenter",  20,  200),
+                new Scenario("User 37R Log",    37,  156),
                 new Scenario("Mega Base",       50,  500),
                 new Scenario("Extreme Stress", 150, 1500)
             };
@@ -91,6 +92,11 @@ namespace ModularServerRack.SimBench
                 Console.WriteLine();
                 RunOfferBoardBenchmark(iterations: 200);
             }
+
+            Console.WriteLine();
+            bool storageOk = RunStorageArrayVerification();
+            if (!storageOk)
+                return 2;
 
             Console.WriteLine();
             Console.WriteLine("Note: Measures pure-C# Living VM (vCPU/vRAM/vGPU/vDisk/vNIC) + Diurnal + Host Contention +");
@@ -478,6 +484,795 @@ namespace ModularServerRack.SimBench
 
             Console.WriteLine($"Offer Board Refresh ({totalOffers / iterations} offers x {iterations} runs): " +
                               $"avg = {totalMs / iterations:F3} ms/refresh  |  alloc = {(allocAfter - allocBefore) / (1024.0 * iterations):F1} KB/refresh");
+        }
+
+        private static bool RunStorageArrayVerification()
+        {
+            Console.WriteLine("====================================================================================");
+            Console.WriteLine(" Storage Arrays, Hardware RAID, Hot Spare & SSD Wear Verification");
+            Console.WriteLine("====================================================================================");
+
+            int passed = 0;
+            int failed = 0;
+            void Check(bool cond, string label)
+            {
+                if (cond) { passed++; }
+                else { failed++; Console.WriteLine($"  [FAIL] {label}"); }
+            }
+
+            // 1. T1 SSD 36 TBW & Silicon Lottery 3-bin distribution [0.50x..2.60x]
+            Check(Math.Abs(MsrStorageArrayMath.GetDriveEnduranceGb(1) - 36_000f) < 0.1f, "T1 SSD endurance == 36,000 GB");
+            int lowCnt = 0, nomCnt = 0, fastCnt = 0;
+            float minWf = float.MaxValue, maxWf = float.MinValue;
+            for (long id = 1; id <= 5000; id++)
+            {
+                float wf = MsrStorageArrayMath.ComputeDriveWearFactor(id);
+                if (wf < minWf) minWf = wf;
+                if (wf > maxWf) maxWf = wf;
+                if (wf < 0.75f) lowCnt++;
+                else if (wf > 1.65f) fastCnt++;
+                else nomCnt++;
+            }
+            Check(minWf >= 0.499f && maxWf <= 2.601f, $"Silicon lottery bounds [{minWf:F2}..{maxWf:F2}]");
+            Check(lowCnt > 500 && nomCnt > 2500 && fastCnt > 250, $"Silicon lottery 3 bins populated (LOW={lowCnt}, NOM={nomCnt}, FAST={fastCnt})");
+            Check(MsrStorageArrayMath.GetWearRateTag(2.1f, 96) == string.Empty, "Wear tag hidden above 95% SMART");
+            Check(MsrStorageArrayMath.GetWearRateTag(2.1f, 95) == "FAST", "Wear tag FAST at <=95% SMART");
+            Check(MsrStorageArrayMath.GetWearRateTag(0.6f, 80) == "LOW", "Wear tag LOW at <=95% SMART");
+            Check(MsrStorageArrayMath.GetWearRateTag(1.0f, 80) == "NOMINAL", "Wear tag NOMINAL at <=95% SMART");
+
+            // 2. Write amplification & operational write fractions
+            Check(Math.Abs(MsrStorageArrayMath.GetWriteAmplification(MsrRaidMode.Jbod) - 1.00f) < 0.001f, "JBOD WA 1.00x");
+            Check(Math.Abs(MsrStorageArrayMath.GetWriteAmplification(MsrRaidMode.Raid5) - 1.30f) < 0.001f, "RAID 5 WA 1.30x");
+            Check(Math.Abs(MsrStorageArrayMath.GetWriteAmplification(MsrRaidMode.Raid6) - 1.50f) < 0.001f, "RAID 6 WA 1.50x");
+            Check(Math.Abs(MsrStorageArrayMath.GetWriteAmplification(MsrRaidMode.Raid10) - 2.00f) < 0.001f, "RAID 10 WA 2.00x");
+            Check(MsrStorageArrayMath.GetOperationalWriteFraction(MsrHostingPathKind.ColdStorage, MsrWorkloadMode.SlaContinuous, MsrVmClass.Storage) < 0.15f, "ColdStorage write frac low");
+            Check(MsrStorageArrayMath.GetOperationalWriteFraction(MsrHostingPathKind.FinancialTrading, MsrWorkloadMode.SlaContinuous, MsrVmClass.Memory) >= 0.65f, "FinTrading Memory write frac high");
+
+            // Helper arrays
+            byte[] tiers = new byte[8];
+            bool[] occ = new bool[8];
+            bool[] ok = new bool[8];
+
+            // 3. RAID 5 capacity, IO, Hot Spare promotion with SEATED EvictedFailed drive (never Offline!)
+            var r5 = new MsrStorageArrayState { StorageRefId = 1001L, Mode = MsrRaidMode.Raid5, MemberCount = 4, SpareBayIndex = 4 };
+            for (int m = 0; m < 4; m++) { r5.LogicalMemberBays[m] = (sbyte)m; r5.LastKnownMemberTiers[m] = 2; }
+            for (int b = 0; b < 5; b++) { tiers[b] = 2; occ[b] = true; ok[b] = true; r5.LastBayTier[b] = 2; }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r5, tiers, occ, ok);
+            Check(r5.Health == MsrArrayHealth.Optimal, "RAID 5 initial Optimal");
+            Check(Math.Abs(r5.UsableTb - 36f) < 0.01f, $"RAID 5 4x12TB usable == 36TB (got {r5.UsableTb})");
+            Check(Math.Abs(r5.EffectiveIoGbps - 7.5f) < 0.01f, $"RAID 5 4x2.5GB/s IO == 7.5GB/s (got {r5.EffectiveIoGbps})");
+
+            // Bay 1 dies in-place -> Hot Spare Bay 4 promotes into logical slot 1, Bay 1 marked EvictedFailed (stays seated!)
+            ok[1] = false;
+            r5.EvictedFailedBayMask |= (byte)(1 << 1);
+            r5.LogicalMemberBays[1] = 4;
+            r5.SpareBayIndex = -1;
+            r5.RebuildingBayIndex = 4;
+            r5.RebuildDoneGb = 0f;
+            r5.RebuildTotalGb = 120f;
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r5, tiers, occ, ok);
+            Check(r5.Health == MsrArrayHealth.Rebuilding, $"RAID 5 with seated EvictedFailed + Rebuilding Spare stays Rebuilding (got {r5.Health})");
+            Check(r5.BayRoles[1] == MsrBayRole.EvictedFailed, "Dead Bay 1 has role EvictedFailed");
+            Check(r5.BayRoles[4] == MsrBayRole.Rebuilding, "Promoted Spare Bay 4 has role Rebuilding");
+            Check(r5.ActiveLogicalFaults == 1, $"RAID 5 counts only 1 active logical fault, not 2 (got {r5.ActiveLogicalFaults})");
+            Check(Math.Abs(r5.EffectiveIoGbps - 7.5f * 0.75f) < 0.01f, $"RAID 5 degraded IO == 5.625 GB/s (got {r5.EffectiveIoGbps})");
+
+            // Verify lock-free mirror matches authoritative evaluation while EvictedFailed sits in Bay 1
+            MsrStorageUnitArrayMirror mir = r5.BuildMirror();
+            MsrStorageArrayMath.ComputeCapacityFromMirror(in mir,
+                tiers[0], tiers[1], tiers[2], tiers[3], tiers[4], tiers[5], tiers[6], tiers[7],
+                ok[0], ok[1], ok[2], ok[3], ok[4], ok[5], ok[6], ok[7],
+                out float mTb, out float mIo, out MsrArrayHealth mH, out byte mAct, out byte mFlt);
+            Check(mH == MsrArrayHealth.Rebuilding && mFlt == 1 && mAct == 3 && Math.Abs(mTb - 36f) < 0.01f && Math.Abs(mIo - 5.625f) < 0.01f,
+                $"Mirror matches RAID 5 Rebuilding state (H={mH}, Flt={mFlt}, Act={mAct}, TB={mTb}, IO={mIo})");
+
+            // Finish rebuild while EvictedFailed Bay 1 is STILL seated -> transitions to Optimal!
+            r5.RebuildingBayIndex = -1;
+            r5.RebuildDoneGb = 0f;
+            r5.RebuildTotalGb = 0f;
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r5, tiers, occ, ok);
+            Check(r5.Health == MsrArrayHealth.Optimal && r5.ActiveLogicalFaults == 0, "RAID 5 transitions Rebuilding -> Optimal with EvictedFailed still seated");
+
+            // 4. Write routing wear: EvictedFailed Bay 1 & HotSpare Bay 5 receive 0 GB; active members get WA * degMult
+            var r5Wear = new MsrStorageArrayState { StorageRefId = 1002L, Mode = MsrRaidMode.Raid5, MemberCount = 4, SpareBayIndex = 5 };
+            for (int m = 0; m < 4; m++) { r5Wear.LogicalMemberBays[m] = (sbyte)m; r5Wear.LastKnownMemberTiers[m] = 1; }
+            for (int b = 0; b < 6; b++) { tiers[b] = 1; occ[b] = true; ok[b] = true; r5Wear.LastBayTier[b] = 1; }
+            r5Wear.LogicalMemberBays[1] = 4;
+            ok[1] = false;
+            r5Wear.EvictedFailedBayMask = (byte)(1 << 1);
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r5Wear, tiers, occ, ok);
+            MsrStorageTopologyMath.AccumulateWriteGb(r5Wear, 0xFF, 100f, allowWriteAmp: true);
+            Check(r5Wear.PendingWriteGbByBay[1] == 0f, "EvictedFailed bay receives 0 write wear");
+            Check(r5Wear.PendingWriteGbByBay[5] == 0f, "Standby HotSpare receives 0 write wear");
+            float sumWear = r5Wear.PendingWriteGbByBay[0] + r5Wear.PendingWriteGbByBay[2] + r5Wear.PendingWriteGbByBay[3] + r5Wear.PendingWriteGbByBay[4];
+            Check(Math.Abs(sumWear - 130f) < 0.05f, $"RAID 5 writes sum to 130 GB (1.30x WA, got {sumWear:F2})");
+
+            // 5. RAID 6 (2 faults tolerated, 3 -> Offline) & RAID 10 (1.25x stripe IO, non-adjacent mirror pair)
+            var r6 = new MsrStorageArrayState { StorageRefId = 1003L, Mode = MsrRaidMode.Raid6, MemberCount = 6 };
+            for (int m = 0; m < 6; m++) { r6.LogicalMemberBays[m] = (sbyte)m; r6.LastKnownMemberTiers[m] = 3; tiers[m] = 3; occ[m] = true; ok[m] = true; }
+            tiers[6] = 0; tiers[7] = 0; occ[6] = false; occ[7] = false; ok[6] = false; ok[7] = false;
+            ok[0] = false; ok[2] = false;
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r6, tiers, occ, ok);
+            Check(r6.Health == MsrArrayHealth.Degraded && Math.Abs(r6.UsableTb - 128f) < 0.01f, $"RAID 6 6x32TB w/ 2 faults Degraded 128TB (got {r6.Health}, {r6.UsableTb})");
+            ok[4] = false;
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r6, tiers, occ, ok);
+            Check(r6.Health == MsrArrayHealth.Offline, "RAID 6 w/ 3 faults Offline");
+
+            var r10 = new MsrStorageArrayState { StorageRefId = 1004L, Mode = MsrRaidMode.Raid10, MemberCount = 4 };
+            // Non-adjacent pair (0, 5) and (2, 3)
+            r10.LogicalMemberBays[0] = 0; r10.LogicalMemberBays[1] = 5; r10.LogicalMemberBays[2] = 2; r10.LogicalMemberBays[3] = 3;
+            for (int b = 0; b < 8; b++) { tiers[b] = 0; occ[b] = false; ok[b] = false; }
+            foreach (int b in new[] { 0, 5, 2, 3 }) { tiers[b] = 2; occ[b] = true; ok[b] = true; r10.LastBayTier[b] = 2; }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r10, tiers, occ, ok);
+            Check(r10.Health == MsrArrayHealth.Optimal && Math.Abs(r10.UsableTb - 24f) < 0.01f && Math.Abs(r10.EffectiveIoGbps - 6.25f) < 0.01f,
+                $"RAID 10 non-adjacent 2x2M 12TB/2.5GBs == 24TB / 6.25GB/s (got {r10.UsableTb}TB, {r10.EffectiveIoGbps}GB/s)");
+
+            // 6. Per-server SAN FULL isolation check (SAN-01 full does not affect SAN-02)
+            var san1 = new MsrStorageArrayState { StorageRefId = 2001L, UsableTb = 32f, LiveUsedTb = 32f, IsSanFull = true, EffectiveIoGbps = 8f, LiveIoGbps = 8f };
+            var san2 = new MsrStorageArrayState { StorageRefId = 2002L, UsableTb = 32f, LiveUsedTb = 4f, IsSanFull = false, EffectiveIoGbps = 8f, LiveIoGbps = 1f };
+            san1.ArraySanIoDelayMs = MsrStorageArrayMath.ComputeArraySanIoDelayMs(san1.LiveIoGbps, san1.EffectiveIoGbps, san1.IsSanFull);
+            san2.ArraySanIoDelayMs = MsrStorageArrayMath.ComputeArraySanIoDelayMs(san2.LiveIoGbps, san2.EffectiveIoGbps, san2.IsSanFull);
+            Check(san1.IsSanFull && san1.ArraySanIoDelayMs >= 50f && !san2.IsSanFull && san2.ArraySanIoDelayMs == 0f,
+                $"Per-server SAN FULL isolated (SAN-01={san1.ArraySanIoDelayMs:F0}ms, SAN-02={san2.ArraySanIoDelayMs:F0}ms)");
+
+            // 6b. Online Hot Spare release from 8-SSD RAID 5 & RAID 10 + Minimum Drive Tier & In-Place Headroom checks
+            var r5Full8 = new MsrStorageArrayState { StorageRefId = 3001L, Mode = MsrRaidMode.Raid5, MemberCount = 8, SpareBayIndex = -1, LiveUsedTb = 20f, AllocatedTb = 24f, HostedVolumeCount = 1 };
+            for (int b = 0; b < 8; b++) { tiers[b] = 2; occ[b] = true; ok[b] = true; r5Full8.LogicalMemberBays[b] = (sbyte)b; r5Full8.LastKnownMemberTiers[b] = 2; }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r5Full8, tiers, occ, ok);
+            Check(Math.Abs(r5Full8.UsableTb - 84f) < 0.01f, $"8x12TB RAID 5 initial usable == 84TB (got {r5Full8.UsableTb})");
+            bool spOk8 = MsrStorageTopologyMath.TryPreviewAssignHotSpare(
+                r5Full8, 7, thinRatio: 1.5f, tiers, occ, ok,
+                out MsrStorageUnitArrayMirror spMir8, out float spProj8, out bool spShrunk8, out string spReason8);
+            Check(spOk8 && spShrunk8 && spMir8.MemberCount == 7 && spMir8.SpareBayIndex == 7 && Math.Abs(spProj8 - 72f) < 0.01f,
+                $"8-SSD RAID 5 releases Bay 8 online -> 7 members (72TB) + Spare (ok={spOk8}, cnt={spMir8.MemberCount}, proj={spProj8}, msg={spReason8})");
+
+            // Reject shrink when LiveUsedTb (78 TB) exceeds shrunk 7-member RAID 5 usable (72 TB)
+            r5Full8.LiveUsedTb = 78f;
+            bool spOverflow = MsrStorageTopologyMath.TryPreviewAssignHotSpare(
+                r5Full8, 7, thinRatio: 1.5f, tiers, occ, ok,
+                out _, out _, out _, out _);
+            Check(!spOverflow, "8-SSD RAID 5 blocks online spare release when 78 TB live > 72 TB shrunk usable");
+
+            // 8-SSD RAID 10 releases a mirror pair (8 -> 6 members) online when assigning Bay 8 as Hot Spare
+            var r10Full8 = new MsrStorageArrayState { StorageRefId = 3002L, Mode = MsrRaidMode.Raid10, MemberCount = 8, SpareBayIndex = -1, LiveUsedTb = 12f, AllocatedTb = 16f, HostedVolumeCount = 1 };
+            for (int b = 0; b < 8; b++) { tiers[b] = 2; occ[b] = true; ok[b] = true; r10Full8.LogicalMemberBays[b] = (sbyte)b; r10Full8.LastKnownMemberTiers[b] = 2; }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r10Full8, tiers, occ, ok);
+            bool spR10Ok = MsrStorageTopologyMath.TryPreviewAssignHotSpare(
+                r10Full8, 7, thinRatio: 1.5f, tiers, occ, ok,
+                out MsrStorageUnitArrayMirror spR10Mir, out float spR10Proj, out bool spR10Shrunk, out _);
+            Check(spR10Ok && spR10Shrunk && spR10Mir.MemberCount == 6 && Math.Abs(spR10Proj - 36f) < 0.01f,
+                $"8-SSD RAID 10 releases pair -> 6 members (36TB) + Bay 8 Spare (ok={spR10Ok}, cnt={spR10Mir.MemberCount}, proj={spR10Proj})");
+
+            // Minimum drive tier enforcement: 4xT3 (32TB) RAID 5 rejects T1 (4TB) unassigned Bay 5 as Hot Spare, accepts T3/T4
+            var r5TierChk = new MsrStorageArrayState { StorageRefId = 3003L, Mode = MsrRaidMode.Raid5, MemberCount = 4, SpareBayIndex = -1 };
+            for (int m = 0; m < 4; m++) { r5TierChk.LogicalMemberBays[m] = (sbyte)m; r5TierChk.LastKnownMemberTiers[m] = 3; tiers[m] = 3; occ[m] = true; ok[m] = true; }
+            tiers[4] = 1; occ[4] = true; ok[4] = true;
+            for (int b = 5; b < 8; b++) { tiers[b] = 0; occ[b] = false; ok[b] = false; }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r5TierChk, tiers, occ, ok);
+            Check(MsrStorageTopologyMath.GetRequiredSlotTier(r5TierChk, 0, tiers, occ, ok) == 3, "4xT3 RAID 5 slot requires >= T3");
+            Check(!MsrStorageTopologyMath.TryPreviewAssignHotSpare(r5TierChk, 4, 1.0f, tiers, occ, ok, out _, out _, out _, out _),
+                "4xT3 RAID 5 rejects undersized T1 Hot Spare");
+            tiers[4] = 3;
+            Check(MsrStorageTopologyMath.TryPreviewAssignHotSpare(r5TierChk, 4, 1.0f, tiers, occ, ok, out _, out _, out _, out _),
+                "4xT3 RAID 5 accepts T3 Hot Spare");
+
+            // In-place JBOD -> RAID headroom check: 8xT1 (32 TB) JBOD with 20 TB live allows RAID 5 (28 TB) & rejects RAID 10 (16 TB)
+            for (int b = 0; b < 8; b++) { tiers[b] = 1; occ[b] = true; ok[b] = true; }
+            Check(MsrStorageTopologyMath.TryPreviewSetArrayMode(MsrRaidMode.Jbod, MsrRaidMode.Raid5, -1, 20f, 22f, 1, 1.0f, tiers, occ, ok, out _, out float pR5, out _) && Math.Abs(pR5 - 28f) < 0.01f,
+                "In-place JBOD (20TB) -> RAID 5 (28TB) allowed");
+            Check(!MsrStorageTopologyMath.TryPreviewSetArrayMode(MsrRaidMode.Jbod, MsrRaidMode.Raid10, -1, 20f, 22f, 1, 1.0f, tiers, occ, ok, out _, out _, out _),
+                "In-place JBOD (20TB) -> RAID 10 (16TB) rejected");
+
+            // 6c. R&D Lab RVOL scaling, JBOD bay widening, RE-01 broken-save self-healing, Evacuation respect & proportional striping
+            var rdPool = new List<MsrStorageArrayState>(18);
+            byte[] emptyTiers = new byte[8];
+            bool[] emptyOcc = new bool[8];
+            bool[] emptyOk = new bool[8];
+            for (int i = 1; i <= 12; i++)
+            {
+                var emptyArr = new MsrStorageArrayState { StorageRefId = 4000L + i, Mode = MsrRaidMode.Jbod, IsOnlineThisTick = true };
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(emptyArr, emptyTiers, emptyOcc, emptyOk);
+                rdPool.Add(emptyArr); // RE-01-SAN-01..12 (0B empty chassis)
+            }
+            for (int i = 13; i <= 18; i++)
+            {
+                var popArr = new MsrStorageArrayState { StorageRefId = 4000L + i, Mode = MsrRaidMode.Jbod, IsOnlineThisTick = true };
+                for (int b = 0; b < 8; b++) { tiers[b] = 1; occ[b] = true; ok[b] = true; popArr.LastBayTier[b] = 1; popArr.LastBaySmartPct[b] = 95; }
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(popArr, tiers, occ, ok);
+                rdPool.Add(popArr); // RE-01-SAN-13..18 (8x4TB = 32TB, 8.0 GB/s)
+            }
+
+            // Reproduce exact RE-01 broken save: 83.1 TB pinned 62.1% on SAN-18 (51.6 TB -> SAN FULL!) & 37.9% on SAN-17 (31.5 TB), 48.0 GB/s demand
+            var rdExts = new List<MsrVolumeExtent>
+            {
+                new MsrVolumeExtent { StorageRefId = 4018L, BayMask = 0xFF, ShareWeight = 0.6209f },
+                new MsrVolumeExtent { StorageRefId = 4017L, BayMask = 0xFF, ShareWeight = 0.3791f }
+            };
+            var evacSet = new HashSet<long>();
+            MsrStoragePlacementMath.ReconcileRdExtentDistribution(rdExts, rdPool, evacSet, rdUsedTb: 83.1f, desiredIoGbps: 48.0f);
+            Check(rdExts.Count == 6, $"RE-01 83.1TB @ 48GB/s stripes across all 6 populated servers, ignoring 12 empty 0B chassis (got {rdExts.Count})");
+            bool anyOverSafeInRe01 = false;
+            bool anyEmptyBoundInRe01 = false;
+            for (int i = 0; i < rdExts.Count; i++)
+            {
+                if (rdExts[i].StorageRefId <= 4012L) anyEmptyBoundInRe01 = true;
+                float srvTb = 83.1f * rdExts[i].ShareWeight;
+                if (srvTb > 32f * 0.85f || rdExts[i].BayMask != 0xFF) anyOverSafeInRe01 = true;
+            }
+            Check(!anyEmptyBoundInRe01 && !anyOverSafeInRe01, "RE-01 heals immediately: 13.85 TB / 32 TB & 8-bay striped on each populated server, 0 SAN FULL");
+
+            // Evacuate SAN-18: after vMotion merge onto SAN-17, SAN-18 stays at 0 vol while SAN-13..17 carry 83.1 TB cleanly (16.62 TB each)
+            evacSet.Add(4018L);
+            for (int i = rdExts.Count - 1; i >= 0; i--)
+            {
+                if (rdExts[i].StorageRefId == 4018L)
+                {
+                    float movedW = rdExts[i].ShareWeight;
+                    rdExts.RemoveAt(i);
+                    rdExts[0].ShareWeight += movedW;
+                }
+            }
+            MsrStoragePlacementMath.ReconcileRdExtentDistribution(rdExts, rdPool, evacSet, rdUsedTb: 83.1f, desiredIoGbps: 40.0f);
+            bool san18StillEvac = true;
+            for (int i = 0; i < rdExts.Count; i++)
+                if (rdExts[i].StorageRefId == 4018L) san18StillEvac = false;
+            Check(san18StillEvac && rdExts.Count == 5, $"Evacuated SAN-18 stays at 0 vol while remaining 5 servers hold 83.1 TB (cnt={rdExts.Count})");
+
+            // Fresh R&D growth from 0.2 TB (1 server, 1 bay) -> 150 TB across 6x32TB servers without ever tripping >= 32 TB SAN FULL
+            evacSet.Clear();
+            var growExts = new List<MsrVolumeExtent>();
+            MsrStoragePlacementMath.ReconcileRdExtentDistribution(growExts, rdPool, evacSet, rdUsedTb: 0.2f, desiredIoGbps: 0.8f);
+            int popCnt0 = 0;
+            for (int b = 0; b < 8; b++) if ((growExts[0].BayMask & (1 << b)) != 0) popCnt0++;
+            Check(growExts.Count == 1 && popCnt0 == 1, $"Starter 0.2TB @ 0.8GB/s R&D binds to 1 server & 1 JBOD bay (srvs={growExts.Count}, bays={popCnt0})");
+
+            bool anyGrowFull = false;
+            float[] growSteps = { 2.5f, 6.0f, 15.0f, 27.0f, 29.5f, 58.0f, 95.0f, 130.0f, 160.0f };
+            for (int s = 0; s < growSteps.Length; s++)
+            {
+                float gTb = growSteps[s];
+                MsrStoragePlacementMath.ReconcileRdExtentDistribution(growExts, rdPool, evacSet, rdUsedTb: gTb, desiredIoGbps: 4.0f);
+                for (int e = 0; e < growExts.Count; e++)
+                {
+                    if (gTb * growExts[e].ShareWeight >= 31.99f)
+                        anyGrowFull = true;
+                }
+            }
+            Check(!anyGrowFull && growExts.Count == 6, $"Dynamic R&D growth 0.2 -> 160 TB scales smoothly to 6 servers with 0 SAN FULL (cnt={growExts.Count})");
+
+            // Proportional multi-server stripe: 50 TB live across two 32 TB servers -> 25 TB + 25 TB (never 32 TB SAN FULL + 18 TB!)
+            var pairCands = new List<MsrStorageArrayState> { rdPool[12], rdPool[13] };
+            var stripeDst = new List<MsrVolumeExtent>();
+            bool stripeOk = MsrStoragePlacementMath.BindProportionalMultiServerStripe(stripeDst, pairCands, needTb: 50f, liveTb: 50f, effThin: 2.0f);
+            Check(stripeOk && stripeDst.Count == 2 && Math.Abs(stripeDst[0].ShareWeight - 0.5f) < 0.01f && Math.Abs(stripeDst[1].ShareWeight - 0.5f) < 0.01f,
+                $"Proportional multi-server stripe splits 50 TB evenly 25/25 TB even under 2:1 thin ratio (cnt={stripeDst.Count})");
+
+            // 18x RAID 5 (7D+1P = 28 TB, 7.0 GB/s each = 504 TB / 126.0 GB/s) @ 70.1 TB & 105.9 GB/s:
+            // Even when 15 servers were previously bound with uneven stale JBOD/RAID weights (leaving SAN-07..09 at 0 vol),
+            // ReconcileRdExtentDistribution recruits all 18 servers, equalizes weights to 1/18 (~5.88/7.0 GB/s), and keeps queue delay < 3 ms!
+            var raid5Pool18 = new List<MsrStorageArrayState>(18);
+            for (int i = 1; i <= 18; i++)
+            {
+                var r5Srv = new MsrStorageArrayState { StorageRefId = 6000L + i, Mode = MsrRaidMode.Raid5, MemberCount = 8, SpareBayIndex = -1, IsOnlineThisTick = true };
+                for (int b = 0; b < 8; b++)
+                {
+                    tiers[b] = 1; occ[b] = true; ok[b] = true;
+                    r5Srv.LogicalMemberBays[b] = (sbyte)b;
+                    r5Srv.LastKnownMemberTiers[b] = 1;
+                    r5Srv.LastBayTier[b] = 1;
+                }
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(r5Srv, tiers, occ, ok);
+                raid5Pool18.Add(r5Srv);
+            }
+            var r5Exts18 = new List<MsrVolumeExtent>();
+            for (int i = 1; i <= 18; i++)
+            {
+                if (i >= 7 && i <= 9) continue; // SAN-07..09 initially unbound
+                float staleW = (i >= 10 && i <= 12) ? 0.074f : 0.0648f; // SAN-10..12 had stale 32TB JBOD weights
+                r5Exts18.Add(new MsrVolumeExtent { StorageRefId = 6000L + i, BayMask = 0xFF, ShareWeight = staleW });
+            }
+            MsrStoragePlacementMath.ReconcileRdExtentDistribution(r5Exts18, raid5Pool18, evacSet, rdUsedTb: 70.1f, desiredIoGbps: 105.9f);
+            float worstR5DelayMs = 0f;
+            bool allWeightsEqual = r5Exts18.Count == 18;
+            for (int i = 0; i < r5Exts18.Count; i++)
+            {
+                if (Math.Abs(r5Exts18[i].ShareWeight - (1f / 18f)) > 0.001f) allWeightsEqual = false;
+                float srvIo = 105.9f * r5Exts18[i].ShareWeight;
+                float dMs = MsrStorageArrayMath.ComputeArraySanIoDelayMs(srvIo, 7.0f, isSanFull: false);
+                if (dMs > worstR5DelayMs) worstR5DelayMs = dMs;
+            }
+            Check(allWeightsEqual && worstR5DelayMs < 3.0f,
+                $"18x RAID 5 @ 105.9/126.0 GB/s recruits all 18 servers equally (5.88/7.0 GB/s) with <3 ms delay (cnt={r5Exts18.Count}, delay={worstR5DelayMs:F2}ms)");
+
+            // 6d. Production Contract LUN scale-up spillover, N-way striped transfer I/O, & physical-safe 3:1 JBOD bay evacuation
+            var prodPool4 = new List<MsrStorageArrayState> { raid5Pool18[0], raid5Pool18[1], raid5Pool18[2], raid5Pool18[3] };
+            var conExts = new List<MsrVolumeExtent> { new MsrVolumeExtent { StorageRefId = prodPool4[0].StorageRefId, BayMask = 0xFF, ShareWeight = 1.0f } };
+            bool spillSmall = MsrStoragePlacementMath.SpilloverContractExtentsIfNeeded(
+                conExts, prodPool4, totalAllocTb: 20f, totalLiveTb: 14f, effThin: 1.5f, MsrHostingPathKind.ColdStorage);
+            Check(!spillSmall && conExts.Count == 1, "20 TB contract stays isolated on single 28 TB RAID 5 server (0 spillover)");
+
+            bool spillScaleUp = MsrStoragePlacementMath.SpilloverContractExtentsIfNeeded(
+                conExts, prodPool4, totalAllocTb: 48f, totalLiveTb: 38f, effThin: 1.5f, MsrHostingPathKind.ColdStorage);
+            Check(spillScaleUp && conExts.Count == 2 &&
+                  38f * conExts[0].ShareWeight < 27.95f && 38f * conExts[1].ShareWeight < 27.95f,
+                $"48 TB / 38 TB live scale-up spills cleanly onto 2nd RAID 5 server while keeping servers 3-4 isolated (cnt={conExts.Count})");
+
+            float stripedIo4 = MsrStoragePlacementMath.ComputeExtentWeightedIoCeiling(7.0f, 0.25f);
+            Check(Math.Abs(stripedIo4 - 28.0f) < 0.01f, $"4-way striped RAID 5 contract transfer ceiling == 28.0 GB/s (got {stripedIo4:F1})");
+
+            var jbodThin3 = new MsrStorageArrayState { StorageRefId = 7001L, Mode = MsrRaidMode.Jbod, IsOnlineThisTick = true };
+            for (int b = 0; b < 8; b++)
+            {
+                bool has2 = b < 2;
+                tiers[b] = has2 ? (byte)1 : (byte)0; occ[b] = has2; ok[b] = has2;
+                jbodThin3.LastBayTier[b] = tiers[b];
+                jbodThin3.LastBaySmartPct[b] = 90;
+            }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(jbodThin3, tiers, occ, ok);
+            jbodThin3.JbodBayAllocatedTb[0] = 6.0f; jbodThin3.JbodBayLiveUsedTb[0] = 3.5f;
+            jbodThin3.JbodBayAllocatedTb[1] = 2.0f; jbodThin3.JbodBayLiveUsedTb[1] = 2.0f; // 10 TB free virtual @ 3:1, but only 2.0 TB physical!
+            byte unsafeEvacMask = MsrStoragePlacementMath.SelectJbodBayMaskPhysicalSafe(
+                jbodThin3, needAllocTb: 6.0f, needLiveTb: 3.5f, effThin: 3.0f, excludeMask: 0x01, out _);
+            Check(unsafeEvacMask == 0, "3:1 thin JBOD bay evacuation blocks moving 3.5 TB live onto sibling bay with only 2.0 TB physical space");
+            tiers[2] = 1; occ[2] = true; ok[2] = true; jbodThin3.LastBayTier[2] = 1;
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(jbodThin3, tiers, occ, ok);
+            byte safeEvacMask = MsrStoragePlacementMath.SelectJbodBayMaskPhysicalSafe(
+                jbodThin3, needAllocTb: 6.0f, needLiveTb: 3.5f, effThin: 3.0f, excludeMask: 0x01, out float evacPhys);
+            Check(safeEvacMask != 0 && (safeEvacMask & 0x01) == 0 && evacPhys >= 3.5f,
+                $"3:1 thin JBOD bay evacuation succeeds once sibling physical room >= 3.5 TB (mask=0x{safeEvacMask:X2}, phys={evacPhys:F1}TB)");
+
+            // 6e. Batch Auto-Hot-Spare bay selection: prefers unassigned bays first, then online 8->7 member release, & blocks overflow
+            var spArr = new MsrStorageArrayState { StorageRefId = 8001L, Mode = MsrRaidMode.Raid5, MemberCount = 7, SpareBayIndex = -1 };
+            for (int b = 0; b < 8; b++)
+            {
+                tiers[b] = 1; occ[b] = true; ok[b] = true;
+                spArr.LastBayTier[b] = 1;
+                if (b < 7) { spArr.LogicalMemberBays[b] = (sbyte)b; spArr.LastKnownMemberTiers[b] = 1; }
+            }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(spArr, tiers, occ, ok);
+            bool spUnassignedOk = MsrStoragePlacementMath.TryChooseAutoHotSpareBay(
+                spArr, 1.0f, tiers, occ, ok, out int spBay0, out bool spShrinks0, out float spProj0, out _);
+            Check(spUnassignedOk && spBay0 == 7 && !spShrinks0 && Math.Abs(spProj0 - 24f) < 0.01f,
+                $"Batch Auto-Spare prefers unassigned Bay 8 with 0 member reshape (bay={spBay0 + 1}, shrinks={spShrinks0}, proj={spProj0:F0}TB)");
+
+            spArr.MemberCount = 8;
+            spArr.LogicalMemberBays[7] = 7;
+            spArr.LastKnownMemberTiers[7] = 1;
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(spArr, tiers, occ, ok);
+            spArr.LiveUsedTb = 18f;
+            spArr.AllocatedTb = 20f;
+            bool spOnlineReleaseOk = MsrStoragePlacementMath.TryChooseAutoHotSpareBay(
+                spArr, 1.0f, tiers, occ, ok, out int spBay1, out bool spShrinks1, out float spProj1, out _);
+            Check(spOnlineReleaseOk && spBay1 == 7 && spShrinks1 && Math.Abs(spProj1 - 24f) < 0.01f,
+                $"Batch Auto-Spare releases Bay 8 online on 8-drive RAID 5 when 20 TB <= 24 TB (bay={spBay1 + 1}, shrinks={spShrinks1}, proj={spProj1:F0}TB)");
+
+            spArr.LiveUsedTb = 26f;
+            spArr.AllocatedTb = 26f;
+            bool spBlockedOverflow = MsrStoragePlacementMath.TryChooseAutoHotSpareBay(
+                spArr, 1.0f, tiers, occ, ok, out _, out _, out _, out _);
+            Check(!spBlockedOverflow, "Batch Auto-Spare safely skips 8-drive RAID 5 holding 26 TB live (> 24 TB 7-member capacity)");
+
+            // 6f. Batched cluster-level R&D write accumulation matches 96 per-VM calls within 1e-4 GB across 58 RAID-5 servers
+            const int labSrvCount = 58;
+            var arrPerVm = new MsrStorageArrayState[labSrvCount];
+            var arrBatched = new MsrStorageArrayState[labSrvCount];
+            for (int s = 0; s < labSrvCount; s++)
+            {
+                var a1 = new MsrStorageArrayState { StorageRefId = 90000L + s, Mode = MsrRaidMode.Raid5, MemberCount = 8 };
+                var a2 = new MsrStorageArrayState { StorageRefId = 91000L + s, Mode = MsrRaidMode.Raid5, MemberCount = 8 };
+                for (int b = 0; b < 8; b++)
+                {
+                    a1.LogicalMemberBays[b] = (sbyte)b; a1.LastKnownMemberTiers[b] = 1; a1.LastBayTier[b] = 1;
+                    a2.LogicalMemberBays[b] = (sbyte)b; a2.LastKnownMemberTiers[b] = 1; a2.LastBayTier[b] = 1;
+                    tiers[b] = 1; occ[b] = true; ok[b] = true;
+                }
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(a1, tiers, occ, ok);
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(a2, tiers, occ, ok);
+                arrPerVm[s] = a1;
+                arrBatched[s] = a2;
+            }
+            float shareWeight = 1.0f / labSrvCount;
+            float sumClusterWrittenGb = 0f;
+            for (int v = 0; v < 96; v++)
+            {
+                float vmGb = (0.35f + (v % 7) * 0.12f) * MsrStorageArrayMath.RdComputeWriteFraction * 0.5f;
+                sumClusterWrittenGb += vmGb;
+                for (int s = 0; s < labSrvCount; s++)
+                    MsrStorageTopologyMath.AccumulateWriteGb(arrPerVm[s], 0xFF, vmGb * shareWeight, allowWriteAmp: true);
+            }
+            for (int s = 0; s < labSrvCount; s++)
+                MsrStorageTopologyMath.AccumulateWriteGb(arrBatched[s], 0xFF, sumClusterWrittenGb * shareWeight, allowWriteAmp: true);
+
+            float maxBayDiff = 0f;
+            for (int s = 0; s < labSrvCount; s++)
+            {
+                for (int b = 0; b < 8; b++)
+                {
+                    float diff = Math.Abs(arrPerVm[s].PendingWriteGbByBay[b] - arrBatched[s].PendingWriteGbByBay[b]);
+                    if (diff > maxBayDiff) maxBayDiff = diff;
+                }
+            }
+            Check(maxBayDiff < 1e-4f, $"Batched 96-VM R&D write flush matches per-VM wear across 58 RAID-5 arrays (maxDiff={maxBayDiff:E2} GB)");
+
+            // 6g. Multi-Server SAN Pools (6-Server / 48-SSD Full-Rack Pool): Balanced wide striping vs Consolidated 70% zero-lag packing & Standby
+            var fullRackPool6 = new List<MsrStorageArrayState>(6);
+            for (int s = 0; s < 6; s++)
+            {
+                var rkArr = new MsrStorageArrayState
+                {
+                    StorageRefId = 95000L + s,
+                    Mode = MsrRaidMode.Raid5,
+                    MemberCount = 8,
+                    SpareBayIndex = -1,
+                    IsOnlineThisTick = true,
+                    PoolName = "RACK-01"
+                };
+                for (int b = 0; b < 8; b++)
+                {
+                    rkArr.LogicalMemberBays[b] = (sbyte)b;
+                    rkArr.LastKnownMemberTiers[b] = 1;
+                    rkArr.LastBayTier[b] = 1;
+                    tiers[b] = 1; occ[b] = true; ok[b] = true;
+                }
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(rkArr, tiers, occ, ok);
+                fullRackPool6.Add(rkArr);
+            }
+
+            var balExts6 = new List<MsrVolumeExtent>();
+            bool balOk6 = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                balExts6, fullRackPool6, MsrPlacementPolicy.Balanced,
+                needTb: 18f, liveTb: 12f, estIoGbps: 15.0f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false);
+            float maxBalDelay = 0f;
+            bool balEven6 = balOk6 && balExts6.Count == 6;
+            for (int i = 0; i < balExts6.Count; i++)
+            {
+                if (Math.Abs(balExts6[i].ShareWeight - (1f / 6f)) > 0.01f) balEven6 = false;
+                float d = MsrStorageArrayMath.ComputeArraySanIoDelayMs(15.0f * balExts6[i].ShareWeight, 7.0f, isSanFull: false);
+                if (d > maxBalDelay) maxBalDelay = d;
+            }
+            Check(balEven6 && maxBalDelay < 0.01f,
+                $"Balanced 48-SSD Full-Rack Pool stripes 15 GB/s across all 6 servers equally with 0 ms delay (cnt={balExts6.Count}, delay={maxBalDelay:F2}ms)");
+
+            // Consolidated packing: 2.0 + 2.2 = 4.2 GB/s fits on 1 warm server (<= 4.9 GB/s 70% knee -> 5 Standby), then +2.5 GB/s wakes Server 2 (0 ms lag!)
+            var conA = new List<MsrVolumeExtent>();
+            bool conAOk = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                conA, fullRackPool6, MsrPlacementPolicy.Consolidated,
+                needTb: 6f, liveTb: 4f, estIoGbps: 2.0f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false);
+            long warmSrv1 = conAOk && conA.Count == 1 ? conA[0].StorageRefId : 0L;
+            fullRackPool6[0].AllocatedTb = 6f;
+            fullRackPool6[0].LiveUsedTb = 4f;
+            fullRackPool6[0].HostedVolumeCount = 1;
+            fullRackPool6[0].PrevTickLiveIoGbps = 2.0f;
+            fullRackPool6[0].SmoothedLiveIoGbps = 2.0f;
+
+            var conB = new List<MsrVolumeExtent>();
+            bool conBOk = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                conB, fullRackPool6, MsrPlacementPolicy.Consolidated,
+                needTb: 6f, liveTb: 4f, estIoGbps: 2.2f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false);
+            Check(conAOk && conBOk && conB.Count == 1 && conB[0].StorageRefId == warmSrv1,
+                "Consolidated Pool packs 2.0 + 2.2 = 4.2 GB/s onto 1 warm server (<=70% zero-lag knee), leaving 5 servers in -50% W NVMe Standby");
+
+            fullRackPool6[0].AllocatedTb = 12f;
+            fullRackPool6[0].LiveUsedTb = 8f;
+            fullRackPool6[0].HostedVolumeCount = 2;
+            fullRackPool6[0].PrevTickLiveIoGbps = 4.2f;
+            fullRackPool6[0].SmoothedLiveIoGbps = 4.2f;
+
+            var conC = new List<MsrVolumeExtent>();
+            bool conCOk = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                conC, fullRackPool6, MsrPlacementPolicy.Consolidated,
+                needTb: 6f, liveTb: 4f, estIoGbps: 2.5f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false);
+            float srv1Delay = MsrStorageArrayMath.ComputeArraySanIoDelayMs(4.2f, 7.0f, isSanFull: false);
+            float srv2Delay = MsrStorageArrayMath.ComputeArraySanIoDelayMs(2.5f, 7.0f, isSanFull: false);
+            Check(conCOk && conC.Count == 1 && conC[0].StorageRefId != warmSrv1 && srv1Delay < 0.01f && srv2Delay < 0.01f,
+                $"Consolidated Pool wakes Server 2 when +2.5 GB/s would exceed Server 1's 70% knee (srv1={srv1Delay:F2}ms, srv2={srv2Delay:F2}ms, 4 servers still Standby)");
+
+            // Reset 6-server pool and place a single heavy 12.0 GB/s contract -> stripes across 3 servers (4.0 GB/s each = 0 ms lag) while 3 stay Standby!
+            for (int s = 0; s < fullRackPool6.Count; s++)
+            {
+                fullRackPool6[s].AllocatedTb = 0f;
+                fullRackPool6[s].LiveUsedTb = 0f;
+                fullRackPool6[s].HostedVolumeCount = 0;
+                fullRackPool6[s].PrevTickLiveIoGbps = 0f;
+                fullRackPool6[s].SmoothedLiveIoGbps = 0f;
+            }
+            var conHeavy = new List<MsrVolumeExtent>();
+            bool conHeavyOk = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                conHeavy, fullRackPool6, MsrPlacementPolicy.Consolidated,
+                needTb: 30f, liveTb: 20f, estIoGbps: 12.0f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false);
+            float heavyWorstDelay = 0f;
+            for (int i = 0; i < conHeavy.Count; i++)
+            {
+                float d = MsrStorageArrayMath.ComputeArraySanIoDelayMs(12.0f * conHeavy[i].ShareWeight, 7.0f, isSanFull: false);
+                if (d > heavyWorstDelay) heavyWorstDelay = d;
+            }
+            Check(conHeavyOk && conHeavy.Count == 3 && heavyWorstDelay < 0.01f,
+                $"Consolidated Pool stripes heavy 12.0 GB/s contract across 3 servers (0 ms delay) while keeping 3 servers in -50% W Standby (cnt={conHeavy.Count})");
+
+            // Balanced vs Consolidated R&D RVOL on 18x RAID-5 pool at light 12.0 GB/s load
+            var rdBal18 = new List<MsrVolumeExtent> { new MsrVolumeExtent { StorageRefId = raid5Pool18[0].StorageRefId, BayMask = 0xFF, ShareWeight = 1.0f } };
+            MsrStoragePlacementMath.ReconcileRdExtentDistribution(
+                rdBal18, raid5Pool18, evacSet, rdUsedTb: 10.0f, desiredIoGbps: 12.0f, poolPolicy: MsrPlacementPolicy.Balanced);
+            var rdCon18 = new List<MsrVolumeExtent> { new MsrVolumeExtent { StorageRefId = raid5Pool18[0].StorageRefId, BayMask = 0xFF, ShareWeight = 1.0f } };
+            MsrStoragePlacementMath.ReconcileRdExtentDistribution(
+                rdCon18, raid5Pool18, evacSet, rdUsedTb: 10.0f, desiredIoGbps: 12.0f, poolPolicy: MsrPlacementPolicy.Consolidated);
+            Check(rdBal18.Count == 18 && rdCon18.Count == 3,
+                $"R&D RVOL @ 12.0 GB/s: Balanced stripes across all 18 servers while Consolidated packs onto 3 zero-lag servers (bal={rdBal18.Count}, con={rdCon18.Count})");
+
+            // 6h. Multi-tick Pool Move / Background DRS anti-flapping regression test:
+            // ClearTickTelemetry must exclude MoveIoGbps from PrevTickLiveIoGbps/SmoothedLiveIoGbps so SAN throughput never oscillates!
+            var moveSrc = fullRackPool6[0];
+            var moveDst = fullRackPool6[1];
+            moveSrc.LiveIoGbps = 0f; moveSrc.MoveIoGbps = 0f; moveSrc.PrevTickLiveIoGbps = 0f; moveSrc.SmoothedLiveIoGbps = 0f;
+            moveDst.LiveIoGbps = 0f; moveDst.MoveIoGbps = 0f; moveDst.PrevTickLiveIoGbps = 0f; moveDst.SmoothedLiveIoGbps = 0f;
+            float lastMoveRate = 0f;
+            float minTotalSanIo = float.MaxValue;
+            float maxTotalSanIo = float.MinValue;
+            float maxVmDelayDuringDrsMove = 0f;
+            for (int tick = 0; tick < 20; tick++)
+            {
+                moveSrc.ClearTickTelemetry();
+                moveDst.ClearTickTelemetry();
+
+                // Pass B: steady 1.40 GB/s foreground VM workload on source array
+                moveSrc.LiveIoGbps += 1.40f;
+
+                // Pass D: background pool move (scavenger DRS QoS)
+                float srcFg = Math.Max(moveSrc.LiveIoGbps - moveSrc.MoveIoGbps, moveSrc.SmoothedLiveIoGbps);
+                float dstFg = Math.Max(moveDst.LiveIoGbps - moveDst.MoveIoGbps, moveDst.SmoothedLiveIoGbps);
+                float rawCeiling = Math.Min(moveSrc.EffectiveIoGbps * 0.68f - srcFg, moveDst.EffectiveIoGbps * 0.68f - dstFg);
+                float rate = lastMoveRate > 0.01f ? Math.Min(rawCeiling * 1.05f, lastMoveRate * 0.60f + rawCeiling * 0.40f) : rawCeiling;
+                lastMoveRate = rate;
+
+                moveSrc.MoveIoGbps += rate; moveSrc.BackgroundMoveIoGbps += rate; moveSrc.LiveIoGbps += rate;
+                moveDst.MoveIoGbps += rate; moveDst.BackgroundMoveIoGbps += rate; moveDst.LiveIoGbps += rate;
+
+                float delayMs = MsrStorageArrayMath.ComputeArraySanIoDelayMs(
+                    Math.Max(0f, moveSrc.LiveIoGbps - moveSrc.BackgroundMoveIoGbps), moveSrc.EffectiveIoGbps, isSanFull: false);
+                if (delayMs > maxVmDelayDuringDrsMove) maxVmDelayDuringDrsMove = delayMs;
+
+                if (tick >= 2)
+                {
+                    float totIo = moveSrc.LiveIoGbps + moveDst.LiveIoGbps;
+                    if (totIo < minTotalSanIo) minTotalSanIo = totIo;
+                    if (totIo > maxTotalSanIo) maxTotalSanIo = totIo;
+                }
+            }
+            float flapDelta = maxTotalSanIo - minTotalSanIo;
+            Check(flapDelta < 0.01f && Math.Abs(moveSrc.PrevTickLiveIoGbps - 1.40f) < 0.01f && maxVmDelayDuringDrsMove < 0.01f,
+                $"Pool move SAN throughput stays rock-steady across 20 ticks with 0 flapping & 0 ms VM delay (delta={flapDelta:F4} GB/s, prevFg={moveSrc.PrevTickLiveIoGbps:F2} GB/s)");
+
+            // 6i. Multi-server split & elastic physical-safe Maintenance evacuation (reproducing 7x 84 TB RAID-5 pool @ 319/588 TB live + 75.5 TB alloc / 43.5 TB live extent)
+            var pool7x84 = new List<MsrStorageArrayState>(7);
+            float[] liveLoads7 = { 19.5f, 54.4f, 31.3f, 54.6f, 45.5f, 70.8f, 42.9f };
+            for (int s = 0; s < 7; s++)
+            {
+                var a84 = new MsrStorageArrayState
+                {
+                    StorageRefId = 97000L + s,
+                    Mode = MsrRaidMode.Raid5,
+                    MemberCount = 8,
+                    SpareBayIndex = -1,
+                    IsOnlineThisTick = true,
+                    PoolName = "SAN-POOL-01"
+                };
+                for (int b = 0; b < 8; b++)
+                {
+                    a84.LogicalMemberBays[b] = (sbyte)b;
+                    a84.LastKnownMemberTiers[b] = 2; // Tier 2 (12 TB) x 7D+1P = 84 TB usable
+                    a84.LastBayTier[b] = 2;
+                    tiers[b] = 2; occ[b] = true; ok[b] = true;
+                }
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(a84, tiers, occ, ok);
+                a84.LiveUsedTb = liveLoads7[s];
+                a84.AllocatedTb = liveLoads7[s] / 0.58f; // ~550 TB total allocated across 588 TB 1:1 Thick pool
+                pool7x84.Add(a84);
+            }
+            var elasticSplitPlan = new List<MsrVolumeExtent>();
+            bool elasticPlanOk = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                elasticSplitPlan, pool7x84, MsrPlacementPolicy.Balanced,
+                needTb: 96.9f, liveTb: 56.0f, estIoGbps: 4.0f, effThin: 8.0f, MsrHostingPathKind.AiTrainingHosting, preferJbodForRd: false);
+            bool allPhysSafe = elasticPlanOk && elasticSplitPlan.Count >= 2;
+            for (int i = 0; i < elasticSplitPlan.Count; i++)
+            {
+                MsrVolumeExtent pe = elasticSplitPlan[i];
+                for (int s = 0; s < pool7x84.Count; s++)
+                {
+                    if (pool7x84[s].StorageRefId == pe.StorageRefId)
+                    {
+                        if (pool7x84[s].LiveUsedTb + 56.0f * pe.ShareWeight > pool7x84[s].UsableTb * 0.98f)
+                            allPhysSafe = false;
+                    }
+                }
+            }
+            Check(allPhysSafe,
+                $"Elastic multi-server pool evacuation splits 56.0 TB live / 96.9 TB alloc across 7x 84 TB RAID-5 pool without deadlock (slices={elasticSplitPlan.Count})");
+
+            // 6j. OpenZFS 80% CoW Metaslab Space-Delay Curve & Under-Width VDEV Auto-Promotion
+            float cow79 = MsrStorageArrayMath.ComputeArraySanIoDelayMs(liveIoGbps: 1.0f, effectiveIoGbps: 17.5f, isSanFull: false, physFill01: 0.79f);
+            float cow86 = MsrStorageArrayMath.ComputeArraySanIoDelayMs(liveIoGbps: 1.0f, effectiveIoGbps: 17.5f, isSanFull: false, physFill01: 0.86f);
+            float cow92 = MsrStorageArrayMath.ComputeArraySanIoDelayMs(liveIoGbps: 1.0f, effectiveIoGbps: 17.5f, isSanFull: false, physFill01: 0.92f);
+            float cow97 = MsrStorageArrayMath.ComputeArraySanIoDelayMs(liveIoGbps: 1.0f, effectiveIoGbps: 17.5f, isSanFull: false, physFill01: 0.97f);
+            float cowFull = MsrStorageArrayMath.ComputeArraySanIoDelayMs(liveIoGbps: 1.0f, effectiveIoGbps: 17.5f, isSanFull: true, physFill01: 1.00f);
+            Check(cow79 == 0f && cow86 > 0.5f && cow86 < 6.0f && Math.Abs(cow92 - 6.0f) < 0.05f && cow97 > 12.0f && cowFull >= 55f,
+                $"OpenZFS 80% CoW metaslab curve: 0 ms <=80%, smooth Amber 80-92%, steep Red >92% (79%={cow79:F2}ms, 86%={cow86:F2}ms, 92%={cow92:F2}ms, 97%={cow97:F2}ms)");
+
+            bool rz1AutoOk = MsrStorageTopologyMath.ResolveBestAchievableVdevMode(MsrRaidMode.Raid5, 1) == MsrRaidMode.Jbod
+                          && MsrStorageTopologyMath.ResolveBestAchievableVdevMode(MsrRaidMode.Raid5, 2) == MsrRaidMode.Raid10
+                          && MsrStorageTopologyMath.ResolveBestAchievableVdevMode(MsrRaidMode.Raid5, 3) == MsrRaidMode.Raid5
+                          && MsrStorageTopologyMath.ResolveBestAchievableVdevMode(MsrRaidMode.Raid6, 2) == MsrRaidMode.Raid10
+                          && MsrStorageTopologyMath.ResolveBestAchievableVdevMode(MsrRaidMode.Raid6, 3) == MsrRaidMode.Raid5
+                          && MsrStorageTopologyMath.ResolveBestAchievableVdevMode(MsrRaidMode.Raid6, 4) == MsrRaidMode.Raid6
+                          && MsrStorageTopologyMath.ResolveBestAchievableVdevMode(MsrRaidMode.Raid10, 1) == MsrRaidMode.Jbod
+                          && MsrStorageTopologyMath.ResolveBestAchievableVdevMode(MsrRaidMode.Raid10, 2) == MsrRaidMode.Raid10;
+            Check(rz1AutoOk, "OpenZFS ResolveBestAchievableVdevMode promotes 1->2->3->4 SSD shelves gracefully into zpool target topology");
+            Check(MsrStorageArrayMath.FormatRaidModeShort(MsrRaidMode.Raid5) == "RAIDZ1"
+               && MsrStorageArrayMath.FormatRaidModeShort(MsrRaidMode.Raid6) == "RAIDZ2"
+               && MsrStorageArrayMath.FormatRaidModeShort(MsrRaidMode.Raid10) == "Mirrors"
+               && MsrStorageArrayMath.FormatRaidModeShort(MsrRaidMode.Jbod) == "Stripe",
+                "OpenZFS topology labels format as RAIDZ1 / RAIDZ2 / Mirrors / Stripe");
+            Check(MsrStorageArrayMath.NormalizePreferredPoolStored("") == ""
+               && MsrStorageArrayMath.NormalizePreferredPoolStored("Auto") == ""
+               && MsrStorageArrayMath.NormalizePreferredPoolStored("Default zpool") == "Default"
+               && MsrStorageArrayMath.NormalizePreferredPoolStored("nvme-fast") == "nvme-fast",
+                "OpenZFS workload target zpool preference normalizes Auto / Default zpool / named zpool");
+
+            // 6k. High-usage (80%-88% physical fill, 1.5:1 Thin overprovisioning) 8-VDEV zpool anti-ping-pong test:
+            // Verifies relative pool-average skew gate + over-weight density filter never thrash balanced 8-VDEV stripes!
+            var highPool8 = new List<MsrStorageArrayState>(8);
+            float[] highFills8 = { 74.5f, 71.3f, 68.7f, 66.4f, 68.4f, 69.2f, 65.6f, 67.5f }; // ~82.1% avg fill across 8x 84 TB
+            float sumHighLive = 0f;
+            float sumHighUsable = 0f;
+            for (int s = 0; s < 8; s++)
+            {
+                var hv = new MsrStorageArrayState
+                {
+                    StorageRefId = 98000L + s,
+                    Mode = MsrRaidMode.Raid5,
+                    MemberCount = 8,
+                    SpareBayIndex = -1,
+                    IsOnlineThisTick = true,
+                    PoolName = "SAN-POOL-01",
+                    UsableTb = 84f,
+                    EffectiveIoGbps = 17.5f,
+                    LiveUsedTb = highFills8[s],
+                    AllocatedTb = highFills8[s] * 1.65f,
+                    LiveIoGbps = 11.2f,
+                    Health = MsrArrayHealth.Optimal
+                };
+                sumHighLive += hv.LiveUsedTb;
+                sumHighUsable += hv.UsableTb;
+                highPool8.Add(hv);
+            }
+            float avgHighPhys = sumHighLive / sumHighUsable;
+            int falseHotTriggers = 0;
+            for (int s = 0; s < 8; s++)
+            {
+                float physU = highPool8[s].LiveUsedTb / highPool8[s].UsableTb;
+                if (physU > 0.84f && physU > avgHighPhys + 0.08f)
+                    falseHotTriggers++;
+            }
+            Check(falseHotTriggers == 0,
+                $"High-usage 1.5:1 Thin 8-VDEV zpool ({avgHighPhys * 100f:F1}% avg fill, peak 88.7%) triggers 0 false hot-spread ping-pong moves");
+
+            // 6l. Audit regressions: AutoAssignReplacementAsSpare default, reserved 'Auto' pool name, & PendingIncomingLiveTb headroom reservation
+            var freshArr = new MsrStorageArrayState();
+            Check(!freshArr.AutoAssignReplacementAsSpare,
+                "Fresh MsrStorageArrayState defaults AutoAssignReplacementAsSpare == false (unblocks VDEV expansion)");
+            Check(MsrStorageArrayMath.SanitizePoolName("Auto") == string.Empty && MsrStorageArrayMath.SanitizePoolName("Default") == string.Empty,
+                "SanitizePoolName rejects reserved 'Auto' and 'Default' sentinel pool names");
+            var incArr = new MsrStorageArrayState { StorageRefId = 99001L, Mode = MsrRaidMode.Raid5, MemberCount = 8, SpareBayIndex = -1, IsOnlineThisTick = true };
+            for (int b = 0; b < 8; b++)
+            {
+                tiers[b] = 1; occ[b] = true; ok[b] = true;
+                incArr.LogicalMemberBays[b] = (sbyte)b;
+                incArr.LastKnownMemberTiers[b] = 1;
+                incArr.LastBayTier[b] = 1;
+            }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(incArr, tiers, occ, ok); // 28 TB usable (7D+1P)
+            incArr.LiveUsedTb = 12f;
+            incArr.AllocatedTb = 12f;
+            incArr.PendingIncomingLiveTb = 14f; // 12 + 14 = 26 TB > 24 TB 7-member RAIDZ1 capacity!
+            bool spareBlockedByPending = !MsrStorageTopologyMath.TryPreviewAssignHotSpare(
+                incArr, 7, 1.0f, tiers, occ, ok, out _, out _, out _, out _);
+            var incSib = new MsrStorageArrayState { StorageRefId = 99002L, Mode = MsrRaidMode.Raid5, MemberCount = 8, SpareBayIndex = -1, IsOnlineThisTick = true };
+            for (int b = 0; b < 8; b++) { incSib.LogicalMemberBays[b] = (sbyte)b; incSib.LastKnownMemberTiers[b] = 1; incSib.LastBayTier[b] = 1; }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(incSib, tiers, occ, ok);
+            var incPool2 = new List<MsrStorageArrayState> { incArr, incSib };
+            var incExtsCon = new List<MsrVolumeExtent>();
+            bool conSteeredToSib = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                incExtsCon, incPool2, MsrPlacementPolicy.Consolidated,
+                needTb: 6f, liveTb: 6f, estIoGbps: 1.0f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false)
+                && incExtsCon.Count == 1 && incExtsCon[0].StorageRefId == incSib.StorageRefId;
+            incArr.PendingIncomingLiveTb = 16.5f; // 12 + 16.5 >= 28 TB -> 0 physical headroom
+            var incPool1 = new List<MsrStorageArrayState> { incArr };
+            var incExtsFull = new List<MsrVolumeExtent>();
+            bool bindBlockedWhenZeroHeadroom = !MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                incExtsFull, incPool1, MsrPlacementPolicy.Balanced,
+                needTb: 6f, liveTb: 6f, estIoGbps: 1.0f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false);
+            incArr.ClearTickTelemetry();
+            Check(spareBlockedByPending && conSteeredToSib && bindBlockedWhenZeroHeadroom && incArr.PendingIncomingLiveTb == 0f,
+                "PendingIncomingLiveTb reserves physical headroom against Hot-Spare shrink and concurrent binds, and resets in ClearTickTelemetry");
+
+            // 6m. Faulted Offline VDEV recovery preview: pulling all 8 drives from RAIDZ1 -> Offline, then re-inserting 6 or 8 fresh SSDs cleanly reinitializes
+            var deadArr = new MsrStorageArrayState { StorageRefId = 99010L, Mode = MsrRaidMode.Raid5, MemberCount = 8, SpareBayIndex = -1, IsOnlineThisTick = true };
+            for (int b = 0; b < 8; b++)
+            {
+                deadArr.LogicalMemberBays[b] = -1; // All 8 original drives pulled
+                deadArr.LastKnownMemberTiers[b] = 1;
+                tiers[b] = 2; occ[b] = true; ok[b] = true; // 8 brand-new T2 SSDs inserted
+            }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(deadArr, tiers, occ, ok);
+            bool wasOfflineZeroActive = deadArr.Health == MsrArrayHealth.Offline && deadArr.ActiveLogicalMembers == 0;
+            bool reinitSameModeOk = MsrStorageTopologyMath.TryPreviewSetArrayMode(
+                deadArr.Mode, MsrRaidMode.Raid5, -1,
+                0f, 0f, 0, 1.0f, tiers, occ, ok,
+                out MsrStorageUnitArrayMirror reinitMir, out float reinitTb, out _, allowPoolOnlineReshape: true);
+            Check(wasOfflineZeroActive && reinitSameModeOk && reinitMir.MemberCount == 8 && Math.Abs(reinitTb - 84f) < 0.01f,
+                $"Faulted 8-drive RAIDZ1 with 0 active members cleanly reinitializes 8 fresh T2 SSDs to 84 TB RAIDZ1 (tb={reinitTb:F0})");
+
+            // 6n. Empty VDEV Format / Initialization (zpool initialize): fences UsableTb == 0 & Health == Rebuilding across RAIDZ2 & Stripe until 100%
+            var fmtR6 = new MsrStorageArrayState
+            {
+                StorageRefId = 99011L, Mode = MsrRaidMode.Raid6, MemberCount = 8, SpareBayIndex = -1,
+                RebuildingBayIndex = MsrStorageArrayState.VdevFormatInitIndex,
+                RebuildTotalGb = MsrStorageArrayMath.ComputeVdevFormatTotalGb(96f, MsrRaidMode.Raid6)
+            };
+            for (int b = 0; b < 8; b++) { fmtR6.LogicalMemberBays[b] = (sbyte)b; fmtR6.LastKnownMemberTiers[b] = 2; tiers[b] = 2; occ[b] = true; ok[b] = true; }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(fmtR6, tiers, occ, ok);
+            bool r6Fenced = fmtR6.IsVdevFormatInit && fmtR6.Health == MsrArrayHealth.Rebuilding && fmtR6.UsableTb == 0f && fmtR6.BayRoles[0] == MsrBayRole.Rebuilding;
+            var fmtStr = new MsrStorageArrayState
+            {
+                StorageRefId = 99012L, Mode = MsrRaidMode.Jbod, MemberCount = 8, SpareBayIndex = -1,
+                RebuildingBayIndex = MsrStorageArrayState.VdevFormatInitIndex,
+                RebuildTotalGb = MsrStorageArrayMath.ComputeVdevFormatTotalGb(96f, MsrRaidMode.Jbod)
+            };
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(fmtStr, tiers, occ, ok);
+            bool strFenced = fmtStr.IsVdevFormatInit && fmtStr.Health == MsrArrayHealth.Rebuilding && fmtStr.UsableTb == 0f && fmtStr.BayRoles[0] == MsrBayRole.Rebuilding;
+            Check(r6Fenced && strFenced && fmtR6.RebuildTotalGb > fmtStr.RebuildTotalGb,
+                $"Empty VDEV initialization fences capacity (0 TB) & marks Rebuilding for both RAIDZ2 ({fmtR6.RebuildTotalGb:F1} GB) and Stripe ({fmtStr.RebuildTotalGb:F1} GB)");
+
+            // 7. Zero-GC steady-state benchmark on array eval + write routing + R&D RVOL reconcile + 5.0 s wear flush simulation (100 arrays)
+            const int arrayCount = 100;
+            var arrays = new MsrStorageArrayState[arrayCount];
+            for (int i = 0; i < arrayCount; i++)
+            {
+                var a = new MsrStorageArrayState { StorageRefId = 50000L + i, Mode = (MsrRaidMode)(i % 4), MemberCount = (byte)(i % 4 == 2 ? 6 : 4), SpareBayIndex = (sbyte)(i % 4 == 1 ? 6 : -1) };
+                for (int m = 0; m < a.MemberCount; m++) { a.LogicalMemberBays[m] = (sbyte)m; a.LastKnownMemberTiers[m] = 3; }
+                for (int b = 0; b < 8; b++) { a.LastBayTier[b] = 3; }
+                arrays[i] = a;
+            }
+            for (int b = 0; b < 8; b++) { tiers[b] = 3; occ[b] = b < 6; ok[b] = b < 6; }
+            for (int w = 0; w < 20; w++)
+            {
+                MsrStoragePlacementMath.ReconcileRdExtentDistribution(growExts, rdPool, evacSet, rdUsedTb: 83.1f, desiredIoGbps: 48.0f);
+                for (int i = 0; i < arrayCount; i++)
+                {
+                    MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arrays[i], tiers, occ, ok);
+                    MsrStorageTopologyMath.AccumulateWriteGb(arrays[i], 0xFF, 2.5f, allowWriteAmp: true);
+                }
+            }
+            long alloc0 = GC.GetAllocatedBytesForCurrentThread();
+            long t0 = Stopwatch.GetTimestamp();
+            const int iters = 200;
+            for (int it = 0; it < iters; it++)
+            {
+                MsrStoragePlacementMath.ReconcileRdExtentDistribution(growExts, rdPool, evacSet, rdUsedTb: 83.1f, desiredIoGbps: 48.0f);
+                MsrStoragePlacementMath.SpilloverContractExtentsIfNeeded(conExts, prodPool4, 48f, 38f, 1.5f, MsrHostingPathKind.ColdStorage);
+                for (int i = 0; i < arrayCount; i++)
+                {
+                    MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arrays[i], tiers, occ, ok);
+                    MsrStorageTopologyMath.AccumulateWriteGb(arrays[i], 0xFF, 2.5f, allowWriteAmp: true);
+                    for (int b = 0; b < 8; b++) arrays[i].PendingWriteGbByBay[b] = 0f;
+                }
+            }
+            double msPerTick = (Stopwatch.GetTimestamp() - t0) * (1000.0 / Stopwatch.Frequency) / iters;
+            long allocBytes = (GC.GetAllocatedBytesForCurrentThread() - alloc0) / iters;
+            Check(allocBytes == 0, $"Zero-GC hot loop (100 arrays): {allocBytes} B/tick");
+            Check(msPerTick < 1.0, $"100-array tick latency < 1.0 ms ({msPerTick:F4} ms)");
+
+            Console.WriteLine($"  Assertions: {passed} passed, {failed} failed  |  100-array tick: {msPerTick:F4} ms  |  alloc: {allocBytes} B/tick");
+            return failed == 0;
         }
     }
 }

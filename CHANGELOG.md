@@ -8,6 +8,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **OpenZFS Storage Pools (`zpools`), 2U VDEV Shelves, ZVOL Datasets & Storage DRS (`Simulation/Hypervisor/Storage/`, `MsrHypervisorPersistence`, `MsrRackControlMotherboard`, `MsrNetworkSnapshot`, `MsrZpoolCreatePopup`, `MsrZpoolPicker`, `tools/SimBench`):**
+  - Added full **OpenZFS Storage Pool (`zpool`)** simulation across clusters (`Default zpool` plus custom named zpools), where each 2U Storage Server acts as an independent **8-bay NVMe VDEV Shelf** inheriting its owning zpool's VDEV topology (`SARR|`):
+    - **`Stripe` (`Jbod`)** (`min 1`, `1.00×` CoW write amp, `0` fault tolerance, per-bay `BayMask` placement & `0`-LAN intra-server bay evacuation).
+    - **`RAIDZ1` (`Raid5`)** (`min 3`, `sum - max1` usable TB & I/O, `1.30×` CoW write amp, `1`-SSD fault tolerance, degraded `0.75×` I/O / `1.25×` wear).
+    - **`RAIDZ2` (`Raid6`)** (`min 4`, `sum - max1 - max2` usable TB & I/O, `1.50×` CoW write amp, `2`-SSD fault tolerance, degraded `0.85×`/`0.65×` I/O & `1.15×`/`1.35×` wear).
+    - **`Mirrors` (`Raid10`)** (`min 2` even pairs, `sum(min(2p, 2p+1))` TB, `1.25×` striped I/O, `2.00×` CoW write amp, `1`-SSD fault per mirror pair).
+  - Enforced realistic **OpenZFS Copy-on-Write (`80%` CoW metaslab ceiling / `92%` critical slack)** latency knees alongside per-VDEV `75%` NVMe I/O queue knees, and gated topology changes to empty zpools with timed **VDEV Format Initialization (`INIT`)** that fences formatting shelves until `100%`.
+  - Upgraded Enterprise SSD SMART endurance (`T1` bumped `20 → 36 TBW`) with deterministic **3-bin SplitMix64 Silicon Lottery variance** (`20% LOW 0.50×–0.75×`, `70% NOMINAL 0.78×–1.38×`, `10% FAST 1.75×–2.60×`, surfaced once `SMART <= 95%`), workload-accurate write fractions by Hosting Path × Workload Mode × VM Class, and strict per-extent bay write routing (`0` wear on idle VDEVs & standby spares).
+  - Added **Two-Tier Hot Spare Promotion, `EvictedFailed` Bays & Online Live-Block Resilvering**: standby Hot Spares (`0` wear, idle watts only) promote immediately (`0.5 s`) on seated `0% FAILED` drives (flagging dead bays `EvictedFailed` until pulled so they never count against active fault tolerance) and after an `8.0 s` grace delay on empty-bay pulls (with `1.5×` proactive manual replacement speed and `2 Hz` Cyan 3D bay LEDs).
+  - Added explicit per-contract **ZVOL Dataset Extents (`SVOL|`)**, **R&D Scratch Volumes (`RVOL|`)** with automatic ephemeral rollback recovery (`OnRdScratchVolumeLost`), **`35%` WAN Volume Resync (`Resync from WAN`)**, live **Storage vMotion**, **ZPool-to-ZPool Draining (`Drain...`)** with live destination gauge hover previews, and **VDEV `Drain & Move`** (evacuates populated shelves onto siblings in their current zpool first, persists `HasPendingPoolMove` / `PendingPoolMoveTarget`, then auto-moves the empty shelf into the target zpool).
+  - Added a centered **`Create New OpenZFS Pool` modal** (`MsrZpoolCreatePopup : IMsrPopupWindow`) with 2×2 selectable VDEV topology cards, optional VDEV shelf enrollment table (instant empty move + `DRAIN & MOVE` with dynamic multi-select sibling headroom), live projected usable TB & format time preview, and a shared **`MsrZpoolPicker`** across Contract Onboarding, Active Contracts, and R&D Clusters.
+  - Added **74 offline Storage Array / RAIDZ / Hot Spare / Silicon Lottery / Distribution verification assertions** to `tools/SimBench` (`0 B/tick` steady state) and `04e2_MsrVe_ZpoolCreatePopup` capture coverage to `tools/UiPreview`.
+- **Overhauled `MSR-VE -> Storage` Console & Pinned Docked Selection Footer (`MsrVeStorageView`, `MsrVeTab`, `MsrImGuiWidgets`, `MsrServerBaySchematics`, `MsrUnitInspectorView`, `MsrBottleneckCollector`, `MsrOverviewIncidentsView`, `MsrMonitorWallboardView`, `MsrTabletDiagScreenView`):**
+  - Rebuilt `MSR-VE -> Storage` around cohesive ZPool cards with colored bracket rails, permanent 2-row headers (`ZFS CAPACITY & QUOTA` | `POOL I/O` | `ZFS ACTIVITY` gauges — zero pop-in/pop-out layout shift), inline Topology popover, expandable inline 8-bay NVMe VDEV schematic drawers, `By zpool` / `Flat` / `By Rack` (`Pool Rack`) views, and full VDEV/ZPool telemetry integration across Monitoring Triage, Overview Incidents, Rack Elevation, Unit Inspector, Wallboards, and Tablet Diagnostic Cartridge.
+  - Replaced the mid-page batch bar with a **pinned bottom Selection Action Footer** (`Select All` / `Deselect` `|` live selected count & TB `|` `Hot Spares v` `|` `Drain` / `Resume` `|` `Move to zpool... v`) with checked-row highlights, ZPool `...` select/deselect toggles, and non-overlapping floating overlay toasts (`DrawOverlayToast(bottomOffset)`).
+
+### Changed
+- **Modular `Simulation/Hypervisor/Storage/` Architecture:** Organized the OpenZFS storage subsystem into 13 focused standalone classes matching the rest of `Simulation/Hypervisor/` (`MsrStorageArrayModel`, `MsrStorageArrayMath`, `MsrStorageTopologyMath`, `MsrStoragePlacementMath`, `MsrStorageArrayService`, `MsrStorageRebuildService`, `MsrStorageCommandService`, `MsrStorageVolumeScheduler`, `MsrStorageVolumeReconciler`, `MsrStorageMigrationService`, `MsrStorageDrsEngine`, `MsrStoragePoolService`, `MsrStoragePoolMigrationService`).
+- **Stationary Nameplate Pose Caching & Blade Name Caching (`DiegeticLabelKit`, `MsrBladeUnits`, `MsrRackHost`):** Cached world positions and normals for stationary rack/server nameplates with camera-movement-gated visibility passes, and cached `MsrComputeBladeItem.HostDisplayName` to eliminate repeated string formatting.
+
+### Fixed
+- **Guaranteed `0.0 TB` VDEV Maintenance Drains & Batch Drain Cross-Fire (`MsrStorageMigrationService`, `MsrStoragePoolService`, `MsrStorageCommandService`, `MsrContractCommandService`, `MsrWorkloadSlaEvaluator`):**
+  - Added `CancelIncomingMovesToServer` when entering Maintenance Mode or Drain & Move and aborted in-flight moves whenever their destination enters `Draining`, `MAINT`, `Offline`, or `INIT`.
+  - Made batch Maintenance Drain and batch `Drain & Move` **two-pass** (pre-fencing all selected target VDEVs before launching evacuations) so sibling targets in the same batch never cross-evacuate onto each other.
+  - Routed small wide-striped ZVOL extents straight to single-target moves with an elastic physical-safe fallback (and fallback when multi-split yields zero slices), preventing tiny slices from being dropped and stranded in `QUIESCED`.
+  - Added a follow-up evacuation sweep in `TickHostMaintenanceDrains` (`HasMovableHostedExtents`) so shelves never transition to `MAINT` or complete a `Drain & Move` while movable blocks remain.
+- **Faulted VDEV Recovery & Same-Pool Isolation (`MsrStorageArrayService`, `MsrStorageRebuildService`, `MsrStorageCommandService`, `MsrStoragePoolService`):**
+  - Pulling all SSDs from a populated VDEV without Maintenance Mode and inserting healthy replacements no longer leaves the shelf permanently unrecoverable — it auto-reinitializes at full pool width or can be formatted via **`Reinitialize VDEV`** (keeping lost non-Maintenance ZVOLs flagged `NeedsResync` for WAN recovery).
+  - Enforced strict same-pool VDEV evacuation and blocked dissolving custom zpools or teleporting populated VDEVs across zpools without draining first.
+- **Zero-Oscillation Background Storage DRS (`MsrStorageDrsEngine`):**
+  - Gated hot-VDEV spreading against each zpool's own physical/I/O average, serialized background DRS to 1 move at a time per zpool, skipped already-balanced stripes, prioritized widening onto newly enrolled shelves, and enforced pool-fill monotonicity.
+
 ---
 
 ## [0.9.0] — 2026-12-19
