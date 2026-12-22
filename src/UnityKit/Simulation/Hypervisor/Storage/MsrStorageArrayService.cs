@@ -139,6 +139,272 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        internal static bool HasLiveUndrainedContractExtents(long storageRefId, byte bayMask = 0xFF)
+        {
+            if (storageRefId == 0L) return false;
+            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
+                for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                {
+                    MsrVolumeExtent ext = c.VolumeExtents[ei];
+                    if (ext.StorageRefId == storageRefId && !ext.NeedsResync && (bayMask == 0xFF || (ext.BayMask & bayMask) != 0))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool TryGetStorageDismantleHazard(MsrStorageServer srv, out int liveContractCount)
+        {
+            liveContractCount = 0;
+            if (srv == null || srv.IsCursor || srv.ReferenceId == 0L) return false;
+            long refId = srv.ReferenceId;
+            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
+                for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                {
+                    MsrVolumeExtent ext = c.VolumeExtents[ei];
+                    if (ext.StorageRefId == refId && !ext.NeedsResync)
+                    {
+                        liveContractCount++;
+                        break;
+                    }
+                }
+            }
+            return liveContractCount > 0;
+        }
+
+        public static bool TryGetSsdPullDataLossHazard(
+            MsrStorageServer srv,
+            int bayIdx,
+            out int affectedContracts,
+            out bool anyImmediateBreach)
+        {
+            affectedContracts = 0;
+            anyImmediateBreach = false;
+            if (srv == null || srv.IsCursor || srv.ReferenceId == 0L || bayIdx < 0 || bayIdx >= MsrStorageServer.DriveBayCount)
+                return false;
+
+            MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+            if (arr == null) return false;
+
+            byte bit = (byte)(1 << bayIdx);
+            byte t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0, t6 = 0, t7 = 0;
+            bool h0 = false, h1 = false, h2 = false, h3 = false, h4 = false, h5 = false, h6 = false, h7 = false;
+            int remainingOccupied = 0;
+            if (srv.Slots != null)
+            {
+                int cnt = Math.Min(srv.Slots.Count, MsrStorageServer.DriveBayCount);
+                for (int b = 0; b < cnt; b++)
+                {
+                    if (b == bayIdx) continue;
+                    byte bt = 0;
+                    bool bh = false;
+                    if (srv.Slots[b]?.Get() is MsrComponentItem d && d.Kind == MsrComponentKind.Drive)
+                    {
+                        remainingOccupied++;
+                        bt = (byte)Mathf.Clamp(d.Tier, 1, 4);
+                        bh = !d.IsDriveFailed;
+                    }
+                    switch (b)
+                    {
+                        case 0: t0 = bt; h0 = bh; break;
+                        case 1: t1 = bt; h1 = bh; break;
+                        case 2: t2 = bt; h2 = bh; break;
+                        case 3: t3 = bt; h3 = bh; break;
+                        case 4: t4 = bt; h4 = bh; break;
+                        case 5: t5 = bt; h5 = bh; break;
+                        case 6: t6 = bt; h6 = bh; break;
+                        case 7: t7 = bt; h7 = bh; break;
+                    }
+                }
+            }
+
+            bool causesLoss;
+            byte checkMask = 0xFF;
+            if (arr.Mode == MsrRaidMode.Jbod)
+            {
+                causesLoss = true;
+                checkMask = remainingOccupied == 0 ? (byte)0xFF : bit;
+            }
+            else
+            {
+                MsrStorageUnitArrayMirror mir = srv.ArrayMirror;
+                MsrStorageArrayMath.ComputeCapacityFromMirror(
+                    in mir,
+                    t0, t1, t2, t3, t4, t5, t6, t7,
+                    h0, h1, h2, h3, h4, h5, h6, h7,
+                    out _, out _, out MsrArrayHealth projHealth, out _, out _);
+                causesLoss = projHealth == MsrArrayHealth.Offline || remainingOccupied == 0;
+            }
+
+            if (!causesLoss) return false;
+
+            long refId = srv.ReferenceId;
+            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
+                for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                {
+                    MsrVolumeExtent ext = c.VolumeExtents[ei];
+                    if (ext.StorageRefId == refId && !ext.NeedsResync && (checkMask == 0xFF || (ext.BayMask & checkMask) != 0))
+                    {
+                        affectedContracts++;
+                        if (MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
+                                MsrStorageDataLossCause.RecklessDrivePull,
+                                c.Mode, c.Archetype, c.StrictZeroThrottle,
+                                c.BatchForbidInterruptions, c.RequiresBlackBoxL2))
+                        {
+                            anyImmediateBreach = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            return affectedContracts > 0;
+        }
+
+        /// <summary>
+        /// Authoritative handler for destructive storage data loss (populated shelf dismantled or live SSD pull past VDEV
+        /// fault tolerance). Flags affected extents, aborts migrations targeting a destroyed shelf, rolls back R&amp;D
+        /// scratch volumes, and applies severe breach penalties / immediate contract termination with zero double-charging.
+        /// </summary>
+        internal static bool HandleServerDataLoss(
+            long storageRefId,
+            string hostName,
+            MsrStorageDataLossCause cause,
+            byte affectedBayMask = 0xFF)
+        {
+            if (storageRefId == 0L) return false;
+            bool anyAffected = false;
+            string cleanHost = string.IsNullOrWhiteSpace(hostName) ? $"Storage #{storageRefId}" : hostName;
+
+            for (int ci = MsrHypervisorContext.ActiveContracts.Count - 1; ci >= 0; ci--)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed)
+                    continue;
+
+                // If a destroyed storage server was only the destination of an in-flight cross-cluster migration,
+                // abort the migration cleanly without falsely breaching the healthy live source dataset.
+                if (cause == MsrStorageDataLossCause.StorageHostDismantled && c.MigrationDestExtents.Count > 0)
+                {
+                    bool hitDest = false;
+                    for (int mi = 0; mi < c.MigrationDestExtents.Count; mi++)
+                    {
+                        if (c.MigrationDestExtents[mi].StorageRefId == storageRefId)
+                        {
+                            hitDest = true;
+                            break;
+                        }
+                    }
+                    if (hitDest)
+                    {
+                        c.MigrationDestExtents.Clear();
+                        c.MigratingToGroup = string.Empty;
+                        c.MigratingToPool = string.Empty;
+                        c.MigratingToScopeId = 0L;
+                        c.MigratingToVlanId = 1;
+                        c.MigrationTotalGb = 0f;
+                        c.MigrationDoneGb = 0f;
+                        c.LastMigrationRateGBps = 0f;
+                        c.MigrationBottleneck = string.Empty;
+                        if (c.Phase == MsrContractPhase.Migrating)
+                            c.Phase = MsrContractPhase.Running;
+                        c.HealthNote = $"Migration aborted: destination '{cleanHost}' was dismantled";
+                        anyAffected = true;
+                    }
+                }
+
+                bool hitLiveExtent = false;
+                for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                {
+                    MsrVolumeExtent ext = c.VolumeExtents[ei];
+                    if (ext.StorageRefId == storageRefId && !ext.NeedsResync &&
+                        (affectedBayMask == 0xFF || (ext.BayMask & affectedBayMask) != 0))
+                    {
+                        ext.NeedsResync = true;
+                        ext.MovingToStorageRefId = 0L;
+                        ext.MovingToBayMask = 0;
+                        ext.MoveDoneGb = 0f;
+                        ext.MoveTotalGb = 0f;
+                        ext.LastMoveRateGBps = 0f;
+                        hitLiveExtent = true;
+                    }
+                }
+
+                if (!hitLiveExtent) continue;
+                anyAffected = true;
+
+                MsrContractBillingService.ApplyStorageDataLossPenalty(
+                    c, cause, cleanHost, out bool contractFailed, out _, out _);
+                if (contractFailed)
+                    MsrHypervisorContext.ActiveContracts.RemoveAt(ci);
+            }
+
+            foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
+            {
+                List<MsrVolumeExtent> rlist = kv.Value;
+                if (rlist == null || rlist.Count == 0) continue;
+
+                float removedWeight = 0f;
+                for (int ei = rlist.Count - 1; ei >= 0; ei--)
+                {
+                    MsrVolumeExtent ext = rlist[ei];
+                    if (ext.StorageRefId == storageRefId && !ext.NeedsResync &&
+                        (affectedBayMask == 0xFF || (ext.BayMask & affectedBayMask) != 0))
+                    {
+                        anyAffected = true;
+                        if (cause == MsrStorageDataLossCause.StorageHostDismantled)
+                        {
+                            removedWeight += ext.ShareWeight;
+                            rlist.RemoveAt(ei);
+                        }
+                        else
+                        {
+                            ext.NeedsResync = true;
+                            ext.MovingToStorageRefId = 0L;
+                            ext.MovingToBayMask = 0;
+                            ext.MoveDoneGb = 0f;
+                            ext.MoveTotalGb = 0f;
+                            ext.LastMoveRateGBps = 0f;
+                        }
+                    }
+                }
+
+                if (removedWeight > 0.001f)
+                {
+                    MsrResearchEngine.OnRdScratchVolumeLost(kv.Key, Math.Min(1f, removedWeight));
+                    if (rlist.Count > 0)
+                        MsrStorageVolumeScheduler.NormalizeShareWeights(rlist);
+                }
+            }
+
+            if (anyAffected)
+            {
+                MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
+                MsrHypervisorContext.StateRevision++;
+                MsrHypervisorContext.RequestImmediateNetworkSync();
+            }
+            return anyAffected;
+        }
+
+        public static void OnStorageServerDestroyed(MsrStorageServer srv)
+        {
+            if (srv == null || srv.IsCursor || srv.ReferenceId == 0L) return;
+            if (!GameManager.RunSimulation || GameManager.GameState != Assets.Scripts.GridSystem.GameState.Running)
+                return;
+            if (MsrHypervisorContext.WorldLoadGraceRemainingSec > 0f)
+                return;
+
+            HandleServerDataLoss(srv.ReferenceId, srv.HostDisplayName, MsrStorageDataLossCause.StorageHostDismantled, 0xFF);
+        }
+
         internal static bool MarkHostedExtentsLostForServer(long storageRefId)
         {
             if (storageRefId == 0L) return false;
@@ -223,63 +489,43 @@ namespace ModularServerRack.Simulation
                         arr.SpareDelaySec = EmptyBaySpareDelaySec;
                 }
             }
-            else if (MsrHypervisorContext.WorldLoadGraceRemainingSec <= 0f &&
-                     srv.IsHostedRackOnline() &&
-                     MsrHypervisorContext.GetHostMaintenanceState(srv.ReferenceId) != MsrHostMaintenanceState.InMaintenance)
-            {
-                // JBOD live hot-pull: flag any active contract extent using this bay immediately
-                // (so 1-click hot-swap onto a live JBOD drive still detects data loss unless evacuated or in Maintenance Mode first).
-                for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
-                {
-                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
-                    for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
-                    {
-                        MsrVolumeExtent ext = c.VolumeExtents[ei];
-                        if (ext.StorageRefId == srv.ReferenceId && (ext.BayMask & bit) != 0)
-                            ext.NeedsResync = true;
-                    }
-                }
-                foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
-                {
-                    var rlist = kv.Value;
-                    if (rlist == null) continue;
-                    for (int ei = 0; ei < rlist.Count; ei++)
-                    {
-                        MsrVolumeExtent ext = rlist[ei];
-                        if (ext.StorageRefId == srv.ReferenceId && (ext.BayMask & bit) != 0)
-                            ext.NeedsResync = true;
-                    }
-                }
-            }
 
             ReadServerSlots(srv, arr, forceUnityRead: true);
             MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arr, BayTierScratch, BayOccScratch, BayHealthyScratch);
 
-            bool liveLossAllowed = MsrHypervisorContext.WorldLoadGraceRemainingSec <= 0f &&
+            bool anyOccupied = false;
+            for (int b = 0; b < 8; b++)
+            {
+                if (BayOccScratch[b]) { anyOccupied = true; break; }
+            }
+
+            bool pastGrace = MsrHypervisorContext.WorldLoadGraceRemainingSec <= 0f;
+            bool liveLossAllowed = pastGrace &&
                                    srv.IsHostedRackOnline() &&
                                    MsrHypervisorContext.GetHostMaintenanceState(srv.ReferenceId) != MsrHostMaintenanceState.InMaintenance;
-            if (arr.Mode != MsrRaidMode.Jbod && arr.Health == MsrArrayHealth.Offline)
-            {
-                // Fault tolerance exceeded on a live RAIDZ / Mirrors VDEV: immediately mark hosted extents lost
-                // so inserting fresh blank SSDs within the same tick can never bypass WAN Resync recovery.
-                if (liveLossAllowed)
-                    MarkHostedExtentsLostForServer(srv.ReferenceId);
 
-                // Once all 8 bays are physically empty, clear the dead VDEV geometry so the chassis cleanly
-                // enters Empty state and automatically initializes fresh SSDs when they are inserted.
-                if (MsrHypervisorContext.WorldLoadGraceRemainingSec <= 0f)
+            if (arr.Mode == MsrRaidMode.Jbod)
+            {
+                // JBOD / Stripe live hot-pull: apply severe data-loss breach immediately on any live extent using this bay
+                // (so 1-click hot-swap onto a live Stripe drive never bypasses data-loss consequences).
+                if (liveLossAllowed)
+                    HandleServerDataLoss(srv.ReferenceId, srv.HostDisplayName, MsrStorageDataLossCause.RecklessDrivePull, bit);
+            }
+            else if (arr.Health == MsrArrayHealth.Offline)
+            {
+                // Fault tolerance exceeded on a live RAIDZ / Mirrors VDEV: immediately punish & mark hosted extents lost
+                // so inserting fresh blank SSDs within the same tick can never bypass breach/WAN Resync recovery.
+                if (liveLossAllowed)
+                    HandleServerDataLoss(srv.ReferenceId, srv.HostDisplayName, MsrStorageDataLossCause.RecklessDrivePull, 0xFF);
+
+                // Once all 8 bays are physically empty, clear the dead VDEV geometry ONLY if no undrained live extents remain.
+                // (If a player powered off / entered Maint without draining and stripped all 8 SSDs, keeping Offline ensures
+                // wrenching the chassis triggers StorageHostDismantled breach and re-inserting blank SSDs cannot bypass loss!)
+                if (pastGrace && !anyOccupied && !HasLiveUndrainedContractExtents(srv.ReferenceId))
                 {
-                    bool anyOccupied = false;
-                    for (int b = 0; b < 8; b++)
-                    {
-                        if (BayOccScratch[b]) { anyOccupied = true; break; }
-                    }
-                    if (!anyOccupied)
-                    {
-                        ResetDeadVdevMetadataToEmpty(arr);
-                        MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arr, BayTierScratch, BayOccScratch, BayHealthyScratch);
-                        MsrHypervisorContext.StateRevision++;
-                    }
+                    ResetDeadVdevMetadataToEmpty(arr);
+                    MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arr, BayTierScratch, BayOccScratch, BayHealthyScratch);
+                    MsrHypervisorContext.StateRevision++;
                 }
             }
 

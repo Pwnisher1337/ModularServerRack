@@ -70,6 +70,64 @@ namespace ModularServerRack.Simulation
             return role == MsrBayRole.Data || role == MsrBayRole.Parity || role == MsrBayRole.Mirror;
         }
 
+        /// <summary>
+        /// Determines whether losing live ZVOL storage data immediately fails &amp; terminates the contract
+        /// (Severe Catastrophic Breach) vs. applying an immediate heavy penalty while permitting WAN Resync salvage.
+        /// Pure C# so SimBench verifies production breach rules directly.
+        /// </summary>
+        public static bool ShouldStorageDataLossFailContractImmediately(
+            MsrStorageDataLossCause cause,
+            MsrWorkloadMode mode,
+            MsrWorkloadArchetype archetype,
+            bool strictZeroThrottle,
+            bool batchForbidInterruptions,
+            bool requiresBlackBoxL2)
+        {
+            if (cause == MsrStorageDataLossCause.StorageHostDismantled)
+                return true;
+            if (mode == MsrWorkloadMode.BatchJob)
+                return true;
+            if (strictZeroThrottle || batchForbidInterruptions || requiresBlackBoxL2)
+                return true;
+            if (archetype == MsrWorkloadArchetype.StorageArchival)
+                return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Computes fine/reputation breach multipliers (relative to ComputeActiveBreachPenalty) and instant SLA crash
+        /// for catastrophic storage data loss events. Pure C# for direct SimBench verification.
+        /// </summary>
+        public static void ComputeStorageDataLossPenaltyMultipliers(
+            MsrStorageDataLossCause cause,
+            bool isImmediateFailure,
+            out float fineScale,
+            out float repScale,
+            out float slaHealthShock)
+        {
+            if (cause == MsrStorageDataLossCause.StorageHostDismantled)
+            {
+                fineScale = 1.50f;
+                repScale = 1.50f;
+                slaHealthShock = 100f;
+                return;
+            }
+
+            if (isImmediateFailure)
+            {
+                bool reckless = cause == MsrStorageDataLossCause.RecklessDrivePull;
+                fineScale = reckless ? 1.35f : 1.15f;
+                repScale = reckless ? 1.35f : 1.15f;
+                slaHealthShock = 100f;
+                return;
+            }
+
+            bool isRecklessPull = cause == MsrStorageDataLossCause.RecklessDrivePull;
+            fineScale = isRecklessPull ? 0.65f : 0.50f;
+            repScale = isRecklessPull ? 0.65f : 0.50f;
+            slaHealthShock = isRecklessPull ? 35f : 30f;
+        }
+
         // Pure-C# drive spec lookup (mirrors MsrHardwareSpecs.DriveTiers so SimBench needs no UnityEngine)
         public static float GetDriveCapacityTb(int tier)
         {

@@ -156,6 +156,10 @@ namespace ModularServerRack.UI
                 _feedback.Draw(ellipsis: true);
             }
 
+            ImGui.SameLine();
+            MsrImGuiWidgets.AlignRight(MsrKit.HelpButtonWidth + 4f, minGap: 8f);
+            MsrKit.HelpButton(ctx, MsrGuideTopicId.TradingOrbitalFreight, "TradingTab");
+
             ImGui.Spacing();
             ImGui.Separator();
             ImGui.Spacing();

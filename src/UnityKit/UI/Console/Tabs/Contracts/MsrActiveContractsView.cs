@@ -666,7 +666,9 @@ namespace ModularServerRack.UI
                 c.VmPrefix,
                 MsrImGuiStyle.UnitCompute,
                 $"VM hostname prefix '{c.VmPrefix}'. Click any physical host server link below to inspect it in the Hardware tab.",
-                MsrImGuiStyle.TextPrimary);
+                MsrImGuiStyle.TextPrimary,
+                helpCtx: ctx,
+                helpTopic: c.Mode == MsrWorkloadMode.BatchJob ? MsrGuideTopicId.ContractsBatchJobs : MsrGuideTopicId.ContractsArchetypes);
             ImGui.Spacing();
 
             if (c.Vms.Count == 0)

@@ -1484,7 +1484,7 @@ namespace ModularServerRack.UI
                     }
                     else if (hotStorUnit.ArrayHealth == MsrArrayHealth.Rebuilding || hotStorUnit.ArrayRebuildingBayIndex != -1)
                     {
-                        diag = $"'{hotStorUnit.DisplayName}' I/O queue at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s during ZFS resilver; {hotIdleSiblings} sibling VDEV(s) idle) — Rebalance or Evacuate VDEV if latency-sensitive.";
+                        diag = $"'{hotStorUnit.DisplayName}' I/O queue at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s during ZFS resilver; {hotIdleSiblings} sibling VDEV(s) idle) — rebalance the zpool or use 'Empty shelf' if latency-sensitive.";
                     }
                     else
                     {

@@ -200,6 +200,12 @@ namespace ModularServerRack.UI
             return DrawRowActionsCore(popupId, actions, n, maxInline, foldToMenu, overflowLabel, overflowHint);
         }
 
+        /// <summary>
+        /// Index of the action under the mouse in the last <c>RowActions</c> call (inline or in its open menu), else -1.
+        /// Lets a table leave <see cref="MsrAction.Hint"/> empty and build the text for that one action only.
+        /// </summary>
+        public static int HoveredRowAction { get; private set; } = -1;
+
         private static int DrawRowActionsCore(
             string popupId,
             MsrAction[] actions,
@@ -209,6 +215,7 @@ namespace ModularServerRack.UI
             string overflowLabel,
             string overflowHint)
         {
+            HoveredRowAction = -1;
             int visibleCount = 0;
             for (int i = 0; i < count; i++)
             {
@@ -291,8 +298,11 @@ namespace ModularServerRack.UI
                     string id = !string.IsNullOrEmpty(a.Id) ? a.Id : _rowFallbackIds[i & 7];
                     if (RowAction(id, a.Label, a.Tone, a.Disabled, a.Active))
                         clicked = i;
-                    if (!string.IsNullOrEmpty(a.Hint) && ImGui.IsItemHovered())
-                        MsrImGuiWidgets.SetHoverHint(a.Hint, a.HintTone, a.HintTag);
+                    if (ImGui.IsItemHovered())
+                    {
+                        HoveredRowAction = i;
+                        if (!string.IsNullOrEmpty(a.Hint)) MsrImGuiWidgets.SetHoverHint(a.Hint, a.HintTone, a.HintTag);
+                    }
                     drawnInline++;
                 }
                 else if (a.Active)
@@ -616,13 +626,79 @@ namespace ModularServerRack.UI
                 if (sel && !a.Disabled)
                     clicked = i;
 
-                if (!string.IsNullOrEmpty(a.Hint) && ImGui.IsItemHovered())
-                    MsrImGuiWidgets.SetHoverHint(a.Hint, a.HintTone, a.HintTag);
+                // Also for greyed-out items: that is where the reason matters most
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                {
+                    HoveredRowAction = i;
+                    if (!string.IsNullOrEmpty(a.Hint)) MsrImGuiWidgets.SetHoverHint(a.Hint, a.HintTone, a.HintTag);
+                }
 
                 drawnInMenu++;
             }
 
             ImGui.EndPopup();
+            return clicked;
+        }
+
+        // =====================================================================
+        // CONTEXTUAL [?] HANDBOOK HELP BUTTON (Jumps straight to wiki topic!)
+        // =====================================================================
+
+        /// <summary>Width of a compact square/pill <see cref="HelpButton"/> matching current frame height.</summary>
+        public static float HelpButtonWidth => Mathf.Max(26f, Mathf.Ceil(MsrImGuiWidgets.FrameHeight));
+
+        /// <summary>
+        /// Draws a quiet, compact <c>[?]</c> help button that opens <see cref="MsrGuidePopup"/> straight to
+        /// <paramref name="topic"/>. Designed to sit calmly beside section or modal headers with zero visual noise.
+        /// </summary>
+        public static bool HelpButton(
+            MsrConsoleContext ctx,
+            MsrGuideTopicId topic,
+            string idSuffix = null,
+            string customHint = null,
+            float sizeOverride = 0f)
+        {
+            if (topic == MsrGuideTopicId.None) return false;
+            float sz = sizeOverride > 0f ? sizeOverride : HelpButtonWidth;
+            Vector2 pos = ImGui.GetCursorScreenPos();
+            Vector2 max = pos + new Vector2(sz, sz);
+
+            string id = string.IsNullOrEmpty(idSuffix)
+                ? $"##MsrHelp_{(int)topic}"
+                : $"##MsrHelp_{(int)topic}_{idSuffix}";
+            bool clicked = ImGui.InvisibleButton(id, new Vector2(sz, sz));
+            bool hovered = ImGui.IsItemHovered();
+            bool held = ImGui.IsItemActive();
+
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+            Vector4 bg = held ? MsrImGuiStyle.CardSelectedBg
+                       : hovered ? MsrImGuiStyle.CardHoverBg
+                       : MsrImGuiStyle.ChildBg;
+            uint bdr = hovered || held
+                ? MsrImGuiStyle.ToU32(MsrImGuiStyle.AccentCyan)
+                : MsrImGuiStyle.ToU32(MsrImGuiStyle.Border);
+            Vector4 glyphCol = hovered || held ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted;
+
+            dl.AddRectFilled(pos, max, MsrImGuiStyle.ToU32(bg), 4f);
+            dl.AddRect(pos, max, bdr, 4f, 0, hovered ? 1.25f : 1.0f);
+
+            Vector2 qSize = ImGui.CalcTextSize("?");
+            Vector2 qPos = new Vector2(
+                Mathf.Floor(pos.x + (sz - qSize.x) * 0.5f),
+                Mathf.Floor(pos.y + (sz - qSize.y) * 0.5f));
+            dl.AddText(qPos, MsrImGuiStyle.ToU32(glyphCol), "?");
+
+            if (hovered && MsrUiRuntime.CursorVisible)
+            {
+                MsrGuideTopic t = MsrGuideCatalog.FindTopic(topic);
+                string hint = !string.IsNullOrEmpty(customHint)
+                    ? customHint
+                    : $"Handbook: {t.Title} — {t.Subtitle}";
+                MsrImGuiWidgets.SetHoverHint(hint, MsrHintTone.Info, "HANDBOOK");
+            }
+
+            if (clicked && ctx != null)
+                ctx.GuidePopup.Open(topic);
             return clicked;
         }
     }

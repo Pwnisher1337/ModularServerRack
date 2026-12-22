@@ -1232,6 +1232,44 @@ namespace ModularServerRack.SimBench
             Check(r6Fenced && strFenced && fmtR6.RebuildTotalGb > fmtStr.RebuildTotalGb,
                 $"Empty VDEV initialization fences capacity (0 TB) & marks Rebuilding for both RAIDZ2 ({fmtR6.RebuildTotalGb:F1} GB) and Stripe ({fmtStr.RebuildTotalGb:F1} GB)");
 
+            // 6o. Severe Storage Data-Loss Breach Rules: dismantling a populated shelf ALWAYS fails immediately (1.50x);
+            //     in-place SSD fault/yank immediately fails Strict/Batch/Archival/Black-Box, while standard SLA contracts
+            //     take heavy immediate fine/Rep + SLA crash and require WAN Resync salvage
+            bool dismStandardFails = MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
+                MsrStorageDataLossCause.StorageHostDismantled, MsrWorkloadMode.SlaContinuous,
+                MsrWorkloadArchetype.InteractiveBurst, false, false, false);
+            bool pullStrictFails = MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
+                MsrStorageDataLossCause.RecklessDrivePull, MsrWorkloadMode.SlaContinuous,
+                MsrWorkloadArchetype.LatencyCritical, strictZeroThrottle: true, false, false);
+            bool pullBatchFails = MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
+                MsrStorageDataLossCause.RecklessDrivePull, MsrWorkloadMode.BatchJob,
+                MsrWorkloadArchetype.ThroughputBatch, false, false, false);
+            bool pullArchivalFails = MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
+                MsrStorageDataLossCause.VdevFaultInPlace, MsrWorkloadMode.SlaContinuous,
+                MsrWorkloadArchetype.StorageArchival, false, false, false);
+            bool pullBlackBoxFails = MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
+                MsrStorageDataLossCause.VdevFaultInPlace, MsrWorkloadMode.SlaContinuous,
+                MsrWorkloadArchetype.InteractiveBurst, false, false, requiresBlackBoxL2: true);
+            bool pullStandardSalvage = !MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
+                MsrStorageDataLossCause.RecklessDrivePull, MsrWorkloadMode.SlaContinuous,
+                MsrWorkloadArchetype.InteractiveBurst, false, false, false);
+            bool wearStandardSalvage = !MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
+                MsrStorageDataLossCause.VdevFaultInPlace, MsrWorkloadMode.SlaContinuous,
+                MsrWorkloadArchetype.LatencyCritical, false, false, false);
+            Check(dismStandardFails && pullStrictFails && pullBatchFails && pullArchivalFails && pullBlackBoxFails &&
+                  pullStandardSalvage && wearStandardSalvage,
+                "Storage data-loss breach classification fails dismantled/Strict/Batch/Archival/Black-Box immediately & allows WAN salvage on standard SLA");
+
+            MsrStorageArrayMath.ComputeStorageDataLossPenaltyMultipliers(MsrStorageDataLossCause.StorageHostDismantled, true, out float fDism, out float rDism, out float sDism);
+            MsrStorageArrayMath.ComputeStorageDataLossPenaltyMultipliers(MsrStorageDataLossCause.RecklessDrivePull, true, out float fPullImm, out float rPullImm, out float sPullImm);
+            MsrStorageArrayMath.ComputeStorageDataLossPenaltyMultipliers(MsrStorageDataLossCause.VdevFaultInPlace, true, out float fWearImm, out float rWearImm, out float sWearImm);
+            MsrStorageArrayMath.ComputeStorageDataLossPenaltyMultipliers(MsrStorageDataLossCause.RecklessDrivePull, false, out float fPullSal, out float rPullSal, out float sPullSal);
+            MsrStorageArrayMath.ComputeStorageDataLossPenaltyMultipliers(MsrStorageDataLossCause.VdevFaultInPlace, false, out float fWearSal, out float rWearSal, out float sWearSal);
+            Check(fDism > fPullImm && fPullImm > fWearImm && fWearImm > fPullSal && fPullSal > fWearSal &&
+                  rDism == fDism && sDism >= 100f && sPullImm >= 100f && sWearImm >= 100f &&
+                  sPullSal >= 35f && sWearSal >= 30f,
+                $"Storage data-loss penalty multipliers scale strictly by severity (dism={fDism:F2}x > pullImm={fPullImm:F2}x > wearImm={fWearImm:F2}x > pullSal={fPullSal:F2}x/-{sPullSal:F0}% > wearSal={fWearSal:F2}x/-{sWearSal:F0}%)");
+
             // 7. Zero-GC steady-state benchmark on array eval + write routing + R&D RVOL reconcile + 5.0 s wear flush simulation (100 arrays)
             const int arrayCount = 100;
             var arrays = new MsrStorageArrayState[arrayCount];

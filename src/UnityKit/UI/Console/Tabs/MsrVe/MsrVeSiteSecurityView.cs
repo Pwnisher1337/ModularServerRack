@@ -134,7 +134,9 @@ namespace ModularServerRack.UI
                 isLocalSite ? "LOCAL NET" : "LINKED NET",
                 isLocalSite ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.AccentCyan,
                 null,
-                MsrImGuiStyle.UnitNetwork);
+                MsrImGuiStyle.UnitNetwork,
+                helpCtx: ctx,
+                helpTopic: MsrGuideTopicId.NetLanWanBridge);
             ImGui.Spacing();
 
             if (snap.SdnDiagnostics.HasPendingBridgeMerge)
@@ -514,7 +516,9 @@ namespace ModularServerRack.UI
                 ctx.LinkedSites.Count > 0 ? $"{ctx.LinkedSites.Count} PAIRED" : "NONE",
                 ctx.LinkedSites.Count > 0 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted,
                 null,
-                MsrImGuiStyle.AccentCyan);
+                MsrImGuiStyle.AccentCyan,
+                helpCtx: ctx,
+                helpTopic: MsrGuideTopicId.NetFirewallsTunnels);
             ImGui.Spacing();
 
             // Pair Remote Wing card
@@ -1113,7 +1117,9 @@ namespace ModularServerRack.UI
                     : snap.HasFirewall ? MsrImGuiStyle.AccentCyan
                     : MsrImGuiStyle.StatusWarn,
                 null,
-                MsrImGuiStyle.UnitNetwork);
+                MsrImGuiStyle.UnitNetwork,
+                helpCtx: ctx,
+                helpTopic: MsrGuideTopicId.NetFirewallsTunnels);
             ImGui.Spacing();
 
             bool fwOnline = snap.HasFirewall && snap.PrimaryFirewallRackOnline;

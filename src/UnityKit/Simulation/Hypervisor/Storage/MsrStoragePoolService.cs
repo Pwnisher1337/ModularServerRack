@@ -261,7 +261,7 @@ namespace ModularServerRack.Simulation
                 {
                     if (string.IsNullOrEmpty(cleanGroup) || targetServers == null || targetServers.Count == 0)
                     {
-                        feedback = "Select at least one 2U VDEV Shelf to Drain & Move.";
+                        feedback = "Select at least one shelf to move.";
                         return false;
                     }
                     if (!string.IsNullOrEmpty(cleanPool))
@@ -455,13 +455,13 @@ namespace ModularServerRack.Simulation
             if (sibCount == 0 && curMoving == 0)
             {
                 RollbackPreFencedDrainEntry(entry);
-                reason = $"Cannot Drain & Move '{srv.DisplayName}': no active sibling VDEV in '{srcPoolDisp}' to absorb data — use 'Drain...' on '{srcPoolDisp}' instead.";
+                reason = $"Cannot empty '{srv.DisplayName}': no other working shelf in '{srcPoolDisp}' to take its data — use 'Move data...' on '{srcPoolDisp}' instead.";
                 return -1;
             }
             if (curMoving == 0 && arr.LiveUsedTb > 0.05f && sibFreePhysTb < arr.LiveUsedTb - 0.05f)
             {
                 RollbackPreFencedDrainEntry(entry);
-                reason = $"Cannot Drain & Move '{srv.DisplayName}': siblings in '{srcPoolDisp}' only have {MsrHardwareSpecs.FormatStorageTb(sibFreePhysTb)} free (need {MsrHardwareSpecs.FormatStorageTb(arr.LiveUsedTb)}).";
+                reason = $"Cannot empty '{srv.DisplayName}': the other shelves in '{srcPoolDisp}' only have {MsrHardwareSpecs.FormatStorageTb(sibFreePhysTb)} free (need {MsrHardwareSpecs.FormatStorageTb(arr.LiveUsedTb)}).";
                 return -1;
             }
 

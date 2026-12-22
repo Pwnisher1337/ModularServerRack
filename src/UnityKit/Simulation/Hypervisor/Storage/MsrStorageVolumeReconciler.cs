@@ -27,10 +27,10 @@ namespace ModularServerRack.Simulation
                 MsrNetworkBucket net = buckets[b];
                 if (net == null) continue;
 
-                // 1. Reconcile contract extents & migration destination extents
+                // 1. Reconcile contract extents & migration destination extents (reverse order so catastrophic VDEV breach removal is safe)
                 if (contractsByBucket.TryGetValue(net, out var netContracts) && netContracts != null)
                 {
-                    for (int ci = 0; ci < netContracts.Count; ci++)
+                    for (int ci = netContracts.Count - 1; ci >= 0; ci--)
                     {
                         MsrActiveContract c = netContracts[ci];
                         if (c == null) continue;
@@ -38,6 +38,12 @@ namespace ModularServerRack.Simulation
 
                         float thinRatio = MsrHypervisorContext.GetGroupSanThinRatio(net.ScopeId, c.GroupName);
                         ReconcileContractExtents(c, net, thinRatio);
+                        if (c.Phase == MsrContractPhase.Failed)
+                        {
+                            netContracts.RemoveAt(ci);
+                            MsrHypervisorContext.ActiveContracts.Remove(c);
+                            continue;
+                        }
 
                         if (c.Phase == MsrContractPhase.Migrating && !string.IsNullOrEmpty(c.MigratingToGroup))
                         {
@@ -139,6 +145,7 @@ namespace ModularServerRack.Simulation
             bool anyNeedsResync = false;
             bool anyMoving = false;
             bool anyArrayOverflow = false;
+            long newlyFaultedStorageRefId = 0L;
 
             for (int i = 0; i < c.VolumeExtents.Count; i++)
             {
@@ -147,7 +154,22 @@ namespace ModularServerRack.Simulation
 
                 if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr))
                 {
-                    // Transient outage: power loss, thermal halt, cut cable, or group mismatch — NEVER mark NeedsResync!
+                    // Legacy-save / orphan safety net: if this StorageRefId no longer exists anywhere in the world
+                    // after world-load grace, mark NeedsResync so the contract can recover via WAN Resync instead of
+                    // hanging forever in SAN Offline. Transient outages (powered-off rack, thermal halt, cut cable,
+                    // or group mismatch) STILL exist in StorageServerByRefId and NEVER mark NeedsResync!
+                    if (!skipGraceLoss && !ext.NeedsResync && !MsrHypervisorContext.StorageServerByRefId.ContainsKey(ext.StorageRefId))
+                    {
+                        ext.NeedsResync = true;
+                        ext.MovingToStorageRefId = 0L;
+                        ext.MovingToBayMask = 0;
+                        ext.MoveDoneGb = 0f;
+                        ext.MoveTotalGb = 0f;
+                        ext.LastMoveRateGBps = 0f;
+                        anyNeedsResync = true;
+                        MsrHypervisorContext.StateRevision++;
+                        continue;
+                    }
                     anyUnreachable = true;
                     continue;
                 }
@@ -167,17 +189,16 @@ namespace ModularServerRack.Simulation
 
                 if (!skipGraceLoss && !isQuiescedMaint && !ext.NeedsResync)
                 {
+                    bool newlyLost = false;
                     if (arr.Mode != MsrRaidMode.Jbod && arr.Health == MsrArrayHealth.Offline)
                     {
-                        ext.NeedsResync = true;
-                        MsrHypervisorContext.StateRevision++;
+                        newlyLost = true;
                     }
                     else if (arr.Mode == MsrRaidMode.Jbod)
                     {
                         if ((ext.BayMask & activeJbodMask) == 0)
                         {
-                            ext.NeedsResync = true;
-                            MsrHypervisorContext.StateRevision++;
+                            newlyLost = true;
                         }
                         else
                         {
@@ -187,12 +208,24 @@ namespace ModularServerRack.Simulation
                                 MsrBayRole role = arr.BayRoles[b];
                                 if (role == MsrBayRole.Failed || role == MsrBayRole.Empty)
                                 {
-                                    ext.NeedsResync = true;
-                                    MsrHypervisorContext.StateRevision++;
+                                    newlyLost = true;
                                     break;
                                 }
                             }
                         }
+                    }
+
+                    if (newlyLost)
+                    {
+                        ext.NeedsResync = true;
+                        ext.MovingToStorageRefId = 0L;
+                        ext.MovingToBayMask = 0;
+                        ext.MoveDoneGb = 0f;
+                        ext.MoveTotalGb = 0f;
+                        ext.LastMoveRateGBps = 0f;
+                        if (newlyFaultedStorageRefId == 0L)
+                            newlyFaultedStorageRefId = ext.StorageRefId;
+                        MsrHypervisorContext.StateRevision++;
                     }
                 }
 
@@ -206,6 +239,19 @@ namespace ModularServerRack.Simulation
                 float freePhys = Math.Max(0f, arr.UsableTb - arr.LiveUsedTb);
                 if (totalLive > 0.01f && extLive > freePhys - 0.02f)
                     anyArrayOverflow = true;
+            }
+
+            // Apply severe VDEV data-loss breach penalty once per contract if passive SMART wear / offline VDEV newly destroyed live data
+            if (newlyFaultedStorageRefId != 0L)
+            {
+                string faultHostName = MsrHypervisorContext.StorageServerByRefId.TryGetValue(newlyFaultedStorageRefId, out MsrStorageServer fsrv) && fsrv != null
+                    ? fsrv.HostDisplayName
+                    : $"Storage #{newlyFaultedStorageRefId}";
+                MsrContractBillingService.ApplyStorageDataLossPenalty(
+                    c, MsrStorageDataLossCause.VdevFaultInPlace, faultHostName, out bool contractFailed, out _, out _);
+                MsrHypervisorContext.RequestImmediateNetworkSync();
+                if (contractFailed)
+                    return;
             }
 
             // Live Contract Scale-Up / Autonomous Dedicated Spillover onto healthy sibling Storage Servers when current server physically fills up

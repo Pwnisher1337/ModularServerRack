@@ -47,6 +47,8 @@ namespace ModularServerRack.UI
             inst._ctx.HardwareAssignPopup.Close();
             inst._ctx.ClusterCreatePopup.Close();
             inst._ctx.ZpoolCreatePopup.Close();
+            inst._ctx.ZpoolTopologyPopup.Close();
+            inst._ctx.GuidePopup.Close();
             inst._ctx.AutoNamePopup.Close();
             for (int i = 0; i < inst._tabs.Length; i++)
                 inst._tabs[i].OnComputerChanged(inst._ctx);
@@ -73,6 +75,18 @@ namespace ModularServerRack.UI
                 if (Instance._tabs[i] is MsrVeTab ve)
                 {
                     ve.SetPreviewSelectedStorageServer(storageRefId, groupName);
+                    break;
+                }
+            }
+        }
+
+        internal static void SetPreviewStorageLayout(int groupMode, List<long> checkedRefIds, string openPopup = null)
+        {
+            for (int i = 0; i < Instance._tabs.Length; i++)
+            {
+                if (Instance._tabs[i] is MsrVeTab ve)
+                {
+                    ve.SetPreviewStorageLayout(groupMode, checkedRefIds, openPopup);
                     break;
                 }
             }
@@ -299,6 +313,8 @@ namespace ModularServerRack.UI
             _popupWindows.Add(_ctx.FreightOrderPopup);
             _popupWindows.Add(_ctx.ClusterCreatePopup);
             _popupWindows.Add(_ctx.ZpoolCreatePopup);
+            _popupWindows.Add(_ctx.ZpoolTopologyPopup);
+            _popupWindows.Add(_ctx.GuidePopup);
             _popupWindows.Add(_ctx.AutoNamePopup);
             _popupWindows.Add(_ctx.ComponentGallery);
         }
@@ -326,11 +342,15 @@ namespace ModularServerRack.UI
         public static void Close()
         {
             if (!Instance._isOpen) return;
+            if (Instance._ctx.GuidePopup.TryHandleEscape())
+                return;
             if (Instance._ctx.FreightOrderPopup.TryHandleEscape())
                 return;
             if (Instance._ctx.ClusterCreatePopup.TryHandleEscape())
                 return;
             if (Instance._ctx.ZpoolCreatePopup.TryHandleEscape())
+                return;
+            if (Instance._ctx.ZpoolTopologyPopup.TryHandleEscape())
                 return;
             if (Instance._ctx.AutoNamePopup.TryHandleEscape())
                 return;
@@ -459,6 +479,8 @@ namespace ModularServerRack.UI
             _ctx.FreightOrderPopup?.Close();
             _ctx.ClusterCreatePopup?.Close();
             _ctx.ZpoolCreatePopup?.Close();
+            _ctx.ZpoolTopologyPopup?.Close();
+            _ctx.GuidePopup?.Close();
             _ctx.AutoNamePopup?.Close();
 
             for (int i = 0; i < _tabs.Length; i++)
@@ -767,13 +789,22 @@ namespace ModularServerRack.UI
             string resumeLabel = _isResumed ? "Interact" : "Resume";
             const float sp = 2f;
             float wPerf = showPerfBtn ? (MsrNav.MeasureGhostButton("Perf") + sp) : 0f;
+            float wGuide = MsrNav.MeasureGhostButton("?") + sp;
             float totalRightW = wPerf
+                + wGuide
                 + MsrNav.MeasureGhostButton("Refresh") + sp
                 + MsrNav.MeasureGhostButton(fsLabel) + sp
                 + MsrNav.MeasureGhostButton(resumeLabel) + sp
                 + MsrNav.MeasureGhostButton("Close") + 4f;
 
             ImGui.SameLine();
+            if (totalRightW > ImGui.GetContentRegionAvail().x)
+            {
+                // Narrow window: keep the one button that matters now, the rest goes into a menu
+                DrawCompactWindowControls(fsLabel, resumeLabel, showPerfBtn, sp);
+                MsrNav.TabRowEnd();
+                return;
+            }
             MsrNav.AlignTabRowButtons(totalRightW);
 
             if (showPerfBtn)
@@ -783,44 +814,90 @@ namespace ModularServerRack.UI
                 MsrNav.SameLineInTabRow(sp);
             }
 
-            if (MsrNav.GhostButton("Refresh"))
+            if (MsrNav.GhostButton("?##ToolbarGuideBtn", _ctx.GuidePopup.IsOpen, hoverTone: MsrTone.Info))
             {
-                _laptopView.RefreshWirelessScan(_ctx, force: true);
-                RefreshSnapshot(force: true);
+                MsrGuideTopicId defaultTopic = MsrGuideCatalog.GetDefaultTopicForTab(_ctx.ActiveTab, _ctx.MsrVeSelection.Kind);
+                _ctx.GuidePopup.Toggle(defaultTopic);
             }
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint("Open the Datacenter Handbook & IT Concept Guide (jumps to current tab's topic).", MsrHintTone.Info, "HANDBOOK");
+            MsrNav.SameLineInTabRow(sp);
+
+            if (MsrNav.GhostButton("Refresh")) RefreshAll();
 
             MsrNav.SameLineInTabRow(sp);
-            if (MsrNav.GhostButton(fsLabel, _isFullscreen))
-            {
-                if (_isFullscreen)
-                {
-                    _isFullscreen = false;
-                    _pendingRestoreNormalRect = true;
-                }
-                else
-                {
-                    _isFullscreen = true;
-                }
-            }
+            if (MsrNav.GhostButton(fsLabel, _isFullscreen)) ToggleFullscreen();
 
             MsrNav.SameLineInTabRow(sp);
             if (MsrNav.GhostButton(resumeLabel, _isResumed))
                 SetResumedMode(!_isResumed);
-            if (ImGui.IsItemHovered())
-            {
-                MsrImGuiWidgets.SetHoverHint(
-                    _isResumed
-                        ? "Return cursor focus to this console for typing & clicking."
-                        : "Walk around with this window pinned live — hold ALT anytime to click controls again.",
-                    MsrHintTone.Info,
-                    "PIN");
-            }
+            if (ImGui.IsItemHovered()) ResumeHoverHint();
 
             MsrNav.SameLineInTabRow(sp);
             if (MsrNav.GhostButton("Close", hoverTone: MsrTone.Danger))
                 CloseInternal();
 
             MsrNav.TabRowEnd();
+        }
+
+        private void DrawCompactWindowControls(string fsLabel, string resumeLabel, bool showPerfBtn, float sp)
+        {
+            string keep = _isResumed ? resumeLabel : "Close";
+            MsrNav.AlignTabRowButtons(MsrNav.MeasureGhostButton("...") + sp + MsrNav.MeasureGhostButton(keep) + 4f);
+
+            if (MsrNav.GhostButton("...##ToolbarMore")) ImGui.OpenPopup("##ToolbarMoreMenu");
+            if (ImGui.IsItemHovered())
+                MsrImGuiWidgets.SetHoverHint("Refresh, fullscreen and other window controls.", MsrHintTone.Info, "WINDOW");
+
+            MsrNav.SameLineInTabRow(sp);
+            if (_isResumed)
+            {
+                if (MsrNav.GhostButton(resumeLabel, true)) SetResumedMode(false);
+                if (ImGui.IsItemHovered()) ResumeHoverHint();
+            }
+            else if (MsrNav.GhostButton("Close", hoverTone: MsrTone.Danger))
+            {
+                CloseInternal();
+            }
+
+            if (!ImGui.BeginPopup("##ToolbarMoreMenu")) return;
+            if (ImGui.Selectable("Handbook / Guide (?)", _ctx.GuidePopup.IsOpen))
+                _ctx.GuidePopup.Toggle(MsrGuideCatalog.GetDefaultTopicForTab(_ctx.ActiveTab, _ctx.MsrVeSelection.Kind));
+            if (showPerfBtn && ImGui.Selectable("Perf", _perfPopup.IsOpen)) _perfPopup.Toggle();
+            if (ImGui.Selectable("Refresh")) RefreshAll();
+            if (ImGui.Selectable(fsLabel)) ToggleFullscreen();
+            if (_isResumed)
+            {
+                if (ImGui.Selectable("Close")) CloseInternal();
+            }
+            else
+            {
+                if (ImGui.Selectable(resumeLabel)) SetResumedMode(true);
+                if (ImGui.IsItemHovered()) ResumeHoverHint();
+            }
+            ImGui.EndPopup();
+        }
+
+        private void RefreshAll()
+        {
+            _laptopView.RefreshWirelessScan(_ctx, force: true);
+            RefreshSnapshot(force: true);
+        }
+
+        private void ToggleFullscreen()
+        {
+            if (_isFullscreen) _pendingRestoreNormalRect = true;
+            _isFullscreen = !_isFullscreen;
+        }
+
+        private void ResumeHoverHint()
+        {
+            MsrImGuiWidgets.SetHoverHint(
+                _isResumed
+                    ? "Return cursor focus to this console for typing & clicking."
+                    : "Walk around with this window pinned live — hold ALT anytime to click controls again.",
+                MsrHintTone.Info,
+                "PIN");
         }
 
         private void DrawBottomStatusBar(bool isLaptop, bool locked, bool unlinked, bool outOfRange)

@@ -313,7 +313,9 @@ namespace ModularServerRack.UI
                 $"LAN {snap.ManagedServers}/{snap.TotalLanMaxServers} · WAN {MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalWanBandwidthGbps)} · {MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel)}",
                 $"{readyCnt} / 8 READY",
                 readyCnt >= 6 ? MsrImGuiStyle.StatusOk : readyCnt > 0 ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.StatusWarn,
-                null, MsrImGuiStyle.AccentOrange);
+                null, MsrImGuiStyle.AccentOrange,
+                helpCtx: ctx,
+                helpTopic: MsrGuideTopicId.ClustersAndRoles);
             ImGui.Spacing();
 
             if (MsrImGuiWidgets.Button("Network & SDN ->##VeRdSec", MsrImGuiStyle.ToneDark))

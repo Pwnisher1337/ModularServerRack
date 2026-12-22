@@ -80,6 +80,7 @@ namespace ModularServerRack.UI
 
         internal void SetPreviewNodesGroupByRack(bool groupByRack) => _nodesView.GroupByRack = groupByRack;
         internal void SetPreviewSelectedStorageServer(long storageRefId, string groupName) => _storageView.SelectServerForPreview(storageRefId, groupName);
+        internal void SetPreviewStorageLayout(int groupMode, List<long> checkedRefIds, string openPopup = null) => _storageView.SetPreviewLayout(groupMode, checkedRefIds, openPopup);
 
         public void OnComputerChanged(MsrConsoleContext ctx)
         {
@@ -198,7 +199,9 @@ namespace ModularServerRack.UI
                     targetSnap.UnassignedGroup.MemberCount > 0 ? $"{targetSnap.UnassignedGroup.MemberCount} UNASSIGNED" : "ALL ASSIGNED",
                     targetSnap.UnassignedGroup.MemberCount > 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk,
                     null,
-                    MsrImGuiStyle.AccentOrange);
+                    MsrImGuiStyle.AccentOrange,
+                    helpCtx: ctx,
+                    helpTopic: MsrGuideTopicId.ClustersAndRoles);
                 ImGui.Spacing();
                 _siteAssignView.EnsureEmbeddedTargetValid(targetSnap);
                 _siteAssignView.Draw(ctx, targetSnap, isPopup: false, ref _feedback);
@@ -283,6 +286,11 @@ namespace ModularServerRack.UI
                     : $"+ Assign Hardware##msrass_{grp.GroupName}";
                 float assW = MsrImGuiWidgets.MeasureButtonWidth(assLbl) + 4f;
                 ImGui.SameLine();
+                if (assW + 8f > ImGui.GetContentRegionAvail().x)
+                {
+                    assLbl = unCnt > 0 ? $"+ Assign ({unCnt})##msrass_{grp.GroupName}" : $"+ Assign##msrass_{grp.GroupName}";
+                    assW = MsrImGuiWidgets.MeasureButtonWidth(assLbl) + 4f;
+                }
                 MsrImGuiWidgets.AlignRight(assW, minGap: 8f);
                 if (MsrImGuiWidgets.Button(assLbl, unCnt > 0 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark))
                 {

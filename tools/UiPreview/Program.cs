@@ -125,6 +125,9 @@ namespace ModularServerRack.UiPreview
         {
             public string FileName;
             public Action<MsrConsoleContext, PreviewScenarioState> Configure;
+
+            /// <summary>Optional: undo snapshot edits made by Configure, so later shots see the untouched scenario.</summary>
+            public Action Restore;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -610,24 +613,9 @@ namespace ModularServerRack.UiPreview
                     {
                         c.HostMigratePopup.Close();
                         c.ZpoolCreatePopup.Close();
-                        string targetCluster = firstCluster;
-                        int bestScore = -1;
-                        long pickStorId = 0L;
-                        for (int r = 0; r < s.PrimarySnapshot.Racks.Count; r++)
-                        {
-                            MsrRackSnapshot rk = s.PrimarySnapshot.Racks[r];
-                            for (int u = 0; u < rk.Units.Count; u++)
-                            {
-                                MsrUnitSnapshot un = rk.Units[u];
-                                if (un.Kind == MsrUnitKind.Storage2U && !string.IsNullOrEmpty(un.GroupName))
-                                {
-                                    int score = (un.ArrayHealth == MsrArrayHealth.Rebuilding ? 50 : 0)
-                                              + (un.ArrayIsSanFull ? 40 : 0)
-                                              + un.FailedDriveCount * 10 + un.WarnDriveCount;
-                                    if (score > bestScore) { bestScore = score; targetCluster = un.GroupName; pickStorId = un.ReferenceId; }
-                                }
-                            }
-                        }
+                        c.ZpoolTopologyPopup.Close();
+                        string targetCluster = PickStorageShowcase(s, firstCluster, out long pickStorId);
+                        MsrDatacenterConsole.SetPreviewStorageLayout(0, null);
                         if (!string.IsNullOrEmpty(targetCluster))
                         {
                             c.OpenCluster(targetCluster, MsrVeNodeKind.ClusterStorage, s.PrimarySnapshot.ScopeId);
@@ -639,6 +627,10 @@ namespace ModularServerRack.UiPreview
                         }
                     }
                 },
+                StoragePoolsShot("04e3_MsrVe_Storage_MultiPool.png", firstCluster, groupMode: 0, checkFirst: true),
+                StoragePoolsShot("04e4_MsrVe_Storage_Flat.png", firstCluster, groupMode: 1, checkFirst: false),
+                StoragePoolsShot("04e5_MsrVe_Storage_ByRack.png", firstCluster, groupMode: 2, checkFirst: false),
+                StoragePoolsShot("04e6_MsrVe_Storage_Problems.png", firstCluster, groupMode: 0, checkFirst: false, problems: true),
                 new CaptureShot
                 {
                     FileName = "04e2_MsrVe_ZpoolCreatePopup.png",
@@ -654,6 +646,10 @@ namespace ModularServerRack.UiPreview
                         }
                     }
                 },
+                // Popup shots come last: a popup closes only once another view is drawn
+                StoragePoolsShot("04e7_MsrVe_Storage_MoreMenu.png", firstCluster, groupMode: 0, checkFirst: false, openPopup: "more"),
+                StoragePoolsShot("04e8_MsrVe_Storage_MoveData.png", firstCluster, groupMode: 0, checkFirst: false, openPopup: "move"),
+                StoragePoolsShot("04e9_MsrVe_Storage_Layout.png", firstCluster, groupMode: 0, checkFirst: false, openPopup: "layout"),
                 new CaptureShot
                 {
                     FileName = "04c_MsrVe_HostMigratePopup.png",
@@ -910,6 +906,16 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
+                    FileName = "16_Popup_HandbookGuide.png",
+                    Configure = (c, s) =>
+                    {
+                        if (!string.IsNullOrEmpty(firstCluster))
+                            c.OpenCluster(firstCluster, MsrVeNodeKind.ClusterStorage, s.PrimarySnapshot.ScopeId);
+                        c.GuidePopup.Open(MsrGuideTopicId.ZfsTopologies);
+                    }
+                },
+                new CaptureShot
+                {
                     FileName = "16_Trading_Catalog.png",
                     Configure = (c, s) =>
                     {
@@ -972,6 +978,8 @@ namespace ModularServerRack.UiPreview
                 ctx.HardwareAssignPopup.Close();
                 ctx.ClusterCreatePopup.Close();
                 ctx.ZpoolCreatePopup.Close();
+                ctx.ZpoolTopologyPopup.Close();
+                ctx.GuidePopup.Close();
                 ctx.AutoNamePopup.Close();
                 ctx.ContractDeployPopup.Close();
                 ctx.HostMigratePopup.Close();
@@ -1000,6 +1008,7 @@ namespace ModularServerRack.UiPreview
                 }
 
                 auditing = false;
+                shot.Restore?.Invoke();
                 auditLines.Add($"== {shot.FileName} ({shotCuts.Count} truncated)");
                 foreach (KeyValuePair<string, string> kv in shotCuts)
                     auditLines.Add($"   {kv.Value}   <=   {kv.Key}");
@@ -1027,6 +1036,95 @@ namespace ModularServerRack.UiPreview
                     c.ComponentGallery.PinFullscreen = true;
                     c.ComponentGallery.CurrentPage = page;
                     c.ComponentGallery.Open();
+                }
+            };
+        }
+
+        /// <summary>Storage shelf with the most going on (resilver, full, dead or worn SSDs) and its cluster.</summary>
+        private static string PickStorageShowcase(PreviewScenarioState s, string fallbackCluster, out long storageRefId)
+        {
+            string cluster = fallbackCluster;
+            storageRefId = 0L;
+            int bestScore = -1;
+            for (int r = 0; r < s.PrimarySnapshot.Racks.Count; r++)
+            {
+                MsrRackSnapshot rk = s.PrimarySnapshot.Racks[r];
+                for (int u = 0; u < rk.Units.Count; u++)
+                {
+                    MsrUnitSnapshot un = rk.Units[u];
+                    if (un.Kind != MsrUnitKind.Storage2U || string.IsNullOrEmpty(un.GroupName)) continue;
+                    int score = (un.ArrayHealth == MsrArrayHealth.Rebuilding ? 50 : 0)
+                              + (un.ArrayIsSanFull ? 40 : 0)
+                              + un.FailedDriveCount * 10 + un.WarnDriveCount;
+                    if (score > bestScore) { bestScore = score; cluster = un.GroupName; storageRefId = un.ReferenceId; }
+                }
+            }
+            return cluster;
+        }
+
+        /// <summary>
+        /// No scenario defines custom zpools, so this shot spreads the showcase cluster's shelves over the default pool
+        /// and two named ones, then puts everything back. groupMode: 0 = by zpool, 1 = flat, 2 = by rack.
+        /// problems: the first shelf is full, the second lost redundancy, the third is 86% full.
+        /// </summary>
+        private static CaptureShot StoragePoolsShot(
+            string fileName, string fallbackCluster, int groupMode, bool checkFirst, bool problems = false, string openPopup = null)
+        {
+            var shelves = new List<MsrUnitSnapshot>();
+            var undo = new List<Action>();
+            return new CaptureShot
+            {
+                FileName = fileName,
+                Configure = (c, s) =>
+                {
+                    string cluster = PickStorageShowcase(s, fallbackCluster, out _);
+                    if (string.IsNullOrEmpty(cluster)) return;
+                    shelves.Clear();
+                    undo.Clear();
+                    foreach (MsrRackSnapshot rk in s.PrimarySnapshot.Racks)
+                    {
+                        foreach (MsrUnitSnapshot un in rk.Units)
+                        {
+                            if (un.Kind != MsrUnitKind.Storage2U ||
+                                !string.Equals(un.GroupName, cluster, StringComparison.OrdinalIgnoreCase)) continue;
+                            int n = shelves.Count;
+                            shelves.Add(un);
+                            MsrUnitSnapshot unit = un;
+                            string oldPool = un.ArrayPoolName;
+                            MsrArrayHealth oldHealth = un.ArrayHealth;
+                            float oldLive = un.ArrayLiveUsedTb;
+                            bool oldFull = un.ArrayIsSanFull;
+                            byte oldFailed = un.FailedDriveCount;
+                            undo.Add(() =>
+                            {
+                                unit.ArrayPoolName = oldPool;
+                                unit.ArrayHealth = oldHealth;
+                                unit.ArrayLiveUsedTb = oldLive;
+                                unit.ArrayIsSanFull = oldFull;
+                                unit.FailedDriveCount = oldFailed;
+                            });
+                            if (problems)
+                            {
+                                float usable = un.ArrayUsableTb > 0.01f ? un.ArrayUsableTb : un.Specs.StorageTb;
+                                if (n == 0) { un.ArrayLiveUsedTb = usable; un.ArrayIsSanFull = true; }
+                                else if (n == 1) { un.ArrayHealth = MsrArrayHealth.Degraded; un.FailedDriveCount = 1; }
+                                else if (n == 2) un.ArrayLiveUsedTb = usable * 0.86f;
+                            }
+                            un.ArrayPoolName = n == 0 ? string.Empty : (n % 2 == 1 ? "FAST-NVME" : "ARCHIVE-01");
+                        }
+                    }
+
+                    var checkedIds = new List<long>();
+                    if (checkFirst && shelves.Count > 0) checkedIds.Add(shelves[0].ReferenceId);
+                    c.OpenCluster(cluster, MsrVeNodeKind.ClusterStorage, s.PrimarySnapshot.ScopeId);
+                    MsrDatacenterConsole.SetPreviewSelectedStorageServer(0L, cluster);
+                    MsrDatacenterConsole.SetPreviewStorageLayout(groupMode, checkedIds, openPopup);
+                },
+                Restore = () =>
+                {
+                    for (int i = 0; i < undo.Count; i++)
+                        undo[i]();
+                    MsrDatacenterConsole.SetPreviewStorageLayout(0, null);
                 }
             };
         }

@@ -205,7 +205,9 @@ namespace ModularServerRack.UI
                 vlanCount > 1 ? "SEGMENTED" : "DEFAULT VLAN 1",
                 vlanCount > 1 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextSecondary,
                 null,
-                MsrImGuiStyle.AccentCyan);
+                MsrImGuiStyle.AccentCyan,
+                helpCtx: ctx,
+                helpTopic: MsrGuideTopicId.NetVlansAndQos);
             ImGui.Spacing();
 
             if (!ctx.ViewOnly && vlanCount < MsrSiteNetworkConfig.MaxVlansPerSite)

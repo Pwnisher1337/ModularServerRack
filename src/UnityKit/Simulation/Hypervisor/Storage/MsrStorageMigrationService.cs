@@ -390,7 +390,7 @@ namespace ModularServerRack.Simulation
                 if (!string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(dstArr.PoolName), srcPoolKey, StringComparison.OrdinalIgnoreCase))
                 {
                     string dstPoolDisp = MsrStorageArrayMath.FormatPoolDisplayName(dstArr.PoolName);
-                    feedback = $"Destination '{dstSrv.DisplayName}' belongs to '{dstPoolDisp}' — VDEV evacuation stays within '{srcPoolDisp}'. Use 'Drain...' on '{srcPoolDisp}' to migrate ZVOLs across pools.";
+                    feedback = $"Destination '{dstSrv.DisplayName}' belongs to '{dstPoolDisp}' — VDEV evacuation stays within '{srcPoolDisp}'. Use 'Move data...' on '{srcPoolDisp}' to migrate ZVOLs across pools.";
                     return false;
                 }
                 MsrStorageVolumeScheduler.CandidateArraysScratch.Add(dstArr);
@@ -426,7 +426,7 @@ namespace ModularServerRack.Simulation
 
             if (MsrStorageVolumeScheduler.CandidateArraysScratch.Count == 0)
             {
-                feedback = $"No healthy sibling VDEV shelf in '{srcPoolDisp}' to receive evacuated blocks (use 'Drain...' on '{srcPoolDisp}' to migrate ZVOLs to another zpool).";
+                feedback = $"No healthy sibling VDEV shelf in '{srcPoolDisp}' to receive evacuated blocks (use 'Move data...' on '{srcPoolDisp}' to migrate ZVOLs to another zpool).";
                 return false;
             }
 

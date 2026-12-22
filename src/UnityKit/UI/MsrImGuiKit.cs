@@ -530,11 +530,11 @@ namespace ModularServerRack.UI
         /// Tinted message box: title, wrapped body, optional action button (returns true when clicked).
         /// Neutral/Info for guidance, Warn for "needs attention", Danger for faults. Keep it to one per area.
         /// </summary>
-        public static bool Callout(string id, MsrTone tone, string title, string body, string actionLabel = null)
+        public static bool Callout(string id, MsrTone tone, string title, string body, string actionLabel = null, float rightInset = 0f)
         {
             ImGui.PushID(id);
             uint key = ImGui.GetID("##callout");
-            float w = ImGui.GetContentRegionAvail().x;
+            float w = ImGui.GetContentRegionAvail().x - rightInset;
             Vector2 p = ImGui.GetCursorScreenPos();
             Vector4 col = MsrImGuiStyle.ToneColor(tone);
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
@@ -603,6 +603,53 @@ namespace ModularServerRack.UI
                 if (hint != null) MsrImGuiWidgets.SetHoverHint(hint, MsrHintTone.Info, null);
                 else if (!ReferenceEquals(shown, text)) MsrImGuiWidgets.SetHoverHint(text, MsrHintTone.Info, null);
             }
+        }
+
+        /// <summary>
+        /// One problem and the button that fixes it, on a single faint line. The height is the same with or without a
+        /// button. <paramref name="note"/> is muted text behind the message ("+2 more"). Returns true when the button is
+        /// clicked; build the hint only when <paramref name="textHovered"/> is set (a cut text already shows itself).
+        /// </summary>
+        public static bool ActionLine(string id, MsrTone tone, string text, string note, string actionLabel, out bool textHovered, float width = 0f)
+        {
+            if (text == null) text = string.Empty;
+            float w = width > 0f ? width : ImGui.GetContentRegionAvail().x;
+            float btnH = MsrImGuiWidgets.FrameHeight;
+            float h = btnH + 6f;
+            Vector2 p = ImGui.GetCursorScreenPos();
+            Vector4 col = MsrImGuiStyle.ToneColor(tone);
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            dl.AddRectFilled(p, p + new Vector2(w, h), MsrImGuiStyle.WithAlpha(col, 0.10f), MsrImGuiStyle.RadiusMd);
+            dl.AddCircleFilled(new Vector2(p.x + MsrImGuiStyle.Space3, p.y + h * 0.5f), 3.5f, U32(col), 10);
+
+            bool hasBtn = !string.IsNullOrEmpty(actionLabel);
+            float btnW = hasBtn ? MsrImGuiWidgets.MeasureButtonWidth(actionLabel) : 0f;
+            float noteW = string.IsNullOrEmpty(note) ? 0f : ImGui.CalcTextSize(note).x + MsrImGuiStyle.Space2;
+            float tx = p.x + MsrImGuiStyle.Space3 * 2f;
+            float ty = p.y + Mathf.Floor((h - LineH) * 0.5f);
+            float areaW = Mathf.Max(40f, w - (tx - p.x) - (hasBtn ? btnW + MsrImGuiStyle.Space3 + 3f : MsrImGuiStyle.Space2));
+            string shown = MsrImGuiWidgets.TruncateToWidth(text, Mathf.Max(40f, areaW - noteW));
+            dl.AddText(new Vector2(tx, ty), U32(Vector4.Lerp(col, MsrImGuiStyle.TextPrimary, 0.75f)), shown);
+            if (noteW > 0f)
+                dl.AddText(new Vector2(tx + ImGui.CalcTextSize(shown).x + MsrImGuiStyle.Space2, ty), U32(MsrImGuiStyle.TextMuted), note);
+
+            ImGui.PushID(id);
+            ImGui.Dummy(new Vector2(tx - p.x + areaW, h));
+            textHovered = ImGui.IsItemHovered();
+            if (textHovered && !ReferenceEquals(shown, text))
+                MsrImGuiWidgets.SetHoverHint(text, MsrHintTone.Info, null);
+
+            bool clicked = false;
+            if (hasBtn)
+            {
+                ImGui.SetCursorScreenPos(new Vector2(p.x + w - btnW - 3f, p.y + 3f));
+                clicked = MsrImGuiWidgets.Button(actionLabel, MsrImGuiStyle.ToneDark);
+            }
+            ImGui.PopID();
+            ImGui.SetCursorScreenPos(p);
+            ImGui.Dummy(new Vector2(w, h));
+            return clicked;
         }
 
         // =====================================================================

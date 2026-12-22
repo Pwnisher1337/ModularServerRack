@@ -1,0 +1,602 @@
+using System;
+
+namespace ModularServerRack.UI
+{
+    internal enum MsrGuideCategory
+    {
+        HardwareAndCooling = 0,
+        ComputeAndHa       = 1,
+        OpenZfsStorage     = 2,
+        NetworkingAndSdn   = 3,
+        ContractsAndMarket = 4,
+        FreightAndResearch = 5
+    }
+
+    internal enum MsrGuideTopicId
+    {
+        None = 0,
+
+        // Hardware & Cooling
+        HardwareOverview,
+        CoolingThermal,
+        WallboardsAndIc10,
+
+        // Compute, Virtualization & HA (MSR-VE)
+        ClustersAndRoles,
+        CpuOvercommitClocks,
+        HaQuorumMaintenance,
+        AutoDrsAndPinning,
+
+        // OpenZFS Storage & SSD Endurance
+        ZfsHierarchy,
+        ZfsTopologies,
+        ZfsCowAndThin,
+        ZfsSparesAndResilver,
+        ZfsDrainAndDrs,
+        SsdSmartAndLottery,
+
+        // Networking, VLANs & Security (SDN)
+        NetLanWanBridge,
+        NetVlansAndQos,
+        NetFirewallsTunnels,
+
+        // Contracts, SLAs & Market Economy
+        ContractsArchetypes,
+        ContractsTermsMarket,
+        ContractsBatchJobs,
+
+        // Orbital Freight & Living R&D Labs
+        TradingOrbitalFreight,
+        ResearchLivingLabs
+    }
+
+    internal readonly struct MsrGuideSpecRow
+    {
+        public readonly string Label;
+        public readonly string Value;
+
+        public MsrGuideSpecRow(string label, string value)
+        {
+            Label = label;
+            Value = value;
+        }
+    }
+
+    internal sealed class MsrGuideTopic
+    {
+        public readonly MsrGuideTopicId Id;
+        public readonly MsrGuideCategory Category;
+        public readonly string Title;
+        public readonly string ShortNavTitle;
+        public readonly string Subtitle;
+        public readonly string SearchKeywords;
+        public readonly string WhatItIs;
+        public readonly string WhyRealItDoesThis;
+        public readonly MsrGuideSpecRow[] InGameSpecs;
+        public readonly string FieldTip;
+        public readonly MsrGuideTopicId[] RelatedTopics;
+
+        public MsrGuideTopic(
+            MsrGuideTopicId id,
+            MsrGuideCategory category,
+            string title,
+            string shortNavTitle,
+            string subtitle,
+            string searchKeywords,
+            string whatItIs,
+            string whyRealItDoesThis,
+            MsrGuideSpecRow[] inGameSpecs,
+            string fieldTip,
+            MsrGuideTopicId[] relatedTopics)
+        {
+            Id = id;
+            Category = category;
+            Title = title;
+            ShortNavTitle = shortNavTitle;
+            Subtitle = subtitle;
+            SearchKeywords = searchKeywords;
+            WhatItIs = whatItIs;
+            WhyRealItDoesThis = whyRealItDoesThis;
+            InGameSpecs = inGameSpecs ?? Array.Empty<MsrGuideSpecRow>();
+            FieldTip = fieldTip;
+            RelatedTopics = relatedTopics ?? Array.Empty<MsrGuideTopicId>();
+        }
+    }
+
+    /// <summary>
+    /// Built-in Datacenter Operations Handbook catalog explaining every real-world IT &amp; datacenter concept
+    /// simulated in Modular Server Rack — what it is, why real engineers design it that way, and the exact in-game rules.
+    /// </summary>
+    internal static class MsrGuideCatalog
+    {
+        public static readonly MsrGuideCategory[] Categories =
+        {
+            MsrGuideCategory.HardwareAndCooling,
+            MsrGuideCategory.ComputeAndHa,
+            MsrGuideCategory.OpenZfsStorage,
+            MsrGuideCategory.NetworkingAndSdn,
+            MsrGuideCategory.ContractsAndMarket,
+            MsrGuideCategory.FreightAndResearch
+        };
+
+        public static string GetCategoryTitle(MsrGuideCategory cat)
+        {
+            switch (cat)
+            {
+                case MsrGuideCategory.HardwareAndCooling: return "HARDWARE & COOLING";
+                case MsrGuideCategory.ComputeAndHa:       return "COMPUTE, HA & DRS";
+                case MsrGuideCategory.OpenZfsStorage:     return "OPENZFS STORAGE & SSDs";
+                case MsrGuideCategory.NetworkingAndSdn:   return "NETWORKING, VLANS & SDN";
+                case MsrGuideCategory.ContractsAndMarket: return "CONTRACTS & ECONOMY";
+                case MsrGuideCategory.FreightAndResearch: return "FREIGHT & R&D LABS";
+                default:                                  return "HANDBOOK";
+            }
+        }
+
+        public static readonly MsrGuideTopic[] AllTopics =
+        {
+            // =================================================================
+            // 1. HARDWARE & COOLING
+            // =================================================================
+            new MsrGuideTopic(
+                MsrGuideTopicId.HardwareOverview,
+                MsrGuideCategory.HardwareAndCooling,
+                "12U Racks, Workbenches & 4U Blades",
+                "Racks & 4U Blades",
+                "Blind-mate rack backplanes, 1U/2U servers vs high-density hot-swap Compute Blades",
+                "rack 12u 1u 2u 4u blade workbench enclosure psu holdup backplane s1 g1 h2",
+                "A 12U Server Rack mounts any mix of 1U Compute, 2U Compute, 2U Storage (VDEV), 1U Network, and 4U Blade Enclosures on standardized U-rails. Power and Data wire only to the rack cabinet itself and feed every server automatically through the rear blind-mate backplane.",
+                "Real datacenters avoid rat's nests of individual power cords by routing redundant rack PDUs and blade midplanes directly into slide-in rails. Blade enclosures pack 8 independent server nodes into 4U by sharing cooling fans, PSUs, and an integrated switch — trading GPU expansion for extreme CPU/RAM rack density.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Rack Footprint", "12U rails (0.98 x 0.98 x 1.852 m) — clears 1.87 m ceilings"),
+                    new MsrGuideSpecRow("PSU Hold-Up", "3.0 s capacitor ride-through prevents crashes on cable-edit blips"),
+                    new MsrGuideSpecRow("1U / 2U Compute", "1U: 1 CPU, 4 RAM · 2U: 2 CPU, 8 RAM, 4 GPU (built on Workbench)"),
+                    new MsrGuideSpecRow("4U Blade Density", "8 hot-swap bays/enclosure (up to 24 nodes/rack), shared 4-port LAN"),
+                    new MsrGuideSpecRow("Blade Classes", "S1 (1C/8R) · G1 (1C/4R/1G riser) · H2 (2C/16R tandem dual-socket)")
+                },
+                "Keep 4U Blades for dense CPU/RAM or single-GPU workloads, and reserve 2U Compute Servers for quad-GPU AI/rendering rigs. Use a Screwdriver (0.65 s hold) to unlatch blades cleanly after draining them.",
+                new[] { MsrGuideTopicId.CoolingThermal, MsrGuideTopicId.HaQuorumMaintenance, MsrGuideTopicId.WallboardsAndIc10 }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.CoolingThermal,
+                MsrGuideCategory.HardwareAndCooling,
+                "Room Cooling, Pressure & Power = Heat",
+                "Cooling & Power = Heat",
+                "Why server rooms must be sealed, pressurized, and actively cooled",
+                "cooling thermal heat temperature pressure kpa throttle overheat shutdown watts power",
+                "100% of the electrical power drawn by your CPUs, RAM, GPUs, SSDs, Switches, and Firewalls turns directly into heat rejected into the sealed room's Stationeers atmosphere. Thin air cannot carry heat away from heatsinks effectively.",
+                "By conservation of energy, every watt a datacenter pulls from the grid leaves as thermal watts. Real air-cooled server halls require dense airflow mass — at low atmospheric pressure, fans spin against thin gas with almost zero heat capacity, forcing modern CPUs to aggressively downclock (thermal throttle) and trip emergency shutdowns before silicon melts.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Pressure Interlock", "< 20 kPa (or unsealed room) halts cooling immediately"),
+                    new MsrGuideSpecRow("Full Cooling Curve", "Ramps smoothly from 20 kPa up to 100% efficiency at >= 80 kPa"),
+                    new MsrGuideSpecRow("Thermal Throttling", "Starts above 60 C (slows CPU/GPU clocks and adds host delay)"),
+                    new MsrGuideSpecRow("Protective Halt", "Emergency shutdown above 75 C to prevent permanent meltdown"),
+                    new MsrGuideSpecRow("SSD Thermal Wear", "45-60 C: up to 2.5x write wear · 60-75 C: up to 6.0x wear")
+                },
+                "Target 20-35 C at 80-100 kPa in your server wing. Keeping racks under 45 C avoids both CPU throttling and accelerated Enterprise SSD SMART wear.",
+                new[] { MsrGuideTopicId.HardwareOverview, MsrGuideTopicId.SsdSmartAndLottery, MsrGuideTopicId.ContractsBatchJobs }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.WallboardsAndIc10,
+                MsrGuideCategory.HardwareAndCooling,
+                "NOC Wallboards, Tablet Cartridge & IC10",
+                "Wallboards & IC10 Pins",
+                "Multi-screen control rooms, floor diagnostics, and hardware logic automation",
+                "ic10 logic pin mode setting ratio error wallboard motherboard tablet cartridge laptop locate",
+                "Three specialized Motherboards (Rack Control, Datacenter Monitoring, and Operations & R&D) turn vanilla Computers into live NOC wallboards and launch the Datacenter Console. Each 12U Rack also exposes live IC10 logic pins for automated alarms and cooling loops.",
+                "Real Network Operations Centers (NOCs) separate executive alerts, live utilization telemetry, and business/capacity status across wall screens, while technicians carry crash-cart laptops and diagnostic tools into the aisles. Hardware BMC/IPMI telemetry feeds building automation (chillers, klaxons, backup generators) independently of the OS.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Rack IC10 Mode", "0=OK · 1=Off/NoPwr · 2=NoAir · 3=Throttling · 4=Overheat · 5=SLA Fault"),
+                    new MsrGuideSpecRow("Rack IC10 Pins", "On (R/W) · Power · Temperature · Ratio (load) · Error · Setting (min SLA %)"),
+                    new MsrGuideSpecRow("Tablet Cartridge", "Aim at any Rack, Server, or Blade bay B1-B8 for live floor vitals"),
+                    new MsrGuideSpecRow("Wireless Laptop", "Direct tap or 35 m wireless via Firewall (requires PIN if enabled)")
+                },
+                "Wire an IC10 script reading Rack Mode >= 3 or Temperature > 50 C to kick on extra Wall Coolers and Klaxons before a Batch heat soak trips thermal throttling.",
+                new[] { MsrGuideTopicId.CoolingThermal, MsrGuideTopicId.TradingOrbitalFreight, MsrGuideTopicId.NetFirewallsTunnels }),
+
+            // =================================================================
+            // 2. COMPUTE, VIRTUALIZATION & HA (MSR-VE)
+            // =================================================================
+            new MsrGuideTopic(
+                MsrGuideTopicId.ClustersAndRoles,
+                MsrGuideCategory.ComputeAndHa,
+                "MSR-VE Clusters: Production vs R&D Lab",
+                "Clusters & Roles",
+                "Grouping physical steel into isolated virtualization clusters with clear roles",
+                "cluster msr-ve production rd lab role isolation affinity group policies",
+                "An MSR-VE Cluster pools your Compute Hosts, OpenZFS Storage Pools, and VLAN access into one managed virtualization zone. Each cluster is assigned a dedicated role: either Production (commercial client contracts) or R&D Lab (internal research pods).",
+                "In enterprise IT (VMware vSphere / Proxmox VE), you never run experimental lab workloads on the same hosts as paying SLA clients. Separating Production and R&D clusters lets you tune strict 1:1 dedicated policies for latency-sensitive clients while packing cheap lab pods densely without risking customer outages.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Production Role", "Hosts client SLA contracts, Batch jobs, Story Arcs & Trade Trials"),
+                    new MsrGuideSpecRow("R&D Lab Role", "Runs coupled research VM pods (up to 96/project) with Zero-Rob WAN cap"),
+                    new MsrGuideSpecRow("Host Role Affinity", "Tag nodes as Any, Control & Latency, Data & DB, or Compute & Batch"),
+                    new MsrGuideSpecRow("Dedicated Lease", "Exclusive client contracts lock an entire Production cluster for 25-50 days")
+                },
+                "Build a small separate R&D Lab cluster early so research spikes never add CPU scheduling jitter to your paying Production contracts.",
+                new[] { MsrGuideTopicId.CpuOvercommitClocks, MsrGuideTopicId.HaQuorumMaintenance, MsrGuideTopicId.ResearchLivingLabs }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.CpuOvercommitClocks,
+                MsrGuideCategory.ComputeAndHa,
+                "CPU/GPU Overcommit, Clocks & Delay (ms)",
+                "Overcommit & Clocks",
+                "Why RAM/VRAM are strict 1:1 while cores share, and why clock speed matters",
+                "cpu gpu ram vram overcommit clock ghz scaling delay ms scheduling noisy neighbor tier",
+                "Every VM reserves strict 1:1 ECC RAM and GPU VRAM on its host (never overcommitted), while CPU and GPU cores can be time-sliced across VMs up to your cluster's Overcommit ratio. Sharing cores creates measurable Host Scheduling Delay (ms), and running a high-tier VM on slower GHz silicon stretches its execution cycles.",
+                "Hypervisors can safely time-slice CPU cores because most VMs burst briefly then idle — but oversubscribing RAM causes catastrophic disk swapping (OOM crashes), so production virtualization keeps memory 1:1. Meanwhile, single-threaded workloads (trading engines, game ticks, databases) cannot be sped up by adding slow cores; running a 4.4 GHz task on a 2.4 GHz chip nearly doubles every response cycle.",
+                new[]
+                {
+                    new MsrGuideSpecRow("RAM & GPU VRAM", "Strict 1:1 physical allocation (cannot boot if host lacks free GB)"),
+                    new MsrGuideSpecRow("CPU Overcommit", "1:1 (dedicated) up to 6:1 dense time-slicing per cluster policy"),
+                    new MsrGuideSpecRow("Tier Ref Clocks", "CPU: 2.4 / 3.0 / 3.7 / 4.4 GHz · GPU: 1.5 / 2.2 / 3.0 / 3.8 GHz"),
+                    new MsrGuideSpecRow("Clock Stretch", "Running T4 (4.4 GHz) on T1 (2.4 GHz) stretches cycles by 1.83x")
+                },
+                "Pair DAY and NIGHT Interactive contracts at 2:1-3:1 overcommit for high profit, but keep Latency-Critical and T3/T4 contracts on matching-tier silicon with low host delay (< 12 ms).",
+                new[] { MsrGuideTopicId.AutoDrsAndPinning, MsrGuideTopicId.ContractsArchetypes, MsrGuideTopicId.CoolingThermal }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.HaQuorumMaintenance,
+                MsrGuideCategory.ComputeAndHa,
+                "3-Node HA Quorum & Maintenance Mode",
+                "3-Node HA & Maint",
+                "Why high availability starts at 3 hosts and why you always drain before pulling",
+                "ha quorum 3 node failover maintenance mode drain live pull crash penalty wrench screwdriver",
+                "A 1-host cluster has no failover, 2 hosts unlock zero-downtime manual Live Migration, and 3+ hosts form an automatic High Availability (HA) Quorum that restarts/evacuates VMs automatically if a host drops. Putting a host into Maintenance Mode drains its VMs cleanly before hardware work.",
+                "Distributed cluster managers require at least 3 voting nodes so that if 1 node fails, the remaining 2 form a clear majority (quorum) and avoid 'split-brain' corruption where two isolated halves both think the other died. Pulling a running server out of a rack without draining causes immediate dirty crashes, corrupting in-flight memory and databases.",
+                new[]
+                {
+                    new MsrGuideSpecRow("1 Host", "Standalone node — Maint pauses VMs cleanly (0 crash fine)"),
+                    new MsrGuideSpecRow("2 Hosts", "Zero-downtime manual Live Migration & Maintenance evacuation"),
+                    new MsrGuideSpecRow("3+ Hosts (HA)", "Automatic Quorum failover onto surviving peers with N+1 headroom"),
+                    new MsrGuideSpecRow("Reckless Live-Pull", "Wrench/Screwdriver pull without Maint causes crash fine + Rep hit")
+                },
+                "Spread your 3 HA nodes across separate 12U Racks or breakers when possible — putting 3 Blades in one rack survives a blade failure, but losing that rack's breaker drops all 3.",
+                new[] { MsrGuideTopicId.AutoDrsAndPinning, MsrGuideTopicId.ClustersAndRoles, MsrGuideTopicId.ZfsDrainAndDrs }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.AutoDrsAndPinning,
+                MsrGuideCategory.ComputeAndHa,
+                "Auto-DRS, Live Migration & Host Pinning",
+                "Auto-DRS & Pinning",
+                "Automated workload balancing, clock-tier guards, and noisy-neighbor isolation",
+                "drs auto-drs live migration pin host pinning noisy neighbor balanced consolidated latency",
+                "Auto-DRS (unlocked via Tier 2 Firmware R&D) continuously monitors host CPU/GPU scheduling delay and automatically live-migrates VMs across cluster peers. Individual VMs can be manually migrated or Pinned to a specific host when you want strict isolation.",
+                "VMware Distributed Resource Scheduler (DRS) prevents 'hot spots' where two bursty VMs happen to land on the same physical blade while neighboring blades sit idle. Real DRS engines also enforce affinity/pinning and CPU-compatibility guards so a high-frequency workload is never accidentally pushed onto older, slower hardware.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Balanced Policy", "Spreads VMs evenly to minimize host delay across all online nodes"),
+                    new MsrGuideSpecRow("Consolidated Policy", "Packs VMs tightly onto fewer hosts to save idle rack power"),
+                    new MsrGuideSpecRow("Clock-Tier Guard", "Auto-DRS never downgrades a VM onto slower silicon that clock-caps it"),
+                    new MsrGuideSpecRow("Host Pinning", "Locks a VM to one host — ideal for isolating Latency-Critical VIPs")
+                },
+                "If a T4 Financial VM starts spiking delay, open the Host Migration Workbench and either Pin it to a dedicated T4 node or evict its noisy batch neighbor.",
+                new[] { MsrGuideTopicId.CpuOvercommitClocks, MsrGuideTopicId.HaQuorumMaintenance, MsrGuideTopicId.ContractsArchetypes }),
+
+            // =================================================================
+            // 3. OPENZFS STORAGE & SSD ENDURANCE
+            // =================================================================
+            new MsrGuideTopic(
+                MsrGuideTopicId.ZfsHierarchy,
+                MsrGuideCategory.OpenZfsStorage,
+                "OpenZFS: zpools, 2U VDEVs & ZVOLs",
+                "zpools, VDEVs & ZVOLs",
+                "How OpenZFS turns individual 8-bay storage shelves into unified pools",
+                "zfs openzfs zpool vdev zvol dataset shelf storage pool stripe extent",
+                "In MSR-VE Storage, every 2U Storage Server is an 8-bay NVMe VDEV Shelf. One or more VDEV Shelves combine into a ZFS Pool (zpool) such as 'Default zpool' or custom pools. Client contracts and R&D Labs carve virtual block volumes (ZVOL Datasets) striped across the VDEVs inside their assigned zpool.",
+                "Real OpenZFS separates physical redundancy from logical storage allocation. Each VDEV handles its own SSD fault tolerance locally (e.g., RAIDZ1 across 8 drives in one shelf), while the zpool dynamically stripes ZVOL datasets across all member VDEVs for aggregate capacity and bandwidth. That's why you can expand a zpool simply by adding another 2U VDEV Shelf.",
+                new[]
+                {
+                    new MsrGuideSpecRow("2U VDEV Shelf", "8 front hot-swap SSD bays forming 1 local parity/mirror VDEV"),
+                    new MsrGuideSpecRow("ZFS Pool (zpool)", "Combines 1+ VDEV Shelves; sets one shared VDEV topology for all shelves"),
+                    new MsrGuideSpecRow("ZVOL Dataset", "Per-contract or R&D virtual volume striped across VDEVs in 1 zpool"),
+                    new MsrGuideSpecRow("Custom zpools", "Isolate fast T4 Mirrors for VIPs from big T2/T3 RAIDZ2 archival pools")
+                },
+                "Start simple with Default zpool (RAIDZ1). Once you mix SSD tiers or host high-IOPS contracts alongside archival vaults, create a 2nd zpool tailored to each tier.",
+                new[] { MsrGuideTopicId.ZfsTopologies, MsrGuideTopicId.ZfsCowAndThin, MsrGuideTopicId.ZfsDrainAndDrs }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.ZfsTopologies,
+                MsrGuideCategory.OpenZfsStorage,
+                "VDEV Layouts: RAIDZ1, RAIDZ2, Mirrors & Stripe",
+                "VDEV Layouts (RAIDZ)",
+                "Fault tolerance vs usable TB vs write amplification — and why live pools lock",
+                "raidz1 raidz2 raid5 raid6 raid10 mirrors stripe jbod parity topology layout locked format init",
+                "Every zpool enforces one VDEV layout across its enrolled shelves: RAIDZ1 (1-SSD parity), RAIDZ2 (2-SSD parity), Mirrors (striped pairs), or Stripe (0-parity scratch). Changing a pool's layout is only possible when it holds 0 ZVOL data and triggers an offline VDEV format initialization.",
+                "In real OpenZFS, parity stripe width and mirror geometry are baked into every block pointer written on disk — you cannot magically convert a live RAIDZ1 shelf into RAIDZ2 or Mirrors in-place without rewriting every block. Real sysadmins build a second zpool with the new layout, live-migrate ZVOLs over with ZFS send/recv, and then reformat the old pool.",
+                new[]
+                {
+                    new MsrGuideSpecRow("RAIDZ1 (Default)", "Min 3 SSDs · 1-SSD fault tol · sum-max1 TB · 1.30x CoW write amp"),
+                    new MsrGuideSpecRow("RAIDZ2 (Safe)", "Min 4 SSDs · 2-SSD fault tol · sum-max1-max2 TB · 1.50x CoW amp"),
+                    new MsrGuideSpecRow("Mirrors (Fast)", "Min 2 even SSDs · 1/pair tol · 50% TB · 1.25x IOPS · 2.00x amp"),
+                    new MsrGuideSpecRow("Stripe (Scratch)", "Min 1 SSD · 0 fault tol · 100% raw TB · 1.00x amp (R&D/temp only)"),
+                    new MsrGuideSpecRow("VDEV Format Init", "Empty pools reformat offline (~12-29 s) before accepting ZVOLs")
+                },
+                "RAIDZ1 + 1 Standby Hot Spare is the sweet spot for balanced clusters; use RAIDZ2 for huge cold-storage shelves where losing a 2nd drive mid-resilver would be painful, and Mirrors for max IOPS.",
+                new[] { MsrGuideTopicId.ZfsHierarchy, MsrGuideTopicId.ZfsSparesAndResilver, MsrGuideTopicId.ZfsDrainAndDrs }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.ZfsCowAndThin,
+                MsrGuideCategory.OpenZfsStorage,
+                "The 80% Copy-on-Write Rule & Thin Quota",
+                "80% CoW & Thin Quota",
+                "Why OpenZFS slows down above 80% full and what Reserved Quota means",
+                "80% cow copy on write metaslab thin provisioning quota over-reserved san full io wait knee",
+                "Each VDEV bar shows two layers: solid Written data (real physical TB on disk) and a subtle outline for Reserved ZVOL Quota (logical contract size under Thin Provisioning). Crossing the 80% tick mark on Written fill or 75% on VDEV I/O adds Copy-on-Write / queue latency (ms) to hosted VMs.",
+                "OpenZFS is a Copy-on-Write (CoW) filesystem: it never overwrites live blocks in place — it writes new blocks into free space first, then atomically flips metadata pointers. Above ~80% full, free space fragments into tiny gaps so ZFS switches from fast 'first-fit' to slow 'best-fit' metaslab scanning, spiking I/O latency dramatically.",
+                new[]
+                {
+                    new MsrGuideSpecRow("< 80% Written", "0 ms CoW allocation delay — optimal first-fit free space"),
+                    new MsrGuideSpecRow("80% - 92% Written", "Amber CoW warning — rising metaslab allocation delay (ms)"),
+                    new MsrGuideSpecRow("> 92% / SAN FULL", "Critical CoW cliff & out-of-space stalls — add a VDEV shelf ASAP"),
+                    new MsrGuideSpecRow("75% VDEV I/O Knee", "NVMe queue stays 0 ms below 75% throughput, then queues rapidly"),
+                    new MsrGuideSpecRow("Thin Provisioning", "1:1 Thick to 3:1 Thin lets contracts reserve more quota than raw TB")
+                },
+                "Treat the 80% tick mark on your zpool capacity gauge as your true 'time to rack another 2U Storage Server' trigger — never wait for 100%.",
+                new[] { MsrGuideTopicId.ZfsHierarchy, MsrGuideTopicId.ZfsDrainAndDrs, MsrGuideTopicId.SsdSmartAndLottery }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.ZfsSparesAndResilver,
+                MsrGuideCategory.OpenZfsStorage,
+                "Hot Spares, Evicted Drives & Resilvering",
+                "Hot Spares & Resilver",
+                "Automatic SSD failover, 0-wear standby spares, and live-block resilvering",
+                "hot spare resilver rebuild evicted failed 0.5s 8s proactive swap cyan led faulted reinitialize",
+                "Assigning 1 healthy SSD bay as a Standby Hot Spare keeps it at 0% wear and idle watts until an active member fails. When a drive fails or is pulled, ZFS rebuilds only the live written blocks (resilvering) onto the spare or replacement SSD while blinking 2 Hz Cyan on that bay.",
+                "Traditional hardware RAID rebuilds every empty terabyte on a raw disk, hammering surviving drives for hours. OpenZFS knows which blocks actually hold live data, so 'resilvering' only copies live written blocks — vastly faster on partially full pools. Keeping an evicted 0% dead SSD marked separately lets operators safely spot and pull the dead bay without mistaking it for an active member.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Seated 0% Failure", "Hot Spare auto-promotes in 0.5 s; dead bay marked Evicted (red LED)"),
+                    new MsrGuideSpecRow("Empty-Bay Pull", "8.0 s grace delay before spare promotes (lets you hot-swap directly)"),
+                    new MsrGuideSpecRow("Proactive Swap", "Pulling a < 15% SMART WARN drive & slotting fresh SSD runs 1.5x faster"),
+                    new MsrGuideSpecRow("Exceeding Tolerance", "Severe Breach: heavy fine/Rep/SLA crash (Strict/Batch/Archival fail; else 35% WAN Resync)"),
+                    new MsrGuideSpecRow("Dismantling Live SAN", "Instant Contract Failure (1.5x breach fine & Rep loss) — always Drain to 0.0 TB first!"),
+                    new MsrGuideSpecRow("Faulted Recovery", "Pull all 0% dead SSDs, seat healthy drives -> auto-reinit or click Reinitialize")
+                },
+                "Don't wait for red 0% failures — swap amber < 15% SMART WARN drives proactively for 1.5x resilver speed and zero degraded-wear penalty.",
+                new[] { MsrGuideTopicId.SsdSmartAndLottery, MsrGuideTopicId.ZfsTopologies, MsrGuideTopicId.ZfsDrainAndDrs }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.ZfsDrainAndDrs,
+                MsrGuideCategory.OpenZfsStorage,
+                "Storage DRS, Pool Drain & Drain & Move",
+                "Storage DRS & Draining",
+                "Zero-downtime ZFS send/recv migrations, safe shelf evacuation, and automatic balancing",
+                "storage drs drain move data drain and move rebalance evacuate maintenance quiesced send recv",
+                "Always-on Storage DRS automatically widens ZVOLs onto newly added shelves and spreads hot-VDEV load using spare scavenger I/O (0 ms foreground lag). You can also live-migrate all data out of a zpool ('Move data...'), drain shelves into Maintenance Mode, or 'Drain & Move' populated shelves straight into another zpool.",
+                "In real OpenZFS, you never rip a populated VDEV out of one zpool and drop it into another — its stripes hold live chunks of the original pool's ZVOLs. Safe evacuation copies all blocks onto healthy siblings inside the owning zpool first (bringing the shelf cleanly to 0.0 TB) before moving the empty shelf into its new zpool or taking it offline for maintenance.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Move Data (zpool)", "Live ZFS send/recv of all ZVOLs from one zpool to another (0 downtime)"),
+                    new MsrGuideSpecRow("Drain (Maint)", "Evacuates shelf to 0.0 TB onto same-pool siblings before entering MAINT"),
+                    new MsrGuideSpecRow("Drain & Move", "Drains shelf inside current zpool first, then auto-moves to target zpool"),
+                    new MsrGuideSpecRow("Storage DRS", "1 serialized background move per zpool; uses spare headroom (0 ms VM lag)"),
+                    new MsrGuideSpecRow("Batch Footer", "Check multiple shelves -> docked bottom bar handles two-pass safe drains")
+                },
+                "Want to change Default zpool from RAIDZ1 to RAIDZ2 without downtime? Create a 2nd zpool, Drain & Move enough shelves into it, click 'Move data...' on Default zpool, reformat Default zpool, and move data back.",
+                new[] { MsrGuideTopicId.ZfsHierarchy, MsrGuideTopicId.ZfsTopologies, MsrGuideTopicId.ZfsCowAndThin }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.SsdSmartAndLottery,
+                MsrGuideCategory.OpenZfsStorage,
+                "Enterprise SSD SMART TBW & Silicon Lottery",
+                "SSD SMART & Lottery",
+                "Write-only flash endurance, write amplification, thermal stress & drive recycling",
+                "ssd smart tbw endurance wear silicon lottery low nominal fast warn failed stack recycle",
+                "Enterprise SSDs wear strictly from actual written GB (idle drives and Standby Hot Spares suffer 0 wear), scaled by ZFS write amplification, rack temperature above 45 C, and each drive's unique deterministic Silicon Lottery variance.",
+                "Real NAND flash cells only degrade on program/erase (write) cycles — reads are virtually free. Manufacturing tolerances mean drives bought on the same day never fail at the exact same hour (preventing catastrophic simultaneous multi-drive pool loss!), and high heat accelerates NAND electron leakage exponentially.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Rated Endurance", "T1: 36 TBW · T2: 140 TBW · T3: 950 TBW · T4: 5,000 TBW"),
+                    new MsrGuideSpecRow("Silicon Lottery", "20% LOW (0.50-0.75x) · 70% NOMINAL · 10% FAST (1.75-2.60x); shown <= 95%"),
+                    new MsrGuideSpecRow("Thermal Stress", "<= 45 C: 1.0x · 45-60 C: up to 2.5x · 60-75 C: up to 6.0x wear"),
+                    new MsrGuideSpecRow("Stacking & Swap", ">= 15% healthy drives stack (avg SMART); < 15% WARN / 0% FAILED unstack"),
+                    new MsrGuideSpecRow("Mod Config", "DiskWearMode (Off/Realistic/Harsh) + AllowDiskWearInCreative")
+                },
+                "Drop 0% FAILED drives straight into a vanilla Recycler to reclaim their alloys — they intentionally refuse stacking and re-insertion so worn parts never pollute fresh spares.",
+                new[] { MsrGuideTopicId.ZfsSparesAndResilver, MsrGuideTopicId.CoolingThermal, MsrGuideTopicId.ZfsTopologies }),
+
+            // =================================================================
+            // 4. NETWORKING, VLANS & SECURITY (SDN)
+            // =================================================================
+            new MsrGuideTopic(
+                MsrGuideTopicId.NetLanWanBridge,
+                MsrGuideCategory.NetworkingAndSdn,
+                "LAN Fabric, WAN Uplinks & Bridge Hold",
+                "LAN, WAN & Bridge Hold",
+                "East-west cluster fabric, external WAN bandwidth, and lossless cable-bridge safety",
+                "lan wan switch uplink fabric bridge hold merge network net-01 wire cable",
+                "LAN Switch modules carry internal east-west traffic (Storage vMotion, ZFS transfers, VM migration) and enforce max-server port capacity. WAN Uplink modules carry external north-south traffic (contract ingest/uploads, client users, R&D downloads). Accidentally wiring two established datacenter networks together triggers a non-destructive Bridged Network Hold.",
+                "Real datacenter networks split high-speed East-West server-to-storage fabrics from metered North-South Internet WAN uplinks. Accidentally patching two independent production zones together can cause routing loops and security leaks — so enterprise fabrics quarantine the bridge until an engineer either snips the wire or explicitly merges the zones.",
+                new[]
+                {
+                    new MsrGuideSpecRow("LAN Fabric", "Handles SAN/ZVOL moves, live VM migration & connected-server port count"),
+                    new MsrGuideSpecRow("WAN Uplinks", "Drives client traffic, Batch ingest/upload speeds & external RTT latency"),
+                    new MsrGuideSpecRow("Auto-ID Zones", "Each Data Cable network gets a persistent ID (NET-01, NET-02, ...)"),
+                    new MsrGuideSpecRow("Bridge Hold", "Touching 2 established nets pauses cleanly — snip wire or Merge Networks...")
+                },
+                "If a cable edit accidentally bridges two wings, simply cut the rogue cable to restore both sites 100% intact — or click 'Merge Networks...' if you truly want to combine them.",
+                new[] { MsrGuideTopicId.NetVlansAndQos, MsrGuideTopicId.NetFirewallsTunnels, MsrGuideTopicId.HardwareOverview }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.NetVlansAndQos,
+                MsrGuideCategory.NetworkingAndSdn,
+                "802.1Q Site VLANs, Tenancy & WAN QoS",
+                "VLANs, Tenancy & QoS",
+                "Logical network isolation, single-client compliance, and bandwidth shaping",
+                "vlan 802.1q qos tenancy isolated shared routing public pin airgap san-only retag",
+                "Each Site supports up to 16 Site-wide 802.1Q VLANs shared across its clusters. Every VLAN defines a Routing Mode (Public WAN, Firewall PIN, Air-Gap, or SAN-Only), a Tenancy policy (Shared Multi-Tenant vs Single-Client Isolated), and an optional WAN QoS bandwidth cap (%).",
+                "VLANs let one physical datacenter safely host rival banks, public web portals, and classified defense systems over the same copper/fiber without rewiring racks. QoS traffic shaping prevents a single massive batch download from starving latency-critical financial or medical packets sharing the same WAN pipe.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Routing Modes", "Public WAN · Firewall PIN · Air-Gap Enclave · Internal SAN-Only"),
+                    new MsrGuideSpecRow("Isolated Tenancy", "Strict Defense/Enterprise clients require Single-Client Isolated VLANs"),
+                    new MsrGuideSpecRow("WAN QoS Cap (%)", "Caps bulk/batch VLANs (e.g. 40% WAN) to protect priority SLA traffic"),
+                    new MsrGuideSpecRow("Instant Re-Tag", "Move a live contract to another VLAN on the same cluster with 0 SAN copy")
+                },
+                "Put heavy Batch and Archival contracts on a dedicated 'Bulk' VLAN capped at 40-50% WAN QoS so their huge transfers never choke your Financial or Real-Time SLA contracts.",
+                new[] { MsrGuideTopicId.NetFirewallsTunnels, MsrGuideTopicId.NetLanWanBridge, MsrGuideTopicId.ContractsArchetypes }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.NetFirewallsTunnels,
+                MsrGuideCategory.NetworkingAndSdn,
+                "Firewalls, Black-Box L2 & Multi-Site Tunnels",
+                "Firewalls & WAN Tunnels",
+                "Hardened security tiers and encrypted cross-wing datacenter federation",
+                "firewall pin wireless blackbox l1 l2 tunnel multi-site cross-site migrate auth epoch",
+                "Slotting a Hot-Swap Firewall & Mgmt Module into a 1U Network Chassis secures a site with PIN authentication and wireless access control. Two separate Data Cable wings can link over encrypted Firewall-to-Firewall WAN Tunnels into one unified Console.",
+                "High-security enclaves ('Black-Box' / SCIF vaults) forbid wireless management radios completely to prevent RF eavesdropping or unauthorized laptop access. Site-to-site IPsec/WireGuard WAN tunnels let separate physical buildings share a single management plane and live-migrate workloads without bridging Layer-2 broadcast domains.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Standard L1 PIN", "Firewall + PIN enabled (allows 35 m PIN-protected Laptop access)"),
+                    new MsrGuideSpecRow("Hardened Black-Box L2", "Firewall + PIN ON + Wireless OFF (required by classified L2 contracts)"),
+                    new MsrGuideSpecRow("Multi-Site Tunnels", "Pair separate wings via Network ID + PIN (L1<->L1 or L2<->L2)"),
+                    new MsrGuideSpecRow("Weakest-Link Rule", "Pairing a Wireless-ON site with an L2 vault is blocked until Wireless is OFF")
+                },
+                "Build a separate Data Cable wing for Black-Box L2 vaults (Wireless OFF), then pair it via a Multi-Site Tunnel so you can still manage and live-migrate workloads from your main NOC desk.",
+                new[] { MsrGuideTopicId.NetVlansAndQos, MsrGuideTopicId.NetLanWanBridge, MsrGuideTopicId.WallboardsAndIc10 }),
+
+            // =================================================================
+            // 5. CONTRACTS, SLAS & MARKET ECONOMY
+            // =================================================================
+            new MsrGuideTopic(
+                MsrGuideTopicId.ContractsArchetypes,
+                MsrGuideCategory.ContractsAndMarket,
+                "Workload Archetypes & Hybrid Metered Billing",
+                "Archetypes & Billing",
+                "How the 4 workload personalities react to delay, diurnal waves, and metered revenue",
+                "archetype latency interactive batch archival sla billing metered diurnal day night revenue",
+                "Every contract belongs to one of 4 operational archetypes with distinct sensitivity to CPU/GPU delay (ms) and SAN I/O wait, billed via Hybrid Metered SLA (20% guaranteed base reservation + 80% live traffic/usage) modulated by Stationeers' DAY / NIGHT / 24-7 clock.",
+                "Real cloud providers price reserved baseline capacity plus metered usage, and different industries care about completely different metrics: stock exchanges pay for sub-15 ms jitter, web portals ride diurnal customer waves, scientific batch runs only care about raw FLOPS before deadline, and archival vaults care about storage durability and I/O queues.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Latency-Critical", "Financial/Defense/Telemetry — strict < 12-15 ms host delay budget"),
+                    new MsrGuideSpecRow("Interactive / Burst", "Web/ERP/Media — pairs DAY + NIGHT workloads cleanly at 2:1-3:1"),
+                    new MsrGuideSpecRow("Throughput Batch", "CAD/Sims/AI — ignores ms jitter, cares only about deadline & cooling"),
+                    new MsrGuideSpecRow("Storage / Archival", "Vaults/Mirrors — sensitive to SAN I/O wait (ms) & 80% CoW saturation"),
+                    new MsrGuideSpecRow("SLA Recovery", "0 Cr/hr instant pause on fault, 9-16 min breach window, +30%/min recovery")
+                },
+                "Check the client's DAY vs NIGHT profile before onboarding: pairing a DAY office ERP with a NIGHT media renderer on one host doubles revenue with almost zero contention.",
+                new[] { MsrGuideTopicId.CpuOvercommitClocks, MsrGuideTopicId.ContractsTermsMarket, MsrGuideTopicId.ContractsBatchJobs }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.ContractsTermsMarket,
+                MsrGuideCategory.ContractsAndMarket,
+                "Fixed-Term Leases, Tenders & Global Market",
+                "Leases, Tenders & Market",
+                "Strategic market rate lock-in, rolling tender windows, and Dual-Gate T1-T4 access",
+                "fixed term lease tender board rolling market boom slump renewal standing yield dual gate tier",
+                "Commercial offers arrive organically on a Rolling Tender Board (14-18 live tenders with 20-55 min bidding windows) as 3-50 Day fixed-term contracts. Signing locks the current Global Market rate for the entire contract term, paying +5% clean-statement dividends and +15% maturity bonuses.",
+                "Enterprise colocation and cloud providers hedge volatile compute markets with multi-year fixed-rate leases: locking long terms during demand booms secures high margins, while taking short bridge contracts during slumps lets you re-price once rates rebound. Tiered accreditation ensures providers prove both hardware capability and commercial reliability before handling mission-critical tiers.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Contract Day", "1 Contract Day = 20 real minutes (terms span 3-50 Days)"),
+                    new MsrGuideSpecRow("Rate Lock-In", "Sign long 25-50d deals in Market Booms (~1.25x); short 3-7d in Slumps"),
+                    new MsrGuideSpecRow("Standing Yield", "High Reputation boosts payout multiplier up to 1.20x continuously"),
+                    new MsrGuideSpecRow("Dual-Gate T2-T4", "Unlocking higher tiers needs BOTH Hardware R&D AND Commercial Standing"),
+                    new MsrGuideSpecRow("Renewals & Buyout", "Renew penalty-free in final 1-2 days; early cancellation incurs fine + Rep hit")
+                },
+                "Watch the Global Market curves in Contracts -> Market & Factions before signing 30-50 Day Dedicated Leases — locking a Boom rate pays off for hours.",
+                new[] { MsrGuideTopicId.ContractsArchetypes, MsrGuideTopicId.ContractsBatchJobs, MsrGuideTopicId.TradingOrbitalFreight }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.ContractsBatchJobs,
+                MsrGuideCategory.ContractsAndMarket,
+                "High-Stakes Batch Jobs & SAN Checkpoints",
+                "Batch Jobs & Checkpoints",
+                "Tight WAN-calibrated deadlines, sustained heat soak, and checkpoint rollbacks",
+                "batch job deadline checkpoint strict no-int express bonus ingest upload heat soak",
+                "Compute Batch Campaigns run three sequential stages — WAN Ingest, sustained 95-100% Compute Soak, and WAN Upload — against a tight deadline (1.25x-1.40x ideal time). Standard runs checkpoint to SAN every 20%, while STRICT NO-INT runs fail immediately on any unguarded interruption.",
+                "HPC supercomputing and AI training clusters push silicon to continuous 100% thermal TDP for hours. Periodic storage checkpoints protect expensive compute hours against power or cooling faults by rolling back only to the last saved epoch instead of starting over — while strict real-time simulations cannot tolerate any mid-run interruption.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Express Bonus", "Finish with >= 20% deadline time remaining for +15-25% bonus Credits"),
+                    new MsrGuideSpecRow("SAN Checkpoints", "Saves progress every 20-25% (brief SAN I/O burst; rollback on crash)"),
+                    new MsrGuideSpecRow("STRICT NO-INT", "Any power drop, >75 C halt, or live pull instantly corrupts the job"),
+                    new MsrGuideSpecRow("Clock Ceiling", "Running a T3/T4 batch on slower T1/T2 silicon stretches time past deadline")
+                },
+                "Always read the Ingest / Compute / Upload ETA breakdown before accepting a Batch contract — a slow WAN Uplink can eat half your deadline before compute even starts.",
+                new[] { MsrGuideTopicId.CoolingThermal, MsrGuideTopicId.CpuOvercommitClocks, MsrGuideTopicId.NetVlansAndQos }),
+
+            // =================================================================
+            // 6. ORBITAL FREIGHT & LIVING R&D LABS
+            // =================================================================
+            new MsrGuideTopic(
+                MsrGuideTopicId.TradingOrbitalFreight,
+                MsrGuideCategory.FreightAndResearch,
+                "Orbital Freight, Routes & Hangar Control",
+                "Orbital Freight & Hangars",
+                "Zero-RNG faction supply shuttles, qualification trials, and IC10 pad clearance",
+                "trading orbital freight shuttle landing pad hangar control vending gas pipe clearance ic10 activate",
+                "Complete 8 lore-driven Qualification Trials on your Production servers (no Landing Pad needed upfront) to permanently unlock zero-RNG supply catalogs across 7 Stationeers Factions. Order exact single-unit quantities delivered by automated 3D Cargo Shuttles straight into your pad's Vending Machines or Pad Gas Pipes.",
+                "Automated orbital logistics mirror real lights-out warehouse & airlock docks: shuttles burn in on deterministic orbital transfer windows, verify dock readiness (pad class, breathable cargo bay atmosphere, available vending/pipe capacity), and wait at explicit clearance gates so pressurized hangars can cycle safely before doors open.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Orbital Transit", "45 s (Small 3x3) · 75 s (Medium 5x5) · 110 s (Large 6x6) transfer burn"),
+                    new MsrGuideSpecRow("Hangar Control", "Optional per-pad gates: HoldingOrbit (land) & AwaitingDeparture (liftoff)"),
+                    new MsrGuideSpecRow("Breathable Hangar", "With Hangar Control ON, shuttles land in vacuum & wait sealed until pressurized"),
+                    new MsrGuideSpecRow("IC10 Pad Signals", "LandingPadCenter.Mode: 1=Idle, 2=Moving, 3=Holding, 4=Landed; Activate=1 clears")
+                },
+                "Enable Hangar Control on enclosed pressurized pads so shuttles hold safely for door/atmosphere cycling instead of aborting or flying through closed hangar doors.",
+                new[] { MsrGuideTopicId.WallboardsAndIc10, MsrGuideTopicId.ContractsTermsMarket, MsrGuideTopicId.ResearchLivingLabs }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.ResearchLivingLabs,
+                MsrGuideCategory.FreightAndResearch,
+                "Living R&D Labs & Firmware ROI",
+                "Living R&D Labs",
+                "Dedicated R&D clusters, Zero-Rob Lab WAN caps, Seed Grants & permanent Firmware",
+                "research rd lab tech tree firmware seed grant clean certification zero rob wan cap scratch rvol",
+                "Unlock Tier 2-4 hardware and permanent MSR-VE Firmware upgrades (Auto-DRS, SAN Deduplication, Low-Jitter Kernel + 2nd Lab Slot, Optical Tunnel Compression) by running live coupled VM fleets on dedicated R&D Lab clusters through 4 phases: Ingest, Lab Compute, Upload, and Verification.",
+                "Real R&D compute grids scale elastically across idle racks while strict QoS caps guarantee lab datasets never steal bandwidth from customer production traffic. Ephemeral scratch storage (RVOL) trades durability for speed — losing a scratch shelf simply rolls back up to 10% of the active phase instead of corrupting permanent client contracts.",
+                new[]
+                {
+                    new MsrGuideSpecRow("4-Phase Pipeline", "1. WAN Ingest -> 2. Coupled Pod Compute -> 3. Upload -> 4. Verify"),
+                    new MsrGuideSpecRow("Zero-Rob WAN Cap", "Configurable 10%-75% Lab WAN cap protects Production contracts"),
+                    new MsrGuideSpecRow("Seed Grants", "1.0x / 1.6x / 2.4x optional upfront funding accelerates R&D speed"),
+                    new MsrGuideSpecRow("Clean Certification", ">= 75% low-delay compute earns a generous completion credit rebate"),
+                    new MsrGuideSpecRow("R&D Scratch (RVOL)", "Ephemeral scratch on R&D zpool; VDEV loss rolls back <= 10% phase")
+                },
+                "Research Auto-DRS and SAN Deduplication early in the Firmware track — their permanent datacenter-wide ROI pays back far faster than rushing raw T4 parts alone.",
+                new[] { MsrGuideTopicId.ClustersAndRoles, MsrGuideTopicId.ZfsHierarchy, MsrGuideTopicId.ContractsTermsMarket })
+        };
+
+        public static MsrGuideTopic FindTopic(MsrGuideTopicId id)
+        {
+            for (int i = 0; i < AllTopics.Length; i++)
+            {
+                if (AllTopics[i].Id == id)
+                    return AllTopics[i];
+            }
+            return AllTopics[0];
+        }
+
+        public static MsrGuideTopicId GetDefaultTopicForTab(MsrConsoleTabId tab, MsrVeNodeKind veKind)
+        {
+            switch (tab)
+            {
+                case MsrConsoleTabId.Hardware:   return MsrGuideTopicId.HardwareOverview;
+                case MsrConsoleTabId.Monitoring: return MsrGuideTopicId.CpuOvercommitClocks;
+                case MsrConsoleTabId.Contracts:  return MsrGuideTopicId.ContractsArchetypes;
+                case MsrConsoleTabId.Trading:    return MsrGuideTopicId.TradingOrbitalFreight;
+                case MsrConsoleTabId.Research:   return MsrGuideTopicId.ResearchLivingLabs;
+                case MsrConsoleTabId.MsrVe:
+                    switch (veKind)
+                    {
+                        case MsrVeNodeKind.ClusterStorage:         return MsrGuideTopicId.ZfsHierarchy;
+                        case MsrVeNodeKind.ClusterNodes:           return MsrGuideTopicId.HaQuorumMaintenance;
+                        case MsrVeNodeKind.ClusterPolicies:        return MsrGuideTopicId.CpuOvercommitClocks;
+                        case MsrVeNodeKind.SiteRoot:
+                        case MsrVeNodeKind.SiteFirewallAndTunnels: return MsrGuideTopicId.NetFirewallsTunnels;
+                        case MsrVeNodeKind.ClusterVlans:           return MsrGuideTopicId.NetVlansAndQos;
+                        default:                                   return MsrGuideTopicId.ClustersAndRoles;
+                    }
+                default:
+                    return MsrGuideTopicId.HardwareOverview;
+            }
+        }
+    }
+}

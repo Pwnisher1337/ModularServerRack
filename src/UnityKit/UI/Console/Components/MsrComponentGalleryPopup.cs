@@ -723,8 +723,10 @@ namespace ModularServerRack.UI
             MsrKit.StatRow("Locked rate vs spot", "1.12x vs 0.92x", MsrImGuiStyle.AccentCyan);
 
             ImGui.Dummy(new Vector2(0f, MsrImGuiStyle.Space2));
-            MsrImGuiWidgets.SectionHeader("CALLOUTS", "MsrKit.Callout / CalloutLine");
+            MsrImGuiWidgets.SectionHeader("CALLOUTS", "MsrKit.Callout / CalloutLine / ActionLine");
             MsrKit.CalloutLine(MsrTone.Ok, "Nominal: no thermal, power, SLA, LAN or scaling alerts on this network.");
+            ImGui.Dummy(new Vector2(0f, 2f));
+            MsrKit.ActionLine("##gcA", MsrTone.Danger, "Pool is full: add a shelf or move data", "+1 more", "Assign shelf...", out _);
             ImGui.Dummy(new Vector2(0f, 2f));
             MsrKit.Callout("##gcW", MsrTone.Warn, "Term bonus paused",
                 "SLA is below 80%, so the maturity bonus is on hold. Fix host delay on SRV-OVERCOMMIT to resume it.",

@@ -150,7 +150,9 @@ namespace ModularServerRack.UI
                     wireLbl,
                     MsrImGuiStyle.AccentCyan,
                     null,
-                    MsrImGuiStyle.AccentOrange);
+                    MsrImGuiStyle.AccentOrange,
+                    helpCtx: ctx,
+                    helpTopic: MsrGuideTopicId.NetLanWanBridge);
                 ImGui.Spacing();
 
                 DrawBridgedSidesTable(plan);

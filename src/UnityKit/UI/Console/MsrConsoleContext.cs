@@ -45,6 +45,8 @@ namespace ModularServerRack.UI
         public MsrFreightOrderPopup FreightOrderPopup { get; } = new MsrFreightOrderPopup();
         public MsrClusterCreatePopup ClusterCreatePopup { get; } = new MsrClusterCreatePopup();
         public MsrZpoolCreatePopup ZpoolCreatePopup { get; } = new MsrZpoolCreatePopup();
+        public MsrZpoolTopologyPopup ZpoolTopologyPopup { get; } = new MsrZpoolTopologyPopup();
+        public MsrGuidePopup GuidePopup { get; } = new MsrGuidePopup();
         public MsrAutoNamePopup AutoNamePopup { get; } = new MsrAutoNamePopup();
         public MsrComponentGalleryPopup ComponentGallery { get; } = new MsrComponentGalleryPopup();
 
@@ -638,6 +640,8 @@ namespace ModularServerRack.UI
             HardwareAssignPopup?.Close();
             ClusterCreatePopup?.Close();
             ZpoolCreatePopup?.Close();
+            ZpoolTopologyPopup?.Close();
+            GuidePopup?.Close();
             AutoNamePopup?.Close();
             ContractDeployPopup?.Reset();
             HostMigratePopup?.Close();

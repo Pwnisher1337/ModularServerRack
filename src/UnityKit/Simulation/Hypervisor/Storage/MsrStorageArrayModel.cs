@@ -42,6 +42,13 @@ namespace ModularServerRack.Simulation
         Empty      = 4
     }
 
+    public enum MsrStorageDataLossCause : byte
+    {
+        VdevFaultInPlace      = 0,
+        RecklessDrivePull     = 1,
+        StorageHostDismantled = 2
+    }
+
     public enum MsrBayRole : byte
     {
         Empty         = 0,

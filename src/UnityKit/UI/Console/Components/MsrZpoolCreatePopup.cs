@@ -230,7 +230,7 @@ namespace ModularServerRack.UI
             float bodyH = Mathf.Max(180f, ImGui.GetContentRegionAvail().y - footerH);
             if (ImGui.BeginChild("##CreateZpoolBody", new Vector2(0f, bodyH), false))
             {
-                DrawIdentityAndTopologyCard(cleanName, nameEmpty, nameIsDefault, nameDuplicate, poolLimitReached);
+                DrawIdentityAndTopologyCard(ctx, cleanName, nameEmpty, nameIsDefault, nameDuplicate, poolLimitReached);
                 ImGui.Spacing();
                 DrawShelfEnrollmentCard(ctx, emptyCount, drainableCount, selectedCount);
             }
@@ -243,6 +243,7 @@ namespace ModularServerRack.UI
         }
 
         private void DrawIdentityAndTopologyCard(
+            MsrConsoleContext ctx,
             string cleanName,
             bool nameEmpty,
             bool nameIsDefault,
@@ -311,9 +312,13 @@ namespace ModularServerRack.UI
                     ImGui.Spacing();
 
                     // 2. VDEV TOPOLOGY 2x2 visual card grid
+                    float helpSz = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 4f);
                     MsrImGuiWidgets.TextColored(
                         MsrImGuiStyle.TextMuted,
                         "VDEV TOPOLOGY  ·  Inherited by every 2U VDEV Shelf enrolled in this zpool");
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.AlignRight(helpSz + padR, minGap: 8f);
+                    MsrKit.HelpButton(ctx, MsrGuideTopicId.ZfsTopologies, "CreateZpoolTopo", sizeOverride: helpSz);
                     ImGui.Spacing();
 
                     const float gap = 8f;
@@ -384,14 +389,14 @@ namespace ModularServerRack.UI
                 "CreateZpoolShelvesCard",
                 MsrImGuiStyle.CardBg,
                 MsrImGuiStyle.BorderSubtle,
-                MsrImGuiStyle.UnitStorage,
+                MsrImGuiStyle.AccentCyan,
                 4f,
                 padR =>
                 {
                     float availW = Mathf.Max(220f, ImGui.GetContentRegionAvail().x - padR);
 
                     string hdrStats = drainableCount > 0
-                        ? $"{emptyCount} empty · {drainableCount} drainable"
+                        ? $"{emptyCount} empty · {drainableCount} with data"
                         : $"{emptyCount} ready / {_candidates.Count} total";
                     string shelfHdr = $"ENROLL 2U VDEV SHELVES (OPTIONAL)  ·  {hdrStats}";
                     string selAllLbl = $"Select All Empty ({emptyCount})##ZpWizSelAll";
@@ -448,7 +453,7 @@ namespace ModularServerRack.UI
                     float projW = Mathf.Max(
                         ImGui.CalcTextSize(projHdr).x + 16f,
                         ImGui.CalcTextSize("560 TB · ~27s").x + 16f);
-                    float stW = MsrKit.MeasureCellStatus("NO SIBLING ROOM") + 10f;
+                    float stW = MsrKit.MeasureCellStatus("READY (MAINT)") + 10f;
 
                     _shelfCols[0] = MsrTableColumn.Fixed("Sel", chkW, ImGuiTableColumnFlags.NoSort);
                     _shelfCols[1] = MsrTableColumn.Stretch("2U VDEV Shelf", 1.55f);
@@ -485,16 +490,16 @@ namespace ModularServerRack.UI
                                 if (c.HasHostedData && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                                 {
                                     string blkTip = c.SiblingCount == 0
-                                        ? $"Locked: '{u.DisplayName}' holds ZVOL data and has no sibling VDEVs in '{c.CurrentPoolDisplay}' — create an empty zpool first, then use 'Drain...' on '{c.CurrentPoolDisplay}'."
-                                        : $"Locked: Siblings in '{c.CurrentPoolDisplay}' only have {MsrHardwareSpecs.FormatStorageTb(c.SiblingFreeTb)} free (need {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)}) to Drain & Move.";
-                                    MsrImGuiWidgets.SetHoverHint(blkTip, MsrHintTone.Warn, "NO SIBLING ROOM");
+                                        ? $"Locked: '{u.DisplayName}' holds ZVOL data and has no sibling VDEVs in '{c.CurrentPoolDisplay}' — create an empty zpool first, then use 'Move data...' on '{c.CurrentPoolDisplay}'."
+                                        : $"Locked: Siblings in '{c.CurrentPoolDisplay}' only have {MsrHardwareSpecs.FormatStorageTb(c.SiblingFreeTb)} free (need {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)}) to empty this shelf.";
+                                    MsrImGuiWidgets.SetHoverHint(blkTip, MsrHintTone.Warn, "NO ROOM");
                                 }
                             }
                             else if (c.HasHostedData && c.CanDrainAndMove && ImGui.IsItemHovered())
                             {
                                 MsrImGuiWidgets.SetHoverHint(
-                                    $"Drain & Move: evacuates {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} onto sibling VDEVs in '{c.CurrentPoolDisplay}' ({MsrHardwareSpecs.FormatStorageTb(c.SiblingFreeTb)} free), then automatically moves '{u.DisplayName}' into this new zpool.",
-                                    MsrHintTone.Info, "DRAIN & MOVE");
+                                    $"Moves {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} to the other shelves in '{c.CurrentPoolDisplay}' first, then the shelf joins this zpool.",
+                                    MsrHintTone.Info, "EMPTY FIRST");
                             }
 
                             // Col 1: Shelf Name + Rack/U (cleanly truncated to cell width)
@@ -506,7 +511,7 @@ namespace ModularServerRack.UI
                             }
                             MsrKit.CellAlignText();
                             float nameCellW = ImGui.GetContentRegionAvail().x;
-                            Vector4 nameCol = !canEnroll ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.UnitStorage;
+                            Vector4 nameCol = !canEnroll ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.TextPrimary;
                             float nameW = ImGui.CalcTextSize(u.DisplayName).x;
                             MsrImGuiWidgets.TextEllipsis(nameCol, u.DisplayName, nameCellW);
                             if (c.Rack != null)
@@ -549,17 +554,17 @@ namespace ModularServerRack.UI
                             if (c.HasHostedData && c.CanDrainAndMove)
                             {
                                 MsrKit.CellStatusCol(
-                                    "DRAIN & MOVE",
+                                    "EMPTY FIRST",
                                     MsrImGuiStyle.AccentCyan,
-                                    $"Evacuates {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} onto sibling VDEVs in '{c.CurrentPoolDisplay}' ({MsrHardwareSpecs.FormatStorageTb(c.SiblingFreeTb)} free), then auto-moves into this new zpool.");
+                                    $"Moves {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} to the other shelves in '{c.CurrentPoolDisplay}' first, then the shelf joins this zpool.");
                             }
                             else if (c.HasHostedData)
                             {
                                 MsrKit.CellStatusCol(
-                                    c.SiblingCount == 0 ? "HOLDING DATA" : "NO SIBLING ROOM",
+                                    c.SiblingCount == 0 ? "HOLDING DATA" : "NO ROOM",
                                     MsrImGuiStyle.StatusWarn,
                                     c.SiblingCount == 0
-                                        ? $"Only active VDEV in '{c.CurrentPoolDisplay}' — create an empty zpool first, then use 'Drain...' on '{c.CurrentPoolDisplay}'."
+                                        ? $"Only active VDEV in '{c.CurrentPoolDisplay}' — create an empty zpool first, then use 'Move data...' on '{c.CurrentPoolDisplay}'."
                                         : $"Siblings in '{c.CurrentPoolDisplay}' only have {MsrHardwareSpecs.FormatStorageTb(c.SiblingFreeTb)} free (need {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)}).");
                             }
                             else if (u.IsInMaintenance)
@@ -583,7 +588,7 @@ namespace ModularServerRack.UI
                         ImGui.PushTextWrapPos(ImGui.GetCursorPos().x + availW);
                         MsrImGuiWidgets.TextColored(
                             MsrImGuiStyle.TextMuted,
-                            "All shelves hold data without sibling headroom — create an empty zpool now, then use 'Drain...' on an existing zpool to migrate ZVOLs.");
+                            "All shelves hold data without sibling headroom — create an empty zpool now, then use 'Move data...' on an existing zpool to migrate ZVOLs.");
                         ImGui.PopTextWrapPos();
                     }
                     else if (drainableCount > 0)
@@ -592,7 +597,7 @@ namespace ModularServerRack.UI
                         ImGui.PushTextWrapPos(ImGui.GetCursorPos().x + availW);
                         MsrImGuiWidgets.TextColored(
                             MsrImGuiStyle.TextMuted,
-                            "Checked 'DRAIN & MOVE' shelves automatically evacuate blocks onto siblings in their current zpool before moving here.");
+                            "Shelves marked 'EMPTY FIRST' move their data to the other shelves in their zpool before they join.");
                         ImGui.PopTextWrapPos();
                     }
                 });
@@ -620,9 +625,9 @@ namespace ModularServerRack.UI
             {
                 string fmtNote = worstFmtSec > 0.5f ? $" · ~{worstFmtSec:F0}s init" : string.Empty;
                 string moveDesc = selectedEmptyCount > 0 && selectedDrainCount > 0
-                    ? $"{selectedEmptyCount} empty + {selectedDrainCount} Drain & Move"
+                    ? $"{selectedEmptyCount} empty + {selectedDrainCount} to empty first"
                     : selectedDrainCount > 0
-                        ? $"{selectedDrainCount} Drain & Move"
+                        ? $"{selectedDrainCount} to empty first"
                         : $"{selectedEmptyCount} VDEV{(selectedEmptyCount == 1 ? "" : "s")}";
                 summary = $"{cleanName} · {modeShort} · {moveDesc} ({MsrHardwareSpecs.FormatStorageTb(selectedProjTb)} projected{fmtNote})";
             }
@@ -632,7 +637,7 @@ namespace ModularServerRack.UI
             }
 
             string createLbl = selectedDrainCount > 0 && selectedEmptyCount == 0
-                ? $"Create & Drain {selectedDrainCount} VDEV{(selectedDrainCount == 1 ? "" : "s")}##ZpWizCreate"
+                ? $"Create, empty {selectedDrainCount} shel{(selectedDrainCount == 1 ? "f" : "ves")} first##ZpWizCreate"
                 : selectedCount > 0
                     ? $"Create zpool ({selectedCount} VDEV{(selectedCount == 1 ? "" : "s")})##ZpWizCreate"
                     : "Create Empty zpool##ZpWizCreate";

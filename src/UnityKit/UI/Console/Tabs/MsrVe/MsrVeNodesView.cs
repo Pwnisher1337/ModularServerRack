@@ -64,7 +64,9 @@ namespace ModularServerRack.UI
                 grp.HasQuorum ? "QUORUM HA" : (grp.TotalRegisteredComputeHosts >= 2 ? "LIVE-MIG OK" : "SINGLE HOST"),
                 grp.HasQuorum ? MsrImGuiStyle.StatusOk : (grp.TotalRegisteredComputeHosts >= 2 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted),
                 null,
-                MsrImGuiStyle.UnitCompute);
+                MsrImGuiStyle.UnitCompute,
+                helpCtx: ctx,
+                helpTopic: MsrGuideTopicId.HaQuorumMaintenance);
             ImGui.Spacing();
 
             if (_computeMembers.Count == 0)

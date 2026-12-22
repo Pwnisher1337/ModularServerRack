@@ -251,15 +251,16 @@ namespace ModularServerRack.UI
                     float preRecW = MsrImGuiWidgets.MeasureButtonWidth("Recommended");
                     float preDedW = MsrImGuiWidgets.MeasureButtonWidth("1:1 Ded");
                     float preDnsW = MsrImGuiWidgets.MeasureButtonWidth("Dense");
-                    float rightBtnsW = preRecW + preDedW + preDnsW + rebalW + 24f;
+                    float helpW = MsrKit.HelpButtonWidth + 6f;
+                    float rightBtnsW = (ctx.ViewOnly ? 0f : (preRecW + preDedW + preDnsW + rebalW + 24f)) + helpW;
 
                     MsrKit.CellAlignText();
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.UnitCompute, "HA, SCHEDULING & DENSITY", Mathf.Max(120f, availW - rightBtnsW - 12f));
 
+                    ImGui.SameLine();
+                    MsrImGuiWidgets.AlignRight(rightBtnsW + padR, minGap: 8f);
                     if (!ctx.ViewOnly)
                     {
-                        ImGui.SameLine();
-                        MsrImGuiWidgets.AlignRight(rightBtnsW + padR, minGap: 8f);
                         if (MsrImGuiWidgets.Button("Recommended##VePreRec", MsrImGuiStyle.ToneDark))
                         {
                             var p = MsrClusterPolicyDraft.CreateDefault(drsUnlocked);
@@ -290,7 +291,9 @@ namespace ModularServerRack.UI
                             localFeedback.Show($"Rebalanced '{grp.GroupName}' using {MsrHypervisorEngine.FormatPlacementPolicyShort(curPol)}.", 4.0f, MsrImGuiStyle.StatusOk);
                             ctx.RequestRefresh();
                         }
+                        ImGui.SameLine(0f, 6f);
                     }
+                    MsrKit.HelpButton(ctx, MsrGuideTopicId.CpuOvercommitClocks, "PolHdr");
 
                     ImGui.Spacing();
                     ImGui.Separator();

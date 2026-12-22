@@ -704,6 +704,7 @@ namespace ModularServerRack
         {
             if (GameManager.GameState == Assets.Scripts.GridSystem.GameState.Running && ReferenceId != 0L)
             {
+                Simulation.MsrStorageArrayService.OnStorageServerDestroyed(this);
                 Simulation.MsrHypervisorContext.StorageArraysByRefId.Remove(ReferenceId);
                 Simulation.MsrHypervisorContext.StorageServerLoadByRefId.Remove(ReferenceId);
                 Simulation.MsrHypervisorContext.StorageServerByRefId.Remove(ReferenceId);
@@ -902,13 +903,38 @@ namespace ModularServerRack
             NotifyParentRackHardwareChanged();
         }
 
+        public override DelayedActionInstance AttackWith(Attack attack, bool doAction = true)
+        {
+            DelayedActionInstance res = base.AttackWith(attack, doAction);
+            if (!doAction && res != null && !res.IsDisabled && attack.SourceItem != null &&
+                string.Equals(attack.SourceItem.PrefabName, "ItemWrench", StringComparison.Ordinal) &&
+                Simulation.MsrStorageArrayService.TryGetStorageDismantleHazard(this, out int liveContracts))
+            {
+                res.ActionMessage = $"DISMANTLE LIVE SAN ({liveContracts} ZVOL{(liveContracts == 1 ? "" : "s")} — CONTRACT BREACH!)";
+                res.AppendStateMessage("Drain in Storage Console first or all hosted contracts fail immediately!");
+            }
+            return res;
+        }
+
         public override DelayedActionInstance HandleSwitch(
             Interaction interaction, int slot, DelayedActionInstance result, bool doAction = true, bool force = false)
         {
             if (interaction.SourceSlot?.Get() is MsrComponentItem heldComp && heldComp.IsDriveFailed)
                 return result.Fail("SSD Failed (0% SMART) — Recycle to reclaim alloys");
 
-            return HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
+            DelayedActionInstance res = HandleHardwareSlotSwitch(interaction, slot, result, doAction, force);
+            if (!doAction && res != null && !res.IsDisabled && Slots != null && slot >= 0 && slot < Slots.Count &&
+                Slots[slot]?.Get() is MsrComponentItem occDrive && occDrive.Kind == MsrComponentKind.Drive &&
+                Simulation.MsrStorageArrayService.TryGetSsdPullDataLossHazard(this, slot, out int affectedContracts, out bool anyImmediateBreach))
+            {
+                res.ActionMessage = anyImmediateBreach
+                    ? $"PULL SSD — DESTROYS {affectedContracts} ZVOL{(affectedContracts == 1 ? "" : "s")} (BREACH!)"
+                    : $"PULL SSD — EXCEEDS VDEV PARITY ({affectedContracts} ZVOL{(affectedContracts == 1 ? "" : "s")})!";
+                res.AppendStateMessage(anyImmediateBreach
+                    ? "Drain shelf first! Pulling this SSD causes immediate contract breach."
+                    : "Drain shelf first! Pulling this SSD causes data loss, fines, and WAN Resync.");
+            }
+            return res;
         }
 
         protected override CanConstructInfo CanDeconstruct()

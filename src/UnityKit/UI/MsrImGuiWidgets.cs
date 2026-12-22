@@ -825,10 +825,10 @@ namespace ModularServerRack.UI
         // =====================================================================
         // 7. CRISP VECTOR USAGE / PROGRESS BAR (Clean Cell Padding + High Contrast)
         // =====================================================================
-        public static void UsageBar(float fraction, string overlayText, Vector4 fillColor, float height = 0f)
+        public static void UsageBar(float fraction, string overlayText, Vector4 fillColor, float height = 0f, float rightInset = 0f)
         {
             float clamped = Mathf.Clamp01(fraction);
-            float w = Mathf.Max(60f, ImGui.GetContentRegionAvail().x - 4f);
+            float w = Mathf.Max(60f, ImGui.GetContentRegionAvail().x - 4f - rightInset);
             float lh = LineHeight;
             float h = height > 0f ? height : Mathf.Ceil(lh + 8f);
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
@@ -1321,11 +1321,16 @@ namespace ModularServerRack.UI
             Vector4 rightBadgeCol,
             string badgeTooltip,
             Vector4 titleCol,
-            float rightInset = 0f)
+            float rightInset = 0f,
+            MsrConsoleContext helpCtx = null,
+            MsrGuideTopicId helpTopic = MsrGuideTopicId.None)
         {
             float avail = Mathf.Max(80f, ImGui.GetContentRegionAvail().x - rightInset);
+            bool showHelp = helpCtx != null && helpTopic != MsrGuideTopicId.None;
+            float helpSz = Mathf.Ceil(LineHeight + 4f);
+            float helpW = showHelp ? (helpSz + 6f) : 0f;
             float badgeW = MeasureBadgeWidth(rightBadge);
-            float rightW = badgeW + 4f;
+            float rightW = badgeW + helpW + 4f;
             float titleBudget = Mathf.Max(80f, avail - rightW - 12f);
 
             string fullLeft = string.IsNullOrEmpty(summaryText) ? title : $"{title}  ·  {summaryText}";
@@ -1345,6 +1350,12 @@ namespace ModularServerRack.UI
             Badge(rightBadge, rightBadgeCol);
             if (ImGui.IsItemHovered() && MsrUiRuntime.CursorVisible && !string.IsNullOrEmpty(badgeTooltip))
                 SetHoverHint(badgeTooltip, MsrHintTone.Info, rightBadge);
+
+            if (showHelp)
+            {
+                ImGui.SameLine(0f, 6f);
+                MsrKit.HelpButton(helpCtx, helpTopic, title, sizeOverride: helpSz);
+            }
 
             ImGui.Separator();
         }
@@ -1501,6 +1512,10 @@ namespace ModularServerRack.UI
             dl.AddRectFilled(pos + new Vector2(1f, 3f), pos + new Vector2(4.5f, h - 3f), MsrImGuiStyle.ToU32(accent), 2f);
 
             string rightTxt = rightSummary ?? string.Empty;
+            // The name comes first: a long summary gives way instead of running over it
+            float maxRightW = w - 72f - Mathf.Min(ImGui.CalcTextSize(title ?? string.Empty).x, w * 0.5f);
+            if (rightTxt.Length > 0 && ImGui.CalcTextSize(rightTxt).x > maxRightW)
+                rightTxt = maxRightW > 48f ? TruncateToWidth(rightTxt, maxRightW) : string.Empty;
             float rightW = string.IsNullOrEmpty(rightTxt) ? 0f : ImGui.CalcTextSize(rightTxt).x;
             float ty = pos.y + Mathf.Floor((h - lineH) * 0.5f);
             bool hasSwatch = MsrPaintColors.IsValid(swatchColorIndex);

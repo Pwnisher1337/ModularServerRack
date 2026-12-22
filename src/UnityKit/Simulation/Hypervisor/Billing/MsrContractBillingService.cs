@@ -391,7 +391,7 @@ namespace ModularServerRack.Simulation
             }
 
             ComputeActiveBreachPenalty(c, out int baseFine, out int baseRep);
-            float sf = Mathf.Clamp(scaleFactor, 0.10f, 1.0f);
+            float sf = Mathf.Clamp(scaleFactor, 0.10f, 2.0f);
             chargedFine = Math.Max(5, Mathf.RoundToInt(baseFine * sf));
             repLost = Math.Max(5, Mathf.RoundToInt(baseRep * sf));
 
@@ -414,6 +414,99 @@ namespace ModularServerRack.Simulation
             string rankSuffix = newRank < oldRank ? $" · Rank {oldRank}->{newRank}!" : string.Empty;
             string detail = $"{reason} · Fine -{chargedFine:N0} Cr · -{repLost} Rep{rankSuffix}";
             RecordHistory(c, succeeded: false, repDelta: -repLost, detail);
+        }
+
+        /// <summary>
+        /// Applies severe breach damages when live customer ZVOL data is destroyed (populated storage server dismantled,
+        /// reckless SSD yank past VDEV fault tolerance, or unmonitored multi-SSD VDEV failure).
+        /// Immediately terminates &amp; breaches contracts when a populated shelf is dismantled, on Strict/Black-Box/Batch/Archival
+        /// contracts, or if the instant SLA shock collapses SLA Health to 0%. Otherwise hits hard with immediate credit fine,
+        /// steep reputation loss (with Rank demotion check), and an instant SLA crash while requiring WAN Resync recovery.
+        /// </summary>
+        public static void ApplyStorageDataLossPenalty(
+            MsrActiveContract c,
+            MsrStorageDataLossCause cause,
+            string hostName,
+            out bool contractFailed,
+            out int chargedFine,
+            out int repLost)
+        {
+            contractFailed = false;
+            chargedFine = 0;
+            repLost = 0;
+            if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed)
+                return;
+
+            string cleanHost = string.IsNullOrWhiteSpace(hostName) ? "Storage Server" : hostName;
+            bool immediateFail = MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
+                cause, c.Mode, c.Archetype, c.StrictZeroThrottle, c.BatchForbidInterruptions, c.RequiresBlackBoxL2);
+            MsrStorageArrayMath.ComputeStorageDataLossPenaltyMultipliers(
+                cause, immediateFail, out float fineScale, out float repScale, out float slaShock);
+
+            // If an in-place SLA crash itself collapses remaining SLA Health to 0%, escalate cleanly to a single
+            // immediate contract breach instead of double-fining across two ticks.
+            if (!immediateFail && c.Mode == MsrWorkloadMode.SlaContinuous && (c.SlaHealth - slaShock) <= 0.001f)
+            {
+                immediateFail = true;
+                fineScale = Math.Max(1.0f, fineScale);
+                repScale = Math.Max(1.0f, repScale);
+            }
+
+            string prefix;
+            switch (cause)
+            {
+                case MsrStorageDataLossCause.StorageHostDismantled:
+                    prefix = $"CATASTROPHIC DATA LOSS: Storage server '{cleanHost}' dismantled with live ZVOL data";
+                    break;
+                case MsrStorageDataLossCause.RecklessDrivePull:
+                    prefix = $"STORAGE DATA LOSS: Live SSDs pulled past VDEV fault tolerance on '{cleanHost}'";
+                    break;
+                default:
+                    prefix = $"VDEV DATA LOSS: '{cleanHost}' exceeded SSD fault tolerance";
+                    break;
+            }
+
+            if (immediateFail)
+            {
+                contractFailed = true;
+                c.SlaHealth = 0f;
+                c.HealthNote = prefix;
+                ApplyContractBreachPenalty(c, fineScale, prefix, out chargedFine, out repLost, out _, out _);
+                Debug.LogWarning($"[ModularServerRack] {prefix} -> Contract '{c.Title}' FAILED (Fine -{chargedFine:N0} Cr, -{repLost} Rep).");
+                return;
+            }
+
+            c.SlaHealth = Math.Max(0f, c.SlaHealth - slaShock);
+            string rankSuffix = string.Empty;
+            if (!c.IsClearanceTrial)
+            {
+                ComputeActiveBreachPenalty(c, out int baseFine, out int baseRep);
+                chargedFine = Math.Max(150, Mathf.RoundToInt(baseFine * fineScale));
+                repLost = Math.Max(12, Mathf.RoundToInt(baseRep * repScale));
+
+                MsrHypervisorContext.AccountCredits -= chargedFine;
+                c.TotalEarnedCredits -= chargedFine;
+
+                int idx = (int)c.Path;
+                if (idx >= 0 && idx < MsrHypervisorContext.Reputations.Length)
+                {
+                    int oldRank = MsrHypervisorContext.Reputations[idx].Rank;
+                    MsrHypervisorContext.Reputations[idx].Xp = Math.Max(0, MsrHypervisorContext.Reputations[idx].Xp - repLost);
+                    int newRank = MsrHypervisorContext.Reputations[idx].Rank;
+                    if (newRank < oldRank)
+                    {
+                        DemoteOverRankOffersForPath(c.Path, newRank);
+                        rankSuffix = $" · Rank {oldRank}->{newRank}!";
+                    }
+                }
+            }
+
+            string detail = c.IsClearanceTrial
+                ? $"{prefix} · -{slaShock:F0}% SLA (Resync from WAN required)"
+                : $"{prefix} · Fine -{chargedFine:N0} Cr · -{repLost} Rep{rankSuffix} · -{slaShock:F0}% SLA (Resync from WAN required)";
+            c.HealthNote = detail;
+            RecordHistory(c, succeeded: false, repDelta: -repLost, detail);
+            Debug.LogWarning($"[ModularServerRack] {detail} on contract '{c.Title}'.");
         }
 
         private static void DemoteOverRankOffersForPath(MsrHostingPathKind path, int newRank)

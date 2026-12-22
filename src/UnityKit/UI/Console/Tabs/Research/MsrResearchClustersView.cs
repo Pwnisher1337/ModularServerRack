@@ -65,7 +65,9 @@ namespace ModularServerRack.UI
                 labClusters > 0 ? $"{labClusters} R&D LAB{(labClusters == 1 ? "" : "S")}" : "NO LAB DESIGNATED",
                 labClusters > 0 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusWarn,
                 null,
-                MsrImGuiStyle.AccentOrange);
+                MsrImGuiStyle.AccentOrange,
+                helpCtx: ctx,
+                helpTopic: MsrGuideTopicId.ResearchLivingLabs);
             ImGui.Spacing();
 
             // Architecture + Mutual Exclusion Info Box

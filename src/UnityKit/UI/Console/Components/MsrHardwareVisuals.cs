@@ -197,31 +197,26 @@ namespace ModularServerRack.UI
                     int pct = ss.SmartHealthPct;
                     bool failed = pct == 0 || ss.BayRole == MsrBayRole.Failed || ss.BayRole == MsrBayRole.EvictedFailed;
                     bool warn = !failed && pct > 0 && pct < 15;
-                    string stateLbl = ss.BayRole == MsrBayRole.EvictedFailed ? "EVICTED FAILED"
-                                    : ss.BayRole == MsrBayRole.HotSpare ? "HOT SPARE"
-                                    : ss.BayRole == MsrBayRole.Rebuilding ? "REBUILDING"
-                                    : failed ? "FAILED"
-                                    : (warn ? "SMART WARN" : "HEALTHY");
-                    string roleLbl = ss.BayRole != MsrBayRole.Empty ? $" [{MsrStorageArrayMath.FormatBayRoleShort(ss.BayRole)}]" : string.Empty;
-                    string capIo = failed
-                        ? "0 TB · 0.0 GB/s"
-                        : $"{drv.CapacityTb:F0} TB · {drv.ThroughputGbps:F1} GB/s";
-                    float tbw = drv.EnduranceGb / 1000f;
-                    string wearPart = !string.IsNullOrEmpty(ss.WearRateTag)
-                        ? $" · Wear {ss.WearRateTag} ({ss.WearRateFactor:F2}x)"
-                        : string.Empty;
+                    string what = failed ? "Dead SSD"
+                                : ss.BayRole == MsrBayRole.HotSpare ? "Hot spare"
+                                : ss.BayRole == MsrBayRole.Rebuilding ? "Rebuilding"
+                                : ss.BayRole == MsrBayRole.Unassigned || ss.BayRole == MsrBayRole.Empty ? "Unused"
+                                : MsrServerBaySchematics.BayRoleName(ss.BayRole);
+                    string capIo = failed ? string.Empty : $" · {drv.CapacityTb:F0} TB · {drv.ThroughputGbps:F1} GB/s · SMART {pct}%";
+                    string wearPart = failed || string.IsNullOrEmpty(ss.WearRateTag) || ss.WearRateTag == "NOMINAL"
+                        ? string.Empty
+                        : $" · wears {(ss.WearRateTag == "FAST" ? "fast" : "slowly")} ({ss.WearRateFactor:F2}x)";
                     string lifePart = ss.EstLifeHours > 0f && !failed
-                        ? $" · Est. {ss.EstLifeHours:F0}h"
+                        ? $" · about {ss.EstLifeHours:F0}h left"
                         : string.Empty;
                     string actionHint = ss.BayRole == MsrBayRole.EvictedFailed
-                        ? "Already evicted — safe to pull and recycle"
-                        : ss.BayRole == MsrBayRole.HotSpare
-                            ? "Standby spare (idle watts, 0 wear)"
-                            : failed
-                                ? "Hot-swap directly at rack front; recycle failed drive"
-                                : (warn ? "Replace soon via rack front hot-swap" : "Hot-swap directly at rack front");
+                        ? "A spare took over: pull it and insert a new one"
+                        : failed ? "Pull it at the rack front and insert a new one"
+                        : ss.BayRole == MsrBayRole.HotSpare ? "Takes over when an SSD dies, no wear until then"
+                        : warn ? "Nearly worn out: replace it soon"
+                        : $"{drv.EnduranceGb / 1000f:F0} TB write endurance";
                     MsrImGuiWidgets.SetHoverHint(
-                        $"[T{ss.InstalledTier}]{roleLbl} Enterprise SSD · {capIo} · SMART {pct}% ({stateLbl}, {tbw:F0} TBW{wearPart}{lifePart}) · {actionHint}",
+                        $"{what} · T{ss.InstalledTier}{capIo}{wearPart}{lifePart} · {actionHint}",
                         (failed || warn) ? MsrHintTone.Warn : (ss.BayRole == MsrBayRole.Rebuilding ? MsrHintTone.Info : MsrHintTone.Metric),
                         ss.SlotLabel);
                 }
