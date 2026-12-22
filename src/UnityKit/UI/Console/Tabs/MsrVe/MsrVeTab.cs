@@ -163,7 +163,7 @@ namespace ModularServerRack.UI
             {
                 DrawSelectedInspector(ctx);
                 MsrVeNodeKind selKind = ctx.MsrVeSelection.Kind;
-                float toastBottomOffset = (selKind == MsrVeNodeKind.ClusterStorage || selKind == MsrVeNodeKind.SiteUnassigned)
+                float toastBottomOffset = selKind == MsrVeNodeKind.SiteUnassigned
                     ? (MsrImGuiWidgets.FrameHeight + 36f)
                     : 0f;
                 _feedback.DrawOverlayToast(toastBottomOffset);

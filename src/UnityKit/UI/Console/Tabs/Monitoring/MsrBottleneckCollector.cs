@@ -128,6 +128,9 @@ namespace ModularServerRack.UI
         private readonly Dictionary<string, MsrGroupSnapshot> _groupByName = new Dictionary<string, MsrGroupSnapshot>(StringComparer.OrdinalIgnoreCase);
         private readonly List<MsrNetworkSnapshot> _singleSnapBuf = new List<MsrNetworkSnapshot>(1);
         private readonly HashSet<QosCapKey> _emittedQosCaps = new HashSet<QosCapKey>();
+        private readonly List<string> _poolKeysScratch = new List<string>(8);
+        private readonly HashSet<long> _haRackIdsScratch = new HashSet<long>();
+        private readonly HashSet<int> _haPowerFeedsScratch = new HashSet<int>();
 
         public IReadOnlyList<MsrBottleneckItem> Items => _items;
         public int CriticalCount { get; private set; }
@@ -230,7 +233,26 @@ namespace ModularServerRack.UI
                         liveSanIo += Math.Max(0f, con.LastMigrationRateGBps) * 2f;
                     }
 
-                    if (con.HasAnyVolumeNeedingResync)
+                    if (con.AwaitingReplicaFailover)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Critical,
+                            Category = MsrBottleneckCategory.SanStorageAndIo,
+                            SortScore = 99.5f,
+                            SiteNetworkId = conSiteId,
+                            BadgeText = "REPL FAILOVER",
+                            BadgeColor = MsrImGuiStyle.StatusErr,
+                            TargetLabel = PrefixSite(multiSite, conSiteId, $"{con.Title} ({con.GroupName})"),
+                            Diagnosis = "Primary zpool lost — ZFS Replica snapshot is ready! Open MSR-VE -> Storage and click Failover to Replica (~4s RTO, no breach).",
+                            JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                            JumpSiteScopeId = conScopeId,
+                            JumpGroupName = con.GroupName,
+                            JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                            PrimaryActionLabel = "Failover"
+                        });
+                    }
+                    else if (con.HasAnyVolumeNeedingResync)
                     {
                         AddItem(new MsrBottleneckItem
                         {
@@ -582,11 +604,12 @@ namespace ModularServerRack.UI
                     }
                 }
 
-                // Rule 6: SAN Storage & I/O Wait + HA Split-Quorum per Cluster
+                // Rule 6: SAN Storage & I/O Wait + Storage Redundancy (Stage 2/3) + HA Split-Quorum per Cluster
                 for (int gi = 0; gi < snap.Groups.Count; gi++)
                 {
                     MsrGroupSnapshot grp = snap.Groups[gi];
                     EvaluateGroupSan(snap, scopeId, siteId, grp, multiSite);
+                    EvaluateGroupStorageRedundancy(scopeId, siteId, grp, contracts, multiSite);
 
                     if (grp.IsSplitQuorumFault)
                     {
@@ -1552,6 +1575,177 @@ namespace ModularServerRack.UI
                     JumpVeKind = MsrVeNodeKind.ClusterStorage,
                     PrimaryActionLabel = "Storage"
                 });
+            }
+        }
+
+        private void EvaluateGroupStorageRedundancy(
+            long scopeId,
+            string siteId,
+            MsrGroupSnapshot grp,
+            List<MsrActiveContract> contracts,
+            bool multiSite)
+        {
+            if (grp == null || string.IsNullOrEmpty(grp.GroupName)) return;
+
+            _poolKeysScratch.Clear();
+            bool hasDefault = false;
+            for (int mi = 0; mi < grp.Members.Count; mi++)
+            {
+                MsrUnitSnapshot u = grp.Members[mi].Unit;
+                if (u == null || u.Kind != MsrUnitKind.Storage2U) continue;
+                string pk = MsrStorageArrayMath.SanitizePoolName(u.ArrayPoolName);
+                if (string.IsNullOrEmpty(pk))
+                {
+                    if (!hasDefault)
+                    {
+                        hasDefault = true;
+                        _poolKeysScratch.Add(string.Empty);
+                    }
+                }
+                else
+                {
+                    bool exists = false;
+                    for (int k = 0; k < _poolKeysScratch.Count; k++)
+                    {
+                        if (string.Equals(_poolKeysScratch[k], pk, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                    }
+                    if (!exists) _poolKeysScratch.Add(pk);
+                }
+            }
+
+            if (_poolKeysScratch.Count == 0) return;
+
+            for (int pi = 0; pi < _poolKeysScratch.Count; pi++)
+            {
+                string pk = _poolKeysScratch[pi];
+                string poolDisp = MsrStorageArrayMath.FormatPoolDisplayName(pk);
+                string poolTarget = PrefixSite(multiSite, siteId, $"{poolDisp} ({grp.GroupName})");
+
+                // 1. Stage 2 ZFS Replication: Stale / Target Full warning
+                MsrZpoolReplicationState repl = MsrHypervisorEngine.FindReplicationState(scopeId, grp.GroupName, pk);
+                if (repl != null && repl.IsPausedStale)
+                {
+                    string tgtDisp = MsrStorageArrayMath.FormatPoolDisplayName(repl.ReplicaPoolName);
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = MsrBottleneckSeverity.Warning,
+                        Category = MsrBottleneckCategory.SanStorageAndIo,
+                        SortScore = 68f,
+                        SiteNetworkId = siteId,
+                        BadgeText = "REPLICA STALE",
+                        BadgeColor = MsrImGuiStyle.StatusWarn,
+                        TargetLabel = poolTarget,
+                        Diagnosis = $"ZFS Replication to '{tgtDisp}' paused/stale ({repl.SecondsSinceLastSnapshot:F0}s since last snap) — check Replica '{tgtDisp}' online status or free capacity.",
+                        JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                        JumpSiteScopeId = scopeId,
+                        JumpGroupName = grp.GroupName,
+                        JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                        PrimaryActionLabel = "Storage"
+                    });
+                }
+
+                // 2. Stage 3 Multi-Host HA Storage (RF=2 / RF=3): Degraded & Fault-Domain risks
+                MsrStoragePoolRedundancyMode rMode = MsrHypervisorEngine.GetStoragePoolRedundancyMode(scopeId, grp.GroupName, pk);
+                if (rMode == MsrStoragePoolRedundancyMode.SingleHostOpenZfs) continue;
+
+                int rf = MsrStorageHaMirrorMath.GetReplicationFactor(rMode);
+                int activeShelves = 0;
+                int unwiredShelves = 0;
+                _haRackIdsScratch.Clear();
+                _haPowerFeedsScratch.Clear();
+
+                for (int mi = 0; mi < grp.Members.Count; mi++)
+                {
+                    MsrGroupMemberSnapshot gm = grp.Members[mi];
+                    MsrUnitSnapshot u = gm.Unit;
+                    if (u == null || u.Kind != MsrUnitKind.Storage2U) continue;
+                    string uPk = MsrStorageArrayMath.SanitizePoolName(u.ArrayPoolName);
+                    if (!string.Equals(uPk, pk, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (u.IsInMaintenance || u.IsDraining) continue;
+                    bool rackOk = gm.Rack != null && gm.Rack.IsOnline && !gm.Rack.IsHalted;
+                    if (!rackOk || u.ArrayHealth == MsrArrayHealth.Offline) continue;
+                    float effTb = u.ArrayUsableTb > 0.01f ? u.ArrayUsableTb : u.Specs.StorageTb;
+                    if (effTb <= 0.05f) continue;
+
+                    activeShelves++;
+                    if (gm.Rack != null && gm.Rack.ReferenceId != 0L)
+                        _haRackIdsScratch.Add(gm.Rack.ReferenceId);
+                    if (u.PowerFeedIndex > 0)
+                        _haPowerFeedsScratch.Add(u.PowerFeedIndex);
+                    else
+                        unwiredShelves++;
+                }
+
+                bool anyDegradedExtent = false;
+                if (contracts != null)
+                {
+                    for (int ci = 0; ci < contracts.Count && !anyDegradedExtent; ci++)
+                    {
+                        MsrActiveContract con = contracts[ci];
+                        if (con == null || !string.Equals(con.GroupName, grp.GroupName, StringComparison.OrdinalIgnoreCase)) continue;
+                        string cPk = MsrStorageArrayMath.SanitizePoolName(con.PreferredStoragePool);
+                        if (!string.Equals(cPk, pk, StringComparison.OrdinalIgnoreCase)) continue;
+                        for (int ei = 0; ei < con.VolumeExtents.Count; ei++)
+                        {
+                            MsrVolumeExtent ex = con.VolumeExtents[ei];
+                            if (ex.PrimaryDirtyGb > 0.05f || ex.Replica1DirtyGb > 0.05f || ex.Replica2DirtyGb > 0.05f ||
+                                (ex.ReplicaFlags & MsrVolumeExtent.FlagHealing) != 0 ||
+                                (rf >= 2 && ex.Replica1StorageRefId == 0L) ||
+                                (rf >= 3 && ex.Replica2StorageRefId == 0L))
+                            {
+                                anyDegradedExtent = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                MsrHaFaultDomainStatus fdStatus = MsrStorageHaMirrorMath.EvaluatePoolFaultDomainStatus(
+                    rMode, activeShelves, _haRackIdsScratch.Count, _haPowerFeedsScratch.Count, unwiredShelves);
+
+                if (fdStatus == MsrHaFaultDomainStatus.UnderReplicated || anyDegradedExtent)
+                {
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = MsrBottleneckSeverity.Warning,
+                        Category = MsrBottleneckCategory.SanStorageAndIo,
+                        SortScore = 78f,
+                        SiteNetworkId = siteId,
+                        BadgeText = "HA DEGRADED",
+                        BadgeColor = MsrImGuiStyle.StatusWarn,
+                        TargetLabel = poolTarget,
+                        Diagnosis = fdStatus == MsrHaFaultDomainStatus.UnderReplicated
+                            ? $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} has only {activeShelves}/{rf} online shelves — restore or add a 2U Storage Server to restore redundancy."
+                            : $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} is healing or running on reduced replica copies — avoid pulling healthy shelves until synced.",
+                        JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                        JumpSiteScopeId = scopeId,
+                        JumpGroupName = grp.GroupName,
+                        JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                        PrimaryActionLabel = "Storage"
+                    });
+                }
+                else if (fdStatus == MsrHaFaultDomainStatus.SingleRackRisk || fdStatus == MsrHaFaultDomainStatus.PartialSharedPower)
+                {
+                    bool singleRack = fdStatus == MsrHaFaultDomainStatus.SingleRackRisk;
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = MsrBottleneckSeverity.Advisory,
+                        Category = MsrBottleneckCategory.SanStorageAndIo,
+                        SortScore = 36f,
+                        SiteNetworkId = siteId,
+                        BadgeText = singleRack ? "HA RACK RISK" : "HA PWR RISK",
+                        BadgeColor = MsrImGuiStyle.AccentOrange,
+                        TargetLabel = poolTarget,
+                        Diagnosis = singleRack
+                            ? $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} shelves all share 1 physical 12U Rack — spread across {rf}+ Racks to survive a rack overheat or blackout."
+                            : $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} shelves share a single power grid ({_haPowerFeedsScratch.Count}/{rf} distinct PWR feeds) — wire racks to separate APC/Battery circuits.",
+                        JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                        JumpSiteScopeId = scopeId,
+                        JumpGroupName = grp.GroupName,
+                        JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                        PrimaryActionLabel = "Storage"
+                    });
+                }
             }
         }
 

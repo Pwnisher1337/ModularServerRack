@@ -246,11 +246,14 @@ namespace ModularServerRack.Simulation
             MsrResearchWorkerScheduler.FinalizeRdWorkerShutdownsAndIndices(buckets, dt);
             if (profOn) rdTicks += Stopwatch.GetTimestamp() - tRd;
 
-            // Pass D: Storage vMotion & Storage DRS strictly AFTER foreground VM/WAN/R&D LiveIoGbps is accumulated
-            // (eliminates 0.5 s feedback oscillation and guarantees background DRS moves use true spare zero-lag headroom!)
+            // Pass D: Storage vMotion, Storage DRS, Stage 2 ZFS Replication & Stage 3 Multi-Host HA Self-Healing
+            // strictly AFTER foreground VM/WAN/R&D LiveIoGbps is accumulated
+            // (eliminates 0.5 s feedback oscillation and guarantees background moves/replication use true spare zero-lag headroom!)
             long tSanMoves = profOn ? Stopwatch.GetTimestamp() : 0L;
             MsrStorageMigrationService.TickStorageVolumeMoves(buckets, _contractsByBucket, dt);
             MsrStorageDrsEngine.TickStorageDrs(buckets, _contractsByBucket, dt);
+            MsrStorageReplicationService.TickReplicationStreamsAndAutoFailover(buckets, _contractsByBucket, dt);
+            MsrStorageHaHealService.TickHaSelfHealingAndLanLatency(buckets, _contractsByBucket, dt);
             if (profOn) sanTicks += Stopwatch.GetTimestamp() - tSanMoves;
 
             // Enterprise SSD SMART TBW wear batch flush (every 5.0 s, zero-GC)
@@ -733,6 +736,20 @@ namespace ModularServerRack.Simulation
         public static MsrRaidMode GetStoragePoolVdevMode(long scopeId, string groupName, string poolName) =>
             MsrHypervisorContext.GetStoragePoolVdevMode(scopeId, groupName, poolName);
 
+        public static MsrStoragePoolRedundancyMode GetStoragePoolRedundancyMode(long scopeId, string groupName, string poolName) =>
+            MsrHypervisorContext.GetStoragePoolRedundancyMode(scopeId, groupName, poolName);
+
+        public static void GetStoragePoolReplicationConfig(
+            long scopeId, string groupName, string poolName,
+            out string replicaTargetStored, out int snapshotRpoSeconds, out bool autoFailover) =>
+            MsrHypervisorContext.GetStoragePoolReplicationConfig(scopeId, groupName, poolName, out replicaTargetStored, out snapshotRpoSeconds, out autoFailover);
+
+        public static bool IsPoolReplicaTarget(long scopeId, string groupName, string poolName) =>
+            MsrHypervisorContext.IsPoolReplicaTarget(scopeId, groupName, poolName);
+
+        public static MsrZpoolReplicationState FindReplicationState(long scopeId, string groupName, string primaryPoolName) =>
+            MsrHypervisorContext.FindReplicationState(scopeId, groupName, primaryPoolName);
+
         public static string GetGroupRdStoragePool(long scopeId, string groupName) =>
             MsrHypervisorContext.GetGroupRdStoragePool(scopeId, groupName);
 
@@ -746,9 +763,13 @@ namespace ModularServerRack.Simulation
             int contractId,
             out string feedback,
             MsrRaidMode vdevMode = MsrRaidMode.Raid5,
-            string destPoolName = null) =>
+            string destPoolName = null,
+            MsrStoragePoolRedundancyMode redundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs,
+            int snapshotRpoSeconds = 60,
+            bool autoFailoverEnabled = false) =>
             MsrStoragePoolService.ExecuteStoragePoolAction(
-                scopeId, groupName, op, poolName, policy, targetServers, contractId, out feedback, vdevMode, destPoolName);
+                scopeId, groupName, op, poolName, policy, targetServers, contractId, out feedback,
+                vdevMode, destPoolName, redundancyMode, snapshotRpoSeconds, autoFailoverEnabled);
 
         internal static bool HasStorageAllocatedVolumes(long storageRefId) =>
             MsrHypervisorContext.HasStorageAllocatedVolumes(storageRefId);

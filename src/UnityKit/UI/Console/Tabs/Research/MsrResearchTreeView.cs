@@ -50,11 +50,15 @@ namespace ModularServerRack.UI
             new GraphPlacement(MsrResearchNodeId.NetworkT3,     3, 2),
             new GraphPlacement(MsrResearchNodeId.NetworkT4,     3, 3),
 
-            // Row 4: Track 4 - MSR-VE Hypervisor Firmware
-            new GraphPlacement(MsrResearchNodeId.AutoDrs,       4, 0),
-            new GraphPlacement(MsrResearchNodeId.SanDedupT2,    4, 1),
-            new GraphPlacement(MsrResearchNodeId.SchedTuningT3, 4, 2),
-            new GraphPlacement(MsrResearchNodeId.TunnelCompT4,  4, 3),
+            // Row 4: Track 4A - MSR-VE Hypervisor Firmware
+            new GraphPlacement(MsrResearchNodeId.AutoDrs,            4, 0),
+            new GraphPlacement(MsrResearchNodeId.SanDedupT2,         4, 1),
+            new GraphPlacement(MsrResearchNodeId.SchedTuningT3,      4, 2),
+            new GraphPlacement(MsrResearchNodeId.TunnelCompT4,       4, 3),
+
+            // Row 5: Track 4B - Host-Level Storage HA Firmware (+ dashed Cross-Site DR ghost at Row 5, Col 3)
+            new GraphPlacement(MsrResearchNodeId.ZfsReplicationT2,   5, 1),
+            new GraphPlacement(MsrResearchNodeId.HaDistributedSanT3, 5, 2),
         };
 
         private static readonly string[] RowTitles =
@@ -63,7 +67,8 @@ namespace ModularServerRack.UI
             "2. CHASSIS",
             "3A. SAN",
             "3B. FABRIC",
-            "4. FIRMWARE"
+            "4A. HYPERVISOR",
+            "4B. STORAGE HA"
         };
 
         private static readonly string[] RowSubtitles =
@@ -72,7 +77,8 @@ namespace ModularServerRack.UI
             "4U & Blades",
             "Enterprise SSD",
             "LAN & WAN",
-            "Permanent ROI"
+            "Permanent ROI",
+            "Replication & RF=2/3"
         };
 
         private static readonly string[] ColHeaders =
@@ -364,7 +370,7 @@ namespace ModularServerRack.UI
 
             float teaserGapTop = Mathf.Ceil(lineH + 16f);
             float teaserH = Mathf.Max(82f, Mathf.Ceil(8f + (lineH + 4f) + 6f + lineH + 6f + lineH + 10f));
-            float mainRowsEndY = gridTopY + 5f * rowPitch - rowGap;
+            float mainRowsEndY = gridTopY + RowTitles.Length * rowPitch - rowGap;
             float teaserY = mainRowsEndY + teaserGapTop;
 
             float canvasW = padSide * 2f + 4f * cardW + 3f * colGap;
@@ -403,7 +409,7 @@ namespace ModularServerRack.UI
             }
 
             // Inline horizontal track lane headers (0 horizontal overhead so all 4 columns fit on 1080p!)
-            for (int r = 0; r < 5; r++)
+            for (int r = 0; r < RowTitles.Length; r++)
             {
                 float rowY = gridTopY + r * rowPitch;
                 Vector4 laneCol = GetRowAccent(r);
@@ -453,6 +459,10 @@ namespace ModularServerRack.UI
             // Dashed Ghost Box for T4+ Chassis Reserved (Row 1, Col 3)
             Vector2 ghostPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, 1, 3);
             DrawReservedGhostCard(dl, ghostPos, new Vector2(cardW, cardH));
+
+            // Dashed Ghost Box for Future Cross-Site Tunnel DR Replication (Row 5, Col 3)
+            Vector2 drGhostPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, 5, 3);
+            DrawCrossSiteDrGhostCard(dl, drGhostPos, new Vector2(cardW, cardH));
 
             // Pass 3: Upcoming Endgame Specialization Paths Teaser Track (Row 5)
             DrawEndgameTeaserTrack(dl, gridStartX, teaserY, cardW, teaserH, colGap, canvasW);
@@ -509,11 +519,11 @@ namespace ModularServerRack.UI
             Vector2 sPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, src.Row, src.Col);
             Vector2 dPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, dst.Row, dst.Col);
 
-            // Case A: Straight vertical cross-track pipe in same column (SiliconCpuT2 -> BladesT2, SiliconGpuT2 -> BladeGpuT2, SiliconT3 -> BladeHeavyT3).
-            // Offset right of the Row 1 "2. CHASSIS" chip so the vertical pipe runs completely unbroken!
+            // Case A: Straight vertical cross-track pipe in same column (SiliconCpuT2 -> BladesT2, SiliconGpuT2 -> BladeGpuT2,
+            // SiliconT3 -> BladeHeavyT3, SanDedupT2 -> ZfsReplicationT2, StorageT3 -> HaDistributedSanT3).
             if (src.Col == dst.Col && src.Row < dst.Row)
             {
-                float vx = sPos.x + cardW * (src.Col == 0 ? 0.80f : 0.50f);
+                float vx = sPos.x + cardW * (src.Col == 0 ? 0.80f : (dst.Row - src.Row > 1 ? 0.78f : 0.50f));
                 Vector2 a = new Vector2(vx, sPos.y + cardH);
                 Vector2 b = new Vector2(vx, dPos.y);
                 dl.AddCircleFilled(a, 2.6f, col, 8);
@@ -778,6 +788,32 @@ namespace ModularServerRack.UI
             dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l1).x) * 0.5f, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), l1);
             dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l2).x) * 0.5f, y + lineH + 5f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), l2);
             dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l3).x) * 0.5f, y + lineH * 2f + 11f), MsrImGuiStyle.WithAlpha(MsrImGuiStyle.GetTierVec(4), 0.85f), l3);
+        }
+
+        private void DrawCrossSiteDrGhostCard(ImDrawListPtr dl, Vector2 pos, Vector2 size)
+        {
+            ImGui.SetCursorScreenPos(pos);
+            ImGui.InvisibleButton("##RdT4CrossSiteDrGhost", size);
+            bool hovered = ImGui.IsItemHovered();
+            if (hovered)
+                MsrImGuiWidgets.SetHoverHint("Planned T4 Firmware: Cross-Site Firewall Tunnel DR Replication — replicate zpools asynchronously across remote Sites.", MsrHintTone.Info, "COMING SOON");
+
+            Vector2 max = pos + size;
+            dl.AddRectFilled(pos, max, MsrImGuiStyle.WithAlpha(hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.ChildBg, hovered ? 0.60f : 0.35f), 6f);
+            DrawDashedRect(dl, pos, max, MsrImGuiStyle.WithAlpha(hovered ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted, hovered ? 0.78f : 0.45f), 7f, 5f, 1.2f);
+
+            float lineH = MsrImGuiWidgets.LineHeight;
+            float maxTextW = size.x - 20f;
+            float blockH = lineH * 3f + 12f;
+            float y = pos.y + Mathf.Max(10f, (size.y - blockH) * 0.5f);
+
+            string l1 = MsrImGuiWidgets.TruncateToWidth("FW T4 · PLANNED", maxTextW);
+            string l2 = MsrImGuiWidgets.TruncateToWidth("Cross-Site Tunnel DR", maxTextW);
+            string l3 = MsrImGuiWidgets.TruncateToWidth("(Future Expansion)", maxTextW);
+
+            dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l1).x) * 0.5f, y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted), l1);
+            dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l2).x) * 0.5f, y + lineH + 5f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), l2);
+            dl.AddText(new Vector2(pos.x + (size.x - ImGui.CalcTextSize(l3).x) * 0.5f, y + lineH * 2f + 11f), MsrImGuiStyle.WithAlpha(MsrImGuiStyle.AccentCyan, 0.85f), l3);
         }
 
         private void DrawEndgameTeaserTrack(
@@ -1757,6 +1793,8 @@ namespace ModularServerRack.UI
                 case 1:  return MsrImGuiStyle.AccentOrange;
                 case 2:  return MsrImGuiStyle.UnitStorage;
                 case 3:  return MsrImGuiStyle.UnitNetwork;
+                case 4:  return MsrImGuiStyle.AccentCyan;
+                case 5:  return MsrImGuiStyle.UnitStorage;
                 default: return MsrImGuiStyle.AccentCyan;
             }
         }

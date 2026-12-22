@@ -21,7 +21,8 @@ namespace ModularServerRack.UI
             All = 0,
             StripeOnly = 1,
             Issues = 2,
-            Maintenance = 3
+            Maintenance = 3,
+            Protected = 4
         }
 
         private enum StorageGroupMode : byte
@@ -46,6 +47,7 @@ namespace ModularServerRack.UI
             public float MoveRateGBps;
             public string MovingToPoolDisplay;
             public bool NeedsResync;
+            public bool AwaitingReplicaFailover;
             public bool IsQuiesced;
         }
 
@@ -92,6 +94,27 @@ namespace ModularServerRack.UI
             public bool HasInitializingVdev;
             public bool HasUnderWidthVdev;
             public bool HasAlert;
+
+            // Stage 2 (ZFS Replication) & Stage 3 (Multi-Host HA RF=2/RF=3) telemetry
+            public MsrStoragePoolRedundancyMode RedundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+            public string ReplicaTargetStored = string.Empty;
+            public int SnapshotRpoSeconds = 60;
+            public bool AutoFailoverEnabled;
+            public bool IsReplicaTarget;
+            public float ReplicaReservedTb;
+            public MsrZpoolReplicationState ReplicationState;
+            public int DistinctRackCount;
+            public int DistinctWiredPowerFeedCount;
+            public int UnwiredShelfCount;
+            public MsrHaFaultDomainStatus HaFaultStatus = MsrHaFaultDomainStatus.SingleHost;
+            public int HealingHaCopyCount;
+            public int MissingHaCopyCount;
+            public float HaDirtyGbSum;
+            public bool HasAwaitingReplicaFailover;
+            public bool HasFaultedOrOfflineWorkload;
+            public readonly List<PoolBucket> IncomingReplicaSources = new List<PoolBucket>(4);
+
+            public float MovableLiveTb => Zvols.Count > 0 ? Mathf.Max(0f, LiveTb - ReplicaReservedTb) : 0f;
         }
 
         private sealed class RackBucket
@@ -110,6 +133,8 @@ namespace ModularServerRack.UI
         private readonly List<MsrGroupMemberSnapshot> _healthySiblings = new List<MsrGroupMemberSnapshot>(16);
         private readonly HashSet<long> _selectedBatchIds = new HashSet<long>();
         private readonly HashSet<long> _vdevCountScratch = new HashSet<long>();
+        private readonly HashSet<long> _domainRackScratch = new HashSet<long>();
+        private readonly HashSet<int> _domainPowerScratch = new HashSet<int>();
         private readonly List<long> _batchRefIdScratch = new List<long>(24);
         private readonly List<MsrStorageServer> _batchSrvScratch = new List<MsrStorageServer>(24);
 
@@ -126,6 +151,7 @@ namespace ModularServerRack.UI
 
         private readonly MsrTableColumn[] _serverCols = new MsrTableColumn[9];
         private readonly MsrTableColumn[] _zvolCols = new MsrTableColumn[5];
+        private readonly MsrTableColumn[] _replInCols = new MsrTableColumn[5];
         private readonly MsrAction[] _rowActions = new MsrAction[6];
 
         private readonly byte[] _bayTierScratch = new byte[8];
@@ -152,6 +178,7 @@ namespace ModularServerRack.UI
         private int _pendingOpenDrainPoolIdx = -1;
         private int _pendingOpenTopoPoolIdx = -1;
         private int _pendingOpenMorePoolIdx = -1;
+        private int _pendingOpenReplPoolIdx = -1;
         private string _pendingCreatedToast;
         private Vector4 _pendingToastCol = MsrImGuiStyle.StatusOk;
 
@@ -176,6 +203,7 @@ namespace ModularServerRack.UI
             _pendingOpenDrainPoolIdx = -1;
             _pendingOpenTopoPoolIdx = -1;
             _pendingOpenMorePoolIdx = -1;
+            _pendingOpenReplPoolIdx = -1;
             _pendingCreatedToast = null;
             _groupMode = StorageGroupMode.ByPool;
             _filter = StorageFilterKind.All;
@@ -283,6 +311,7 @@ namespace ModularServerRack.UI
             {
                 if (ctx.ZpoolCreatePopup.IsOpen) ctx.ZpoolCreatePopup.Close();
                 if (ctx.ZpoolTopologyPopup.IsOpen) ctx.ZpoolTopologyPopup.Close();
+                if (ctx.ZpoolReplicationPopup.IsOpen) ctx.ZpoolReplicationPopup.Close();
             }
 
             _storageMembers.Clear();
@@ -431,18 +460,59 @@ namespace ModularServerRack.UI
                 return;
             }
 
+            int protectedShelfCount = 0;
+            for (int i = 0; i < _storageMembers.Count; i++)
+            {
+                if (IsShelfInProtectedPool(snap.ScopeId, grp.GroupName, _storageMembers[i].Unit))
+                    protectedShelfCount++;
+            }
+
             if (_filter == StorageFilterKind.StripeOnly && stripeOnlyCount == 0) _filter = StorageFilterKind.All;
             else if (_filter == StorageFilterKind.Issues && issueCount == 0) _filter = StorageFilterKind.All;
             else if (_filter == StorageFilterKind.Maintenance && maintCount == 0) _filter = StorageFilterKind.All;
+            else if (_filter == StorageFilterKind.Protected && protectedShelfCount == 0) _filter = StorageFilterKind.All;
 
-            BuildFilteredMembers();
+            BuildFilteredMembers(snap.ScopeId, grp.GroupName);
             BuildPoolBuckets(snap, grp);
             BuildRackBuckets(snap);
+
+            int haPoolCount = 0;
+            int replPrimaryPoolCount = 0;
+            int replBackupPoolCount = 0;
+            int awaitingFailoverPoolCount = 0;
+            float haAdjustedLiveTb = 0f;
+            float haAdjustedAllocTb = 0f;
+            for (int pi = 0; pi < _poolBuckets.Count; pi++)
+            {
+                PoolBucket pb = _poolBuckets[pi];
+                haAdjustedLiveTb += pb.LiveTb;
+                haAdjustedAllocTb += pb.ReservedTb;
+                if (pb.RedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs) haPoolCount++;
+                if (!string.IsNullOrEmpty(pb.ReplicaTargetStored)) replPrimaryPoolCount++;
+                if (pb.IsReplicaTarget) replBackupPoolCount++;
+                if (pb.HasAwaitingReplicaFailover) awaitingFailoverPoolCount++;
+            }
+            if (_poolBuckets.Count > 0)
+            {
+                dispLiveTb = haAdjustedLiveTb;
+                dispAllocTb = haAdjustedAllocTb;
+                clusterPhysFrac = grp.OnlineStorageTb > 0.01f ? (dispLiveTb / grp.OnlineStorageTb) : 0f;
+                overReserved = virtCapTb > 0.1f && dispAllocTb > virtCapTb + 0.1f;
+            }
 
             int totalZvolCount = _distinctZvolCount;
 
             // 4-Card OpenZFS KPI Strip
-            string healthSub = grp.OfflineArrayCount > 0 ? $"{grp.OfflineArrayCount} offline: swap SSDs"
+            string drSummary = (haPoolCount > 0 && replPrimaryPoolCount > 0)
+                ? $"{haPoolCount} HA · {replPrimaryPoolCount} Repl -> {replBackupPoolCount} Bkp"
+                : haPoolCount > 0
+                    ? $"{haPoolCount} HA zpool{(haPoolCount == 1 ? "" : "s")} · All healthy"
+                    : replPrimaryPoolCount > 0
+                        ? $"{replPrimaryPoolCount} Replicated -> {replBackupPoolCount} Bkp"
+                        : $"{_totalDefinedPoolCount} zpool{(_totalDefinedPoolCount == 1 ? "" : "s")} · All healthy";
+
+            string healthSub = awaitingFailoverPoolCount > 0 ? $"{awaitingFailoverPoolCount} awaiting replica failover"
+                             : grp.OfflineArrayCount > 0 ? $"{grp.OfflineArrayCount} offline: swap SSDs"
                              : initVdevCount > 0 ? $"{initVdevCount} formatting"
                              : grp.RebuildingArrayCount > 0 ? $"{grp.RebuildingArrayCount} resilvering"
                              : grp.DegradedArrayCount > 0 ? $"{grp.DegradedArrayCount} degraded: swap SSD"
@@ -450,8 +520,8 @@ namespace ModularServerRack.UI
                              : failedSsdCount > 0 ? $"{failedSsdCount} dead SSD{(failedSsdCount == 1 ? "" : "s")}: replace"
                              : maintCount > 0 ? $"{maintCount} in maintenance"
                              : grp.HasUnprotectedJbodOnly ? "Stripe: no redundancy"
-                             : $"{_totalDefinedPoolCount} zpool{(_totalDefinedPoolCount == 1 ? "" : "s")} · All healthy";
-            Vector4 healthCol = grp.OfflineArrayCount > 0 ? MsrImGuiStyle.StatusErr
+                             : drSummary;
+            Vector4 healthCol = (awaitingFailoverPoolCount > 0 || grp.OfflineArrayCount > 0) ? MsrImGuiStyle.StatusErr
                               : (grp.DegradedArrayCount > 0 || grp.HasUnprotectedJbodOnly || grp.EvictedDriveCount > 0 || failedSsdCount > 0) ? MsrImGuiStyle.StatusWarn
                               : (initVdevCount > 0 || grp.RebuildingArrayCount > 0) ? MsrImGuiStyle.AccentCyan
                               : MsrImGuiStyle.StatusOk;
@@ -486,91 +556,75 @@ namespace ModularServerRack.UI
                 : $"On {grp.OnlineActiveStorageCount} active shel{(grp.OnlineActiveStorageCount == 1 ? "f" : "ves")}";
             Vector4 volCol = MsrImGuiStyle.AccentCyan;
 
-            bool showSelectionFooter = !ctx.ViewOnly && _storageMembers.Count > 0;
-            float footerH = showSelectionFooter ? (MsrImGuiWidgets.FrameHeight + 18f) : 0f;
-            float scrollBodyH = showSelectionFooter
-                ? Mathf.Max(180f, ImGui.GetContentRegionAvail().y - footerH - 6f)
-                : 0f;
-
-            bool openedBody = !showSelectionFooter || ImGui.BeginChild("##VeStorBodyScroll", new Vector2(0f, scrollBodyH), false);
-            if (openedBody)
+            float kpiTextW = (ImGui.GetContentRegionAvail().x - 30f) / 4f - 28f;
+            if (ImGui.CalcTextSize(healthSub).x > kpiTextW)
             {
-                float kpiTextW = (ImGui.GetContentRegionAvail().x - 30f) / 4f - 28f;
-                if (ImGui.CalcTextSize(healthSub).x > kpiTextW)
-                {
-                    int cut = healthSub.IndexOf(':');
-                    if (grp.HasUnprotectedJbodOnly && healthSub.StartsWith("Stripe", StringComparison.Ordinal)) healthSub = "No redundancy";
-                    else if (cut > 0) healthSub = healthSub.Substring(0, cut);
-                    else if (healthSub.EndsWith("All healthy", StringComparison.Ordinal)) healthSub = "All healthy";
-                }
-                if (ImGui.CalcTextSize(capSub).x > kpiTextW)
-                    capSub = effFull ? (fullShelfCount > 0 ? $"{fullShelfCount} full shel{(fullShelfCount == 1 ? "f" : "ves")}" : "Full")
-                           : overReserved ? "Over-reserved"
-                           : effHigh ? "Low space"
-                           : $"Res {dispAllocTb:F0}/{virtCapTb:F0} TB";
-                if (movingServerCount > 0 && ImGui.CalcTextSize(volSub).x > kpiTextW)
-                    volSub = $"{movingServerCount} shel{(movingServerCount == 1 ? "f" : "ves")} moving";
+                int cut = healthSub.IndexOf(':');
+                if (grp.HasUnprotectedJbodOnly && healthSub.StartsWith("Stripe", StringComparison.Ordinal)) healthSub = "No redundancy";
+                else if (cut > 0) healthSub = healthSub.Substring(0, cut);
+                else if (healthSub.EndsWith("All healthy", StringComparison.Ordinal)) healthSub = "All healthy";
+            }
+            if (ImGui.CalcTextSize(capSub).x > kpiTextW)
+                capSub = effFull ? (fullShelfCount > 0 ? $"{fullShelfCount} full shel{(fullShelfCount == 1 ? "f" : "ves")}" : "Full")
+                       : overReserved ? "Over-reserved"
+                       : effHigh ? "Low space"
+                       : $"Res {dispAllocTb:F0}/{virtCapTb:F0} TB";
+            if (movingServerCount > 0 && ImGui.CalcTextSize(volSub).x > kpiTextW)
+                volSub = $"{movingServerCount} shel{(movingServerCount == 1 ? "f" : "ves")} moving";
 
-                MsrImGuiWidgets.KpiStrip(
-                    new MsrKpiItem("SHELF HEALTH", $"{grp.ProtectedStorageCount}/{grp.OnlineStorageCount} Protected", healthSub, healthCol),
-                    new MsrKpiItem("WRITTEN / USABLE", $"{MsrHardwareSpecs.FormatStorageTb(dispLiveTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}", capSub, capCol),
-                    new MsrKpiItem("THROUGHPUT", $"{sumLiveIo:F1} / {grp.OnlineStorageThroughputGbps:F1} GB/s", ioSub, ioCol),
-                    new MsrKpiItem("ZVOLS", $"{totalZvolCount} stored", volSub, volCol));
+            MsrImGuiWidgets.KpiStrip(
+                new MsrKpiItem("SHELF HEALTH", $"{grp.ProtectedStorageCount}/{grp.OnlineStorageCount} Protected", healthSub, healthCol),
+                new MsrKpiItem("WRITTEN / USABLE", $"{MsrHardwareSpecs.FormatStorageTb(dispLiveTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}", capSub, capCol),
+                new MsrKpiItem("THROUGHPUT", $"{sumLiveIo:F1} / {grp.OnlineStorageThroughputGbps:F1} GB/s", ioSub, ioCol),
+                new MsrKpiItem("ZVOLS", $"{totalZvolCount} stored", volSub, volCol));
 
-                ImGui.Spacing();
+            ImGui.Spacing();
 
-                // Grouping (By zpool / Flat / By Rack) + Filter Chips + '+ New zpool' + Expand/Collapse
-                DrawGroupingAndFilterToolbar(ctx, snap, anchorRack, grp, stripeOnlyCount, issueCount, maintCount, ref feedback);
+            // Grouping (By zpool / Flat / By Rack) + Filter Chips + Stationary 'Selected (N)...' + '+ New zpool' + Expand/Collapse
+            DrawGroupingAndFilterToolbar(ctx, snap, anchorRack, grp, thin, stripeOnlyCount, issueCount, maintCount, protectedShelfCount, ref feedback);
 
-                ImGui.Spacing();
+            ImGui.Spacing();
 
-                // OpenZFS Pools / Flat VDEVs / By Rack (with inline 8-Bay NVMe Drawer right under the owning pool/rack!)
-                bool drewDrawerInline = false;
-                if (_filteredMembers.Count == 0 && _filter != StorageFilterKind.All)
+            // OpenZFS Pools / Flat VDEVs / By Rack (with inline 8-Bay NVMe Drawer right under the owning pool/rack!)
+            bool drewDrawerInline = false;
+            if (_filteredMembers.Count == 0 && _filter != StorageFilterKind.All)
+            {
+                if (MsrKit.DataTableEmpty(
+                        "No VDEV Shelves match active filter",
+                        "Switch back to 'All' to view every 2U VDEV Storage Shelf in this cluster.",
+                        "Show All VDEVs",
+                        MsrTone.Info))
                 {
-                    if (MsrKit.DataTableEmpty(
-                            "No VDEV Shelves match active filter",
-                            "Switch back to 'All' to view every 2U VDEV Storage Shelf in this cluster.",
-                            "Show All VDEVs",
-                            MsrTone.Info))
-                    {
-                        _filter = StorageFilterKind.All;
-                    }
-                }
-                else if (_groupMode == StorageGroupMode.ByPool)
-                {
-                    drewDrawerInline = DrawByZpoolGroups(ctx, snap, anchorRack, grp, thin, ref feedback);
-                }
-                else if (_groupMode == StorageGroupMode.Flat)
-                {
-                    DrawVdevShelvesTable(ctx, anchorRack, grp, thin, _filteredMembers, "flat", hideRackInLabel: false, showPoolTag: _totalDefinedPoolCount > 1, ref feedback);
-                }
-                else
-                {
-                    drewDrawerInline = DrawByRackGroups(ctx, snap, anchorRack, grp, thin, ref feedback);
-                }
-
-                // Fallback: render selected 8-Bay NVMe Drawer below flat table or if its pool/rack was collapsed
-                if (!drewDrawerInline)
-                {
-                    MsrGroupMemberSnapshot selectedMember = FindStorageMemberByRefId(_selectedStorageRefId);
-                    if (selectedMember != null)
-                    {
-                        ImGui.Spacing();
-                        if (_scrollToDrawerPending)
-                        {
-                            ImGui.SetScrollHereY(0.22f);
-                            _scrollToDrawerPending = false;
-                        }
-                        DrawVdevShelfDrawer(ctx, snap, anchorRack, grp, selectedMember, thin, ref feedback);
-                    }
+                    _filter = StorageFilterKind.All;
                 }
             }
-            if (showSelectionFooter)
+            else if (_groupMode == StorageGroupMode.ByPool)
             {
-                ImGui.EndChild();
-                ImGui.Spacing();
-                DrawSelectionActionFooter(ctx, snap, anchorRack, grp, thin, ref feedback);
+                drewDrawerInline = DrawByZpoolGroups(ctx, snap, anchorRack, grp, thin, ref feedback);
+            }
+            else if (_groupMode == StorageGroupMode.Flat)
+            {
+                DrawVdevShelvesTable(ctx, anchorRack, grp, thin, _filteredMembers, "flat", hideRackInLabel: false, showPoolTag: _totalDefinedPoolCount > 1, ref feedback);
+            }
+            else
+            {
+                drewDrawerInline = DrawByRackGroups(ctx, snap, anchorRack, grp, thin, ref feedback);
+            }
+
+            // Fallback: render selected 8-Bay NVMe Drawer below flat table or if its pool/rack was collapsed
+            if (!drewDrawerInline)
+            {
+                MsrGroupMemberSnapshot selectedMember = FindStorageMemberByRefId(_selectedStorageRefId);
+                if (selectedMember != null)
+                {
+                    ImGui.Spacing();
+                    if (_scrollToDrawerPending)
+                    {
+                        ImGui.SetScrollHereY(0.22f);
+                        _scrollToDrawerPending = false;
+                    }
+                    DrawVdevShelfDrawer(ctx, snap, anchorRack, grp, selectedMember, thin, ref feedback);
+                }
             }
         }
 
@@ -582,9 +636,11 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap,
             MsrRack12U anchorRack,
             MsrGroupSnapshot grp,
+            float thin,
             int stripeOnlyCount,
             int issueCount,
             int maintCount,
+            int protectedShelfCount,
             ref MsrTimedBanner feedback)
         {
             float sp = ImGui.GetStyle().ItemSpacing.x;
@@ -626,28 +682,48 @@ namespace ModularServerRack.UI
                     _filter = _filter == StorageFilterKind.Maintenance ? StorageFilterKind.All : StorageFilterKind.Maintenance;
             }
 
-            bool showNewPool = !ctx.ViewOnly;
+            if (protectedShelfCount > 0)
+            {
+                ImGui.SameLine(0f, sp);
+                if (MsrNav.FilterChip($"DR / HA ({protectedShelfCount})##VeStorFProt_{grp.GroupName}", _filter == StorageFilterKind.Protected))
+                    _filter = _filter == StorageFilterKind.Protected ? StorageFilterKind.All : StorageFilterKind.Protected;
+            }
+
+            // Count currently ticked visible shelves for the stationary 'Selected (N)...' button
+            _batchScopeMembers.Clear();
+            for (int i = 0; i < _filteredMembers.Count; i++)
+            {
+                if (_selectedBatchIds.Contains(_filteredMembers[i].Unit.ReferenceId))
+                    _batchScopeMembers.Add(_filteredMembers[i]);
+            }
+            int checkedCount = _batchScopeMembers.Count;
+
+            bool showControls = !ctx.ViewOnly;
             bool showExpCol = (_groupMode == StorageGroupMode.ByPool && _poolBuckets.Count >= 2) ||
                               (_groupMode == StorageGroupMode.ByRack && _rackBuckets.Count >= 2);
-            if (!showNewPool && !showExpCol) return;
+            if (!showControls && !showExpCol) return;
 
+            string selBtnText = $"Selected ({checkedCount})...";
+            string selBtnLbl = $"{selBtnText}##VeStorSelMenu_{grp.GroupName}";
             string newPoolLbl = $"+ New zpool##VeStorNewPool_{grp.GroupName}";
             const string expText = "Expand All", colText = "Collapse All";
             string expLbl = $"{expText}##VeStorExp_{grp.GroupName}";
             string colLbl = $"{colText}##VeStorCol_{grp.GroupName}";
 
-            // Width left on the chip row (the cursor is already on the next line, so measure from the last chip)
+            // Fixed button width so ticking/unticking shelves NEVER shifts any toolbar button horizontally!
             float rowLeftW = ImGui.GetCursorScreenPos().x + ImGui.GetContentRegionAvail().x - ImGui.GetItemRectMax().x -
                              ImGui.GetStyle().ItemSpacing.x - 6f;
-            float newPoolW = showNewPool ? NaturalButtonWidth("+ New zpool") : 0f;
+            float selBtnW = showControls ? NaturalButtonWidth("Selected (99)...") : 0f;
+            float newPoolW = showControls ? NaturalButtonWidth("+ New zpool") : 0f;
+            float ctrlW = showControls ? (selBtnW + sp + newPoolW) : 0f;
             float expW = showExpCol ? NaturalButtonWidth(expText) : 0f;
             float colW = showExpCol ? NaturalButtonWidth(colText) : 0f;
-            float btnGap = showNewPool && showExpCol ? sp : 0f;
+            float btnGap = showControls && showExpCol ? sp : 0f;
 
             // Tight: one button that expands when anything is collapsed, otherwise collapses
-            bool singleExpCol = showExpCol && newPoolW + btnGap + expW + sp + colW > rowLeftW;
+            bool singleExpCol = showExpCol && ctrlW + btnGap + expW + sp + colW > rowLeftW;
             bool anyCollapsed = _groupMode == StorageGroupMode.ByPool ? _collapsedPoolKeys.Count > 0 : _collapsedRackIds.Count > 0;
-            float rightW = newPoolW + btnGap + (!showExpCol ? 0f : singleExpCol ? Mathf.Max(expW, colW) : expW + sp + colW);
+            float rightW = ctrlW + btnGap + (!showExpCol ? 0f : singleExpCol ? Mathf.Max(expW, colW) : expW + sp + colW);
 
             if (rightW <= rowLeftW)
             {
@@ -656,16 +732,18 @@ namespace ModularServerRack.UI
             }
 
             bool drewRight = false;
-            if (showNewPool)
+            if (showControls)
             {
+                DrawStationarySelectedMenuButton(ctx, snap, anchorRack, grp, thin, selBtnLbl, selBtnW, checkedCount, ref feedback);
+                ImGui.SameLine(0f, sp);
                 if (ctx.ControlButton(newPoolLbl, MsrImGuiStyle.ToneOk))
                 {
-                    OpenCreateZpoolModal(ctx, snap, grp, _selectedBatchIds.Count > 0 ? _selectedBatchIds : null);
+                    OpenCreateZpoolModal(ctx, snap, grp, checkedCount > 0 ? _selectedBatchIds : null);
                 }
                 if (ImGui.IsItemHovered())
                 {
-                    string hint = _selectedBatchIds.Count > 0
-                        ? $"Open the Create OpenZFS Pool dialog (pre-selecting empty checked VDEV shelves)."
+                    string hint = checkedCount > 0
+                        ? "Open the Create OpenZFS Pool dialog (pre-selecting empty checked VDEV shelves)."
                         : "Open the Create OpenZFS Pool dialog to configure pool name, VDEV topology, and optional empty VDEV shelves.";
                     MsrImGuiWidgets.SetHoverHint(hint, MsrHintTone.Info, "ZFS POOL");
                 }
@@ -747,7 +825,7 @@ namespace ModularServerRack.UI
         }
 
         // =====================================================================
-        // DOCKED BOTTOM SELECTION ACTION FOOTER (Pinned, Zero Shift, Cleanly Grouped)
+        // STATIONARY TOP-TOOLBAR 'Selected (N)...' ACTION MENU (Zero Bottom Bar)
         // =====================================================================
         private void SelectAllVisibleShelves()
         {
@@ -755,23 +833,44 @@ namespace ModularServerRack.UI
                 _selectedBatchIds.Add(_filteredMembers[i].Unit.ReferenceId);
         }
 
-        private void DrawSelectionActionFooter(
+        private void DrawStationarySelectedMenuButton(
             MsrConsoleContext ctx,
             MsrNetworkSnapshot snap,
             MsrRack12U anchorRack,
             MsrGroupSnapshot grp,
             float thinRatio,
+            string btnLabel,
+            float fixedBtnW,
+            int scopeCount,
             ref MsrTimedBanner feedback)
         {
-            _batchScopeMembers.Clear();
-            for (int i = 0; i < _filteredMembers.Count; i++)
+            const string menuPopId = "##VeStorSelectedActionsPop";
+            bool hasChecked = scopeCount > 0;
+
+            Vector2 btnPos = ImGui.GetCursorScreenPos();
+            if (!hasChecked) ImGui.BeginDisabled(true);
+            if (MsrImGuiWidgets.Button(btnLabel, hasChecked ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark, minWidth: fixedBtnW) && hasChecked)
+                ImGui.OpenPopup(menuPopId);
+            if (!hasChecked) ImGui.EndDisabled();
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
             {
-                if (_selectedBatchIds.Contains(_filteredMembers[i].Unit.ReferenceId))
-                    _batchScopeMembers.Add(_filteredMembers[i]);
+                MsrImGuiWidgets.SetHoverHint(
+                    hasChecked
+                        ? $"{scopeCount} shelf(s) ticked — click for Move to zpool, Maintain/Resume, Hot spares, or Clear."
+                        : "Tick shelf checkboxes below to move shelves, set hot spares, or enter maintenance together.",
+                    MsrHintTone.Info, "SELECTED SHELVES");
             }
 
-            int scopeCount = _batchScopeMembers.Count;
-            bool hasChecked = scopeCount > 0;
+            ImGui.SetNextWindowPos(btnPos + new Vector2(fixedBtnW, MsrImGuiWidgets.FrameHeight + 4f), ImGuiCond.Appearing, new Vector2(1f, 0f));
+            if (!ImGui.BeginPopup(menuPopId))
+                return;
+
+            if (scopeCount == 0)
+            {
+                ImGui.CloseCurrentPopup();
+                ImGui.EndPopup();
+                return;
+            }
 
             int autoSpareEligible = 0;
             int clearSpareEligible = 0;
@@ -779,7 +878,6 @@ namespace ModularServerRack.UI
             int resumeEligible = 0;
             int emptyMovableCount = 0;
             int drainMoveEligibleCount = 0;
-            int blockedNoRoomCount = 0;
             float selectedUsableTb = 0f;
             float selectedWrittenTb = 0f;
 
@@ -788,7 +886,8 @@ namespace ModularServerRack.UI
                 MsrUnitSnapshot u = _batchScopeMembers[i].Unit;
                 CountHealthyBaysFromSnapshot(u);
 
-                float effU = u.ArrayUsableTb > 0.01f ? u.ArrayUsableTb : u.Specs.StorageTb;
+                bool isFmt = u.ArrayRebuildingBayIndex == MsrStorageArrayState.VdevFormatInitIndex;
+                float effU = u.ArrayUsableTb > 0.01f || u.ArrayHealth == MsrArrayHealth.Offline || isFmt ? u.ArrayUsableTb : u.Specs.StorageTb;
                 selectedUsableTb += effU;
                 selectedWrittenTb += u.ArrayLiveUsedTb;
 
@@ -815,281 +914,149 @@ namespace ModularServerRack.UI
                     emptyMovableCount++;
                 else if (CanDrainVdevIntoOwnPool(u, out _, out _))
                     drainMoveEligibleCount++;
-                else
-                    blockedNoRoomCount++;
             }
 
             int totalMovableCount = emptyMovableCount + drainMoveEligibleCount;
-            bool canMoveAnyToPool = hasChecked && totalMovableCount > 0;
-            bool canEditSpares = hasChecked && (autoSpareEligible > 0 || clearSpareEligible > 0);
+            MsrImGuiWidgets.TextColored(
+                MsrImGuiStyle.AccentCyan,
+                $"{scopeCount} selected · {MsrHardwareSpecs.FormatStorageTb(selectedWrittenTb)} / {MsrHardwareSpecs.FormatStorageTb(selectedUsableTb)}");
+            ImGui.Separator();
 
-            MsrTimedBanner localFeedback = feedback;
-            Vector4 barAccent = hasChecked ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.BorderSubtle;
-            Vector4 barBorder = hasChecked ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.BorderSubtle;
-            bool batchDrainHovered = false;
-
-            const string selAllLbl = "Select all##BatchSelAll";
-            const string deselLbl = "Clear##BatchSelClr";
-            const string sparesBtnLbl = "Hot spares...##BatchSparesBtn";
-            const string drainBtnLbl = "Maintain##BatchDrain";
-            const string resumeBtnLbl = "Resume##BatchResume";
-            const string poolBtnLbl = "Move to zpool...##BatchPoolBtn";
-            const string sparesPopId = "##VeStorBatchSparesPop";
-            const string poolPopId = "##VeStorBatchPoolPop";
-
-            MsrImGuiWidgets.FramedCard(
-                $"VeStorSelectionFooter_{grp.GroupName}",
-                MsrImGuiStyle.CardBg,
-                barBorder,
-                barAccent,
-                3.5f,
-                padR =>
+            // 1. Move to zpool submenu
+            if (ImGui.BeginMenu(totalMovableCount > 0 ? $"Move to zpool ({totalMovableCount}/{scopeCount})##sel_mv" : "Move to zpool (blocked)##sel_mv", totalMovableCount > 0))
+            {
+                int emptyNotDefaultCnt = 0, drainNotDefaultCnt = 0, blockedNotDefaultCnt = 0;
+                for (int i = 0; i < scopeCount; i++)
                 {
-                    float rowAvailW = Mathf.Max(220f, ImGui.GetContentRegionAvail().x - padR);
-                    Vector2 rowOrigin = ImGui.GetCursorScreenPos();
-                    const float btnGap = 5f;
-                    bool canSelectMore = scopeCount < _filteredMembers.Count;
+                    MsrUnitSnapshot su = _batchScopeMembers[i].Unit;
+                    if (MsrStorageArrayMath.IsDefaultPoolName(su.ArrayPoolName)) continue;
+                    if (!HasVdevHostedData(su)) emptyNotDefaultCnt++;
+                    else if (CanDrainVdevIntoOwnPool(su, out _, out _)) drainNotDefaultCnt++;
+                    else blockedNotDefaultCnt++;
+                }
+                bool allDefault = (emptyNotDefaultCnt + drainNotDefaultCnt) == 0;
+                string defItemLbl = allDefault
+                    ? $"{MsrStorageArrayMath.DefaultPoolLabel} (already here)##bp_def"
+                    : FormatBatchPoolMoveLabel(MsrStorageArrayMath.DefaultPoolLabel, emptyNotDefaultCnt, drainNotDefaultCnt, blockedNotDefaultCnt) + "##bp_def";
+                if (allDefault) ImGui.BeginDisabled(true);
+                if (ImGui.Selectable(defItemLbl, false) && !allDefault)
+                {
+                    CollectMovableOrDrainableBatchScopeRefIds(string.Empty);
+                    MsrRaidMode defTopo = MsrHypervisorEngine.GetStoragePoolVdevMode(snap.ScopeId, grp.GroupName, string.Empty);
+                    MsrStoragePoolOp op = drainNotDefaultCnt > 0 ? MsrStoragePoolOp.DrainAndMoveServersToPool : MsrStoragePoolOp.AssignServersToPool;
+                    string msg = drainNotDefaultCnt > 0
+                        ? $"Emptying {drainNotDefaultCnt} shelf(s), then they join {MsrStorageArrayMath.DefaultPoolLabel}."
+                        : $"Moved {emptyNotDefaultCnt} empty VDEV Shelf(s) into {MsrStorageArrayMath.DefaultPoolLabel}.";
+                    DispatchStoragePoolOp(ctx, snap, anchorRack, grp.GroupName, op, string.Empty, defTopo, _batchRefIdScratch, 0, msg, MsrImGuiStyle.AccentCyan, ref feedback);
+                    ImGui.CloseCurrentPopup();
+                }
+                if (allDefault) ImGui.EndDisabled();
 
-                    // Nothing selected: one quiet line in the same height, so ticking a shelf never moves the page
-                    if (!hasChecked)
+                for (int pi = 0; pi < _knownCustomPools.Count; pi++)
+                {
+                    string cPool = _knownCustomPools[pi];
+                    int emptyNotInThisCnt = 0, drainNotInThisCnt = 0, blockedNotInThisCnt = 0;
+                    for (int i = 0; i < scopeCount; i++)
                     {
-                        if (canSelectMore)
-                        {
-                            if (MsrImGuiWidgets.Button(selAllLbl, MsrImGuiStyle.ToneDark))
-                                SelectAllVisibleShelves();
-                            ImGui.SameLine(0f, 12f);
-                        }
-                        MsrKit.CellAlignText();
-                        MsrImGuiWidgets.TextEllipsis(
-                            MsrImGuiStyle.TextMuted,
-                            "Tick shelves to set hot spares, maintain or move them",
-                            Mathf.Max(60f, rowOrigin.x + rowAvailW - ImGui.GetCursorScreenPos().x));
-                        return;
+                        MsrUnitSnapshot su = _batchScopeMembers[i].Unit;
+                        if (string.Equals(MsrStorageArrayMath.SanitizePoolName(su.ArrayPoolName), cPool, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!HasVdevHostedData(su)) emptyNotInThisCnt++;
+                        else if (CanDrainVdevIntoOwnPool(su, out _, out _)) drainNotInThisCnt++;
+                        else blockedNotInThisCnt++;
                     }
-
-                    bool showMaintain = drainEligible > 0;
-                    bool showResume = resumeEligible > 0;
-                    float sparesW = MsrImGuiWidgets.MeasureButtonWidth(sparesBtnLbl);
-                    float drainW = showMaintain ? MsrImGuiWidgets.MeasureButtonWidth(drainBtnLbl) + btnGap : 0f;
-                    float resumeW = showResume ? MsrImGuiWidgets.MeasureButtonWidth(resumeBtnLbl) + btnGap : 0f;
-                    float poolW = MsrImGuiWidgets.MeasureButtonWidth(poolBtnLbl);
-                    float rightStartX = rowOrigin.x + Mathf.Max(0f, rowAvailW - (sparesW + btnGap + drainW + resumeW + poolW));
-
-                    // Left: what is selected, then the buttons that change the selection
-                    string countPart = $"{scopeCount} selected";
-                    string detailPart = $" · {MsrHardwareSpecs.FormatStorageTb(selectedWrittenTb)} / {MsrHardwareSpecs.FormatStorageTb(selectedUsableTb)}";
-                    float countW = ImGui.CalcTextSize(countPart).x;
-                    float detailW = ImGui.CalcTextSize(detailPart).x;
-                    float clearW = MsrImGuiWidgets.MeasureButtonWidth(deselLbl);
-                    float selAllW = canSelectMore ? MsrImGuiWidgets.MeasureButtonWidth(selAllLbl) + btnGap : 0f;
-                    float leftBudgetW = rightStartX - rowOrigin.x - 12f - countW - 12f - clearW;
-                    bool showSelAll = canSelectMore && leftBudgetW >= selAllW;
-                    bool showDetail = leftBudgetW - (showSelAll ? selAllW : 0f) >= detailW;
-
-                    MsrKit.CellAlignText();
-                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.AccentCyan, countPart);
-                    if (showDetail)
+                    bool allInThis = (emptyNotInThisCnt + drainNotInThisCnt) == 0;
+                    string pItemLbl = allInThis
+                        ? $"{cPool} (already here)##bp_c_{pi}"
+                        : FormatBatchPoolMoveLabel(cPool, emptyNotInThisCnt, drainNotInThisCnt, blockedNotInThisCnt) + $"##bp_c_{pi}";
+                    if (allInThis) ImGui.BeginDisabled(true);
+                    if (ImGui.Selectable(pItemLbl, false) && !allInThis)
                     {
-                        ImGui.SameLine(0f, 0f);
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, detailPart);
+                        CollectMovableOrDrainableBatchScopeRefIds(cPool);
+                        MsrRaidMode pTopo = MsrHypervisorEngine.GetStoragePoolVdevMode(snap.ScopeId, grp.GroupName, cPool);
+                        MsrStoragePoolOp op = drainNotInThisCnt > 0 ? MsrStoragePoolOp.DrainAndMoveServersToPool : MsrStoragePoolOp.AssignServersToPool;
+                        string msg = drainNotInThisCnt > 0
+                            ? $"Emptying {drainNotInThisCnt} shelf(s), then they join '{cPool}'."
+                            : $"Moved {emptyNotInThisCnt} empty VDEV Shelf(s) into ZFS Pool '{cPool}'.";
+                        DispatchStoragePoolOp(ctx, snap, anchorRack, grp.GroupName, op, cPool, pTopo, _batchRefIdScratch, 0, msg, MsrImGuiStyle.AccentCyan, ref feedback);
+                        ImGui.CloseCurrentPopup();
                     }
-                    ImGui.SameLine(0f, 12f);
-                    if (MsrImGuiWidgets.Button(deselLbl, MsrImGuiStyle.ToneDark))
-                        _selectedBatchIds.Clear();
-                    if (showSelAll)
-                    {
-                        ImGui.SameLine(0f, btnGap);
-                        if (MsrImGuiWidgets.Button(selAllLbl, MsrImGuiStyle.ToneDark))
-                            SelectAllVisibleShelves();
-                    }
+                    if (allInThis) ImGui.EndDisabled();
+                }
 
-                    // Right: actions. Maintain / Resume only show up when the selection has shelves for them
-                    ImGui.SetCursorScreenPos(new Vector2(rightStartX, rowOrigin.y));
-                    if (!canEditSpares) ImGui.BeginDisabled(true);
-                    if (ctx.ControlButton(sparesBtnLbl, MsrImGuiStyle.ToneDark) && canEditSpares)
-                        ImGui.OpenPopup(sparesPopId);
-                    if (!canEditSpares) ImGui.EndDisabled();
-                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    {
-                        MsrImGuiWidgets.SetHoverHint(
-                            canEditSpares
-                                ? $"{autoSpareEligible} can get a hot spare, {clearSpareEligible} already have one."
-                                : "None of the selected shelves can get or release a hot spare.",
-                            MsrHintTone.Info, "HOT SPARES");
-                    }
+                ImGui.Separator();
+                if (ImGui.Selectable($"+ New zpool from {totalMovableCount} shel{(totalMovableCount == 1 ? "f" : "ves")}...##bp_new", false))
+                {
+                    OpenCreateZpoolModal(ctx, snap, grp, _selectedBatchIds);
+                    ImGui.CloseCurrentPopup();
+                }
+                ImGui.EndMenu();
+            }
 
-                    if (ImGui.BeginPopup(sparesPopId))
-                    {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"STANDBY HOT SPARES ({scopeCount} SELECTED)");
-                        ImGui.Separator();
+            // 2. Hot spares submenu
+            bool canEditSpares = autoSpareEligible > 0 || clearSpareEligible > 0;
+            if (ImGui.BeginMenu("Hot spares##sel_sp", canEditSpares))
+            {
+                if (autoSpareEligible == 0) ImGui.BeginDisabled(true);
+                if (ImGui.Selectable($"Assign Auto Hot Spare ({autoSpareEligible} eligible)##bsp_auto", false) && autoSpareEligible > 0)
+                {
+                    CollectBatchScopeRefIds();
+                    DispatchBatchStorageOp(ctx, anchorRack, MsrBatchStorageOp.AutoAssignHotSpare, 0, _batchRefIdScratch,
+                        $"Assigned standby Hot Spare on {autoSpareEligible} VDEV Shelf(s).", MsrImGuiStyle.AccentCyan, ref feedback);
+                    ImGui.CloseCurrentPopup();
+                }
+                if (autoSpareEligible == 0) ImGui.EndDisabled();
 
-                        if (autoSpareEligible == 0) ImGui.BeginDisabled(true);
-                        if (ImGui.Selectable($"Assign Auto Hot Spare ({autoSpareEligible} eligible)##bsp_auto", false) && autoSpareEligible > 0)
-                        {
-                            CollectBatchScopeRefIds();
-                            DispatchBatchStorageOp(
-                                ctx, anchorRack, MsrBatchStorageOp.AutoAssignHotSpare, 0, _batchRefIdScratch,
-                                $"Assigned standby Hot Spare on {autoSpareEligible} VDEV Shelf(s).",
-                                MsrImGuiStyle.AccentCyan, ref localFeedback);
-                            ImGui.CloseCurrentPopup();
-                        }
-                        if (autoSpareEligible == 0) ImGui.EndDisabled();
-                        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                            MsrImGuiWidgets.SetHoverHint("Reserves 1 healthy SSD per eligible shelf as a 0-wear standby spare that auto-promotes & resilvers on failure.", MsrHintTone.Info, "HOT SPARE");
+                if (clearSpareEligible == 0) ImGui.BeginDisabled(true);
+                if (ImGui.Selectable($"Release Hot Spares to pool ({clearSpareEligible} active)##bsp_rel", false) && clearSpareEligible > 0)
+                {
+                    CollectBatchScopeRefIds();
+                    DispatchBatchStorageOp(ctx, anchorRack, MsrBatchStorageOp.ClearHotSpares, 0, _batchRefIdScratch,
+                        $"Released standby Hot Spares on {clearSpareEligible} VDEV Shelf(s).", MsrImGuiStyle.AccentCyan, ref feedback);
+                    ImGui.CloseCurrentPopup();
+                }
+                if (clearSpareEligible == 0) ImGui.EndDisabled();
+                ImGui.EndMenu();
+            }
 
-                        if (clearSpareEligible == 0) ImGui.BeginDisabled(true);
-                        if (ImGui.Selectable($"Release Hot Spares to pool ({clearSpareEligible} active)##bsp_rel", false) && clearSpareEligible > 0)
-                        {
-                            CollectBatchScopeRefIds();
-                            DispatchBatchStorageOp(
-                                ctx, anchorRack, MsrBatchStorageOp.ClearHotSpares, 0, _batchRefIdScratch,
-                                $"Released standby Hot Spares on {clearSpareEligible} VDEV Shelf(s).",
-                                MsrImGuiStyle.AccentCyan, ref localFeedback);
-                            ImGui.CloseCurrentPopup();
-                        }
-                        if (clearSpareEligible == 0) ImGui.EndDisabled();
-                        if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                            MsrImGuiWidgets.SetHoverHint("Returns standby Hot Spare drives back to usable ZFS pool capacity.", MsrHintTone.Info, "HOT SPARE");
+            // 3. Maintenance / Resume
+            if (drainEligible > 0)
+            {
+                if (ImGui.Selectable($"Maintain ({drainEligible} shel{(drainEligible == 1 ? "f" : "ves")})##sel_drn", false))
+                {
+                    CollectBatchScopeRefIds();
+                    DispatchBatchStorageOp(ctx, anchorRack, MsrBatchStorageOp.SetMaintenance, 1, _batchRefIdScratch,
+                        $"Emptying {drainEligible} shelf(s) for maintenance.", MsrImGuiStyle.AccentCyan, ref feedback);
+                    ImGui.CloseCurrentPopup();
+                }
+                if (ImGui.IsItemHovered())
+                {
+                    _currHoveredBatchDrain = true;
+                    MsrImGuiWidgets.SetHoverHint(
+                        $"Move data of {drainEligible} shelf(s) to siblings and enter maintenance. The zpool Capacity bar previews post-drain fill.",
+                        MsrHintTone.Info, "MAINTENANCE");
+                }
+            }
+            if (resumeEligible > 0)
+            {
+                if (ImGui.Selectable($"Resume ({resumeEligible} shel{(resumeEligible == 1 ? "f" : "ves")})##sel_res", false))
+                {
+                    CollectBatchScopeRefIds();
+                    DispatchBatchStorageOp(ctx, anchorRack, MsrBatchStorageOp.SetMaintenance, 0, _batchRefIdScratch,
+                        $"{resumeEligible} shelf(s) back in use.", MsrImGuiStyle.StatusOk, ref feedback);
+                    ImGui.CloseCurrentPopup();
+                }
+            }
 
-                        ImGui.EndPopup();
-                    }
+            ImGui.Separator();
+            if (scopeCount < _filteredMembers.Count && ImGui.Selectable($"Select all visible ({_filteredMembers.Count})##sel_all", false))
+                SelectAllVisibleShelves();
+            if (ImGui.Selectable("Clear selection##sel_clr", false))
+            {
+                _selectedBatchIds.Clear();
+                ImGui.CloseCurrentPopup();
+            }
 
-                    if (showMaintain)
-                    {
-                        ImGui.SameLine(0f, btnGap);
-                        if (ctx.ControlButton(drainBtnLbl, MsrImGuiStyle.ToneDark))
-                        {
-                            CollectBatchScopeRefIds();
-                            DispatchBatchStorageOp(
-                                ctx, anchorRack, MsrBatchStorageOp.SetMaintenance, 1, _batchRefIdScratch,
-                                $"Emptying {drainEligible} shelf(s) for maintenance.",
-                                MsrImGuiStyle.AccentCyan, ref localFeedback);
-                        }
-                        if (ImGui.IsItemHovered())
-                        {
-                            batchDrainHovered = true;
-                            MsrImGuiWidgets.SetHoverHint(
-                                $"Move the data of {drainEligible} shelf(s) to the others in their zpool and stop using them. The zpool bar shows how full the rest would get.",
-                                MsrHintTone.Info, "MAINTENANCE");
-                        }
-                    }
-                    if (showResume)
-                    {
-                        ImGui.SameLine(0f, btnGap);
-                        if (ctx.ControlButton(resumeBtnLbl, MsrImGuiStyle.ToneDark))
-                        {
-                            CollectBatchScopeRefIds();
-                            DispatchBatchStorageOp(
-                                ctx, anchorRack, MsrBatchStorageOp.SetMaintenance, 0, _batchRefIdScratch,
-                                $"{resumeEligible} shelf(s) back in use.",
-                                MsrImGuiStyle.StatusOk, ref localFeedback);
-                        }
-                        if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.SetHoverHint($"End maintenance on {resumeEligible} shelf(s) and use them again.", MsrHintTone.Info, "MAINTENANCE");
-                    }
-                    ImGui.SameLine(0f, btnGap);
-
-                    // The one primary action of the bar
-                    if (!canMoveAnyToPool) ImGui.BeginDisabled(true);
-                    if (ctx.ControlButton(poolBtnLbl, canMoveAnyToPool ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark) && canMoveAnyToPool)
-                        ImGui.OpenPopup(poolPopId);
-                    if (!canMoveAnyToPool) ImGui.EndDisabled();
-                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    {
-                        string poolTip = totalMovableCount == 0
-                            ? "Locked: the data on these shelves doesn't fit on the others in their zpool. Use 'Move data...' on the zpool instead."
-                            : drainMoveEligibleCount > 0
-                                ? $"Move the selected shelves into another zpool: {emptyMovableCount} right away, {drainMoveEligibleCount} after emptying."
-                                : $"Move {emptyMovableCount} empty shelf(s) into another zpool.";
-                        MsrImGuiWidgets.SetHoverHint(poolTip, hasChecked && totalMovableCount == 0 ? MsrHintTone.Warn : MsrHintTone.Info, "ZPOOL");
-                    }
-
-                    if (ImGui.BeginPopup(poolPopId))
-                    {
-                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, $"MOVE TO ZPOOL ({totalMovableCount} OF {scopeCount} CAN MOVE)");
-                        ImGui.Separator();
-
-                        int emptyNotDefaultCnt = 0;
-                        int drainNotDefaultCnt = 0;
-                        for (int i = 0; i < scopeCount; i++)
-                        {
-                            MsrUnitSnapshot su = _batchScopeMembers[i].Unit;
-                            if (MsrStorageArrayMath.IsDefaultPoolName(su.ArrayPoolName)) continue;
-                            if (!HasVdevHostedData(su)) emptyNotDefaultCnt++;
-                            else if (CanDrainVdevIntoOwnPool(su, out _, out _)) drainNotDefaultCnt++;
-                        }
-                        bool allDefault = (emptyNotDefaultCnt + drainNotDefaultCnt) == 0;
-                        string defItemLbl = allDefault
-                            ? $"{MsrStorageArrayMath.DefaultPoolLabel} (already here)##bp_def"
-                            : FormatBatchPoolMoveLabel(MsrStorageArrayMath.DefaultPoolLabel, emptyNotDefaultCnt, drainNotDefaultCnt, blockedNoRoomCount) + "##bp_def";
-                        if (allDefault) ImGui.BeginDisabled(true);
-                        if (ImGui.Selectable(defItemLbl, false) && !allDefault)
-                        {
-                            CollectMovableOrDrainableBatchScopeRefIds(string.Empty);
-                            MsrRaidMode defTopo = MsrHypervisorEngine.GetStoragePoolVdevMode(snap.ScopeId, grp.GroupName, string.Empty);
-                            MsrStoragePoolOp op = drainNotDefaultCnt > 0
-                                ? MsrStoragePoolOp.DrainAndMoveServersToPool
-                                : MsrStoragePoolOp.AssignServersToPool;
-                            string msg = drainNotDefaultCnt > 0
-                                ? $"Emptying {drainNotDefaultCnt} shelf(s), then they join {MsrStorageArrayMath.DefaultPoolLabel}."
-                                : $"Moved {emptyNotDefaultCnt} empty VDEV Shelf(s) into {MsrStorageArrayMath.DefaultPoolLabel}.";
-                            DispatchStoragePoolOp(
-                                ctx, snap, anchorRack, grp.GroupName,
-                                op, string.Empty, defTopo, _batchRefIdScratch, 0, msg, MsrImGuiStyle.AccentCyan, ref localFeedback);
-                            ImGui.CloseCurrentPopup();
-                        }
-                        if (allDefault) ImGui.EndDisabled();
-
-                        for (int pi = 0; pi < _knownCustomPools.Count; pi++)
-                        {
-                            string cPool = _knownCustomPools[pi];
-                            int emptyNotInThisCnt = 0;
-                            int drainNotInThisCnt = 0;
-                            for (int i = 0; i < scopeCount; i++)
-                            {
-                                MsrUnitSnapshot su = _batchScopeMembers[i].Unit;
-                                if (string.Equals(MsrStorageArrayMath.SanitizePoolName(su.ArrayPoolName), cPool, StringComparison.OrdinalIgnoreCase))
-                                    continue;
-                                if (!HasVdevHostedData(su)) emptyNotInThisCnt++;
-                                else if (CanDrainVdevIntoOwnPool(su, out _, out _)) drainNotInThisCnt++;
-                            }
-                            bool allInThis = (emptyNotInThisCnt + drainNotInThisCnt) == 0;
-                            string pItemLbl = allInThis
-                                ? $"{cPool} (already here)##bp_c_{pi}"
-                                : FormatBatchPoolMoveLabel(cPool, emptyNotInThisCnt, drainNotInThisCnt, blockedNoRoomCount) + $"##bp_c_{pi}";
-                            if (allInThis) ImGui.BeginDisabled(true);
-                            if (ImGui.Selectable(pItemLbl, false) && !allInThis)
-                            {
-                                CollectMovableOrDrainableBatchScopeRefIds(cPool);
-                                MsrRaidMode pTopo = MsrHypervisorEngine.GetStoragePoolVdevMode(snap.ScopeId, grp.GroupName, cPool);
-                                MsrStoragePoolOp op = drainNotInThisCnt > 0
-                                    ? MsrStoragePoolOp.DrainAndMoveServersToPool
-                                    : MsrStoragePoolOp.AssignServersToPool;
-                                string msg = drainNotInThisCnt > 0
-                                    ? $"Emptying {drainNotInThisCnt} shelf(s), then they join '{cPool}'."
-                                    : $"Moved {emptyNotInThisCnt} empty VDEV Shelf(s) into ZFS Pool '{cPool}'.";
-                                DispatchStoragePoolOp(
-                                    ctx, snap, anchorRack, grp.GroupName,
-                                    op, cPool, pTopo, _batchRefIdScratch, 0, msg, MsrImGuiStyle.AccentCyan, ref localFeedback);
-                                ImGui.CloseCurrentPopup();
-                            }
-                            if (allInThis) ImGui.EndDisabled();
-                        }
-
-                        ImGui.Separator();
-                        string newLbl = $"+ New zpool from {totalMovableCount} shel{(totalMovableCount == 1 ? "f" : "ves")}...##bp_new";
-                        if (ImGui.Selectable(newLbl, false))
-                        {
-                            OpenCreateZpoolModal(ctx, snap, grp, _selectedBatchIds);
-                            ImGui.CloseCurrentPopup();
-                        }
-                        ImGui.EndPopup();
-                    }
-                });
-
-            if (batchDrainHovered)
-                _currHoveredBatchDrain = true;
-            feedback = localFeedback;
+            ImGui.EndPopup();
         }
 
         // =====================================================================
@@ -1106,9 +1073,24 @@ namespace ModularServerRack.UI
             bool drewDrawer = false;
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
 
+            bool drewBackupSectionDivider = false;
+            int backupTargetCount = 0;
+            for (int bi = 0; bi < _poolBuckets.Count; bi++)
+                if (_poolBuckets[bi].IsReplicaTarget) backupTargetCount++;
+
             for (int b = 0; b < _poolBuckets.Count; b++)
             {
                 PoolBucket bucket = _poolBuckets[b];
+                if (bucket.IsReplicaTarget && !drewBackupSectionDivider && b > 0 && backupTargetCount > 0)
+                {
+                    drewBackupSectionDivider = true;
+                    ImGui.Spacing();
+                    MsrImGuiWidgets.TextColored(
+                        MsrImGuiStyle.AccentViolet,
+                        $"BACKUP TARGET ZPOOLS ({backupTargetCount})  ·  Receiving asynchronous ZFS snapshots");
+                    ImGui.Spacing();
+                }
+
                 string poolKey = bucket.PoolKey;
                 bool isCollapsed = _collapsedPoolKeys.Contains(poolKey);
 
@@ -1164,11 +1146,16 @@ namespace ModularServerRack.UI
                             }
                         }
 
+                        if (bucket.IncomingReplicaSources.Count > 0)
+                        {
+                            DrawPoolIncomingReplicasSection(ctx, snap, anchorRack, grp, bucket, b, ref feedback);
+                        }
+
                         if (bucket.Zvols.Count > 0)
                         {
                             DrawPoolZvolsSection(ctx, snap, anchorRack, grp, bucket, b, ref feedback);
                         }
-                        else if (bucket.TotalMemberCount > 0)
+                        else if (bucket.TotalMemberCount > 0 && bucket.IncomingReplicaSources.Count == 0)
                         {
                             ImGui.Spacing();
                             string emptyZvolNote = bucket.HasInitializingVdev
@@ -1207,7 +1194,8 @@ namespace ModularServerRack.UI
             ref MsrTimedBanner feedback)
         {
             float effThin = thin > 0.1f ? thin : 1.0f;
-            float physFrac = bucket.UsableTb > 0.01f ? (bucket.LiveTb / bucket.UsableTb) : 0f;
+            float totalPhysUsedTb = bucket.LiveTb; // LiveTb already includes ReplicaReservedTb
+            float physFrac = bucket.UsableTb > 0.01f ? (totalPhysUsedTb / bucket.UsableTb) : 0f;
             float resPhysFrac = bucket.UsableTb > 0.01f ? (bucket.ReservedTb / bucket.UsableTb) : 0f;
             bool overReserved = bucket.UsableTb > 0.01f && bucket.ReservedTb > bucket.UsableTb * effThin + 0.1f;
             bool highCow = physFrac >= MsrStorageArrayMath.ZfsCowOptimalCeilingFrac;
@@ -1289,6 +1277,11 @@ namespace ModularServerRack.UI
                 badgeTxt = "RESILVERING";
                 accentCol = MsrImGuiStyle.AccentCyan;
             }
+            else if (bucket.HealingHaCopyCount > 0)
+            {
+                badgeTxt = "HEALING";
+                accentCol = MsrImGuiStyle.AccentCyan;
+            }
             else if (bucket.HasFailedDrive)
             {
                 badgeTxt = "SSD FAULT";
@@ -1341,8 +1334,8 @@ namespace ModularServerRack.UI
             }
             else
             {
-                badgeTxt = "HEALTHY";
-                accentCol = MsrImGuiStyle.StatusOk;
+                badgeTxt = bucket.IsReplicaTarget ? "BACKUP TARGET" : "HEALTHY";
+                accentCol = bucket.IsReplicaTarget ? MsrImGuiStyle.AccentViolet : MsrImGuiStyle.StatusOk;
             }
 
             bool localCollapsed = isCollapsed;
@@ -1360,14 +1353,33 @@ namespace ModularServerRack.UI
                 padR =>
                 {
                     float availW = Mathf.Max(200f, ImGui.GetContentRegionAvail().x - padR);
-                    bool canMoveOut = _poolBuckets.Count > 1 && bucket.HasAnyHostedData;
+                    bool canMoveOut = _poolBuckets.Count > 1 && bucket.Zvols.Count > 0 && !bucket.HasOfflineVdev;
+                    float movableLiveTb = bucket.MovableLiveTb;
                     string drainPopId = $"##zp_drain_pop_{poolIdx}";
                     string morePopId = $"##zp_more_pop_{poolIdx}";
 
-                    // Two fixed buttons on the right; everything rarer lives in the "..." menu
+                    // Fixed right-side buttons: [Replicate... / Replica / Replicas (N)] (when FW T2 unlocked) [Move data...] [...]
+                    bool replUnlocked = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.ZfsReplicationT2);
+                    bool anyIncomingFailover = false;
+                    for (int ri = 0; ri < bucket.IncomingReplicaSources.Count; ri++)
+                    {
+                        if (bucket.IncomingReplicaSources[ri].HasAwaitingReplicaFailover || bucket.IncomingReplicaSources[ri].HasOfflineVdev)
+                        {
+                            anyIncomingFailover = true;
+                            break;
+                        }
+                    }
+                    string replBtnLabel = bucket.IsReplicaTarget
+                        ? $"Replicas ({bucket.IncomingReplicaSources.Count})"
+                        : (!string.IsNullOrEmpty(bucket.ReplicaTargetStored) ? "Replica..." : "Replicate...");
+                    float replBtnW = (!ctx.ViewOnly && replUnlocked) ? (MsrImGuiWidgets.MeasureButtonWidth(replBtnLabel) + 6f) : 0f;
                     float rightBtnsW = ctx.ViewOnly
                         ? 0f
-                        : MsrImGuiWidgets.MeasureButtonWidth(MoveDataLabel) + 6f + MsrImGuiWidgets.MeasureButtonWidth("...");
+                        : replBtnW + MsrImGuiWidgets.MeasureButtonWidth(MoveDataLabel) + 6f + MsrImGuiWidgets.MeasureButtonWidth("...");
+
+                    // Fixed-slot Host Protection badge (Stage 1 / Stage 2 Replication / Stage 3 HA RF=2/RF=3)
+                    ResolvePoolProtectionBadge(bucket, out string protBadge, out Vector4 protCol, out string protHint);
+                    float protBadgeW = !string.IsNullOrEmpty(protBadge) ? (MsrKit.MeasureTag(protBadge) + 6f) : 0f;
 
                     // Fit the row from real widths. The buttons drop to their own line based only on the pool name and
                     // shelf count, so a changing status never makes them jump; the status and meta text give way instead.
@@ -1383,7 +1395,7 @@ namespace ModularServerRack.UI
                     string pillShown = badgeTxt;
                     if (badgeShort != null && MsrKit.MeasureStatusPill(badgeTxt) > pillBudget)
                         pillShown = badgeShort;
-                    float metaBudget = pillBudget - MsrKit.MeasureStatusPill(pillShown) - 10f;
+                    float metaBudget = pillBudget - MsrKit.MeasureStatusPill(pillShown) - protBadgeW - 14f;
                     string metaShown = ImGui.CalcTextSize(metaTxt).x <= metaBudget ? metaTxt
                                      : ImGui.CalcTextSize(topoShort).x <= metaBudget ? topoShort
                                      : null;
@@ -1401,6 +1413,13 @@ namespace ModularServerRack.UI
                     ImGui.SameLine(0f, 4f);
                     MsrKit.CellAlignToFrame(MsrKit.PillHeight);
                     MsrKit.StatusPill(pillShown, accentCol);
+
+                    if (!string.IsNullOrEmpty(protBadge))
+                    {
+                        ImGui.SameLine(0f, 6f);
+                        MsrKit.CellAlignToFrame(MsrKit.PillHeight);
+                        MsrKit.Tag(protBadge, protCol, protHint);
+                    }
 
                     if (showChiclets)
                     {
@@ -1437,6 +1456,33 @@ namespace ModularServerRack.UI
                             _pendingOpenTopoPoolIdx = -1;
                             OpenZpoolTopologyModal(ctx, snap, grp, bucket, poolIdx);
                         }
+                        if (_pendingOpenReplPoolIdx == poolIdx)
+                        {
+                            _pendingOpenReplPoolIdx = -1;
+                            ctx.ZpoolReplicationPopup.Open(snap, grp.GroupName, bucket.PoolKey, (msg, col) =>
+                            {
+                                _pendingCreatedToast = msg;
+                                _pendingToastCol = col;
+                            });
+                        }
+
+                        // 0. Role-aware Replication button (when FW T2 ZFS Replication is unlocked)
+                        if (replUnlocked)
+                        {
+                            MsrButtonTone repTone = anyIncomingFailover ? MsrImGuiStyle.ToneOrange
+                                                  : !string.IsNullOrEmpty(bucket.ReplicaTargetStored) ? MsrImGuiStyle.TonePrimary
+                                                  : MsrImGuiStyle.ToneDark;
+                            if (MsrImGuiWidgets.Button($"{replBtnLabel}##zprep_{poolIdx}", repTone))
+                                _pendingOpenReplPoolIdx = poolIdx;
+                            if (ImGui.IsItemHovered())
+                            {
+                                string repTip = bucket.IsReplicaTarget
+                                    ? $"Backup target receiving {bucket.IncomingReplicaSources.Count} ZFS replication stream(s) ({MsrHardwareSpecs.FormatStorageTb(bucket.ReplicaReservedTb)} reserved)."
+                                    : $"Configure ZFS Snapshots, RPO schedule, Auto-Failover, or execute Failover / LAN Restore for '{bucket.DisplayName}'.";
+                                MsrImGuiWidgets.SetHoverHint(repTip, MsrHintTone.Info, "REPLICATE");
+                            }
+                            ImGui.SameLine(0f, 6f);
+                        }
 
                         // 1. Move data to another zpool (fixed slot, disabled while there is nothing to move or nowhere to go)
                         if (!canMoveOut) ImGui.BeginDisabled(true);
@@ -1447,10 +1493,14 @@ namespace ModularServerRack.UI
                         {
                             MsrImGuiWidgets.SetHoverHint(
                                 canMoveOut
-                                    ? $"Move all {Math.Max(1, bucket.Zvols.Count)} ZVOL(s) ({MsrHardwareSpecs.FormatStorageTb(bucket.LiveTb)} written) from '{bucket.DisplayName}' to another zpool with 0 downtime."
+                                    ? $"Move all {Math.Max(1, bucket.Zvols.Count)} ZVOL(s) ({MsrHardwareSpecs.FormatStorageTb(movableLiveTb)} written) from '{bucket.DisplayName}' to another zpool with 0 downtime."
                                     : _poolBuckets.Count <= 1
                                         ? "Create a 2nd zpool (+ New zpool) to move data into."
-                                        : $"'{bucket.DisplayName}' holds no ZVOL data.",
+                                        : bucket.HasOfflineVdev
+                                            ? $"'{bucket.DisplayName}' has an offline shelf — restore it or failover to replica first."
+                                            : bucket.IsReplicaTarget && bucket.Zvols.Count == 0
+                                                ? $"'{bucket.DisplayName}' only holds backup snapshots (no ZVOLs to move)."
+                                                : $"'{bucket.DisplayName}' holds no ZVOL data.",
                                 MsrHintTone.Info, "MOVE DATA");
                         }
 
@@ -1467,7 +1517,7 @@ namespace ModularServerRack.UI
                             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextPrimary, $"Move data from '{bucket.DisplayName}' to:");
                             MsrImGuiWidgets.TextColored(
                                 MsrImGuiStyle.TextMuted,
-                                $"Live ZFS send/recv of {Math.Max(1, bucket.Zvols.Count)} ZVOL(s) ({MsrHardwareSpecs.FormatStorageTb(bucket.LiveTb)} written) · 0 downtime");
+                                $"Live ZFS send/recv of {Math.Max(1, bucket.Zvols.Count)} ZVOL(s) ({MsrHardwareSpecs.FormatStorageTb(movableLiveTb)} written) · 0 downtime");
                             ImGui.Separator();
                             ImGui.Spacing();
 
@@ -1479,10 +1529,10 @@ namespace ModularServerRack.UI
 
                                 float dstFreePhys = Mathf.Max(0f, dst.ActiveOnlyUsableTb - dst.LiveTb);
                                 float postFill = dst.ActiveOnlyUsableTb > 0.01f
-                                    ? ((dst.LiveTb + bucket.LiveTb) / dst.ActiveOnlyUsableTb)
-                                    : (bucket.LiveTb > 0.01f ? 2f : 0f);
+                                    ? ((dst.LiveTb + movableLiveTb) / dst.ActiveOnlyUsableTb)
+                                    : (movableLiveTb > 0.01f ? 2f : 0f);
                                 bool dstHasVdevs = dst.OnlineActivePopulatedCount > 0;
-                                bool fits = PoolFits(dst, bucket.LiveTb);
+                                bool fits = PoolFits(dst, movableLiveTb);
                                 string dstTopo = MsrStorageArrayMath.FormatRaidModeShort(dst.VdevMode);
                                 string statusTag = !dstHasVdevs
                                     ? (dst.HasInitializingVdev ? "Initializing VDEVs..." : "No active VDEVs")
@@ -1503,7 +1553,7 @@ namespace ModularServerRack.UI
                                         dst.VdevMode,
                                         null,
                                         0,
-                                        $"Moving data '{bucket.DisplayName}' -> '{dst.DisplayName}' ({Math.Max(1, bucket.Zvols.Count)} ZVOLs · {MsrHardwareSpecs.FormatStorageTb(bucket.LiveTb)}).",
+                                        $"Moving data '{bucket.DisplayName}' -> '{dst.DisplayName}' ({Math.Max(1, bucket.Zvols.Count)} ZVOLs · {MsrHardwareSpecs.FormatStorageTb(movableLiveTb)}).",
                                         MsrImGuiStyle.AccentCyan,
                                         ref localFeedback,
                                         destPoolName: dst.PoolKey);
@@ -1512,7 +1562,7 @@ namespace ModularServerRack.UI
                                 if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                                 {
                                     _currHoveredDrainDstPoolKey = dst.PoolKey;
-                                    _currHoveredDrainAddLiveTb = bucket.LiveTb;
+                                    _currHoveredDrainAddLiveTb = movableLiveTb;
                                 }
                                 if (!fits) ImGui.EndDisabled();
                             }
@@ -1553,13 +1603,21 @@ namespace ModularServerRack.UI
                                     MsrImGuiStyle.AccentCyan,
                                     ref localFeedback);
                             }
-                            if (PoolMenuItem($"VDEV layout: {topoShort}...##zpm_topo", true,
+                            if (PoolMenuItem($"VDEV layout / HA: {topoShort}...##zpm_topo", true,
                                     bucket.HasAnyHostedData
-                                        ? $"Compare layouts. {topoShort} is locked while the pool holds data; move the data out to change it."
-                                        : "The pool holds no data: reformat its shelves as RAIDZ1, RAIDZ2, Mirrors or Stripe.",
+                                        ? $"Compare VDEV layouts & HA modes. Locked while the pool holds data; move the data out to change it."
+                                        : "The pool holds no data: reformat VDEV layout or change Host Redundancy (Single-Host / HA RF=2 / RF=3).",
                                     "VDEV LAYOUT"))
                             {
                                 _pendingOpenTopoPoolIdx = poolIdx;
+                            }
+                            if (PoolMenuItem(replUnlocked ? "Replicate... (ZFS Snapshots)##zpm_rep" : "Replicate... (FW T2 Locked)##zpm_rep", true,
+                                    replUnlocked
+                                        ? $"Configure Primary -> Replica ZFS snapshots, Auto-Failover, or Failover/Restore for '{bucket.DisplayName}'."
+                                        : "Research 'ZFS Snapshots & Async Replication' (FW T2) in your R&D Lab to unlock.",
+                                    "REPLICATE"))
+                            {
+                                _pendingOpenReplPoolIdx = poolIdx;
                             }
                             ImGui.Separator();
                             if (bucket.Members.Count > 0)
@@ -1601,7 +1659,8 @@ namespace ModularServerRack.UI
                             if (!bucket.IsDefaultPool)
                             {
                                 if (bucket.Members.Count > 0) ImGui.Separator();
-                                bool canDissolve = !bucket.HasAnyHostedData;
+                                bool holdsBackups = bucket.IsReplicaTarget || bucket.IncomingReplicaSources.Count > 0;
+                                bool canDissolve = !bucket.HasAnyHostedData && !holdsBackups;
                                 if (!canDissolve) ImGui.BeginDisabled(true);
                                 ImGui.PushStyleColor(ImGuiCol.Text, MsrImGuiStyle.StatusErr);
                                 if (ImGui.Selectable($"Dissolve '{bucket.DisplayName}' -> {MsrStorageArrayMath.DefaultPoolLabel}##zpm_dis") && canDissolve)
@@ -1622,34 +1681,40 @@ namespace ModularServerRack.UI
                                 {
                                     ImGui.EndDisabled();
                                     if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                                        MsrImGuiWidgets.SetHoverHint($"Locked: '{bucket.DisplayName}' still hosts ZVOL data — use 'Move data...' first, then dissolve.", MsrHintTone.Warn, "DISSOLVE");
+                                        MsrImGuiWidgets.SetHoverHint(
+                                            holdsBackups
+                                                ? $"Locked: '{bucket.DisplayName}' is a Backup Target for other zpools. Disable those backups first."
+                                                : $"Locked: '{bucket.DisplayName}' still hosts ZVOL data — use 'Move data...' first, then dissolve.",
+                                            MsrHintTone.Warn, "DISSOLVE");
                                 }
                             }
                             ImGui.EndPopup();
                         }
                     }
 
-                    // Row 2: capacity, I/O and, only while something runs, its progress. An expanded pool with a single
-                    // shelf skips the row, because the shelf row right below shows the same values.
-                    bool shelfRowShowsAll = !localCollapsed && bucket.TotalMemberCount == 1 && bucket.Members.Count == 1;
-                    if (bucket.TotalMemberCount > 0 && !shelfRowShowsAll)
+                    // Row 2: Always 3 uniform bars on every populated pool (Capacity | I/O | Replica / Activity / Protection).
+                    // Same 3-column rhythm on every pool card — zero jumping when tasks start/stop, and replaces the old wide Replica box!
+                    if (bucket.TotalMemberCount > 0)
                     {
                         ImGui.Spacing();
-                        bool hasActivity = bucket.InitVdevCount > 0 || bucket.MovingZvolCount > 0 ||
-                                           bucket.DrainingVdevCount > 0 || bucket.ResilverVdevCount > 0;
                         float fullBarRowW = Mathf.Max(260f, ImGui.GetContentRegionAvail().x - padR);
-                        float gapW = 18f;
-                        float usableW = Mathf.Max(180f, fullBarRowW - gapW * (hasActivity ? 2f : 1f));
-                        float capBarW = Mathf.Floor(usableW * (hasActivity ? 0.36f : 0.55f));
-                        float ioBarW = hasActivity ? Mathf.Floor(usableW * 0.30f) : usableW - capBarW;
-                        float actBarW = hasActivity ? Mathf.Max(90f, usableW - capBarW - ioBarW) : 0f;
+                        float gapW = 16f;
+                        float usableW = Mathf.Max(180f, fullBarRowW - gapW * 2f);
+                        float capBarW = Mathf.Floor(usableW * 0.34f);
+                        float ioBarW = Mathf.Floor(usableW * 0.30f);
+                        float thirdBarW = Mathf.Max(90f, usableW - capBarW - ioBarW);
 
                         Vector2 rowOrigin = ImGui.GetCursorScreenPos();
 
                         string capRight;
+                        bool snapDominated = bucket.ReplicaReservedTb > 0.01f && (totalPhysUsedTb - bucket.ReplicaReservedTb) < 0.05f;
                         if (projDrainPhysFrac < 0f)
                         {
-                            capRight = $"{MsrHardwareSpecs.FormatStorageTb(bucket.LiveTb)} / {MsrHardwareSpecs.FormatStorageTb(bucket.UsableTb)} ({physFrac * 100f:F0}%)";
+                            capRight = snapDominated
+                                ? $"{MsrHardwareSpecs.FormatStorageTb(bucket.ReplicaReservedTb)} / {MsrHardwareSpecs.FormatStorageTb(bucket.UsableTb)} ({physFrac * 100f:F0}%)"
+                                : bucket.ReplicaReservedTb > 0.01f
+                                    ? $"{MsrHardwareSpecs.FormatStorageTb(totalPhysUsedTb)} ({bucket.ReplicaReservedTb:F0}T snap) / {MsrHardwareSpecs.FormatStorageTb(bucket.UsableTb)}"
+                                    : $"{MsrHardwareSpecs.FormatStorageTb(totalPhysUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(bucket.UsableTb)} ({physFrac * 100f:F0}%)";
                         }
                         else
                         {
@@ -1658,20 +1723,22 @@ namespace ModularServerRack.UI
                             string afterPct = drainWouldOverflow ? ">100%" : $"{projDrainPhysFrac * 100f:F0}%";
                             capRight = $"after: {MsrHardwareSpecs.FormatStorageTb(afterLive)} / {MsrHardwareSpecs.FormatStorageTb(afterUsable)} ({afterPct})";
                         }
-                        if (!GaugeTextFits("Capacity", capRight, capBarW))
+                        string capLeftLbl = snapDominated ? "Snapshots" : "Capacity";
+                        if (!GaugeTextFits(capLeftLbl, capRight, capBarW))
                             capRight = projDrainPhysFrac < 0f
-                                ? $"{bucket.LiveTb:F0} / {bucket.UsableTb:F0} TB"
+                                ? $"{totalPhysUsedTb:F1} / {bucket.UsableTb:F0} TB"
                                 : drainWouldOverflow ? "after: >100%" : $"after: {projDrainPhysFrac * 100f:F0}%";
 
                         Vector4 capFillCol = (critCow || drainWouldOverflow) ? MsrImGuiStyle.StatusErr
                                            : (highCow || overReserved) ? MsrImGuiStyle.StatusWarn
+                                           : snapDominated ? MsrImGuiStyle.AccentViolet
                                            : MsrImGuiStyle.AccentCyan;
 
                         if (DrawPoolHeaderGauge(
                             $"##zp_cap_{poolIdx}",
                             rowOrigin,
                             capBarW,
-                            "Capacity",
+                            capLeftLbl,
                             capRight,
                             physFrac,
                             resPhysFrac,
@@ -1680,11 +1747,16 @@ namespace ModularServerRack.UI
                             overReserved,
                             projDrainPhysFrac,
                             drainWouldOverflow))
+                        {
+                            string snapHint = bucket.ReplicaReservedTb > 0.01f
+                                ? $" · Replica snapshots {MsrHardwareSpecs.FormatStorageTb(bucket.ReplicaReservedTb)} (1.08x)"
+                                : string.Empty;
                             MsrImGuiWidgets.SetHoverHint(
-                                $"Written {MsrHardwareSpecs.FormatStorageTb(bucket.LiveTb)} of {MsrHardwareSpecs.FormatStorageTb(bucket.UsableTb)} ({physFrac * 100f:F0}%) · " +
+                                $"Written {MsrHardwareSpecs.FormatStorageTb(totalPhysUsedTb)} of {MsrHardwareSpecs.FormatStorageTb(bucket.UsableTb)} ({physFrac * 100f:F0}%){snapHint} · " +
                                 $"Reserved {MsrHardwareSpecs.FormatStorageTb(bucket.ReservedTb)} of {MsrHardwareSpecs.FormatStorageTb(bucket.UsableTb * effThin)} ({MsrHypervisorEngine.FormatSanThinRatioShort(effThin)}) · " +
                                 "Tick at 80%: above it, writes slow down",
                                 MsrHintTone.Metric, "ZFS");
+                        }
 
                         float ioFrac = bucket.EffectiveIoGbps > 0.01f ? (bucket.LiveIoGbps / bucket.EffectiveIoGbps) : 0f;
                         string waitTxt = bucket.WorstDelayMs > 0.1f ? $"+{bucket.WorstDelayMs:F0} ms" : "0 ms";
@@ -1714,30 +1786,32 @@ namespace ModularServerRack.UI
                                 $"Live I/O {bucket.LiveIoGbps:F2} of {bucket.EffectiveIoGbps:F2} GB/s ({ioFrac * 100f:F0}%) · Longest wait {waitTxt} · Tick at 75%: above it, I/O starts to wait",
                                 MsrHintTone.Metric, "ZFS");
 
-                        if (hasActivity)
-                        {
-                            ResolvePoolActivity(bucket, topoShort, out string actLeft, out float actFrac, out float actRate, out _);
-                            string actRight = actRate > 0.01f ? $"{actFrac * 100f:F0}% · {actRate:F1} GB/s" : $"{actFrac * 100f:F0}%";
-                            if (actRate > 0.01f && !GaugeTextFits(actLeft, actRight, actBarW)) actRight = $"{actFrac * 100f:F0}%";
-                            if (DrawPoolHeaderGauge(
-                                $"##zp_act_{poolIdx}",
-                                new Vector2(rowOrigin.x + capBarW + gapW + ioBarW + gapW, rowOrigin.y),
-                                actBarW,
-                                actLeft,
-                                actRight,
-                                actFrac,
-                                0f,
-                                0f,
-                                MsrImGuiStyle.AccentCyan,
-                                overReserved: false,
-                                projDrainFrac: -1f,
-                                projOverflow: false,
-                                leftLabelCol: MsrImGuiStyle.AccentCyan))
-                            {
-                                ResolvePoolActivity(bucket, topoShort, out _, out _, out _, out string actTip, withHint: true);
-                                MsrImGuiWidgets.SetHoverHint(actTip, MsrHintTone.Metric, "ZFS");
-                            }
-                        }
+                        // Bar 3: Active task / HA Healing / Replication / Backups / HA Fault-Domain / VDEV Protection
+                        ResolveThirdPoolBar(
+                            bucket, topoShort, thirdBarW,
+                            out string bar3Left, out string bar3Right, out float bar3Frac,
+                            out Vector4 bar3FillCol, out Vector4 bar3LeftCol, out Vector4 bar3RightCol,
+                            out string bar3Hint, out string bar3Tag, out bool bar3ClickOpensRepl);
+                        Vector2 bar3Pos = new Vector2(rowOrigin.x + capBarW + gapW + ioBarW + gapW, rowOrigin.y);
+                        bool bar3Hovered = DrawPoolHeaderGauge(
+                            $"##zp_b3_{poolIdx}",
+                            bar3Pos,
+                            thirdBarW,
+                            bar3Left,
+                            bar3Right,
+                            bar3Frac,
+                            0f,
+                            0f,
+                            bar3FillCol,
+                            overReserved: false,
+                            projDrainFrac: -1f,
+                            projOverflow: false,
+                            leftLabelCol: bar3LeftCol,
+                            rightTextCol: bar3RightCol);
+                        if (bar3ClickOpensRepl && !ctx.ViewOnly && ImGui.IsItemClicked())
+                            _pendingOpenReplPoolIdx = poolIdx;
+                        if (bar3Hovered && !string.IsNullOrEmpty(bar3Hint))
+                            MsrImGuiWidgets.SetHoverHint(bar3Hint, MsrHintTone.Info, bar3Tag);
 
                         float gaugeH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 11f);
                         ImGui.SetCursorScreenPos(rowOrigin);
@@ -1785,11 +1859,302 @@ namespace ModularServerRack.UI
             return clicked;
         }
 
+        private static void ResolvePoolProtectionBadge(PoolBucket b, out string text, out Vector4 col, out string hint)
+        {
+            // Streamlined title-row tag: short role/RF pill; detailed target, RPO & fault-domain text lives in Bar 3.
+            if (b.RedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+            {
+                int rf = MsrStorageHaMirrorMath.GetReplicationFactor(b.RedundancyMode);
+                text = rf == 3 ? "RF=3" : "RF=2";
+                if (b.HealingHaCopyCount > 0)
+                {
+                    col = MsrImGuiStyle.AccentCyan;
+                    hint = $"Multi-host HA ({text}) — {b.HealingHaCopyCount} peer copy healing ({b.HaDirtyGbSum:F1} GB left).";
+                }
+                else if (b.HaFaultStatus == MsrHaFaultDomainStatus.Protected)
+                {
+                    col = MsrImGuiStyle.StatusOk;
+                    hint = $"Multi-host HA ({text}) — {b.DistinctRackCount} racks · {b.DistinctWiredPowerFeedCount} power feeds. Survives {rf - 1} whole shelf/rack outage at 0.0s downtime.";
+                }
+                else
+                {
+                    col = MsrImGuiStyle.StatusWarn;
+                    hint = b.HaFaultStatus == MsrHaFaultDomainStatus.SingleRackRisk
+                        ? $"Multi-host HA ({text}) — all shelves sit in 1 physical 12U Rack."
+                        : b.HaFaultStatus == MsrHaFaultDomainStatus.PartialSharedPower
+                            ? $"Multi-host HA ({text}) — racks share a power feed (or a rack is unwired)."
+                            : $"Multi-host HA ({text}) — degraded ({b.OnlineActivePopulatedCount}/{rf} active shelves).";
+                }
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(b.ReplicaTargetStored))
+            {
+                string tgt = MsrStorageArrayMath.FormatPoolDisplayName(b.ReplicaTargetStored);
+                text = "REPLICA";
+                if (b.HasAwaitingReplicaFailover && MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(b.ReplicationState))
+                {
+                    col = MsrImGuiStyle.StatusErr;
+                    hint = $"Primary down — Replica '{tgt}' holds a valid snapshot ready for ~4s Failover.";
+                }
+                else if (b.ReplicationState != null && b.ReplicationState.IsPausedStale)
+                {
+                    col = MsrImGuiStyle.StatusWarn;
+                    hint = $"Async ZFS snapshots to '{tgt}' are paused (target full or offline).";
+                }
+                else
+                {
+                    col = MsrImGuiStyle.AccentCyan;
+                    hint = $"Async ZFS snapshots to '{tgt}' every {b.SnapshotRpoSeconds}s ({(b.AutoFailoverEnabled ? "Auto-Failover ON" : "Manual Failover")}).";
+                }
+                return;
+            }
+
+            if (b.IsReplicaTarget)
+            {
+                text = "BACKUP";
+                col = MsrImGuiStyle.AccentViolet;
+                hint = b.IncomingReplicaSources.Count > 0
+                    ? $"Backup Target receiving {b.IncomingReplicaSources.Count} ZFS replication stream(s) ({MsrHardwareSpecs.FormatStorageTb(b.ReplicaReservedTb)} reserved)."
+                    : "Dedicated Replica zpool receiving async ZFS snapshots.";
+                return;
+            }
+
+            text = null;
+            col = MsrImGuiStyle.TextMuted;
+            hint = null;
+        }
+
+        private static void ResolveThirdPoolBar(
+            PoolBucket b,
+            string topoShort,
+            float barW,
+            out string leftLabel,
+            out string rightText,
+            out float frac,
+            out Vector4 fillCol,
+            out Vector4 leftCol,
+            out Vector4 rightCol,
+            out string hint,
+            out string hintTag,
+            out bool clickOpensRepl)
+        {
+            clickOpensRepl = false;
+            leftCol = MsrImGuiStyle.TextMuted;
+            rightCol = MsrImGuiStyle.TextPrimary;
+            hintTag = "ZFS";
+
+            // 1. Active transfer / repair task
+            bool hasActiveTask = b.InitVdevCount > 0 || b.MovingZvolCount > 0 ||
+                                 b.DrainingVdevCount > 0 || b.ResilverVdevCount > 0 ||
+                                 (b.ReplicationState != null && b.ReplicationState.IsSeeding);
+            if (hasActiveTask)
+            {
+                ResolvePoolActivity(b, topoShort, out leftLabel, out frac, out float rate, out hint, withHint: true);
+                rightText = rate > 0.01f ? $"{frac * 100f:F0}% · {rate:F1} GB/s" : $"{frac * 100f:F0}%";
+                fillCol = MsrImGuiStyle.AccentCyan;
+                leftCol = MsrImGuiStyle.AccentCyan;
+                if (b.ReplicationState != null && b.ReplicationState.IsSeeding && b.InitVdevCount == 0 && b.MovingZvolCount == 0 && b.DrainingVdevCount == 0 && b.ResilverVdevCount == 0)
+                {
+                    leftLabel = $"Seed -> {MsrStorageArrayMath.FormatPoolDisplayName(b.ReplicaTargetStored)}";
+                    if (!GaugeTextFits(leftLabel, rightText, barW))
+                        leftLabel = "Seeding";
+                    clickOpensRepl = true;
+                    hintTag = "ZFS REPLICA";
+                }
+                return;
+            }
+
+            // 2. Stage 3 HA peer healing
+            if (b.HealingHaCopyCount > 0)
+            {
+                leftLabel = b.HealingHaCopyCount == 1 ? "HA Heal (1 copy)" : $"HA Heal ({b.HealingHaCopyCount} copies)";
+                rightText = $"{b.HaDirtyGbSum:F1} GB left";
+                if (!GaugeTextFits(leftLabel, rightText, barW))
+                    leftLabel = "HA Heal";
+                frac = 0.65f;
+                fillCol = MsrImGuiStyle.AccentCyan;
+                leftCol = MsrImGuiStyle.AccentCyan;
+                hint = $"{b.HealingHaCopyCount} HA peer {(b.HealingHaCopyCount == 1 ? "copy" : "copies")} catching up ({b.HaDirtyGbSum:F1} GB remaining over LAN). Full fault tolerance resumes once synced.";
+                hintTag = "HA HEAL";
+                return;
+            }
+
+            // 3. Stage 2 Replicated Primary (steady state, paused, or ready for failover)
+            if (!string.IsNullOrEmpty(b.ReplicaTargetStored))
+            {
+                clickOpensRepl = true;
+                hintTag = "ZFS REPLICA";
+                string tgt = MsrStorageArrayMath.FormatPoolDisplayName(b.ReplicaTargetStored);
+                MsrZpoolReplicationState rs = b.ReplicationState;
+                leftLabel = $"Replica -> {tgt}";
+                string foTag = b.AutoFailoverEnabled ? " · Auto" : string.Empty;
+
+                if (b.HasAwaitingReplicaFailover && MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(rs))
+                {
+                    rightText = $"READY · {rs.SecondsSinceLastSnapshot:F0}s";
+                    frac = 1f;
+                    fillCol = MsrImGuiStyle.StatusErr;
+                    leftCol = MsrImGuiStyle.StatusErr;
+                    rightCol = MsrImGuiStyle.StatusErr;
+                    hint = $"Primary is down! Replica '{tgt}' holds a valid snapshot ({rs.SecondsSinceLastSnapshot:F0}s old). Click to Failover (~4s) or Restore.";
+                }
+                else if (rs != null && rs.IsPausedStale)
+                {
+                    int mins = Math.Max(1, Mathf.RoundToInt(rs.SecondsSinceLastSnapshot / 60f));
+                    rightText = $"PAUSED · {mins}m";
+                    frac = 1f;
+                    fillCol = MsrImGuiStyle.StatusWarn;
+                    leftCol = MsrImGuiStyle.StatusWarn;
+                    rightCol = MsrImGuiStyle.StatusWarn;
+                    hint = $"Replica '{tgt}' is full (>= 95%) or offline ({mins}m since last snap). Click to configure replication.";
+                }
+                else if (rs != null && rs.HasValidSnapshot)
+                {
+                    float rpo = Math.Max(1f, b.SnapshotRpoSeconds);
+                    rightText = $"{rs.SecondsSinceLastSnapshot:F0}s / {b.SnapshotRpoSeconds}s{foTag}";
+                    frac = Mathf.Clamp01(rs.SecondsSinceLastSnapshot / rpo);
+                    fillCol = MsrImGuiStyle.StatusOk;
+                    leftCol = MsrImGuiStyle.AccentCyan;
+                    string rsvTxt = rs.ReservedReplicaTb > 0.01f ? $" · {MsrHardwareSpecs.FormatStorageTb(rs.ReservedReplicaTb)} reserved on '{tgt}'" : string.Empty;
+                    hint = $"Synced {rs.SecondsSinceLastSnapshot:F0}s ago (RPO {b.SnapshotRpoSeconds}s){rsvTxt} · {(b.AutoFailoverEnabled ? "Auto-Failover ON (12s)" : "Manual Failover (~4s)")}. Click to configure.";
+                }
+                else
+                {
+                    rightText = $"ARMED · {b.SnapshotRpoSeconds}s";
+                    frac = 0.15f;
+                    fillCol = MsrImGuiStyle.AccentCyan;
+                    leftCol = MsrImGuiStyle.AccentCyan;
+                    hint = $"Replication armed to '{tgt}' (RPO {b.SnapshotRpoSeconds}s). Click to configure.";
+                }
+                if (!GaugeTextFits(leftLabel, rightText, barW))
+                {
+                    string shortLeft = $"-> {tgt}";
+                    leftLabel = GaugeTextFits(shortLeft, rightText, barW) ? shortLeft : "Replica";
+                }
+                return;
+            }
+
+            // 4. Backup Target pool
+            if (b.IsReplicaTarget || b.IncomingReplicaSources.Count > 0)
+            {
+                clickOpensRepl = true;
+                hintTag = "BACKUP TARGET";
+                int streams = b.IncomingReplicaSources.Count;
+                int seedingCnt = 0;
+                for (int i = 0; i < streams; i++)
+                    if (b.IncomingReplicaSources[i].ReplicationState != null && b.IncomingReplicaSources[i].ReplicationState.IsSeeding) seedingCnt++;
+                leftLabel = "Backups";
+                rightText = seedingCnt > 0
+                    ? $"{streams} stream{(streams == 1 ? "" : "s")} · {seedingCnt} seeding"
+                    : $"{streams} stream{(streams == 1 ? "" : "s")} · {MsrHardwareSpecs.FormatStorageTb(b.ReplicaReservedTb)}";
+                if (!GaugeTextFits(leftLabel, rightText, barW))
+                {
+                    rightText = seedingCnt > 0
+                        ? $"{streams} str · {seedingCnt} seed"
+                        : $"{streams} str · {MsrHardwareSpecs.FormatStorageTb(b.ReplicaReservedTb)}";
+                }
+                frac = b.UsableTb > 0.01f ? Mathf.Clamp01(b.ReplicaReservedTb / b.UsableTb) : 0f;
+                fillCol = MsrImGuiStyle.AccentViolet;
+                leftCol = MsrImGuiStyle.AccentViolet;
+                hint = $"Backup target holding {MsrHardwareSpecs.FormatStorageTb(b.ReplicaReservedTb)} of snapshots across {streams} incoming stream(s).";
+                return;
+            }
+
+            // 5. Stage 3 Multi-Host HA Pool (RF=2 / RF=3)
+            if (b.RedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+            {
+                int rf = MsrStorageHaMirrorMath.GetReplicationFactor(b.RedundancyMode);
+                leftLabel = rf == 3 ? "HA Quorum (RF=3)" : "HA Mirror (RF=2)";
+                hintTag = "HA STORAGE";
+                switch (b.HaFaultStatus)
+                {
+                    case MsrHaFaultDomainStatus.Protected:
+                        rightText = $"Protected ({b.DistinctRackCount}R · {b.DistinctWiredPowerFeedCount} PWR)";
+                        frac = 1f;
+                        fillCol = MsrImGuiStyle.StatusOk;
+                        leftCol = MsrImGuiStyle.StatusOk;
+                        hint = $"Survives {rf - 1} whole Storage Server OR full 12U Rack / APC power outage at 0.0s downtime.";
+                        break;
+                    case MsrHaFaultDomainStatus.PartialSharedPower:
+                        rightText = $"Shared PWR ({b.DistinctRackCount}R)";
+                        frac = 0.65f;
+                        fillCol = MsrImGuiStyle.StatusWarn;
+                        leftCol = MsrImGuiStyle.StatusWarn;
+                        rightCol = MsrImGuiStyle.StatusWarn;
+                        hint = "Shelves sit across separate racks but share one power bus (or a rack is unwired). Wire racks to distinct APCs/Transformers.";
+                        break;
+                    case MsrHaFaultDomainStatus.SingleRackRisk:
+                        rightText = "Single-Rack Risk";
+                        frac = 0.45f;
+                        fillCol = MsrImGuiStyle.StatusWarn;
+                        leftCol = MsrImGuiStyle.StatusWarn;
+                        rightCol = MsrImGuiStyle.StatusWarn;
+                        hint = $"All shelves sit in 1 physical 12U Rack — survives 1 shelf loss, NOT a rack power/cooling outage.";
+                        break;
+                    default:
+                        rightText = $"Degraded ({b.OnlineActivePopulatedCount}/{rf})";
+                        frac = Mathf.Clamp01((float)b.OnlineActivePopulatedCount / rf);
+                        fillCol = MsrImGuiStyle.StatusErr;
+                        leftCol = MsrImGuiStyle.StatusErr;
+                        rightCol = MsrImGuiStyle.StatusErr;
+                        hint = $"Needs {rf} online healthy shelves for full {rf}-way host-loss survival.";
+                        break;
+                }
+                if (!GaugeTextFits(leftLabel, rightText, barW))
+                {
+                    leftLabel = rf == 3 ? "HA RF=3" : "HA RF=2";
+                    if (b.HaFaultStatus == MsrHaFaultDomainStatus.Protected && !GaugeTextFits(leftLabel, rightText, barW))
+                        rightText = $"{b.DistinctRackCount}R · {b.DistinctWiredPowerFeedCount} PWR";
+                }
+                return;
+            }
+
+            // 6. Plain Single-Host pool: show VDEV disk-fault protection cleanly
+            leftLabel = "Protection";
+            hintTag = "VDEV";
+            if (b.HasOfflineVdev)
+            {
+                rightText = "Offline";
+                frac = 0f;
+                fillCol = MsrImGuiStyle.StatusErr;
+                rightCol = MsrImGuiStyle.StatusErr;
+                hint = "A shelf in this pool is offline — replace dead SSDs and resync affected ZVOLs.";
+            }
+            else if (b.HasDegradedVdev)
+            {
+                rightText = "Degraded · 0 spares";
+                frac = 0.35f;
+                fillCol = MsrImGuiStyle.StatusWarn;
+                rightCol = MsrImGuiStyle.StatusWarn;
+                hint = "A shelf lost parity redundancy — replace the dead SSD before another drive fails.";
+            }
+            else if (b.VdevMode == MsrRaidMode.Jbod)
+            {
+                rightText = "Stripe · No parity!";
+                frac = 0.25f;
+                fillCol = MsrImGuiStyle.StatusWarn;
+                rightCol = MsrImGuiStyle.StatusWarn;
+                hint = "Stripe (JBOD) has zero parity — any single SSD failure loses data on that shelf.";
+            }
+            else
+            {
+                int tol = MsrStorageArrayMath.GetFaultTolerance(b.VdevMode);
+                rightText = b.VdevMode == MsrRaidMode.Raid6 ? "RAIDZ2 · 2 SSDs"
+                          : b.VdevMode == MsrRaidMode.Raid10 ? "Mirrors · 1/pair"
+                          : "RAIDZ1 · 1 SSD";
+                frac = 1f;
+                fillCol = MsrImGuiStyle.StatusOk;
+                hint = $"Survives {tol} dead SSD(s) per shelf ({topoShort}). Enable Replication or HA Mirror for whole-shelf/rack survival.";
+            }
+        }
+
         /// <summary>The running task to show on the pool card. With several, the first is shown and "+n" counts the rest.</summary>
         private static void ResolvePoolActivity(PoolBucket b, string topoShort, out string label, out float frac, out float rateGBps, out string hint, bool withHint = false)
         {
+            bool seeding = b.ReplicationState != null && b.ReplicationState.IsSeeding;
             int kinds = (b.InitVdevCount > 0 ? 1 : 0) + (b.MovingZvolCount > 0 ? 1 : 0) +
-                        (b.DrainingVdevCount > 0 ? 1 : 0) + (b.ResilverVdevCount > 0 ? 1 : 0);
+                        (b.DrainingVdevCount > 0 ? 1 : 0) + (b.ResilverVdevCount > 0 ? 1 : 0) + (seeding ? 1 : 0);
             rateGBps = 0f;
             if (b.InitVdevCount > 0)
             {
@@ -1817,12 +2182,19 @@ namespace ModularServerRack.UI
                     ? $"Emptying {b.DrainingVdevCount} shelf(s) into '{b.DisplayName}', then moving them to '{b.PendingPoolMoveDisplay}'."
                     : $"Emptying {b.DrainingVdevCount} shelf(s) onto the others in '{b.DisplayName}' before maintenance.";
             }
-            else
+            else if (b.ResilverVdevCount > 0)
             {
                 frac = b.ResilverProgressSum / Math.Max(1, b.ResilverVdevCount);
                 rateGBps = b.ResilverRateSum;
                 label = "Resilvering";
                 hint = !withHint ? null : $"Rebuilding live blocks on {b.ResilverVdevCount} shelf(s).";
+            }
+            else
+            {
+                frac = b.ReplicationState != null ? b.ReplicationState.SeedFraction : 0f;
+                rateGBps = b.ReplicationState != null ? b.ReplicationState.LastReplRateGBps : 0f;
+                label = "Seeding replica";
+                hint = !withHint ? null : $"Seeding initial ZFS snapshot to '{MsrStorageArrayMath.FormatPoolDisplayName(b.ReplicaTargetStored)}' (scavenger I/O, 0 ms VM lag).";
             }
             frac = Mathf.Clamp01(frac);
 
@@ -1844,7 +2216,9 @@ namespace ModularServerRack.UI
             ShowShelf = 1,
             ShowRack = 2,
             AssignShelf = 3,
-            Resync = 4
+            Resync = 4,
+            FailoverReplica = 5,
+            RestoreReplica = 6
         }
 
         private struct PoolProblem
@@ -1887,6 +2261,63 @@ namespace ModularServerRack.UI
                 else if (u.ArrayEvictedFailedBayMask != 0) { if (evictedN++ == 0) evicted = m; }
                 else if (u.FailedDriveCount > 0) { if (deadN++ == 0) dead = m; }
                 else if (!initializing && u.SsdCount < minSsds) { if (narrowN++ == 0) narrow = m; }
+            }
+
+            // Stage 2 Disaster Recovery priority alerts (Failover to Replica / Restore Primary from Replica)
+            if (MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(bucket.ReplicationState))
+            {
+                string repDisp = MsrStorageArrayMath.FormatPoolDisplayName(bucket.ReplicaTargetStored);
+                if (bucket.HasAwaitingReplicaFailover || bucket.HasFaultedOrOfflineWorkload || bucket.HasOfflineVdev)
+                {
+                    bool canLocalRestore = bucket.HasAwaitingReplicaFailover && bucket.OnlineActivePopulatedCount > 0;
+                    _poolProblems.Add(new PoolProblem
+                    {
+                        Tone = MsrTone.Danger,
+                        Text = canLocalRestore
+                            ? $"Primary recovered — restore faulted ZVOLs locally from '{repDisp}' (LAN) or failover"
+                            : $"Primary outage intercepted — Replica '{repDisp}' holds valid snapshot ({bucket.ReplicationState.SecondsSinceLastSnapshot:F0}s old)",
+                        Hint = canLocalRestore
+                            ? "Local LAN/SAN restore recovers data at 5-40 GB/s without WAN Resync, or open Replicate... to Failover."
+                            : $"Click 'Failover to Replica (~4s)' to promote '{repDisp}' and resume contracts cleanly.",
+                        Fix = canLocalRestore ? PoolFix.RestoreReplica : PoolFix.FailoverReplica
+                    });
+                }
+                else if (bucket.ReplicationState.IsPausedStale)
+                {
+                    _poolProblems.Add(new PoolProblem
+                    {
+                        Tone = MsrTone.Warn,
+                        Text = $"Replica '{repDisp}' is stale/full (>= 95% or offline) — snapshots paused",
+                        Hint = $"Add SSD capacity or restore power to '{repDisp}' to resume ZFS snapshots."
+                    });
+                }
+            }
+
+            // Stage 3 Multi-Host HA Fault-Domain advisories
+            if (bucket.RedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+            {
+                int rf = MsrStorageHaMirrorMath.GetReplicationFactor(bucket.RedundancyMode);
+                if (bucket.HaFaultStatus == MsrHaFaultDomainStatus.UnderReplicated)
+                    _poolProblems.Add(new PoolProblem
+                    {
+                        Tone = MsrTone.Warn,
+                        Text = $"HA pool degraded ({bucket.OnlineActivePopulatedCount}/{rf} active shelves)",
+                        Hint = $"Add or restore shelves so {rf} distinct shelves are online for full host-loss survival."
+                    });
+                else if (bucket.HaFaultStatus == MsrHaFaultDomainStatus.SingleRackRisk)
+                    _poolProblems.Add(new PoolProblem
+                    {
+                        Tone = MsrTone.Warn,
+                        Text = "HA single-rack risk — all shelves sit in 1 physical 12U Rack",
+                        Hint = $"Spread HA shelves across {rf}+ separate 12U Racks so a rack outage causes 0.0s downtime."
+                    });
+                else if (bucket.HaFaultStatus == MsrHaFaultDomainStatus.PartialSharedPower)
+                    _poolProblems.Add(new PoolProblem
+                    {
+                        Tone = MsrTone.Warn,
+                        Text = "HA shared power feed — racks share one power bus (or a rack is unwired)",
+                        Hint = "Wire HA racks behind separate APCs/Transformers (PWR-A / PWR-B) to survive a power bus trip."
+                    });
             }
 
             if (rackOff != null)
@@ -2038,6 +2469,8 @@ namespace ModularServerRack.UI
                 case PoolFix.ShowRack: action = "Show rack"; break;
                 case PoolFix.AssignShelf: if (!ctx.ViewOnly) action = "Assign shelf..."; break;
                 case PoolFix.Resync: if (!ctx.ViewOnly) action = "Resync from WAN"; break;
+                case PoolFix.FailoverReplica: if (!ctx.ViewOnly) action = "Failover to Replica (~4s)"; break;
+                case PoolFix.RestoreReplica: if (!ctx.ViewOnly) action = "Restore from Replica (LAN)"; break;
             }
 
             string note = _poolProblems.Count > 1 ? $"+{_poolProblems.Count - 1} more" : null;
@@ -2063,6 +2496,22 @@ namespace ModularServerRack.UI
                     break;
                 case PoolFix.Resync:
                     ResyncZvolFromWan(ctx, p.ContractId, p.ContractLabel, ref feedback);
+                    break;
+                case PoolFix.FailoverReplica:
+                    DispatchStoragePoolOp(
+                        ctx, snap, ctx.GetAnchorRackForSnapshot(snap), grp.GroupName,
+                        MsrStoragePoolOp.FailoverToReplica,
+                        bucket.PoolKey, bucket.VdevMode, null, 0,
+                        $"Promoted Replica '{MsrStorageArrayMath.FormatPoolDisplayName(bucket.ReplicaTargetStored)}' (~4s RTO).",
+                        MsrImGuiStyle.StatusOk, ref feedback);
+                    break;
+                case PoolFix.RestoreReplica:
+                    DispatchStoragePoolOp(
+                        ctx, snap, ctx.GetAnchorRackForSnapshot(snap), grp.GroupName,
+                        MsrStoragePoolOp.RestoreFromReplica,
+                        bucket.PoolKey, bucket.VdevMode, null, 0,
+                        $"Started local LAN/SAN restore of '{bucket.DisplayName}' from Replica.",
+                        MsrImGuiStyle.AccentCyan, ref feedback);
                     break;
             }
             return 0L;
@@ -2337,6 +2786,146 @@ namespace ModularServerRack.UI
         }
 
         // =====================================================================
+        // STAGE 2 INCOMING REPLICAS TABLE (BACKUP TARGET POOLS)
+        // =====================================================================
+        private void DrawPoolIncomingReplicasSection(
+            MsrConsoleContext ctx,
+            MsrNetworkSnapshot snap,
+            MsrRack12U anchorRack,
+            MsrGroupSnapshot grp,
+            PoolBucket targetBucket,
+            int targetPoolIdx,
+            ref MsrTimedBanner feedback)
+        {
+            if (targetBucket.IncomingReplicaSources.Count == 0) return;
+            ImGui.Spacing();
+
+            bool anyFailover = false;
+            for (int i = 0; i < targetBucket.IncomingReplicaSources.Count; i++)
+            {
+                PoolBucket src = targetBucket.IncomingReplicaSources[i];
+                if ((src.HasAwaitingReplicaFailover || src.HasOfflineVdev) &&
+                    MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(src.ReplicationState))
+                {
+                    anyFailover = true;
+                    break;
+                }
+            }
+
+            float colRsvW = Mathf.Ceil(Mathf.Max(ImGui.CalcTextSize("Reserved").x, ImGui.CalcTextSize("999.9 TB").x) + 14f);
+            float colPolW = Mathf.Ceil(Mathf.Max(ImGui.CalcTextSize("Failover").x, ImGui.CalcTextSize("Auto-FO (12s)").x) + 14f);
+            float colActW = Mathf.Ceil(Mathf.Max(
+                anyFailover ? MsrImGuiWidgets.MeasureButtonWidth("Failover Here (~4s)") : 0f,
+                MsrImGuiWidgets.MeasureButtonWidth("Configure")) + 12f);
+
+            _replInCols[0] = MsrTableColumn.Stretch($"Incoming ZFS Replicas ({targetBucket.IncomingReplicaSources.Count})", 1.15f);
+            _replInCols[1] = MsrTableColumn.Stretch("Snapshot Status", 1.35f);
+            _replInCols[2] = MsrTableColumn.Fixed("Reserved", colRsvW);
+            _replInCols[3] = MsrTableColumn.Fixed("Failover", colPolW);
+            _replInCols[4] = MsrTableColumn.Actions(colActW, "##repinact");
+
+            if (!MsrKit.BeginDataTable($"##MsrVePoolReplInTbl_{grp.GroupName}_{targetPoolIdx}", _replInCols, 5, alignToFrame: true))
+                return;
+
+            float rowH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 6f);
+            for (int i = 0; i < targetBucket.IncomingReplicaSources.Count; i++)
+            {
+                PoolBucket src = targetBucket.IncomingReplicaSources[i];
+                MsrZpoolReplicationState rs = src.ReplicationState;
+                bool canPromote = (src.HasAwaitingReplicaFailover || src.HasOfflineVdev) &&
+                                  MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(rs);
+
+                MsrKit.DataRow(i + 9500, minHeight: rowH);
+
+                // Col 0: Primary pool name
+                ImGui.TableNextColumn();
+                MsrKit.CellAlignText();
+                MsrImGuiWidgets.TextEllipsis(
+                    canPromote ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentViolet,
+                    $"{src.DisplayName}  ->",
+                    Mathf.Max(60f, ImGui.GetContentRegionAvail().x));
+
+                // Col 1: Snapshot Status
+                if (canPromote)
+                {
+                    MsrKit.CellStatusCol(
+                        $"PRIMARY OFFLINE · SNAP {rs.SecondsSinceLastSnapshot:F0}s OLD",
+                        MsrImGuiStyle.StatusErr,
+                        $"Primary '{src.DisplayName}' failed! Local snapshot is valid — click 'Failover Here (~4s)' to promote '{targetBucket.DisplayName}'.");
+                }
+                else if (rs != null && rs.IsSeeding)
+                {
+                    string rateTxt = rs.LastReplRateGBps > 0.01f ? $" · {rs.LastReplRateGBps:F1} GB/s" : string.Empty;
+                    MsrKit.CellStatusCol(
+                        $"SEEDING {rs.SeedFraction * 100f:F0}%{rateTxt}",
+                        MsrImGuiStyle.AccentCyan,
+                        $"Initial ZFS seed streaming {rs.SeedDoneGb / 1000f:F1}/{rs.SeedTotalGb / 1000f:F1} TB into '{targetBucket.DisplayName}'.");
+                }
+                else if (rs != null && rs.IsPausedStale)
+                {
+                    int mins = Math.Max(1, Mathf.RoundToInt(rs.SecondsSinceLastSnapshot / 60f));
+                    MsrKit.CellStatusCol(
+                        $"STALE ({mins}m ago)",
+                        MsrImGuiStyle.StatusWarn,
+                        $"Target '{targetBucket.DisplayName}' is >= 95% full or offline — replication paused.");
+                }
+                else if (rs != null && rs.HasValidSnapshot)
+                {
+                    MsrKit.CellStatusCol(
+                        $"SYNCED · {rs.SecondsSinceLastSnapshot:F0}s ago (RPO {src.SnapshotRpoSeconds}s)",
+                        MsrImGuiStyle.StatusOk,
+                        $"Incremental snapshots from '{src.DisplayName}' are current (every {src.SnapshotRpoSeconds}s).");
+                }
+                else
+                {
+                    MsrKit.CellStatusCol($"ARMED (RPO {src.SnapshotRpoSeconds}s)", MsrImGuiStyle.TextMuted);
+                }
+
+                // Col 2: Reserved snapshot TB
+                float rsvTb = rs != null ? rs.ReservedReplicaTb : 0f;
+                MsrKit.CellText(
+                    rsvTb > 0.01f ? MsrHardwareSpecs.FormatStorageTb(rsvTb) : "0 TB",
+                    rsvTb > 0.01f ? MsrImGuiStyle.AccentViolet : MsrImGuiStyle.TextMuted);
+
+                // Col 3: Failover policy
+                MsrKit.CellText(
+                    src.AutoFailoverEnabled ? "Auto-FO (12s)" : "Manual (~4s)",
+                    src.AutoFailoverEnabled ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted);
+
+                // Col 4: Action (Failover Here or Configure)
+                ImGui.TableNextColumn();
+                if (canPromote && !ctx.ViewOnly)
+                {
+                    if (MsrImGuiWidgets.Button($"Failover Here (~4s)##RepInFo_{i}", MsrImGuiStyle.ToneOrange))
+                    {
+                        DispatchStoragePoolOp(
+                            ctx, snap, anchorRack, grp.GroupName,
+                            MsrStoragePoolOp.FailoverToReplica,
+                            src.PoolKey,
+                            src.VdevMode,
+                            null, 0,
+                            $"Failover initiated: promoting '{targetBucket.DisplayName}' for '{src.DisplayName}' (~4s RTO).",
+                            MsrImGuiStyle.AccentCyan,
+                            ref feedback);
+                    }
+                }
+                else if (!ctx.ViewOnly)
+                {
+                    if (MsrImGuiWidgets.Button($"Configure##RepInCfg_{i}", MsrImGuiStyle.ToneDark))
+                    {
+                        ctx.ZpoolReplicationPopup.Open(snap, grp.GroupName, src.PoolKey, (msg, col) =>
+                        {
+                            _pendingCreatedToast = msg;
+                            _pendingToastCol = col;
+                        });
+                    }
+                }
+            }
+
+            MsrKit.EndDataTable();
+        }
+
+        // =====================================================================
         // POOL-LEVEL ZVOL DATASETS TABLE (1 Whole ZVOL Row per Contract / R&D!)
         // =====================================================================
         private void DrawPoolZvolsSection(
@@ -2360,11 +2949,17 @@ namespace ModularServerRack.UI
                 if (w > colStW && w <= colStMaxW) colStW = w;
             }
             bool anyResync = false;
+            bool anyFailover = false;
             for (int i = 0; i < bucket.Zvols.Count; i++)
-                if (bucket.Zvols[i].NeedsResync && !bucket.Zvols[i].IsRdDataset) anyResync = true;
+            {
+                if (bucket.Zvols[i].AwaitingReplicaFailover && !bucket.Zvols[i].IsRdDataset) anyFailover = true;
+                else if (bucket.Zvols[i].NeedsResync && !bucket.Zvols[i].IsRdDataset) anyResync = true;
+            }
             float colActW = Mathf.Ceil(Mathf.Max(
-                anyResync ? MsrImGuiWidgets.MeasureButtonWidth("Resync from WAN") : 0f,
-                MsrImGuiWidgets.MeasureButtonWidth("Move to...")) + 12f);
+                anyFailover ? MsrImGuiWidgets.MeasureButtonWidth("Failover (~4s)") : 0f,
+                Mathf.Max(
+                    anyResync ? MsrImGuiWidgets.MeasureButtonWidth("Resync from WAN") : 0f,
+                    MsrImGuiWidgets.MeasureButtonWidth("Move to..."))) + 12f);
 
             // Narrow: short meter text in a fixed column, the rest goes to the workload name
             bool narrow = ImGui.GetContentRegionAvail().x < 960f;
@@ -2429,7 +3024,9 @@ namespace ModularServerRack.UI
                 MsrKit.CellMuted($"{zv.StripedVdevCount} shel{(zv.StripedVdevCount == 1 ? "f" : "ves")}");
 
                 // Col 3: Status
-                if (zv.NeedsResync)
+                if (zv.AwaitingReplicaFailover)
+                    MsrKit.CellStatusCol("REPLICA READY", MsrImGuiStyle.AccentCyan, "Primary zpool lost, but a fresh local ZFS Replica snapshot is ready! Click 'Failover (~4s)' to promote with zero WAN Resync and no breach.");
+                else if (zv.NeedsResync)
                     MsrKit.CellStatusCol("NEEDS RESYNC", MsrImGuiStyle.StatusErr, "Its shelf lost data. Replace the dead SSDs, then click 'Resync from WAN'.");
                 else if (zv.IsMoving)
                 {
@@ -2451,9 +3048,26 @@ namespace ModularServerRack.UI
                 else
                     MsrKit.CellStatusCol("ONLINE", MsrImGuiStyle.StatusOk);
 
-                // Col 4: Resync or Move ZVOL to another zpool
+                // Col 4: Failover, Resync, or Move ZVOL to another zpool
                 ImGui.TableNextColumn();
-                if (zv.NeedsResync && !zv.IsRdDataset)
+                if (zv.AwaitingReplicaFailover && !zv.IsRdDataset)
+                {
+                    if (ctx.ViewOnly) ImGui.BeginDisabled(true);
+                    if (MsrImGuiWidgets.Button("Failover (~4s)##ZvFailover", MsrImGuiStyle.ToneOrange) && !ctx.ViewOnly)
+                    {
+                        DispatchStoragePoolOp(
+                            ctx, snap, anchorRack, grp.GroupName,
+                            MsrStoragePoolOp.FailoverToReplica,
+                            bucket.PoolKey,
+                            bucket.VdevMode,
+                            null, 0,
+                            $"Failover initiated for '{bucket.DisplayName}' (~4s RTO).",
+                            MsrImGuiStyle.AccentCyan,
+                            ref feedback);
+                    }
+                    if (ctx.ViewOnly) ImGui.EndDisabled();
+                }
+                else if (zv.NeedsResync && !zv.IsRdDataset)
                 {
                     if (ctx.ViewOnly) ImGui.BeginDisabled(true);
                     if (MsrImGuiWidgets.Button("Resync from WAN##ZvResync", MsrImGuiStyle.ToneOrange) && !ctx.ViewOnly)
@@ -2589,10 +3203,11 @@ namespace ModularServerRack.UI
                 float hdrW = Mathf.Max(160f, ImGui.GetContentRegionAvail().x - rightW - sp);
                 string tb = $"{MsrHardwareSpecs.FormatStorageTb(bucket.LiveTb)} / {MsrHardwareSpecs.FormatStorageTb(bucket.UsableTb)}";
                 string shelves = $"{bucket.Members.Count} shel{(bucket.Members.Count == 1 ? "f" : "ves")}";
-                string summary = $"{rst}  ·  {shelves}  ·  {rackSsdCount} SSDs  ·  {tb}  ·  Res {MsrHardwareSpecs.FormatStorageTb(bucket.ReservedTb)}  ·  {rack.ChassisTempC:F0}°C";
+                string rackPwr = MsrStorageFaultDomain.FormatPowerFeedShort(rack.PowerFeedIndex);
+                string summary = $"{rst}  ·  {rackPwr}  ·  {shelves}  ·  {rackSsdCount} SSDs  ·  {tb}  ·  Res {MsrHardwareSpecs.FormatStorageTb(bucket.ReservedTb)}  ·  {rack.ChassisTempC:F0}°C";
                 float sumBudgetW = hdrW - ImGui.CalcTextSize(rack.DisplayName).x - 72f;
-                if (ImGui.CalcTextSize(summary).x > sumBudgetW) summary = $"{rst}  ·  {shelves}  ·  {tb}  ·  {rack.ChassisTempC:F0}°C";
-                if (ImGui.CalcTextSize(summary).x > sumBudgetW) summary = $"{rst}  ·  {tb}";
+                if (ImGui.CalcTextSize(summary).x > sumBudgetW) summary = $"{rst}  ·  {rackPwr}  ·  {shelves}  ·  {tb}  ·  {rack.ChassisTempC:F0}°C";
+                if (ImGui.CalcTextSize(summary).x > sumBudgetW) summary = $"{rst}  ·  {rackPwr}  ·  {tb}";
                 int swatch = MsrPaintColors.IsCustomPainted(rack.PaintColorIndex) ? rack.PaintColorIndex : -1;
 
                 bool expanded = MsrImGuiWidgets.CollapsibleGroupHeader(
@@ -2860,9 +3475,10 @@ namespace ModularServerRack.UI
                 bool hot = m.Rack != null && m.Rack.ChassisTempC >= 45f;
                 string uRange = MsrConsoleFormatters.FormatUnitURange(u, "-");
                 string poolDisp = showPoolTag ? ShortPoolName(u.ArrayPoolName) : string.Empty;
+                string pwrTag = MsrStorageFaultDomain.FormatPowerFeedShort(u.PowerFeedIndex);
                 string rackWhere = m.Rack == null || hideRackInLabel
-                    ? uRange
-                    : $"{m.Rack.DisplayName} {uRange} · {m.Rack.ChassisTempC:F0}°C";
+                    ? $"{uRange} · {pwrTag}"
+                    : $"{m.Rack.DisplayName} {uRange} · {pwrTag} · {m.Rack.ChassisTempC:F0}°C";
                 string srvWhere = showPoolTag ? $"{poolDisp} · {rackWhere}" : rackWhere;
                 float whereBudget = srvCellW - nameW - 8f;
                 bool whereFits = ImGui.CalcTextSize(srvWhere).x <= whereBudget;
@@ -2888,13 +3504,25 @@ namespace ModularServerRack.UI
                 if (whereFits)
                 {
                     ImGui.SameLine(0f, 8f);
-                    MsrImGuiWidgets.TextColored(!hideRackInLabel && hot ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextMuted, srvWhere);
+                    Vector4 whereCol = u.PowerFeedIndex == 0 ? MsrImGuiStyle.StatusWarn
+                                     : (!hideRackInLabel && hot ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextMuted);
+                    MsrImGuiWidgets.TextColored(whereCol, srvWhere);
                 }
                 else if (showPoolTag && whereBudget >= 48f)
                 {
                     // Tight: the pool matters more than the rack here, which stays in the hover hint
                     ImGui.SameLine(0f, 8f);
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted, poolDisp, whereBudget);
+                }
+                else if (whereBudget >= 44f)
+                {
+                    string shortDom = (m.Rack != null && !hideRackInLabel) ? $"{m.Rack.DisplayName} · {pwrTag}" : pwrTag;
+                    if (ImGui.CalcTextSize(shortDom).x > whereBudget) shortDom = pwrTag;
+                    if (ImGui.CalcTextSize(shortDom).x <= whereBudget)
+                    {
+                        ImGui.SameLine(0f, 8f);
+                        MsrImGuiWidgets.TextColored(u.PowerFeedIndex == 0 ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.TextMuted, shortDom);
+                    }
                 }
 
                 // Col 3: Layout + spare tag (dead SSDs show up in the SMART column)
@@ -2952,24 +3580,36 @@ namespace ModularServerRack.UI
                 }
                 else if (effUsable > 0.01f)
                 {
-                    float capFrac = u.ArrayLiveUsedTb / effUsable;
+                    float shelfUsedTb = u.ArrayLiveUsedTb; // already includes ArrayReplicaReservedTb
+                    bool shelfSnapOnly = u.ArrayReplicaReservedTb > 0.01f && (shelfUsedTb - u.ArrayReplicaReservedTb) < 0.05f;
+                    float capFrac = shelfUsedTb / effUsable;
                     float resFrac = u.ArrayAllocatedTb / effUsable;
                     bool overRes = u.ArrayAllocatedTb > effUsable * effThin + 0.1f;
                     Vector4 capFillCol = (u.ArrayIsSanFull || capFrac >= MsrStorageArrayMath.ZfsCowWarnCeilingFrac) ? MsrImGuiStyle.StatusErr
                                        : (u.ArrayIsSanHigh || capFrac >= MsrStorageArrayMath.ZfsCowOptimalCeilingFrac || overRes) ? MsrImGuiStyle.StatusWarn
+                                       : shelfSnapOnly ? MsrImGuiStyle.AccentViolet
                                        : MsrImGuiStyle.AccentCyan;
 
                     ImGui.TableNextColumn();
                     MsrKit.CellAlignToFrame(MsrKit.CellMeterHeight);
                     float capCellW = ImGui.GetContentRegionAvail().x;
-                    string capFull = $"{u.ArrayLiveUsedTb:F1} / {effUsable:F0} TB";
-                    string capShort = $"{u.ArrayLiveUsedTb:F1}/{effUsable:F0}T";
-                    string capTxt = (!compact && capFullW <= capCellW) ? capFull : capShort;
+                    string capFull = shelfSnapOnly
+                        ? $"{u.ArrayReplicaReservedTb:F1} / {effUsable:F0} TB snap"
+                        : $"{shelfUsedTb:F1} / {effUsable:F0} TB";
+                    string capShort = shelfSnapOnly
+                        ? $"{u.ArrayReplicaReservedTb:F1}/{effUsable:F0}T"
+                        : $"{shelfUsedTb:F1}/{effUsable:F0}T";
+                    string capTxt = (!compact && ImGui.CalcTextSize(capFull).x <= capCellW) ? capFull : capShort;
                     if (DrawCellDualKneeMeter(capFrac, resFrac, MsrStorageArrayMath.ZfsCowOptimalCeilingFrac, capTxt, capFillCol, overRes))
+                    {
+                        string snapExtra = u.ArrayReplicaReservedTb > 0.01f
+                            ? $" · Replica snapshots {MsrHardwareSpecs.FormatStorageTb(u.ArrayReplicaReservedTb)} (1.08x)"
+                            : string.Empty;
                         MsrImGuiWidgets.SetHoverHint(
-                            $"Written {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} of {MsrHardwareSpecs.FormatStorageTb(effUsable)} ({capFrac * 100f:F0}%) · " +
+                            $"Written {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} of {MsrHardwareSpecs.FormatStorageTb(effUsable)} ({capFrac * 100f:F0}%){snapExtra} · " +
                             $"Reserved {MsrHardwareSpecs.FormatStorageTb(u.ArrayAllocatedTb)} of {MsrHardwareSpecs.FormatStorageTb(effUsable * effThin)} · Tick at 80%: above it, writes slow down",
                             MsrHintTone.Metric, "ZFS");
+                    }
                 }
                 else
                 {
@@ -2990,9 +3630,10 @@ namespace ModularServerRack.UI
                     string ioFull = $"{u.ArrayLiveIoGbps:F1} / {effIo:F1} GB/s";
                     string ioShort = $"{u.ArrayLiveIoGbps:F1}/{effIo:F1}G";
                     string ioTxt = (!compact && ioFullW <= ioCellW) ? ioFull : ioShort;
+                    float ioWaitMs = u.ArraySanIoDelayMs + u.ArraySanReplicationDelayMs;
                     if (DrawCellDualKneeMeter(ioFrac, 0f, 0.75f, ioTxt, ioFillCol, overReserved: false))
                         MsrImGuiWidgets.SetHoverHint(
-                            $"Live I/O {u.ArrayLiveIoGbps:F2} of {effIo:F2} GB/s ({ioFrac * 100f:F0}%) · Wait {(u.ArraySanIoDelayMs > 0.1f ? $"+{u.ArraySanIoDelayMs:F0} ms" : "0 ms")} · Tick at 75%: above it, I/O starts to wait",
+                            $"Live I/O {u.ArrayLiveIoGbps:F2} of {effIo:F2} GB/s ({ioFrac * 100f:F0}%) · Wait {(ioWaitMs > 0.1f ? $"+{ioWaitMs:F0} ms" : "0 ms")} · Tick at 75%: above it, I/O starts to wait",
                             MsrHintTone.Metric, "ZFS");
                 }
                 else
@@ -3022,25 +3663,29 @@ namespace ModularServerRack.UI
                 }
 
                 // Col 7: Wait (ms)
-                float arrWait = u.ArraySanIoDelayMs;
+                float arrWait = u.ArraySanIoDelayMs + u.ArraySanReplicationDelayMs;
                 Vector4 waitCol = arrWait > 15f ? MsrImGuiStyle.StatusErr
                                 : arrWait > 2f ? MsrImGuiStyle.StatusWarn
                                 : arrWait > 0.1f ? MsrImGuiStyle.TextSecondary
                                 : MsrImGuiStyle.TextMuted;
                 if (showWait)
                     MsrKit.CellText(arrWait > 0.1f ? $"+{arrWait:F0} ms" : "0 ms", waitCol,
-                        arrWait > 0.1f ? "Added to every write. Starts above 80% written or 75% I/O." : "No I/O wait.");
+                        arrWait > 0.1f ? "Added to every write. Starts above 80% written, 75% I/O, or saturated HA sync LAN." : "No I/O wait.");
 
                 // Col 8: Actions ('Bays'/'Close', 'Maintain'/'Cancel'/'Resume', '...')
                 MsrRack12U srvAnchor = m.Rack?.RackRef ?? anchorRack;
                 bool inMaint = u.IsDraining || u.IsInMaintenance;
                 string maintLbl = u.IsDraining ? "Cancel" : (u.IsInMaintenance ? "Resume" : "Maintain");
-                bool hasLuns = u.ArrayAllocatedTb > 0.01f || u.ArrayHostedVolumeCount > 0 ||
-                               MsrHypervisorEngine.HasStorageAllocatedVolumes(u.ReferenceId);
+                bool hasBackups = u.ArrayReplicaReservedTb > 0.01f;
+                bool hasMovableZvols = u.ArrayHealth != MsrArrayHealth.Offline &&
+                                       (u.ArrayHostedVolumeCount > 0 ||
+                                        u.ArrayAllocatedTb - u.ArrayReplicaReservedTb > 0.01f ||
+                                        u.ArrayLiveUsedTb - u.ArrayReplicaReservedTb > 0.01f);
+                bool hasLuns = hasBackups || hasMovableZvols || HasVdevHostedData(u);
                 bool hasEligibleEvacSibling = false;
                 string rowPoolKey = MsrStorageArrayMath.SanitizePoolName(u.ArrayPoolName);
                 string rowPoolDisp = MsrStorageArrayMath.FormatPoolDisplayName(rowPoolKey);
-                if (hasLuns && !ctx.ViewOnly && !u.IsDraining && !u.ArrayHasMovingVolume)
+                if (hasMovableZvols && !ctx.ViewOnly && !u.IsDraining && !u.ArrayHasMovingVolume)
                 {
                     for (int si = 0; si < _storageMembers.Count; si++)
                     {
@@ -3298,10 +3943,14 @@ namespace ModularServerRack.UI
                     float drawerRightEdge = ImGui.GetCursorScreenPos().x + ImGui.GetContentRegionAvail().x - padR;
                     float availW = Mathf.Max(160f, ImGui.GetContentRegionAvail().x - padR);
                     int memCnt = u.ArrayMemberCount > 0 ? u.ArrayMemberCount : u.HealthySsdCount;
-                    bool hasLuns = u.ArrayLiveUsedTb > 0.01f || u.ArrayAllocatedTb > 0.01f || u.ArrayHostedVolumeCount > 0;
+                    float movableLiveTb = Mathf.Max(0f, u.ArrayLiveUsedTb - u.ArrayReplicaReservedTb);
+                    bool hasMovableLuns = movableLiveTb > 0.01f || u.ArrayHostedVolumeCount > 0;
+                    bool isBackupOnlyShelf = u.ArrayReplicaReservedTb > 0.01f && !hasMovableLuns;
+                    bool hasLuns = hasMovableLuns || u.ArrayAllocatedTb > 0.01f || u.ArrayReplicaReservedTb > 0.01f;
                     bool inMaint = u.IsDraining || u.IsInMaintenance;
                     bool canEvacAll = !ctx.ViewOnly && !u.IsDraining && !u.ArrayHasMovingVolume &&
-                                      hasLuns && _healthySiblings.Count > 0 && sumSiblingsFreePhys >= u.ArrayLiveUsedTb - 0.05f;
+                                      u.ArrayHealth != MsrArrayHealth.Offline &&
+                                      hasMovableLuns && _healthySiblings.Count > 0 && sumSiblingsFreePhys >= movableLiveTb - 0.05f;
                     string maintBtnLbl = u.IsDraining
                         ? (u.ArrayHasPendingPoolMove ? "Cancel move" : "Cancel")
                         : (u.IsInMaintenance ? "Resume" : "Maintain");
@@ -3370,9 +4019,13 @@ namespace ModularServerRack.UI
                         ImGui.EndDisabled();
                         if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled) && hasLuns)
                         {
-                            string evacHint = _healthySiblings.Count == 0
-                                ? $"Needs another working shelf in '{drwPoolDisp}'. Otherwise use 'Move data...' on the zpool."
-                                : $"The other shelves in '{drwPoolDisp}' have {sumSiblingsFreePhys:F1} TB free, but {u.ArrayLiveUsedTb:F1} TB is needed.";
+                            string evacHint = isBackupOnlyShelf
+                                ? "This shelf holds ZFS backup snapshots. Stop or redirect incoming replication to clear it."
+                                : u.ArrayHealth == MsrArrayHealth.Offline
+                                    ? "Shelf is offline — replace dead SSDs first."
+                                    : _healthySiblings.Count == 0
+                                        ? $"Needs another working shelf in '{drwPoolDisp}'. Otherwise use 'Move data...' on the zpool."
+                                        : $"The other shelves in '{drwPoolDisp}' have {sumSiblingsFreePhys:F1} TB free, but {movableLiveTb:F1} TB is needed.";
                             MsrImGuiWidgets.SetHoverHint(evacHint, MsrHintTone.Warn, "EMPTY SHELF");
                         }
                     }
@@ -3587,8 +4240,10 @@ namespace ModularServerRack.UI
 
                     // Per-VDEV zpool membership selector (instant when empty; Drain & Move when siblings in current pool can absorb blocks!)
                     bool vdevHasData = HasVdevHostedData(u);
+                    bool vdevHasBackups = u.ArrayReplicaReservedTb > 0.01f;
                     bool canDrainAndMoveHere = !vdevHasData || u.IsDraining ||
-                                               (_healthySiblings.Count > 0 && (u.ArrayLiveUsedTb <= 0.05f || sumSiblingsFreePhys >= u.ArrayLiveUsedTb - 0.05f));
+                                               (!vdevHasBackups && u.ArrayHealth != MsrArrayHealth.Offline &&
+                                                _healthySiblings.Count > 0 && (u.ArrayLiveUsedTb <= 0.05f || sumSiblingsFreePhys >= u.ArrayLiveUsedTb - 0.05f));
                     string comboPreview = u.IsDraining && u.ArrayHasPendingPoolMove
                         ? $"-> {MsrStorageArrayMath.FormatPoolDisplayName(u.ArrayPendingPoolMoveTarget)}"
                         : curPoolDisp;
@@ -3858,6 +4513,7 @@ namespace ModularServerRack.UI
                 _poolBuckets[i].Members.Clear();
                 _poolBuckets[i].AllPoolMembers.Clear();
                 _poolBuckets[i].Zvols.Clear();
+                _poolBuckets[i].IncomingReplicaSources.Clear();
                 _poolBucketPool.Add(_poolBuckets[i]);
             }
             _poolBuckets.Clear();
@@ -3934,8 +4590,10 @@ namespace ModularServerRack.UI
                 b.LiveTb += u.ArrayLiveUsedTb;
                 b.ReservedTb += u.ArrayAllocatedTb;
                 b.LiveIoGbps += u.ArrayLiveIoGbps;
-                if (u.ArraySanIoDelayMs > b.WorstDelayMs)
-                    b.WorstDelayMs = u.ArraySanIoDelayMs;
+                float shelfDelay = u.ArraySanIoDelayMs + u.ArraySanReplicationDelayMs;
+                if (shelfDelay > b.WorstDelayMs)
+                    b.WorstDelayMs = shelfDelay;
+                b.ReplicaReservedTb += u.ArrayReplicaReservedTb;
 
                 if (!rackOnline || u.ArrayHealth == MsrArrayHealth.Offline) b.HasOfflineVdev = true;
                 else if (u.ArrayHealth == MsrArrayHealth.Degraded) b.HasDegradedVdev = true;
@@ -4024,8 +4682,91 @@ namespace ModularServerRack.UI
                     b.Members.Add(mem);
             }
 
+            // Populate Stage 2 Replication + Stage 3 HA Redundancy, Disjoint-Host Capacity, and Fault-Domain Telemetry per pool
+            for (int pi = 0; pi < _poolBuckets.Count; pi++)
+            {
+                PoolBucket b = _poolBuckets[pi];
+                b.RedundancyMode = MsrHypervisorEngine.GetStoragePoolRedundancyMode(snap.ScopeId, grp.GroupName, b.PoolKey);
+                MsrHypervisorEngine.GetStoragePoolReplicationConfig(
+                    snap.ScopeId, grp.GroupName, b.PoolKey,
+                    out b.ReplicaTargetStored, out b.SnapshotRpoSeconds, out b.AutoFailoverEnabled);
+                b.IsReplicaTarget = MsrHypervisorEngine.IsPoolReplicaTarget(snap.ScopeId, grp.GroupName, b.PoolKey);
+                b.ReplicationState = MsrHypervisorEngine.FindReplicationState(snap.ScopeId, grp.GroupName, b.PoolKey);
+
+                _domainRackScratch.Clear();
+                _domainPowerScratch.Clear();
+                int unwired = 0;
+                float sumTb = 0f, max1 = 0f, max2 = 0f;
+                int activeCnt = 0;
+
+                for (int mi = 0; mi < b.AllPoolMembers.Count; mi++)
+                {
+                    MsrGroupMemberSnapshot m = b.AllPoolMembers[mi];
+                    MsrUnitSnapshot u = m.Unit;
+                    bool rackOk = m.Rack == null || (m.Rack.IsOnline && !m.Rack.IsHalted);
+                    bool inMaint = u.IsDraining || u.IsInMaintenance;
+                    bool isFmt = u.ArrayRebuildingBayIndex == MsrStorageArrayState.VdevFormatInitIndex;
+                    if (!rackOk || u.ArrayHealth == MsrArrayHealth.Offline || inMaint) continue;
+
+                    if (m.Rack != null && m.Rack.ReferenceId != 0L)
+                        _domainRackScratch.Add(m.Rack.ReferenceId);
+                    if (u.PowerFeedIndex > 0)
+                        _domainPowerScratch.Add(u.PowerFeedIndex);
+                    else
+                        unwired++;
+
+                    float effU = u.ArrayUsableTb > 0.01f || isFmt ? u.ArrayUsableTb : u.Specs.StorageTb;
+                    if (effU > 0.001f && !isFmt && u.ArrayHealth != MsrArrayHealth.Empty)
+                    {
+                        activeCnt++;
+                        sumTb += effU;
+                        if (effU >= max1) { max2 = max1; max1 = effU; }
+                        else if (effU > max2) max2 = effU;
+                    }
+                }
+
+                b.DistinctRackCount = _domainRackScratch.Count;
+                b.DistinctWiredPowerFeedCount = _domainPowerScratch.Count;
+                b.UnwiredShelfCount = unwired;
+                b.HaFaultStatus = MsrStorageHaMirrorMath.EvaluatePoolFaultDomainStatus(
+                    b.RedundancyMode, activeCnt, b.DistinctRackCount, b.DistinctWiredPowerFeedCount, unwired);
+
+                if (b.RedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                {
+                    int rf = MsrStorageHaMirrorMath.GetReplicationFactor(b.RedundancyMode);
+                    float effHaTb = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(sumTb, max1, max2, activeCnt, b.RedundancyMode);
+                    b.UsableTb = effHaTb;
+                    b.ActiveOnlyUsableTb = effHaTb;
+                    // Divide mirrored ZVOL space by RF (keep 1x backup snapshot reservation intact)
+                    b.LiveTb = Mathf.Max(0f, b.LiveTb - b.ReplicaReservedTb) / rf + b.ReplicaReservedTb;
+                    b.ReservedTb = Mathf.Max(0f, b.ReservedTb - b.ReplicaReservedTb) / rf + b.ReplicaReservedTb;
+                }
+            }
+
             // Populate whole Pool-level ZVOL dataset rows (1 unified ZVOL row per contract/R&D in each zpool!)
             PopulatePoolZvolDatasets(snap, grp.GroupName);
+
+            // Link incoming ZFS replication streams onto each Backup Target bucket & sort Backup Targets to the bottom
+            for (int pi = 0; pi < _poolBuckets.Count; pi++)
+                _poolBuckets[pi].IncomingReplicaSources.Clear();
+            for (int pi = 0; pi < _poolBuckets.Count; pi++)
+            {
+                PoolBucket src = _poolBuckets[pi];
+                if (string.IsNullOrEmpty(src.ReplicaTargetStored)) continue;
+                string tgtKey = MsrStorageArrayMath.SanitizePoolName(src.ReplicaTargetStored);
+                if (_poolBucketLookup.TryGetValue(tgtKey, out PoolBucket tgt) && tgt != src)
+                {
+                    tgt.IsReplicaTarget = true;
+                    tgt.IncomingReplicaSources.Add(src);
+                }
+            }
+            _poolBuckets.Sort((a, b) =>
+            {
+                int ra = a.IsReplicaTarget ? 2 : (a.IsDefaultPool ? 0 : 1);
+                int rb = b.IsReplicaTarget ? 2 : (b.IsDefaultPool ? 0 : 1);
+                int c = ra.CompareTo(rb);
+                return c != 0 ? c : MsrSiteNetworkConfig.CompareNaturalNames(a.DisplayName, b.DisplayName);
+            });
 
             if (_filter != StorageFilterKind.All)
             {
@@ -4083,6 +4824,18 @@ namespace ModularServerRack.UI
                             _vdevCountScratch.Add(ext.StorageRefId);
                             if (ext.NeedsResync) anyResync = true;
                             if (hostMem != null && hostMem.Unit.IsInMaintenance) anyQuiesced = true;
+                            int poolRf = MsrStorageHaMirrorMath.GetReplicationFactor(pb.RedundancyMode);
+                            if (poolRf >= 2 && !ext.NeedsResync)
+                            {
+                                float dirty = Math.Max(0f, ext.PrimaryDirtyGb) + Math.Max(0f, ext.Replica1DirtyGb) + Math.Max(0f, ext.Replica2DirtyGb);
+                                if (ext.IsReplicaHealing)
+                                {
+                                    pb.HealingHaCopyCount++;
+                                    pb.HaDirtyGbSum += dirty;
+                                }
+                                if (ext.Replica1StorageRefId == 0L || (poolRf >= 3 && ext.Replica2StorageRefId == 0L))
+                                    pb.MissingHaCopyCount++;
+                            }
                             if (ext.IsMoving)
                             {
                                 anyMoving = true;
@@ -4103,6 +4856,9 @@ namespace ModularServerRack.UI
                         }
 
                         if (poolWeight <= 0.001f) continue;
+
+                        if (c.AwaitingReplicaFailover) pb.HasAwaitingReplicaFailover = true;
+                        if (anyResync || c.AwaitingReplicaFailover) pb.HasFaultedOrOfflineWorkload = true;
 
                         float mvProg = moveTotSum > 0.01f ? Mathf.Clamp01(moveDoneSum / moveTotSum) : 0f;
                         pb.HasAnyHostedData = true;
@@ -4130,6 +4886,7 @@ namespace ModularServerRack.UI
                             MoveRateGBps = moveRateSum,
                             MovingToPoolDisplay = movingToPoolDisp,
                             NeedsResync = anyResync,
+                            AwaitingReplicaFailover = c.AwaitingReplicaFailover,
                             IsQuiesced = anyQuiesced
                         });
                         hasRow = true;
@@ -4280,6 +5037,23 @@ namespace ModularServerRack.UI
             b.HasUnderWidthVdev = false;
             b.HasFullVdev = false;
             b.HasAlert = false;
+            b.RedundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+            b.ReplicaTargetStored = string.Empty;
+            b.SnapshotRpoSeconds = 60;
+            b.AutoFailoverEnabled = false;
+            b.IsReplicaTarget = false;
+            b.ReplicaReservedTb = 0f;
+            b.ReplicationState = null;
+            b.DistinctRackCount = 0;
+            b.DistinctWiredPowerFeedCount = 0;
+            b.UnwiredShelfCount = 0;
+            b.HaFaultStatus = MsrHaFaultDomainStatus.SingleHost;
+            b.HealingHaCopyCount = 0;
+            b.MissingHaCopyCount = 0;
+            b.HaDirtyGbSum = 0f;
+            b.HasAwaitingReplicaFailover = false;
+            b.HasFaultedOrOfflineWorkload = false;
+            b.IncomingReplicaSources.Clear();
             return b;
         }
 
@@ -4288,6 +5062,7 @@ namespace ModularServerRack.UI
             if (u == null) return false;
             return u.ArrayLiveUsedTb > 0.01f ||
                    u.ArrayAllocatedTb > 0.01f ||
+                   u.ArrayReplicaReservedTb > 0.01f ||
                    u.ArrayHostedVolumeCount > 0 ||
                    u.ArrayHasMovingVolume ||
                    MsrHypervisorEngine.HasStorageAllocatedVolumes(u.ReferenceId);
@@ -4299,6 +5074,7 @@ namespace ModularServerRack.UI
             sibFreePhysTb = 0f;
             if (u == null) return false;
             if (u.IsDraining) return true;
+            if (u.ArrayReplicaReservedTb > 0.01f || u.ArrayHealth == MsrArrayHealth.Offline) return false;
             string srcPoolKey = MsrStorageArrayMath.SanitizePoolName(u.ArrayPoolName);
             for (int i = 0; i < _storageMembers.Count; i++)
             {
@@ -4387,7 +5163,18 @@ namespace ModularServerRack.UI
             return null;
         }
 
-        private void BuildFilteredMembers()
+        private static bool IsShelfInProtectedPool(long scopeId, string groupName, MsrUnitSnapshot u)
+        {
+            if (u == null) return false;
+            string pKey = MsrStorageArrayMath.SanitizePoolName(u.ArrayPoolName);
+            if (MsrHypervisorEngine.GetStoragePoolRedundancyMode(scopeId, groupName, pKey) != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                return true;
+            MsrHypervisorEngine.GetStoragePoolReplicationConfig(scopeId, groupName, pKey, out string tgt, out _, out _);
+            if (!string.IsNullOrEmpty(tgt)) return true;
+            return MsrHypervisorEngine.IsPoolReplicaTarget(scopeId, groupName, pKey);
+        }
+
+        private void BuildFilteredMembers(long scopeId, string groupName)
         {
             _filteredMembers.Clear();
             for (int i = 0; i < _storageMembers.Count; i++)
@@ -4405,6 +5192,9 @@ namespace ModularServerRack.UI
                         break;
                     case StorageFilterKind.Maintenance:
                         keep = u.IsDraining || u.IsInMaintenance;
+                        break;
+                    case StorageFilterKind.Protected:
+                        keep = IsShelfInProtectedPool(scopeId, groupName, u);
                         break;
                     default:
                         keep = true;
@@ -4508,7 +5298,7 @@ namespace ModularServerRack.UI
                    u.FailedDriveCount > 0 ||
                    u.WarnDriveCount > 0 ||
                    u.ArrayEvictedFailedBayMask != 0 ||
-                   u.ArraySanIoDelayMs > 6f;
+                   (u.ArraySanIoDelayMs + u.ArraySanReplicationDelayMs) > 6f;
         }
 
         private int CountHealthyBaysFromSnapshot(MsrUnitSnapshot u)

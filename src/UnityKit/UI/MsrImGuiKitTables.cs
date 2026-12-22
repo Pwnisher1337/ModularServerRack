@@ -49,7 +49,8 @@ namespace ModularServerRack.UI
         private static readonly bool[] _tableAlignStack = new bool[8];
         private static int _tableDepth;
 
-        private static bool CurrentTableAlignsToFrame => _tableDepth > 0 && _tableAlignStack[_tableDepth - 1];
+        private static bool CurrentTableAlignsToFrame =>
+            _tableDepth > 0 && _tableDepth <= _tableAlignStack.Length && _tableAlignStack[_tableDepth - 1];
 
         /// <summary>Zebra rows, horizontal row lines only, outer frame, stretch columns.</summary>
         public const ImGuiTableFlags DataTableFlags =

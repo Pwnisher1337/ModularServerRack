@@ -38,6 +38,9 @@ namespace ModularServerRack.Simulation
                 int vKey = MsrVlanConfig.ClampVlanId(c.VlanId);
                 if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading)
                 {
+                    // Stage 2 local LAN/SAN Replica Restore runs at local fabric speed in MsrStorageReplicationService (0 WAN draw)
+                    if (c.Phase == MsrContractPhase.Downloading && c.IsReplicaLanRestore)
+                        continue;
                     activeTransfers.Add((c, null));
                     _vlanTransferRemCountScratch[vKey] = (_vlanTransferRemCountScratch.TryGetValue(vKey, out int vc) ? vc : 0) + 1;
                 }

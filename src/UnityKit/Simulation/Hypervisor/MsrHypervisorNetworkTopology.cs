@@ -167,6 +167,7 @@ namespace ModularServerRack.Simulation
 
         public float ActiveWanTrafficGBps;
         public float ActiveLanTrafficGBps;
+        public float LiveSanReplicationLanGBps;
         public bool LanShortfall => ManagedServers > 0 && ManagedServers > TotalLanMaxServers;
 
         public readonly List<long> BridgedEstablishedScopes = new List<long>(4);
@@ -174,6 +175,10 @@ namespace ModularServerRack.Simulation
 
         // Per-tick unit & blade capacity cache populated in BuildNetworkBuckets and reused in ApplyRackLoads (zero stale risk)
         public readonly Dictionary<long, MsrUnitCapacity> UnitCapByRefId = new Dictionary<long, MsrUnitCapacity>(128);
+
+        // Zero-GC per-tick Rack & Power-Feed fault domains for Stage 3 HA Storage & Stage 2 cross-rack LAN calculation
+        public readonly Dictionary<long, int> RackPowerFeedIndexByRackId = new Dictionary<long, int>(32);
+        public readonly Dictionary<long, MsrStorageFaultDomain> StorageFaultDomains = new Dictionary<long, MsrStorageFaultDomain>(64);
 
         public void Reset(Stack<MsrComputeHostSlot> slotPool, Stack<List<MsrComputeHostSlot>> slotListPool, Stack<List<IMsrStorageHost>> storListPool)
         {
@@ -235,8 +240,11 @@ namespace ModularServerRack.Simulation
             SecurityLevel = MsrSecurityLevel.AirGappedUnprotected;
             ActiveWanTrafficGBps = 0f;
             ActiveLanTrafficGBps = 0f;
+            LiveSanReplicationLanGBps = 0f;
             BridgedEstablishedScopes.Clear();
             UnitCapByRefId.Clear();
+            RackPowerFeedIndexByRackId.Clear();
+            StorageFaultDomains.Clear();
         }
     }
 
@@ -253,6 +261,8 @@ namespace ModularServerRack.Simulation
         private static readonly Dictionary<CableNetwork, MsrNetworkBucket> _byCable = new Dictionary<CableNetwork, MsrNetworkBucket>(8);
         private static readonly List<MsrNetworkBucket> _allBuckets = new List<MsrNetworkBucket>(8);
         private static readonly List<IMsrComputeHost> _bladeScratch = new List<IMsrComputeHost>(8);
+        private static readonly List<MsrRack12U> _orderedRacksScratch = new List<MsrRack12U>(32);
+        private static readonly Dictionary<CableNetwork, int> _powerFeedByNetScratch = new Dictionary<CableNetwork, int>(8);
 
         /// <summary>
         /// Most recent tick's network buckets (reused in-place each 0.5 s tick; read-only outside topology).
@@ -270,6 +280,8 @@ namespace ModularServerRack.Simulation
             _allBuckets.Clear();
             _byCable.Clear();
             _bladeScratch.Clear();
+            _orderedRacksScratch.Clear();
+            _powerFeedByNetScratch.Clear();
             _rackHostCountsScratch.Clear();
             _bucketPool.Clear();
             _slotPool.Clear();
@@ -452,10 +464,16 @@ namespace ModularServerRack.Simulation
                 float rawWanGbps = 0f;
                 int bestWanTier = 0;
 
+                // Deterministic PWR-A / PWR-B / PWR-C ordering by Site RackOrder (then ascending ReferenceId):
+                // cutting a cable mints a new CableNetwork instance, so deterministic rack order prevents PWR-A/B flips!
+                // Unwired racks (PowerCable?.CableNetwork == null) strictly map to PowerFeedIndex = 0 (UNWIRED).
+                ComputeBucketRackPowerFeeds(bucket);
+
                 for (int ri = 0; ri < bucket.Racks.Count; ri++)
                 {
                     MsrRack12U rack = bucket.Racks[ri];
                     bool rackActive = rack.IsEffectivelyOnline;
+                    int rackPowerFeed = bucket.RackPowerFeedIndexByRackId.TryGetValue(rack.ReferenceId, out int pf) ? pf : 0;
                     var structs = rack.RailBoard?.Structures;
                     if (structs == null) continue;
 
@@ -514,6 +532,7 @@ namespace ModularServerRack.Simulation
                         {
                             if (storHost is MsrStorageServer storSrv)
                                 MsrHypervisorContext.StorageServerByRefId[storSrv.ReferenceId] = storSrv;
+                            bucket.StorageFaultDomains[storHost.HostRefId] = new MsrStorageFaultDomain(rack.ReferenceId, rackPowerFeed);
                             MsrUnitCapacity cap = storHost.ComputeHostCapacity();
                             bucket.UnitCapByRefId[storHost.HostRefId] = cap;
                             bucket.ManagedServers++;
@@ -599,6 +618,72 @@ namespace ModularServerRack.Simulation
             }
 
             return all;
+        }
+
+        private static void ComputeBucketRackPowerFeeds(MsrNetworkBucket bucket)
+        {
+            bucket.RackPowerFeedIndexByRackId.Clear();
+            if (bucket == null || bucket.Racks.Count == 0) return;
+
+            _orderedRacksScratch.Clear();
+            for (int i = 0; i < bucket.Racks.Count; i++)
+            {
+                MsrRack12U r = bucket.Racks[i];
+                if (r != null) _orderedRacksScratch.Add(r);
+            }
+
+            MsrSiteNetworkConfig siteCfg = bucket.ScopeId > 0L
+                ? MsrHypervisorContext.FindSiteNetworkConfig(bucket.ScopeId)
+                : null;
+            if (_orderedRacksScratch.Count > 1)
+            {
+                // Insertion sort (zero delegate/closure allocation!) using Site RackOrder -> ascending ReferenceId
+                for (int i = 1; i < _orderedRacksScratch.Count; i++)
+                {
+                    MsrRack12U key = _orderedRacksScratch[i];
+                    int keyOrd = siteCfg != null ? siteCfg.GetRackOrderIndex(key.ReferenceId) : -1;
+                    int j = i - 1;
+                    while (j >= 0)
+                    {
+                        MsrRack12U prev = _orderedRacksScratch[j];
+                        int prevOrd = siteCfg != null ? siteCfg.GetRackOrderIndex(prev.ReferenceId) : -1;
+                        bool keyBeforePrev;
+                        if (keyOrd >= 0 && prevOrd >= 0)
+                            keyBeforePrev = keyOrd < prevOrd;
+                        else if (keyOrd >= 0)
+                            keyBeforePrev = true;
+                        else if (prevOrd >= 0)
+                            keyBeforePrev = false;
+                        else
+                            keyBeforePrev = key.ReferenceId < prev.ReferenceId;
+                        if (!keyBeforePrev) break;
+                        _orderedRacksScratch[j + 1] = prev;
+                        j--;
+                    }
+                    _orderedRacksScratch[j + 1] = key;
+                }
+            }
+
+            _powerFeedByNetScratch.Clear();
+            int nextFeedIdx = 1;
+            for (int i = 0; i < _orderedRacksScratch.Count; i++)
+            {
+                MsrRack12U r = _orderedRacksScratch[i];
+                CableNetwork pwrNet = r.PowerCable != null ? r.PowerCable.CableNetwork : null;
+                if (pwrNet == null)
+                {
+                    bucket.RackPowerFeedIndexByRackId[r.ReferenceId] = 0; // UNWIRED
+                }
+                else
+                {
+                    if (!_powerFeedByNetScratch.TryGetValue(pwrNet, out int assigned))
+                    {
+                        assigned = nextFeedIdx++;
+                        _powerFeedByNetScratch[pwrNet] = assigned;
+                    }
+                    bucket.RackPowerFeedIndexByRackId[r.ReferenceId] = assigned;
+                }
+            }
         }
 
         private static void FinalizeBucketQuorumRackDistribution(MsrNetworkBucket bucket)

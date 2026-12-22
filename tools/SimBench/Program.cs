@@ -1270,7 +1270,147 @@ namespace ModularServerRack.SimBench
                   sPullSal >= 35f && sWearSal >= 30f,
                 $"Storage data-loss penalty multipliers scale strictly by severity (dism={fDism:F2}x > pullImm={fPullImm:F2}x > wearImm={fWearImm:F2}x > pullSal={fPullSal:F2}x/-{sPullSal:F0}% > wearSal={fWearSal:F2}x/-{sWearSal:F0}%)");
 
-            // 7. Zero-GC steady-state benchmark on array eval + write routing + R&D RVOL reconcile + 5.0 s wear flush simulation (100 arrays)
+            // 6p. Host-Level Storage Redundancy (Stage 2 ZFS Replication & Stage 3 Multi-Host HA RF=2 / RF=3)
+            bool repSelfBlocked = !MsrStorageHaMirrorMath.ValidateReplicationPair("FAST", "FAST", false, false, out _);
+            bool repChainBlocked = !MsrStorageHaMirrorMath.ValidateReplicationPair("FAST", "MID", targetHasOutboundReplication: true, primaryIsReplicaTargetOfAnother: false, out _);
+            bool repTargetOutBlocked = !MsrStorageHaMirrorMath.ValidateReplicationPair("BACKUP", "ARCH", targetHasOutboundReplication: false, primaryIsReplicaTargetOfAnother: true, out _);
+            bool repManyToOneOk = MsrStorageHaMirrorMath.ValidateReplicationPair("POOL-A", "BACKUP", false, false, out _) &&
+                                  MsrStorageHaMirrorMath.ValidateReplicationPair("POOL-B", "BACKUP", false, false, out _);
+            Check(repSelfBlocked && repChainBlocked && repTargetOutBlocked && repManyToOneOk,
+                "Stage 2 ZFS Replication blocks self-pairing/chains/cycles while allowing many-to-1 shared BACKUP-POOL");
+
+            var freshSnap = new MsrZpoolReplicationState { HasValidSnapshot = true, SecondsSinceLastSnapshot = 45f };
+            var staleSnap = new MsrZpoolReplicationState { HasValidSnapshot = true, SecondsSinceLastSnapshot = 950f };
+            var seedingSnap = new MsrZpoolReplicationState { HasValidSnapshot = false, SeedDoneGb = 500f, SeedTotalGb = 2000f };
+            Check(MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(freshSnap) &&
+                  !MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(staleSnap) &&
+                  !MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(seedingSnap),
+                "Stage 2 tick-0 breach interception accepts fresh valid snapshots (<=900s) and rejects seeding or >900s stale snapshots");
+
+            float rolledBatch = MsrStorageHaMirrorMath.ComputeBatchRpoRollbackUnits(
+                currentProgressUnits: 580f, lastCheckpointUnits: 400f, secondsSinceLastSnapshot: 60f,
+                liveBatchSpeedRatio: 1.0f, batchTotalUnits: 1000f, nominalBatchSeconds: 180f);
+            float rolledBatchClamped = MsrStorageHaMirrorMath.ComputeBatchRpoRollbackUnits(
+                currentProgressUnits: 410f, lastCheckpointUnits: 400f, secondsSinceLastSnapshot: 120f,
+                liveBatchSpeedRatio: 1.0f, batchTotalUnits: 1000f, nominalBatchSeconds: 180f);
+            Check(rolledBatch < 580f && rolledBatch >= 400f && Math.Abs(rolledBatchClamped - 400f) < 0.01f,
+                $"Stage 2 Batch RPO rollback rewinds <= RPO without dropping below SAN checkpoint (mid={rolledBatch:F1}, clamped={rolledBatchClamped:F1})");
+
+            bool afOnlineOk = MsrStorageHaMirrorMath.ShouldAdvanceAutoFailover(true, true, replicaOnlineHealthyWithRoom: true);
+            bool afBlackoutHold = !MsrStorageHaMirrorMath.ShouldAdvanceAutoFailover(true, true, replicaOnlineHealthyWithRoom: false);
+            bool afDisabledHold = !MsrStorageHaMirrorMath.ShouldAdvanceAutoFailover(false, true, replicaOnlineHealthyWithRoom: true);
+            Check(afOnlineOk && afBlackoutHold && afDisabledHold,
+                "Stage 2 Auto-Failover 12s timer advances only when opt-in AND Replica is online/healthy (never fires during whole-base blackout)");
+
+            // Stage 3 disjoint-host water-filling capacity & stranded asymmetry
+            float rf2Bal2 = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(new[] { 84f, 84f }, MsrStoragePoolRedundancyMode.HaMirrorRf2);
+            float rf2Bal3 = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(new[] { 84f, 84f, 84f }, MsrStoragePoolRedundancyMode.HaMirrorRf2);
+            float rf2Single = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(new[] { 84f }, MsrStoragePoolRedundancyMode.HaMirrorRf2);
+            float rf2Asym = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(new[] { 224f, 28f }, MsrStoragePoolRedundancyMode.HaMirrorRf2);
+            float rf2Stranded = MsrStorageHaMirrorMath.ComputeStrandedAsymmetryTb(252f, 224f, 28f, 2, MsrStoragePoolRedundancyMode.HaMirrorRf2);
+            float rf3Bal3 = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(new[] { 84f, 84f, 84f }, MsrStoragePoolRedundancyMode.HaQuorumRf3);
+            float rf3Asym = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(new[] { 224f, 84f, 28f }, MsrStoragePoolRedundancyMode.HaQuorumRf3);
+            Check(Math.Abs(rf2Bal2 - 84f) < 0.01f && Math.Abs(rf2Bal3 - 126f) < 0.01f && rf2Single == 0f &&
+                  Math.Abs(rf2Asym - 28f) < 0.01f && Math.Abs(rf2Stranded - 98f) < 0.01f &&
+                  Math.Abs(rf3Bal3 - 84f) < 0.01f && Math.Abs(rf3Asym - 28f) < 0.01f,
+                $"Stage 3 disjoint-host water-filling exact bounds (2x84->84, 3x84->126, 224+28->{rf2Asym:F0}TB/stranded {rf2Stranded:F0}TB, RF3 224+84+28->{rf3Asym:F0}TB)");
+
+            // Stage 3 Fault-Domain scoring, UNWIRED guard, and status classification
+            var domA1 = new MsrStorageFaultDomain(101L, 1); // Rack 1, PWR-A
+            var domA2 = new MsrStorageFaultDomain(102L, 1); // Rack 2, PWR-A (shared power)
+            var domB2 = new MsrStorageFaultDomain(103L, 2); // Rack 3, PWR-B (distinct power + rack)
+            var domUnwired = new MsrStorageFaultDomain(104L, 0); // Rack 4, UNWIRED
+            float scDistinctPwr = MsrStorageHaMirrorMath.ScoreFaultDomainCandidate(domB2, domA1, true, default, false);
+            float scSharedPwrDiffRack = MsrStorageHaMirrorMath.ScoreFaultDomainCandidate(domA2, domA1, true, default, false);
+            float scSameRack = MsrStorageHaMirrorMath.ScoreFaultDomainCandidate(domA1, domA1, true, default, false);
+            float scUnwired = MsrStorageHaMirrorMath.ScoreFaultDomainCandidate(domUnwired, domA1, true, default, false);
+            Check(scDistinctPwr > scSharedPwrDiffRack && scSharedPwrDiffRack > scUnwired && scSharedPwrDiffRack > scSameRack &&
+                  MsrStorageFaultDomain.FormatPowerFeedShort(0) == "UNWIRED" && MsrStorageFaultDomain.FormatPowerFeedShort(1) == "PWR-A" && MsrStorageFaultDomain.FormatPowerFeedShort(2) == "PWR-B",
+                $"Stage 3 Fault-Domain scoring prefers PWR-B/Rack3 ({scDistinctPwr:F0}) > PWR-A/Rack2 ({scSharedPwrDiffRack:F0}) > UNWIRED ({scUnwired:F0}) & same-rack ({scSameRack:F0})");
+
+            Check(MsrStorageHaMirrorMath.EvaluatePoolFaultDomainStatus(MsrStoragePoolRedundancyMode.HaMirrorRf2, 2, 2, 2, 0) == MsrHaFaultDomainStatus.Protected &&
+                  MsrStorageHaMirrorMath.EvaluatePoolFaultDomainStatus(MsrStoragePoolRedundancyMode.HaMirrorRf2, 2, 2, 1, 0) == MsrHaFaultDomainStatus.PartialSharedPower &&
+                  MsrStorageHaMirrorMath.EvaluatePoolFaultDomainStatus(MsrStoragePoolRedundancyMode.HaMirrorRf2, 2, 1, 1, 0) == MsrHaFaultDomainStatus.SingleRackRisk &&
+                  MsrStorageHaMirrorMath.EvaluatePoolFaultDomainStatus(MsrStoragePoolRedundancyMode.HaMirrorRf2, 1, 1, 1, 0) == MsrHaFaultDomainStatus.UnderReplicated &&
+                  MsrStorageHaMirrorMath.EvaluatePoolFaultDomainStatus(MsrStoragePoolRedundancyMode.HaMirrorRf2, 2, 2, 0, 2) == MsrHaFaultDomainStatus.PartialSharedPower,
+                "Stage 3 Fault-Domain status classifies Protected, PartialSharedPower (incl. UNWIRED), SingleRackRisk, and UnderReplicated");
+
+            // Stage 3 PickBestReplicaPeer selects distinct-power/distinct-rack peer
+            var haArr1 = new MsrStorageArrayState { StorageRefId = 7101L, Mode = MsrRaidMode.Raid5, Health = MsrArrayHealth.Optimal, UsableTb = 84f, IsOnlineThisTick = true };
+            var haArr2 = new MsrStorageArrayState { StorageRefId = 7102L, Mode = MsrRaidMode.Raid5, Health = MsrArrayHealth.Optimal, UsableTb = 84f, IsOnlineThisTick = true };
+            var haArr3 = new MsrStorageArrayState { StorageRefId = 7103L, Mode = MsrRaidMode.Raid5, Health = MsrArrayHealth.Optimal, UsableTb = 84f, IsOnlineThisTick = true };
+            var haPool = new List<MsrStorageArrayState> { haArr1, haArr2, haArr3 };
+            var haDomains = new Dictionary<long, MsrStorageFaultDomain>
+            {
+                [7101L] = domA1,
+                [7102L] = domA2, // same PWR-A
+                [7103L] = domB2  // distinct PWR-B + Rack 3!
+            };
+            MsrStorageArrayState pickedPeer = MsrStorageHaMirrorMath.PickBestReplicaPeer(haPool, haDomains, excludeRef1: 7101L, excludeRef2: 0L, needLiveTb: 20f);
+            Check(pickedPeer != null && pickedPeer.StorageRefId == 7103L,
+                $"Stage 3 PickBestReplicaPeer selects distinct PWR-B + distinct Rack peer (picked={pickedPeer?.StorageRefId})");
+
+            // Stage 3 0.0 s SyncHealthy promotion & sequential-flap stale-copy rejection
+            var haExt = new MsrVolumeExtent
+            {
+                StorageRefId = 7101L,
+                BayMask = 0xFF,
+                Replica1StorageRefId = 7103L,
+                Replica1BayMask = 0xFF,
+                PrimaryDirtyGb = 0f,
+                Replica1DirtyGb = 0f
+            };
+            bool step1Ok = MsrStorageHaMirrorMath.EvaluateAndPromoteSyncHealthyCopy(haExt, primaryHwOk: false, rep1HwOk: true, rep2HwOk: false, out bool step1Promoted);
+            Check(step1Ok && step1Promoted && haExt.StorageRefId == 7103L && haExt.Replica1StorageRefId == 7101L,
+                "Stage 3 Primary outage promotes SyncHealthy Replica1 in 0.0 s (same tick)");
+
+            // Sequential-flap scenario: Shelf 7101 missed 18 GB of writes while offline -> returns online BEFORE finishing delta heal -> Shelf 7103 drops!
+            haExt.Replica1DirtyGb = 18.0f; // 7101 is now stale!
+            bool step2RefusedStale = !MsrStorageHaMirrorMath.EvaluateAndPromoteSyncHealthyCopy(haExt, primaryHwOk: false, rep1HwOk: true, rep2HwOk: false, out bool step2Promoted);
+            Check(step2RefusedStale && !step2Promoted && haExt.StorageRefId == 7103L,
+                "Stage 3 sequential-flap guard REFUSES to promote stale returning copy with DirtyGb > 0 (never serves stale blocks)");
+
+            // Once delta resync completes (Replica1DirtyGb == 0), 7101 is SyncHealthy again and promotes cleanly!
+            haExt.Replica1DirtyGb = 0f;
+            bool step3HealedOk = MsrStorageHaMirrorMath.EvaluateAndPromoteSyncHealthyCopy(haExt, primaryHwOk: false, rep1HwOk: true, rep2HwOk: false, out bool step3Promoted);
+            Check(step3HealedOk && step3Promoted && haExt.StorageRefId == 7101L,
+                "Stage 3 returning copy becomes SyncHealthy once delta resync reaches 0 GB and promotes cleanly");
+
+            // Stage 3 dismantle survival & Stripe per-bay Replica1BayMask health
+            var rf3Ext = new MsrVolumeExtent
+            {
+                StorageRefId = 7101L, BayMask = 0xFF,
+                Replica1StorageRefId = 7102L, Replica1BayMask = 0xFF,
+                Replica2StorageRefId = 7103L, Replica2BayMask = 0xFF
+            };
+            bool dismSurvived = MsrStorageHaMirrorMath.TrySurviveCopyDestruction(
+                rf3Ext, destroyedStorageRefId: 7101L, affectedBayMask: 0xFF,
+                primaryHwOkAfter: false, rep1HwOkAfter: true, rep2HwOkAfter: true, detachDestroyedSlot: true);
+            Check(dismSurvived && rf3Ext.StorageRefId == 7102L && rf3Ext.Replica1StorageRefId == 7103L &&
+                  rf3Ext.Replica2StorageRefId == 0L && rf3Ext.OutageGraceSec >= MsrStorageHaMirrorMath.HaOutageGraceSec,
+                "Stage 3 RF=3 dismantle survives with 0 downtime, promotes peer, shifts Replica2->Replica1, and arms immediate cross-peer heal");
+
+            var jbodRepArr = new MsrStorageArrayState { StorageRefId = 7201L, Mode = MsrRaidMode.Jbod, Health = MsrArrayHealth.Optimal, UsableTb = 16f, IsOnlineThisTick = true };
+            jbodRepArr.BayRoles[0] = MsrBayRole.Data;
+            jbodRepArr.BayRoles[1] = MsrBayRole.Failed;
+            jbodRepArr.LogicalMemberBays[0] = 0; jbodRepArr.LogicalMemberBays[1] = 1; jbodRepArr.MemberCount = 2;
+            bool stripeBay0Ok = MsrStorageHaMirrorMath.IsCopySlotHardwareHealthy(jbodRepArr, 0x01);
+            bool stripeBay1Failed = !MsrStorageHaMirrorMath.IsCopySlotHardwareHealthy(jbodRepArr, 0x02);
+            Check(stripeBay0Ok && stripeBay1Failed,
+                "Stage 3 Stripe (JBOD) per-bay ReplicaBayMask isolates failed Bay 2 while Bay 1 remains healthy");
+
+            // Stage 3 East-West sync LAN latency curve & ClearTickTelemetry reset
+            float lan85 = MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(activeLanTrafficGBps: 8.5f, totalLanFabricGbps: 80f);  // 85% of 10 GB/s -> 0 ms
+            float lan115 = MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(activeLanTrafficGBps: 11.5f, totalLanFabricGbps: 80f); // 115% -> mid ramp
+            float lan150 = MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(activeLanTrafficGBps: 15.0f, totalLanFabricGbps: 80f); // 150% -> 28 ms cap
+            haArr1.ReplicaReservedTb = 42f;
+            haArr1.SanReplicationDelayMs = lan115;
+            haArr1.ClearTickTelemetry();
+            Check(lan85 == 0f && lan115 > 4f && lan115 < 20f && Math.Abs(lan150 - 28f) < 0.05f &&
+                  haArr1.ReplicaReservedTb == 0f && haArr1.SanReplicationDelayMs == 0f,
+                $"Stage 3 East-West sync LAN delay curve (85%={lan85:F1}ms, 115%={lan115:F1}ms, 150%={lan150:F1}ms) & ClearTickTelemetry reset");
+
+            // 7. Zero-GC steady-state benchmark on array eval + write routing + R&D RVOL reconcile + Stage 2/3 HA hot math (100 arrays)
             const int arrayCount = 100;
             var arrays = new MsrStorageArrayState[arrayCount];
             for (int i = 0; i < arrayCount; i++)
@@ -1284,6 +1424,11 @@ namespace ModularServerRack.SimBench
             for (int w = 0; w < 20; w++)
             {
                 MsrStoragePlacementMath.ReconcileRdExtentDistribution(growExts, rdPool, evacSet, rdUsedTb: 83.1f, desiredIoGbps: 48.0f);
+                MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(haPool, MsrStoragePoolRedundancyMode.HaMirrorRf2);
+                MsrStorageHaMirrorMath.PickBestReplicaPeer(haPool, haDomains, 7101L, 0L, 10f);
+                MsrStorageHaMirrorMath.EvaluateAndPromoteSyncHealthyCopy(haExt, true, true, false, out _);
+                MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(11.5f, 80f);
+                MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(freshSnap);
                 for (int i = 0; i < arrayCount; i++)
                 {
                     MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arrays[i], tiers, occ, ok);
@@ -1297,6 +1442,11 @@ namespace ModularServerRack.SimBench
             {
                 MsrStoragePlacementMath.ReconcileRdExtentDistribution(growExts, rdPool, evacSet, rdUsedTb: 83.1f, desiredIoGbps: 48.0f);
                 MsrStoragePlacementMath.SpilloverContractExtentsIfNeeded(conExts, prodPool4, 48f, 38f, 1.5f, MsrHostingPathKind.ColdStorage);
+                MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(haPool, MsrStoragePoolRedundancyMode.HaMirrorRf2);
+                MsrStorageHaMirrorMath.PickBestReplicaPeer(haPool, haDomains, 7101L, 0L, 10f);
+                MsrStorageHaMirrorMath.EvaluateAndPromoteSyncHealthyCopy(haExt, true, true, false, out _);
+                MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(11.5f, 80f);
+                MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(freshSnap);
                 for (int i = 0; i < arrayCount; i++)
                 {
                     MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arrays[i], tiers, occ, ok);

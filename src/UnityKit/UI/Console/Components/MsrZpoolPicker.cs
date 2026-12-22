@@ -12,15 +12,21 @@ namespace ModularServerRack.UI
         public string StoredPref;    // "Default" for Default zpool, or sanitized custom pool name
         public string DisplayName;   // "Default zpool" or custom pool name
         public MsrRaidMode VdevMode;
+        public MsrStoragePoolRedundancyMode RedundancyMode;
         public int TotalVdevs;
         public int OnlineActiveVdevs;
         public float UsableTb;
         public float LiveUsedTb;
         public float AllocatedTb;
+        public float ReplicaReservedTb;
         public float EffectiveIoGbps;
         public float LiveIoGbps;
         public bool IsDefaultPool;
         public bool IsStripeOnly;
+        public bool IsReplicaTarget;
+        internal float Max1UsableTb;
+        internal float Max2UsableTb;
+        internal int OnlinePopulatedVdevs;
     }
 
     /// <summary>
@@ -110,21 +116,36 @@ namespace ModularServerRack.UI
                 info.TotalVdevs++;
                 bool rackOnline = m.Rack == null || (m.Rack.IsOnline && !m.Rack.IsHalted);
                 bool inMaint = u.IsDraining || u.IsInMaintenance;
-                float effUsable = u.ArrayUsableTb > 0.01f || u.ArrayHealth == MsrArrayHealth.Offline
+                bool isFmt = u.ArrayRebuildingBayIndex == MsrStorageArrayState.VdevFormatInitIndex;
+                float effUsable = u.ArrayUsableTb > 0.01f || u.ArrayHealth == MsrArrayHealth.Offline || isFmt
                     ? u.ArrayUsableTb
                     : u.Specs.StorageTb;
-                float effIo = u.ArrayEffectiveIoGbps > 0.01f || u.ArrayHealth == MsrArrayHealth.Offline
+                float effIo = u.ArrayEffectiveIoGbps > 0.01f || u.ArrayHealth == MsrArrayHealth.Offline || isFmt
                     ? u.ArrayEffectiveIoGbps
                     : u.Specs.StorageThroughputGbps;
 
                 if (rackOnline && u.ArrayHealth != MsrArrayHealth.Offline && !inMaint)
                 {
                     info.OnlineActiveVdevs++;
-                    info.UsableTb += effUsable;
                     info.EffectiveIoGbps += effIo;
+                    if (effUsable > 0.001f && !isFmt && u.ArrayHealth != MsrArrayHealth.Empty)
+                    {
+                        info.OnlinePopulatedVdevs++;
+                        info.UsableTb += effUsable;
+                        if (effUsable >= info.Max1UsableTb)
+                        {
+                            info.Max2UsableTb = info.Max1UsableTb;
+                            info.Max1UsableTb = effUsable;
+                        }
+                        else if (effUsable > info.Max2UsableTb)
+                        {
+                            info.Max2UsableTb = effUsable;
+                        }
+                    }
                 }
                 info.LiveUsedTb += u.ArrayLiveUsedTb;
                 info.AllocatedTb += u.ArrayAllocatedTb;
+                info.ReplicaReservedTb += u.ArrayReplicaReservedTb;
                 info.LiveIoGbps += u.ArrayLiveIoGbps;
                 dst[idx] = info;
             }
@@ -132,6 +153,16 @@ namespace ModularServerRack.UI
             for (int i = 0; i < dst.Count; i++)
             {
                 MsrZpoolOptionInfo info = dst[i];
+                info.RedundancyMode = MsrHypervisorEngine.GetStoragePoolRedundancyMode(scopeId, groupName, info.PoolKey);
+                info.IsReplicaTarget = MsrHypervisorEngine.IsPoolReplicaTarget(scopeId, groupName, info.PoolKey);
+                if (info.RedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                {
+                    int rf = MsrStorageHaMirrorMath.GetReplicationFactor(info.RedundancyMode);
+                    info.UsableTb = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(
+                        info.UsableTb, info.Max1UsableTb, info.Max2UsableTb, info.OnlinePopulatedVdevs, info.RedundancyMode);
+                    info.LiveUsedTb = Mathf.Max(0f, info.LiveUsedTb - info.ReplicaReservedTb) / rf + info.ReplicaReservedTb;
+                    info.AllocatedTb = Mathf.Max(0f, info.AllocatedTb - info.ReplicaReservedTb) / rf + info.ReplicaReservedTb;
+                }
                 info.IsStripeOnly = info.VdevMode == MsrRaidMode.Jbod;
                 dst[i] = info;
             }
@@ -272,9 +303,13 @@ namespace ModularServerRack.UI
                                    : physFrac >= 0.995f ? " · [FULL]"
                                    : physFrac >= MsrStorageArrayMath.ZfsCowOptimalCeilingFrac ? $" · [{physFrac * 100f:F0}% >80% CoW]"
                                    : string.Empty;
+                    string extraTag = p.IsReplicaTarget ? " · [BACKUP]" : string.Empty;
+                    string rfTag = p.RedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs
+                        ? $" {MsrStorageHaMirrorMath.FormatRedundancyModeCompact(p.RedundancyMode)}"
+                        : string.Empty;
 
                     bool isSel = !isAuto && string.Equals(selectedPrefStored, p.StoredPref, StringComparison.OrdinalIgnoreCase);
-                    string optLbl = $"{p.DisplayName}  [{topo} · {p.OnlineActiveVdevs} VDEV · {MsrHardwareSpecs.FormatStorageTb(effFreeTb)} free / {MsrHardwareSpecs.FormatStorageTb(p.UsableTb)} · {freeIo:F1} GB/s]{cowWarn}##zpo_{i}";
+                    string optLbl = $"{p.DisplayName}  [{topo}{rfTag} · {p.OnlineActiveVdevs} VDEV · {MsrHardwareSpecs.FormatStorageTb(effFreeTb)} free / {MsrHardwareSpecs.FormatStorageTb(p.UsableTb)} · {freeIo:F1} GB/s]{extraTag}{cowWarn}##zpo_{i}";
                     if (ImGui.Selectable(optLbl, isSel) && !isSel)
                     {
                         selectedPrefStored = p.StoredPref;

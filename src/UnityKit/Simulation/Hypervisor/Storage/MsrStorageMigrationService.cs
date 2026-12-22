@@ -166,7 +166,8 @@ namespace ModularServerRack.Simulation
                 for (int ei = 0; ei < exts.Count; ei++)
                 {
                     MsrVolumeExtent ext = exts[ei];
-                    if (ext.StorageRefId == storageRefId && !ext.NeedsResync && !ext.IsMoving)
+                    if ((ext.StorageRefId == storageRefId || ext.Replica1StorageRefId == storageRefId || ext.Replica2StorageRefId == storageRefId) &&
+                        !ext.NeedsResync && !ext.IsMoving)
                         return true;
                 }
             }

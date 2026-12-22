@@ -1008,7 +1008,10 @@ namespace ModularServerRack.UI
             IReadOnlyList<long> serverRefIds = null,
             int contractId = 0,
             MsrRaidMode vdevMode = MsrRaidMode.Raid5,
-            string destPoolName = null)
+            string destPoolName = null,
+            MsrStoragePoolRedundancyMode redundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs,
+            int snapshotRpoSeconds = 60,
+            bool autoFailoverEnabled = false)
         {
             if (!CanControl(out _)) return;
             long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
@@ -1017,7 +1020,7 @@ namespace ModularServerRack.UI
                           | (((int)vdevMode & 0x3) << 6)
                           | ((contractId & 0xFFFFF) << 8);
 
-            var sb = new System.Text.StringBuilder(96);
+            var sb = new System.Text.StringBuilder(112);
             sb.Append(MsrServerGroups.SanitizeGroupName(groupName));
             sb.Append('|');
             sb.Append((poolName ?? string.Empty).Replace("|", string.Empty));
@@ -1033,10 +1036,23 @@ namespace ModularServerRack.UI
                     written++;
                 }
             }
-            if (destPoolName != null)
+            bool hasExtraArgs = redundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs ||
+                                snapshotRpoSeconds != 60 || autoFailoverEnabled ||
+                                op == MsrStoragePoolOp.ConfigureReplication ||
+                                op == MsrStoragePoolOp.SetPoolRedundancyMode;
+            if (destPoolName != null || hasExtraArgs)
             {
                 sb.Append('|');
-                sb.Append(destPoolName.Replace("|", string.Empty));
+                sb.Append((destPoolName ?? string.Empty).Replace("|", string.Empty));
+            }
+            if (hasExtraArgs)
+            {
+                sb.Append('|');
+                sb.Append(((int)redundancyMode).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                sb.Append('|');
+                sb.Append(snapshotRpoSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                sb.Append('|');
+                sb.Append(autoFailoverEnabled ? '1' : '0');
             }
             UseComputer(CmdStoragePoolAction, ReferenceId, anchorId, packedArg, sendToAll: true, text: sb.ToString());
         }
@@ -2145,8 +2161,16 @@ namespace ModularServerRack.UI
                             }
                         }
                         string destPoolName = parts.Length >= 4 ? parts[3] : null;
+                        MsrStoragePoolRedundancyMode redMode = parts.Length >= 5 && int.TryParse(parts[4], out int rmInt)
+                            ? (MsrStoragePoolRedundancyMode)Mathf.Clamp(rmInt, 0, 2)
+                            : MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+                        int rpoSec = parts.Length >= 6 && int.TryParse(parts[5], out int rpoInt)
+                            ? MsrVeClusterConfig.NormalizeSnapshotRpoSeconds(rpoInt)
+                            : 60;
+                        bool autoFo = parts.Length >= 7 && parts[6] == "1";
                         MsrHypervisorEngine.ExecuteStoragePoolAction(
-                            scopeId, grpName, op, poolName, pol, targets, contractId, out _, vdevMode, destPoolName);
+                            scopeId, grpName, op, poolName, pol, targets, contractId, out _, vdevMode, destPoolName,
+                            redMode, rpoSec, autoFo);
                     }
                     RefreshMonitorNow(force: true);
                     return;

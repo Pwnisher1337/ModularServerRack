@@ -519,8 +519,9 @@ namespace ModularServerRack.Simulation
 
                 float grpPhysTb = net.StorageTbByGroup.TryGetValue(c.GroupName, out float gpt) ? gpt : 0f;
                 bool storageQuiescedMaint = hasBoundExtents && MsrStorageVolumeScheduler.IsContractQuiescedOnMaintenanceStorage(c);
-                bool storageOk = c.TotalStorageTb <= 0.01f || storageQuiescedMaint ||
-                    (hasBoundExtents ? (!extNeedsResync && !extOfflineUnreachable && extIoCapGBps > 0.001f) : grpPhysTb > 0.01f);
+                bool awaitingFailoverOrCutover = c.AwaitingReplicaFailover || c.ReplicaFailoverCutoverRemainingSec > 0.01f;
+                bool storageOk = !awaitingFailoverOrCutover && (c.TotalStorageTb <= 0.01f || storageQuiescedMaint ||
+                    (hasBoundExtents ? (!extNeedsResync && !extOfflineUnreachable && extIoCapGBps > 0.001f) : grpPhysTb > 0.01f));
                 RecordContractSanUsage(c);
                 if (!storageOk || storageQuiescedMaint)
                 {
@@ -535,7 +536,7 @@ namespace ModularServerRack.Simulation
                         net.ActiveLanTrafficGBps += totExtraIo * (2.5f / 8f);
                         MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, totExtraIo);
                         if (!groupSanFull)
-                            MsrDiskWearService.RecordContractWrittenGb(c, net, totExtraIo * dt);
+                            MsrDiskWearService.RecordContractWrittenGb(c, net, totExtraIo * dt, dt);
                     }
                 }
 
@@ -1151,7 +1152,7 @@ namespace ModularServerRack.Simulation
                     MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, contractTickIo);
                 }
                 if (contractTickWrittenGb > 0f)
-                    MsrDiskWearService.RecordContractWrittenGb(c, net, contractTickWrittenGb);
+                    MsrDiskWearService.RecordContractWrittenGb(c, net, contractTickWrittenGb, dt);
 
                 if (prep.FinishedShutdowns != null)
                 {
@@ -1496,15 +1497,19 @@ namespace ModularServerRack.Simulation
                 }
                 else if (eval.OfflineVms > 0)
                 {
-                    c.HealthNote = eval.VolumeNeedsResync
-                        ? $"VOLUME DATA LOST — Replace dead SSDs & Resync from WAN{statusSuffix}"
-                        : eval.VolumeOfflineUnreachable
-                            ? $"Storage Server unreachable — restore power / Data Cable{statusSuffix}"
-                            : eval.BridgedAirGapBroken
-                                ? $"Air-gap broken (bridged wireless/unsecured firewall){statusSuffix}"
-                                : dedicatedFloorBreached
-                                    ? $"DEDICATED FLOOR BREACH: {dedicatedFloorShortfall} ({eval.OfflineVms} VM offline){statusSuffix}"
-                                    : $"{eval.OfflineVms}/{totalOperational} VM(s) OFFLINE — check Group hardware/power!{statusSuffix}";
+                    c.HealthNote = c.ReplicaFailoverCutoverRemainingSec > 0.01f
+                        ? $"[ZFS Failover] Remounting Replica ({c.ReplicaFailoverCutoverRemainingSec:F1}s RTO)..."
+                        : c.AwaitingReplicaFailover
+                            ? $"AWAITING REPLICA FAILOVER — Click Failover to Replica (~4s) or Restore Primary{statusSuffix}"
+                            : eval.VolumeNeedsResync
+                                ? $"VOLUME DATA LOST — Replace dead SSDs & Resync from WAN{statusSuffix}"
+                                : eval.VolumeOfflineUnreachable
+                                    ? $"Storage Server unreachable — restore power / Data Cable{statusSuffix}"
+                                    : eval.BridgedAirGapBroken
+                                        ? $"Air-gap broken (bridged wireless/unsecured firewall){statusSuffix}"
+                                        : dedicatedFloorBreached
+                                            ? $"DEDICATED FLOOR BREACH: {dedicatedFloorShortfall} ({eval.OfflineVms} VM offline){statusSuffix}"
+                                            : $"{eval.OfflineVms}/{totalOperational} VM(s) OFFLINE — check Group hardware/power!{statusSuffix}";
                 }
                 else if (dedicatedFloorBreached)
                 {

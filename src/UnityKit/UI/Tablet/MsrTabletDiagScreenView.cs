@@ -1021,21 +1021,54 @@ namespace ModularServerRack.UI
                     : (arr != null && arr.Health == MsrArrayHealth.Degraded) ? MsrUiTheme.StatusWarn
                     : ssdCol);
 
+                int pwrFeedIdx = 0;
+                if (rack != null)
+                {
+                    var buckets = MsrHypervisorNetworkTopology.LastBuckets;
+                    for (int bi = 0; bi < buckets.Count; bi++)
+                    {
+                        if (buckets[bi].RackPowerFeedIndexByRackId.TryGetValue(rack.ReferenceId, out int fi))
+                        {
+                            pwrFeedIdx = fi;
+                            break;
+                        }
+                    }
+                }
+                string pwrDomainStr = MsrStorageFaultDomain.FormatPowerFeedShort(pwrFeedIdx);
+
                 float uLoad = (online && !halted) ? MsrHypervisorEngine.GetUnitLoad(stor.ReferenceId) : 0f;
                 float estWatts = (online && !halted) ? Mathf.Lerp(unitCap.IdleWatts, unitCap.PeakLoadWatts, Mathf.Clamp01(uLoad)) : (online ? unitCap.IdleWatts : 0f);
                 SetVitalRow(ref _vitalRows[3], "POWER",
-                    $"{estWatts:F0}/{unitCap.PeakLoadWatts:F0} W",
+                    $"{estWatts:F0}/{unitCap.PeakLoadWatts:F0} W · {pwrDomainStr}",
                     rack != null ? $"{rack.Thermal.ChassisTempC:F1}C · {rack.Thermal.AmbientPressureKpa:F0} kPa" : "--",
                     unitCap.PeakLoadWatts > 1f ? estWatts / unitCap.PeakLoadWatts : 0f,
                     halted ? MsrUiTheme.StatusErr : MsrUiTheme.StatusOk);
+
+                MsrStoragePoolRedundancyMode poolRedMode = !string.IsNullOrEmpty(cleanGrp)
+                    ? MsrHypervisorEngine.GetStoragePoolRedundancyMode(scopeId, cleanGrp, storPoolKey)
+                    : MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+                MsrZpoolReplicationState poolReplState = !string.IsNullOrEmpty(cleanGrp)
+                    ? MsrHypervisorEngine.FindReplicationState(scopeId, cleanGrp, storPoolKey)
+                    : null;
+                bool isReplTarget = !string.IsNullOrEmpty(cleanGrp) && MsrHypervisorEngine.IsPoolReplicaTarget(scopeId, cleanGrp, storPoolKey);
+                string redTag = poolRedMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs
+                    ? $" · {MsrStorageHaMirrorMath.FormatRedundancyModeShort(poolRedMode)}"
+                    : isReplTarget
+                        ? " · BACKUP TARGET"
+                        : (poolReplState != null
+                            ? (poolReplState.IsPausedStale
+                                ? " · REPLICA STALE"
+                                : $" · REPL->{MsrStorageArrayMath.FormatPoolDisplayName(poolReplState.ReplicaPoolName)}")
+                            : string.Empty);
 
                 bool vdevOffline = arr != null && arr.Health == MsrArrayHealth.Offline;
                 bool vdevFormatting = arr != null && arr.IsVdevFormatInit;
                 bool vdevResilvering = arr != null && !vdevFormatting && (arr.Health == MsrArrayHealth.Rebuilding || arr.RebuildingBayIndex >= 0);
                 bool vdevDegraded = arr != null && arr.Health == MsrArrayHealth.Degraded;
+                bool replStale = poolReplState != null && poolReplState.IsPausedStale;
                 string line1 = string.IsNullOrEmpty(cleanGrp)
-                    ? "Storage Server unassigned — Assign to an MSR-VE Cluster in Console"
-                    : $"ZPool '{storPoolDisp}' ({cleanGrp}): {clusterUsedTb:F1} TB / Max {clusterOnlineTb * thinRatio:F1} TB (Thin {thinRatio:F1}:1)";
+                    ? $"Storage Server unassigned ({pwrDomainStr}) — Assign to an MSR-VE Cluster in Console"
+                    : $"ZPool '{storPoolDisp}' ({cleanGrp}){redTag}: {clusterUsedTb:F1} TB / Max {clusterOnlineTb * thinRatio:F1} TB";
                 string line2 = halted
                     ? $"FAULT: Rack Halted ({statusTxt}) — Storage pool offline"
                     : popSsds == 0
@@ -1052,16 +1085,18 @@ namespace ModularServerRack.UI
                                             ? $"RESILVERING {raidShort} ({arr.RebuildProgress01 * 100f:F0}%) — Do not pull healthy member SSDs"
                                             : vdevDegraded
                                                 ? $"WARNING: {raidShort} VDEV DEGRADED ({arr.ActiveLogicalFaults} fault) — Insert SSD or assign Hot Spare"
-                                                : warnSsds > 0
-                                                    ? $"WARNING: {warnSsds} SSD{(warnSsds == 1 ? "" : "s")} SMART WARN (worst {worstPct}%) — Replace soon"
-                                                    : sanHigh
-                                                        ? "WARNING: LOW CoW SLACK (>=80%) — Add 2U VDEV Shelf to zpool"
-                                                        : (sanDelay > 12f
-                                                            ? $"ZFS I/O CONTENTION (+{sanDelay:F1} ms) — Add VDEVs or upgrade SSDs"
-                                                            : "Nominal OpenZFS VDEV Shelf");
+                                                : replStale
+                                                    ? $"WARNING: ZFS REPLICA STALE ({poolReplState.SecondsSinceLastSnapshot:F0}s) — Check backup pool capacity/power"
+                                                    : warnSsds > 0
+                                                        ? $"WARNING: {warnSsds} SSD{(warnSsds == 1 ? "" : "s")} SMART WARN (worst {worstPct}%) — Replace soon"
+                                                        : sanHigh
+                                                            ? "WARNING: LOW CoW SLACK (>=80%) — Add 2U VDEV Shelf to zpool"
+                                                            : (sanDelay > 12f
+                                                                ? $"ZFS I/O CONTENTION (+{sanDelay:F1} ms) — Add VDEVs or upgrade SSDs"
+                                                                : $"Nominal OpenZFS VDEV Shelf · Fault Domain {pwrDomainStr}");
                 Color line2Col = (halted || vdevOffline || sanFull || popSsds == 0 || failedSsds > 0) ? MsrUiTheme.StatusErr
                                : (vdevFormatting || vdevResilvering) ? MsrUiTheme.AccentCyan
-                               : (vdevDegraded || sanHigh || warnSsds > 0 || sanDelay > 12f) ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
+                               : (vdevDegraded || replStale || sanHigh || warnSsds > 0 || sanDelay > 12f) ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
                 SetFaultBox((halted || vdevOffline || sanFull || failedSsds > 0) ? MsrUiTheme.StatusErrBg : MsrUiTheme.BgPanel, line1, MsrUiTheme.TextPrimary, line2, line2Col);
             }
             else if (pageIndex == 1)

@@ -25,6 +25,8 @@ namespace ModularServerRack.Simulation
             MsrStorageMigrationService.ResetScratchState();
             MsrStorageDrsEngine.ResetScratchState();
             MsrStoragePoolMigrationService.ResetScratchState();
+            MsrStorageReplicationService.ResetScratchState();
+            MsrStorageHaHealService.ResetScratchState();
         }
 
         internal static bool ContainsArrayRefId(List<MsrStorageArrayState> arrays, long storageRefId)
@@ -253,7 +255,9 @@ namespace ModularServerRack.Simulation
             float estIoGbps,
             float effThin,
             MsrHostingPathKind preferredPath,
-            bool preferJbodForRd)
+            bool preferJbodForRd,
+            long scopeId = 0L,
+            string groupName = null)
         {
             if (allClusterArrays == null || allClusterArrays.Count == 0)
                 return string.Empty;
@@ -323,6 +327,9 @@ namespace ModularServerRack.Simulation
                     score += 150f;
                 if (sumFreeSafeIo >= reqSafeIo - 0.05f)
                     score += 120f;
+                // Stage 2 Auto-zpool protection: dedicated Replica/Backup pools take -500 score so Auto workloads stay on Primary pools
+                if (!string.IsNullOrEmpty(groupName) && MsrHypervisorContext.IsPoolReplicaTarget(scopeId, groupName, pk))
+                    score -= 500f;
 
                 if (score > bestScore)
                 {
@@ -380,7 +387,8 @@ namespace ModularServerRack.Simulation
             if (CandidateArraysScratch.Count == 0) return false;
 
             string chosenPoolKey = SelectBestPoolKeyForWorkload(
-                CandidateArraysScratch, preferredPoolName, needTb, liveTb, estIoGbps, effThin, preferredPath, preferJbodForRd);
+                CandidateArraysScratch, preferredPoolName, needTb, liveTb, estIoGbps, effThin, preferredPath, preferJbodForRd,
+                inferredScope, inferredGroup);
 
             PoolArraysScratch.Clear();
             for (int i = 0; i < CandidateArraysScratch.Count; i++)

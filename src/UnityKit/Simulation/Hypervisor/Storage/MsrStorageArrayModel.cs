@@ -19,6 +19,64 @@ namespace ModularServerRack.Simulation
         SetMaintenance = 3
     }
 
+    public enum MsrStoragePoolRedundancyMode : byte
+    {
+        SingleHostOpenZfs = 0, // Default (1x cross-host; VDEV-level RAIDZ/Mirrors/Stripe inside each shelf)
+        HaMirrorRf2       = 1, // Synchronous 2-copy cross-shelf mirror (disjoint-host 50% cap, 1-host/rack tol)
+        HaQuorumRf3       = 2  // Synchronous 3-copy cross-shelf quorum (disjoint-host 33% cap, 2-host/rack tol)
+    }
+
+    /// <summary>
+    /// Physical Rack &amp; Stationeers CableNetwork power-bus fault domain for a 2U Storage Server.
+    /// PowerFeedIndex 0 = UNWIRED (null PowerCable.CableNetwork); 1 = PWR-A, 2 = PWR-B, 3 = PWR-C...
+    /// </summary>
+    public readonly struct MsrStorageFaultDomain
+    {
+        public readonly long RackRefId;
+        public readonly int PowerFeedIndex;
+
+        public MsrStorageFaultDomain(long rackRefId, int powerFeedIndex)
+        {
+            RackRefId = rackRefId;
+            PowerFeedIndex = powerFeedIndex > 0 ? powerFeedIndex : 0;
+        }
+
+        public bool IsWired => PowerFeedIndex > 0;
+
+        public static string FormatPowerFeedShort(int powerFeedIndex)
+        {
+            if (powerFeedIndex <= 0) return "UNWIRED";
+            if (powerFeedIndex <= 26)
+                return "PWR-" + (char)('A' + (powerFeedIndex - 1));
+            return "PWR-" + powerFeedIndex;
+        }
+    }
+
+    /// <summary>
+    /// Runtime + persisted Stage 2 ZFS Snapshot &amp; Async Replication state per (ScopeId, GroupName, PrimaryPoolName).
+    /// </summary>
+    public sealed class MsrZpoolReplicationState
+    {
+        public long ScopeId;
+        public string GroupName = string.Empty;
+        public string PrimaryPoolName = string.Empty; // "" = Default zpool
+        public string ReplicaPoolName = string.Empty; // "" = Default zpool (when active)
+        public float SeedDoneGb;
+        public float SeedTotalGb;
+        public float DirtyDeltaGb;            // Pre-RAID logical writes accumulated since last snapshot
+        public float SecondsSinceLastSnapshot;
+        public float PrimaryOfflineSeconds;   // Advances toward 12 s ONLY while Replica zpool is online & healthy
+        public float LastReplRateGBps;
+        public float ReservedReplicaTb;       // PrimaryLiveTb * 1.08f reserved on Replica zpool arrays this tick
+        public bool HasValidSnapshot;         // True once initial seed completes
+        public bool IsPausedStale;            // True if Replica >= 95% full or unreachable
+
+        public bool IsSeeding => SeedTotalGb > 0.01f && SeedDoneGb < SeedTotalGb - 0.01f;
+        public float SeedFraction => SeedTotalGb > 0.01f
+            ? MsrStorageArrayMath.Clamp01(SeedDoneGb / SeedTotalGb)
+            : (HasValidSnapshot ? 1f : 0f);
+    }
+
     public enum MsrStoragePoolOp : byte
     {
         UpsertPoolPolicy = 0,
@@ -30,7 +88,11 @@ namespace ModularServerRack.Simulation
         SetRdPool = 6,
         ReinitializeVdev = 7,
         DrainPoolToPool = 8,
-        DrainAndMoveServersToPool = 9
+        DrainAndMoveServersToPool = 9,
+        ConfigureReplication = 10,
+        FailoverToReplica = 11,
+        RestoreFromReplica = 12,
+        SetPoolRedundancyMode = 13
     }
 
     public enum MsrArrayHealth : byte
@@ -79,11 +141,38 @@ namespace ModularServerRack.Simulation
         public bool NeedsResync;
         public bool IsBackgroundDrsMove;
 
+        // Stage 3 Multi-Host HA Storage (RF=2 / RF=3) flat value fields — zero heap allocation!
+        public long Replica1StorageRefId;      // 0 = none (RF=1); non-zero = 2nd shelf (RF=2+)
+        public long Replica2StorageRefId;      // 0 = none (RF<=2); non-zero = 3rd shelf (RF=3)
+        public byte Replica1BayMask = 0xFF;    // Per-bay mask on Replica1 (essential for Stripe + RF=2/3)
+        public byte Replica2BayMask = 0xFF;    // Per-bay mask on Replica2 (essential for Stripe + RF=3)
+        public byte ReplicaFlags;              // Bit 0 = Primary hw ok, Bit 1 = Rep1 hw ok, Bit 2 = Rep2 hw ok, Bit 3 = Healing
+        public float PrimaryDirtyGb;           // Non-zero = stale Primary catching up after outage (NOT SyncHealthy until 0)
+        public float Replica1DirtyGb;          // Non-zero = Rep1 catching up delta or full cross-peer heal
+        public float Replica2DirtyGb;          // Non-zero = Rep2 catching up delta or full cross-peer heal
+        public float OutageGraceSec;           // Counts to 30 s on degraded missing peer before cross-peer auto-heal
+
+        public const byte FlagPrimaryHwOk  = 1 << 0;
+        public const byte FlagReplica1HwOk = 1 << 1;
+        public const byte FlagReplica2HwOk = 1 << 2;
+        public const byte FlagHealing      = 1 << 3;
+
         public bool IsMoving => MovingToStorageRefId != 0L && MoveTotalGb > 0.01f;
         public bool IsIntraServerBayMove => IsMoving && MovingToStorageRefId == StorageRefId;
+        public bool HasReplica1 => Replica1StorageRefId != 0L;
+        public bool HasReplica2 => Replica2StorageRefId != 0L;
+        public bool HasAnyReplica => Replica1StorageRefId != 0L || Replica2StorageRefId != 0L;
+        public bool IsReplicaHealing => (ReplicaFlags & FlagHealing) != 0 || PrimaryDirtyGb > 0.001f || Replica1DirtyGb > 0.001f || Replica2DirtyGb > 0.001f;
         public float MoveFraction => MoveTotalGb > 0.01f
             ? MsrStorageArrayMath.Clamp01(MoveDoneGb / MoveTotalGb)
             : 0f;
+
+        public bool ReferencesStorage(long storageRefId) =>
+            storageRefId != 0L &&
+            (StorageRefId == storageRefId ||
+             Replica1StorageRefId == storageRefId ||
+             Replica2StorageRefId == storageRefId ||
+             MovingToStorageRefId == storageRefId);
 
         public MsrVolumeExtent Clone()
         {
@@ -98,7 +187,16 @@ namespace ModularServerRack.Simulation
                 MoveTotalGb = MoveTotalGb,
                 LastMoveRateGBps = LastMoveRateGBps,
                 NeedsResync = NeedsResync,
-                IsBackgroundDrsMove = IsBackgroundDrsMove
+                IsBackgroundDrsMove = IsBackgroundDrsMove,
+                Replica1StorageRefId = Replica1StorageRefId,
+                Replica2StorageRefId = Replica2StorageRefId,
+                Replica1BayMask = Replica1BayMask,
+                Replica2BayMask = Replica2BayMask,
+                ReplicaFlags = ReplicaFlags,
+                PrimaryDirtyGb = PrimaryDirtyGb,
+                Replica1DirtyGb = Replica1DirtyGb,
+                Replica2DirtyGb = Replica2DirtyGb,
+                OutageGraceSec = OutageGraceSec
             };
         }
     }
@@ -194,8 +292,10 @@ namespace ModularServerRack.Simulation
         public float AllocatedTb;
         public float LiveUsedTb;
         public float PendingIncomingLiveTb; // Uncopied tail of in-flight Storage vMotion / ZVOL moves targeting this server
+        public float ReplicaReservedTb;     // Stage 2: 1.08x snapshot reservation held on this shelf as a Replica target
         public float LiveIoGbps;
         public float ArraySanIoDelayMs;
+        public float SanReplicationDelayMs; // Stage 3: East-West synchronous cross-rack LAN saturation penalty (ms)
         public bool IsSanFull;
         public bool IsSanHigh;
         public float LastRebuildRateGBps;
@@ -256,10 +356,12 @@ namespace ModularServerRack.Simulation
             AllocatedTb = 0f;
             LiveUsedTb = 0f;
             PendingIncomingLiveTb = 0f;
+            ReplicaReservedTb = 0f;
             LiveIoGbps = 0f;
             MoveIoGbps = 0f;
             BackgroundMoveIoGbps = 0f;
             ArraySanIoDelayMs = 0f;
+            SanReplicationDelayMs = 0f;
             HostedVolumeCount = 0;
             HasMovingVolume = false;
             IsOnlineThisTick = false;

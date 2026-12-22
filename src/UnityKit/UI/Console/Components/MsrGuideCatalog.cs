@@ -33,6 +33,8 @@ namespace ModularServerRack.UI
         ZfsCowAndThin,
         ZfsSparesAndResilver,
         ZfsDrainAndDrs,
+        ZfsReplicationAndFailover,
+        HaDistributedStorage,
         SsdSmartAndLottery,
 
         // Networking, VLANs & Security (SDN)
@@ -377,7 +379,47 @@ namespace ModularServerRack.UI
                     new MsrGuideSpecRow("Batch Footer", "Check multiple shelves -> docked bottom bar handles two-pass safe drains")
                 },
                 "Want to change Default zpool from RAIDZ1 to RAIDZ2 without downtime? Create a 2nd zpool, Drain & Move enough shelves into it, click 'Move data...' on Default zpool, reformat Default zpool, and move data back.",
-                new[] { MsrGuideTopicId.ZfsHierarchy, MsrGuideTopicId.ZfsTopologies, MsrGuideTopicId.ZfsCowAndThin }),
+                new[] { MsrGuideTopicId.ZfsHierarchy, MsrGuideTopicId.ZfsTopologies, MsrGuideTopicId.ZfsReplicationAndFailover }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.ZfsReplicationAndFailover,
+                MsrGuideCategory.OpenZfsStorage,
+                "ZFS Snapshots, RPO/RTO & Replica Failover",
+                "ZFS Replication & DR",
+                "Asynchronous zpool-to-zpool snapshots, ~4s failover, and LAN primary restores",
+                "zfs replication snapshot async rpo rto replica failover restore backup target auto-failover 1.08x",
+                "Unlocked via Firmware T2 (Track 4B), ZFS Replication pairs a Primary zpool with a separate Backup/Replica zpool inside the same cluster. After an initial background seed, incremental snapshots stream every 120s, 60s, or 30s (your RPO) using spare LAN headroom.",
+                "Real OpenZFS 'zfs send | zfs recv' replication protects against whole-host, whole-rack, or multi-drive pool loss without doubling synchronous write latency. Multiple Primary zpools can safely replicate into a single large archival BACKUP-POOL (many-to-1) while reserving 1.08x snapshot space so backups never silently fill up.",
+                new[]
+                {
+                    new MsrGuideSpecRow("RPO Schedule", "120s, 60s, or 30s incremental deltas · 0 ms VM lag (scavenger I/O)"),
+                    new MsrGuideSpecRow("Replica Reserve", "1.08x of Primary live TB reserved on Target (many-to-1 supported)"),
+                    new MsrGuideSpecRow("1-Click Failover", "Intercepts data-loss breach -> ~4s RTO cutover (Batch rolls back <= RPO)"),
+                    new MsrGuideSpecRow("Auto-Failover", "Opt-in 12s debounce; pauses automatically if Replica is also offline"),
+                    new MsrGuideSpecRow("LAN Restore", "Rebuilds repaired Primary from local Replica at LAN/SAN speed (0 WAN)")
+                },
+                "Keep your BACKUP-POOL in a different 12U Rack on a separate power feed so a single-rack fire or breaker trip never takes down both Primary and Replica at once.",
+                new[] { MsrGuideTopicId.HaDistributedStorage, MsrGuideTopicId.ZfsSparesAndResilver, MsrGuideTopicId.ZfsDrainAndDrs }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.HaDistributedStorage,
+                MsrGuideCategory.OpenZfsStorage,
+                "Multi-Host HA Storage (RF=2 / RF=3) & Fault Domains",
+                "Multi-Host HA (RF=2/3)",
+                "Zero-downtime synchronous mirroring across 2U shelves, racks, and independent power feeds",
+                "ha distributed san rf=2 rf=3 mirror quorum synchronous fault domain rack power feed pwr-a pwr-b unwired east-west lan",
+                "Unlocked via Firmware T3 (Track 4B), Multi-Host HA elevates a zpool from single-host VDEVs to synchronous cross-host replication: HA Mirror (RF=2, survives 1 shelf/rack) or HA Quorum (RF=3, survives 2 shelves/racks). If a shelf loses power, overheats, or is dismantled, a synchronized peer promotes in 0.0 s with zero downtime and zero breach.",
+                "Enterprise distributed storage (Ceph, vSAN, Longhorn) writes every block synchronously to disjoint failure domains — separate hosts, separate racks, and separate PDU power feeds (A/B). Capacity uses exact disjoint-host water-filling so mismatched shelf sizes never over-promise redundancy, and stale returning shelves are strictly fenced until delta resync finishes.",
+                new[]
+                {
+                    new MsrGuideSpecRow("HA Mirror (RF=2)", "50% disjoint-host usable TB · 2+ shelves · 2x writes · survives 1 fault"),
+                    new MsrGuideSpecRow("HA Quorum (RF=3)", "33.3% disjoint-host usable TB · 3+ shelves · 3x writes · survives 2 faults"),
+                    new MsrGuideSpecRow("0.0s Cutover", "Only SyncHealthy peers promote; stale returning shelves delta-heal first"),
+                    new MsrGuideSpecRow("Fault Domains", "Auto-detects Rack + Wire Power Feed (PWR-A / PWR-B); UNWIRED = no diversity"),
+                    new MsrGuideSpecRow("East-West LAN", "Cross-rack sync writes share LAN fabric (0 ms <= 90%, delay spikes > 90%)")
+                },
+                "Match shelf capacities inside an HA zpool (e.g. 2x 112 TB instead of 224 + 28 TB) to avoid stranded capacity, and wire your racks to separate Battery/APC feeds (PWR-A & PWR-B).",
+                new[] { MsrGuideTopicId.ZfsReplicationAndFailover, MsrGuideTopicId.ZfsTopologies, MsrGuideTopicId.HaQuorumMaintenance }),
 
             new MsrGuideTopic(
                 MsrGuideTopicId.SsdSmartAndLottery,

@@ -234,6 +234,9 @@ namespace ModularServerRack.UI
             public int PendingRenewals;
             public int SanFullClusters;
             public int SplitQuorumClusters;
+            public int AwaitingFailoverContracts;
+            public int StaleReplicaPools;
+            public int DegradedHaPools;
             public int OnlineUpTunnels;
             public float LiveCpuMhz;
             public float LiveRamGb;
@@ -974,6 +977,8 @@ namespace ModularServerRack.UI
         {
             if (snap.SdnDiagnostics.HasPendingBridgeMerge)
                 SetStatusBadge("BRIDGED NET", MsrUiTheme.StatusErr, MsrUiTheme.StatusErrBg);
+            else if (m.AwaitingFailoverContracts > 0)
+                SetStatusBadge("FAILOVER REQ", MsrUiTheme.StatusErr, MsrUiTheme.StatusErrBg);
             else if (m.SevereContracts > 0 || (m.ActiveContracts > 0 && m.WorstSlaHealth < 80f))
                 SetStatusBadge("SLA BREACH", MsrUiTheme.StatusErr, MsrUiTheme.StatusErrBg);
             else if (snap.ThermalShutdownRacks > 0)
@@ -992,6 +997,10 @@ namespace ModularServerRack.UI
                 SetStatusBadge("! ACTION REQ", MsrUiTheme.StatusWarn, MsrUiTheme.StatusWarnBg);
             else if (m.DegradedContracts > 0)
                 SetStatusBadge("DEGRADED", MsrUiTheme.StatusWarn, MsrUiTheme.StatusWarnBg);
+            else if (m.DegradedHaPools > 0)
+                SetStatusBadge("HA DEGRADED", MsrUiTheme.StatusWarn, MsrUiTheme.StatusWarnBg);
+            else if (m.StaleReplicaPools > 0)
+                SetStatusBadge("REPLICA STALE", MsrUiTheme.StatusWarn, MsrUiTheme.StatusWarnBg);
             else if (m.AnyRdStalled || m.TotalRdQueuedVms > 0)
                 SetStatusBadge("LAB STALLED", MsrUiTheme.StatusWarn, MsrUiTheme.StatusWarnBg);
             else if (snap.ThrottlingRacks > 0 || snap.WarmRacks > 0)
@@ -1031,6 +1040,7 @@ namespace ModularServerRack.UI
                     m.TotalRateCrHr += Math.Max(0f, c.LiveRateCrHr);
                     if (c.Mode == MsrWorkloadMode.SlaContinuous && c.SlaHealth < m.WorstSlaHealth)
                         m.WorstSlaHealth = c.SlaHealth;
+                    if (c.AwaitingReplicaFailover) m.AwaitingFailoverContracts++;
                     if (c.SlaFaultSeverity == MsrSlaFaultSeverity.SevereFault) m.SevereContracts++;
                     else if (c.SlaFaultSeverity == MsrSlaFaultSeverity.MildTrouble) m.DegradedContracts++;
                     if (c.PendingOrder != null) m.PendingOrders++;
@@ -1113,6 +1123,47 @@ namespace ModularServerRack.UI
                 }
                 if (grpArrayFull || (!string.IsNullOrEmpty(sanKey) && MsrHypervisorContext.GroupSanFullActive.Contains(sanKey)))
                     m.SanFullClusters++;
+
+                // Stage 2 Stale Replicas & Stage 3 Under-Replicated HA Pools (zero-GC scan)
+                for (int mi = 0; mi < gs.Members.Count; mi++)
+                {
+                    MsrUnitSnapshot mu = gs.Members[mi].Unit;
+                    if (mu == null || mu.Kind != MsrUnitKind.Storage2U) continue;
+                    string pk = MsrStorageArrayMath.SanitizePoolName(mu.ArrayPoolName);
+                    bool seenBefore = false;
+                    for (int prev = 0; prev < mi; prev++)
+                    {
+                        MsrUnitSnapshot pm = gs.Members[prev].Unit;
+                        if (pm != null && pm.Kind == MsrUnitKind.Storage2U &&
+                            string.Equals(MsrStorageArrayMath.SanitizePoolName(pm.ArrayPoolName), pk, StringComparison.OrdinalIgnoreCase))
+                        {
+                            seenBefore = true;
+                            break;
+                        }
+                    }
+                    if (seenBefore) continue;
+
+                    MsrZpoolReplicationState repl = MsrHypervisorEngine.FindReplicationState(snap.ScopeId, gs.GroupName, pk);
+                    if (repl != null && repl.IsPausedStale) m.StaleReplicaPools++;
+
+                    MsrStoragePoolRedundancyMode rMode = MsrHypervisorEngine.GetStoragePoolRedundancyMode(snap.ScopeId, gs.GroupName, pk);
+                    if (rMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                    {
+                        int rf = MsrStorageHaMirrorMath.GetReplicationFactor(rMode);
+                        int onlineShelves = 0;
+                        for (int mj = 0; mj < gs.Members.Count; mj++)
+                        {
+                            MsrGroupMemberSnapshot gm2 = gs.Members[mj];
+                            MsrUnitSnapshot u2 = gm2.Unit;
+                            if (u2 == null || u2.Kind != MsrUnitKind.Storage2U) continue;
+                            if (!string.Equals(MsrStorageArrayMath.SanitizePoolName(u2.ArrayPoolName), pk, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (u2.IsInMaintenance || u2.IsDraining || u2.ArrayHealth == MsrArrayHealth.Offline) continue;
+                            if (gm2.Rack != null && (!gm2.Rack.IsOnline || gm2.Rack.IsHalted)) continue;
+                            if ((u2.ArrayUsableTb > 0.01f ? u2.ArrayUsableTb : u2.Specs.StorageTb) > 0.05f) onlineShelves++;
+                        }
+                        if (onlineShelves < rf) m.DegradedHaPools++;
+                    }
+                }
             }
 
             // Up tunnels for this site's Primary Firewall (zero-alloc via last sim tick buckets)
@@ -1794,6 +1845,18 @@ namespace ModularServerRack.UI
                 });
             }
 
+            if (m.AwaitingFailoverContracts > 0)
+            {
+                dst.Add(new IncidentEntry
+                {
+                    IsCritical = true,
+                    Tag = "ZFS DR",
+                    Title = $"{m.AwaitingFailoverContracts} Contract(s) Awaiting Replica Failover",
+                    Detail = "Primary zpool lost — open MSR-VE Storage to Failover (~4s RTO)",
+                    Badge = "FAILOVER"
+                });
+            }
+
             if (contracts != null)
             {
                 for (int i = 0; i < contracts.Count && dst.Count < 4; i++)
@@ -1874,6 +1937,30 @@ namespace ModularServerRack.UI
                     Title = $"{m.SplitQuorumClusters} Cluster Lost HA Quorum",
                     Detail = "Restore offline compute hosts or recover in MSR-VE",
                     Badge = "NO QUORUM"
+                });
+            }
+
+            if (m.DegradedHaPools > 0)
+            {
+                dst.Add(new IncidentEntry
+                {
+                    IsCritical = false,
+                    Tag = "HA SAN",
+                    Title = $"{m.DegradedHaPools} HA Storage Pool(s) Degraded",
+                    Detail = "Under-replicated RF=2/RF=3 pool — restore or add 2U shelf",
+                    Badge = "HA DEGR"
+                });
+            }
+
+            if (m.StaleReplicaPools > 0)
+            {
+                dst.Add(new IncidentEntry
+                {
+                    IsCritical = false,
+                    Tag = "REPLICA",
+                    Title = $"{m.StaleReplicaPools} ZFS Replica Stream(s) Stale",
+                    Detail = "Target backup pool offline or full — check MSR-VE Storage",
+                    Badge = "STALE"
                 });
             }
 

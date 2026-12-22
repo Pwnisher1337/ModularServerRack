@@ -66,6 +66,7 @@ namespace ModularServerRack.UI
         private string _clusterName = string.Empty;
         private string _poolKey = string.Empty;
         private MsrRaidMode _selectedMode = MsrRaidMode.Raid5;
+        private MsrStoragePoolRedundancyMode _selectedRedundancy = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
         private Action _onMoveDataRequested;
         private Action _onCreatePoolRequested;
         private Action<string, Vector4> _onApplied;
@@ -115,6 +116,7 @@ namespace ModularServerRack.UI
             _clusterName = clusterName;
             _poolKey = MsrStorageArrayMath.SanitizePoolName(poolKey);
             _selectedMode = currentMode;
+            _selectedRedundancy = MsrHypervisorEngine.GetStoragePoolRedundancyMode(_targetScopeId, _clusterName, _poolKey);
             _onMoveDataRequested = onMoveDataRequested;
             _onCreatePoolRequested = onCreatePoolRequested;
             _onApplied = onApplied;
@@ -183,7 +185,9 @@ namespace ModularServerRack.UI
                 out bool hasHostedData,
                 out bool canMoveDataOut);
 
-            RebuildShelfPreviewRows(_selectedMode, out float selProjTb, out float selFmtSec, out int underWidthCount);
+            RebuildShelfPreviewRows(_selectedMode, out float selProjRawTb, out float selFmtSec, out int underWidthCount);
+            MsrStoragePoolRedundancyMode currentRedundancy = MsrHypervisorEngine.GetStoragePoolRedundancyMode(snap.ScopeId, grp.GroupName, _poolKey);
+            float selProjTb = ComputeProjectedEffectiveTbForRedundancy(_selectedRedundancy, out float strandedAsymTb);
 
             float footerReserve = ImGui.GetFrameHeight() + 18f;
             float bodyH = Mathf.Max(180f, ImGui.GetContentRegionAvail().y - footerReserve);
@@ -193,6 +197,8 @@ namespace ModularServerRack.UI
                 ImGui.Spacing();
                 DrawTopologyPickerCard(ctx, poolDisp, currentMode, curUsableTb, hasHostedData);
                 ImGui.Spacing();
+                DrawHostRedundancyPickerCard(ctx, poolDisp, currentRedundancy, selProjTb, strandedAsymTb, hasHostedData);
+                ImGui.Spacing();
                 DrawEnrolledShelvesCard(currentMode, populatedCount, underWidthCount);
             }
             ImGui.EndChild();
@@ -200,7 +206,7 @@ namespace ModularServerRack.UI
             ImGui.Separator();
             ImGui.Spacing();
 
-            DrawFooterBar(ctx, snap, grp, poolDisp, currentMode, curUsableTb, selProjTb, selFmtSec, populatedCount, hasHostedData);
+            DrawFooterBar(ctx, snap, grp, poolDisp, currentMode, currentRedundancy, curUsableTb, selProjTb, selFmtSec, populatedCount, hasHostedData);
         }
 
         private void DrawPoolStatusCard(
@@ -368,6 +374,83 @@ namespace ModularServerRack.UI
                 });
         }
 
+        private float ComputeProjectedEffectiveTbForRedundancy(MsrStoragePoolRedundancyMode redMode, out float strandedTb)
+        {
+            float sum = 0f, max1 = 0f, max2 = 0f;
+            int cnt = 0;
+            for (int i = 0; i < _shelfRows.Count; i++)
+            {
+                float tb = _shelfRows[i].ProjUsableTb;
+                if (tb <= 0.001f) continue;
+                cnt++;
+                sum += tb;
+                if (tb >= max1) { max2 = max1; max1 = tb; }
+                else if (tb > max2) max2 = tb;
+            }
+            strandedTb = MsrStorageHaMirrorMath.ComputeStrandedAsymmetryTb(sum, max1, max2, cnt, redMode);
+            return MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(sum, max1, max2, cnt, redMode);
+        }
+
+        private void DrawHostRedundancyPickerCard(
+            MsrConsoleContext ctx,
+            string poolDisp,
+            MsrStoragePoolRedundancyMode currentRedundancy,
+            float selEffectiveTb,
+            float strandedAsymTb,
+            bool hasHostedData)
+        {
+            bool haUnlocked = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.HaDistributedSanT3);
+            Vector4 accent = _selectedRedundancy == MsrStoragePoolRedundancyMode.SingleHostOpenZfs
+                ? MsrImGuiStyle.Border
+                : MsrImGuiStyle.StatusOk;
+
+            MsrImGuiWidgets.FramedCard(
+                "ZpoolTopoRedundancyCard",
+                MsrImGuiStyle.CardBg,
+                MsrImGuiStyle.BorderSubtle,
+                accent,
+                4f,
+                padR =>
+                {
+                    MsrImGuiWidgets.TextColored(
+                        MsrImGuiStyle.TextMuted,
+                        haUnlocked
+                            ? $"HOST REDUNDANCY  ·  Current: {MsrStorageHaMirrorMath.FormatRedundancyModeShort(currentRedundancy)} (requires 0 ZVOLs to change)"
+                            : "HOST REDUNDANCY  ·  Research 'HA Storage RF=2/3' (FW T3) to unlock cross-host mirroring");
+                    ImGui.SameLine(0f, 6f);
+                    MsrKit.HelpButton(ctx, MsrGuideTopicId.HaDistributedStorage, "TopoZpoolHaHelp", sizeOverride: MsrImGuiWidgets.LineHeight + 2f);
+                    ImGui.Spacing();
+
+                    if (MsrImGuiWidgets.Button("OpenZFS Single-Host (1x)##ZptRed1", _selectedRedundancy == MsrStoragePoolRedundancyMode.SingleHostOpenZfs ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                        _selectedRedundancy = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+
+                    ImGui.SameLine(0f, 8f);
+                    if (!haUnlocked) ImGui.BeginDisabled(true);
+                    string rf2Lbl = haUnlocked ? "HA Mirror RF=2 (50% cap)##ZptRed2" : "HA Mirror RF=2 (FW T3 Locked)##ZptRed2";
+                    if (MsrImGuiWidgets.Button(rf2Lbl, _selectedRedundancy == MsrStoragePoolRedundancyMode.HaMirrorRf2 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark) && haUnlocked)
+                        _selectedRedundancy = MsrStoragePoolRedundancyMode.HaMirrorRf2;
+
+                    ImGui.SameLine(0f, 8f);
+                    string rf3Lbl = haUnlocked ? "HA Quorum RF=3 (33% cap)##ZptRed3" : "HA Quorum RF=3 (FW T3 Locked)##ZptRed3";
+                    if (MsrImGuiWidgets.Button(rf3Lbl, _selectedRedundancy == MsrStoragePoolRedundancyMode.HaQuorumRf3 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark) && haUnlocked)
+                        _selectedRedundancy = MsrStoragePoolRedundancyMode.HaQuorumRf3;
+                    if (!haUnlocked) ImGui.EndDisabled();
+
+                    if (_selectedRedundancy != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                    {
+                        int rf = MsrStorageHaMirrorMath.GetReplicationFactor(_selectedRedundancy);
+                        string msg = _shelfRows.Count < rf
+                            ? $"Pool has {_shelfRows.Count} shelf(s); {MsrStorageHaMirrorMath.FormatRedundancyModeShort(_selectedRedundancy)} needs {rf}+ shelves across {rf}+ Racks/PWR feeds."
+                            : strandedAsymTb > 0.5f
+                                ? $"Disjoint-host effective usable: {MsrHardwareSpecs.FormatStorageTb(selEffectiveTb)} ({MsrHardwareSpecs.FormatStorageTb(strandedAsymTb)} stranded by asymmetric shelf sizes) · {rf}x writes."
+                                : $"Disjoint-host effective usable: {MsrHardwareSpecs.FormatStorageTb(selEffectiveTb)} · {rf}x synchronous writes + cross-rack East-West LAN.";
+                        MsrImGuiWidgets.TextColored(
+                            _shelfRows.Count < rf || strandedAsymTb > 0.5f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk,
+                            msg);
+                    }
+                });
+        }
+
         private void DrawEnrolledShelvesCard(MsrRaidMode currentMode, int populatedCount, int underWidthCount)
         {
             bool changing = _selectedMode != currentMode;
@@ -507,13 +590,16 @@ namespace ModularServerRack.UI
             MsrGroupSnapshot grp,
             string poolDisp,
             MsrRaidMode currentMode,
+            MsrStoragePoolRedundancyMode currentRedundancy,
             float curUsableTb,
             float selProjTb,
             float selFmtSec,
             int populatedCount,
             bool hasHostedData)
         {
-            bool changed = _selectedMode != currentMode;
+            bool topoChanged = _selectedMode != currentMode;
+            bool redChanged = _selectedRedundancy != currentRedundancy;
+            bool changed = topoChanged || redChanged;
             bool canApply = !ctx.ViewOnly && !hasHostedData && changed;
             string curShort = MsrStorageArrayMath.FormatRaidModeShort(currentMode);
             string selShort = MsrStorageArrayMath.FormatRaidModeShort(_selectedMode);
@@ -575,7 +661,7 @@ namespace ModularServerRack.UI
             if (!canApply) ImGui.BeginDisabled(true);
             if (MsrImGuiWidgets.Button(applyLbl, applyTone) && canApply)
             {
-                CommitTopologyChange(ctx, snap, grp, poolDisp, selProjTb);
+                CommitTopologyChange(ctx, snap, grp, poolDisp, currentMode, currentRedundancy, selProjTb);
             }
             if (!canApply)
             {
@@ -597,47 +683,97 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap,
             MsrGroupSnapshot grp,
             string poolDisp,
+            MsrRaidMode currentMode,
+            MsrStoragePoolRedundancyMode currentRedundancy,
             float projPoolTb)
         {
+            bool topoChanged = _selectedMode != currentMode;
+            bool redChanged = _selectedRedundancy != currentRedundancy;
             string modeLbl = MsrStorageArrayMath.FormatRaidModeShort(_selectedMode);
-            if (ctx.GuardPreviewMutation($"Set '{poolDisp}' VDEV topology to {modeLbl}"))
+            string redLbl = MsrStorageHaMirrorMath.FormatRedundancyModeShort(_selectedRedundancy);
+            if (ctx.GuardPreviewMutation($"Update '{poolDisp}' to {modeLbl} · {redLbl}"))
                 return;
 
-            string msg = $"Initializing '{poolDisp}' VDEV(s) as {modeLbl} ({MsrHardwareSpecs.FormatStorageTb(projPoolTb)} usable once formatted).";
+            string msg = topoChanged
+                ? $"Initializing '{poolDisp}' VDEV(s) as {modeLbl} · {redLbl} ({MsrHardwareSpecs.FormatStorageTb(projPoolTb)} usable)."
+                : $"Updated '{poolDisp}' Host Redundancy to {redLbl} ({MsrHardwareSpecs.FormatStorageTb(projPoolTb)} effective usable).";
             Vector4 msgCol = MsrImGuiStyle.AccentCyan;
 
             MsrRack12U anchorRack = ctx.GetAnchorRackForSnapshot(snap);
             if (ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
             {
-                ctx.Motherboard.SendStoragePoolAction(
-                    anchorRack,
-                    MsrStoragePoolOp.SetPoolTopology,
-                    grp.GroupName,
-                    _poolKey,
-                    MsrPlacementPolicy.Balanced,
-                    null,
-                    0,
-                    _selectedMode);
-            }
-            else
-            {
-                if (MsrHypervisorEngine.ExecuteStoragePoolAction(
-                        snap.ScopeId,
-                        grp.GroupName,
+                if (topoChanged)
+                {
+                    ctx.Motherboard.SendStoragePoolAction(
+                        anchorRack,
                         MsrStoragePoolOp.SetPoolTopology,
+                        grp.GroupName,
                         _poolKey,
                         MsrPlacementPolicy.Balanced,
                         null,
                         0,
-                        out string fb,
-                        _selectedMode))
-                {
-                    if (!string.IsNullOrEmpty(fb)) msg = fb;
+                        _selectedMode);
                 }
-                else if (!string.IsNullOrEmpty(fb))
+                if (redChanged)
                 {
-                    msg = fb;
-                    msgCol = MsrImGuiStyle.StatusWarn;
+                    ctx.Motherboard.SendStoragePoolAction(
+                        anchorRack,
+                        MsrStoragePoolOp.SetPoolRedundancyMode,
+                        grp.GroupName,
+                        _poolKey,
+                        MsrPlacementPolicy.Balanced,
+                        null,
+                        0,
+                        _selectedMode,
+                        null,
+                        _selectedRedundancy);
+                }
+            }
+            else
+            {
+                if (topoChanged)
+                {
+                    if (MsrHypervisorEngine.ExecuteStoragePoolAction(
+                            snap.ScopeId,
+                            grp.GroupName,
+                            MsrStoragePoolOp.SetPoolTopology,
+                            _poolKey,
+                            MsrPlacementPolicy.Balanced,
+                            null,
+                            0,
+                            out string fb,
+                            _selectedMode))
+                    {
+                        if (!string.IsNullOrEmpty(fb)) msg = fb;
+                    }
+                    else if (!string.IsNullOrEmpty(fb))
+                    {
+                        msg = fb;
+                        msgCol = MsrImGuiStyle.StatusWarn;
+                    }
+                }
+                if (redChanged)
+                {
+                    if (MsrHypervisorEngine.ExecuteStoragePoolAction(
+                            snap.ScopeId,
+                            grp.GroupName,
+                            MsrStoragePoolOp.SetPoolRedundancyMode,
+                            _poolKey,
+                            MsrPlacementPolicy.Balanced,
+                            null,
+                            0,
+                            out string fb2,
+                            _selectedMode,
+                            null,
+                            _selectedRedundancy))
+                    {
+                        if (!string.IsNullOrEmpty(fb2)) msg = fb2;
+                    }
+                    else if (!string.IsNullOrEmpty(fb2))
+                    {
+                        msg = fb2;
+                        msgCol = MsrImGuiStyle.StatusWarn;
+                    }
                 }
             }
 

@@ -161,7 +161,7 @@ namespace ModularServerRack.UiPreview
                 {
                     if (!MockDatacenterScenarios.TryParseScenario(args[++i], out scenarioKind))
                     {
-                        Console.Error.WriteLine($"[UiPreview] Unknown scenario '{args[i]}'. Valid: MidGame_Blades_And_Labs, Starter_Onboarding, Faults_And_Contention, Stress_50_Racks");
+                        Console.Error.WriteLine($"[UiPreview] Unknown scenario '{args[i]}'. Valid: MidGame_Blades_And_Labs, Starter_Onboarding, Faults_And_Contention, Stress_50_Racks, Storage_HA_And_Replication");
                         return 2;
                     }
                 }
@@ -652,6 +652,48 @@ namespace ModularServerRack.UiPreview
                 StoragePoolsShot("04e9_MsrVe_Storage_Layout.png", firstCluster, groupMode: 0, checkFirst: false, openPopup: "layout"),
                 new CaptureShot
                 {
+                    FileName = "04e10_MsrVe_Storage_ReplicationPopup.png",
+                    Configure = (c, s) =>
+                    {
+                        string cl = MsrConsoleContext.FindGroup(s.PrimarySnapshot, "HA-FINANCE") != null ? "HA-FINANCE" : firstCluster;
+                        string pk = MsrConsoleContext.FindGroup(s.PrimarySnapshot, "HA-FINANCE") != null ? "FAST-PRIMARY" : string.Empty;
+                        if (!string.IsNullOrEmpty(cl))
+                        {
+                            c.OpenCluster(cl, MsrVeNodeKind.ClusterStorage, s.PrimarySnapshot.ScopeId);
+                            c.ZpoolReplicationPopup.Open(s.PrimarySnapshot, cl, pk);
+                        }
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04e11_MsrVe_Storage_DrFailover.png",
+                    Configure = (c, s) =>
+                    {
+                        string cl = MsrConsoleContext.FindGroup(s.PrimarySnapshot, "DR-FAILOVER-LAB") != null ? "DR-FAILOVER-LAB" : firstCluster;
+                        if (!string.IsNullOrEmpty(cl))
+                        {
+                            c.OpenCluster(cl, MsrVeNodeKind.ClusterStorage, s.PrimarySnapshot.ScopeId);
+                            MsrDatacenterConsole.SetPreviewSelectedStorageServer(0L, cl);
+                            MsrDatacenterConsole.SetPreviewStorageLayout(0, null);
+                        }
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "04e12_MsrVe_Storage_HaFinance.png",
+                    Configure = (c, s) =>
+                    {
+                        string cl = MsrConsoleContext.FindGroup(s.PrimarySnapshot, "HA-FINANCE") != null ? "HA-FINANCE" : firstCluster;
+                        if (!string.IsNullOrEmpty(cl))
+                        {
+                            c.OpenCluster(cl, MsrVeNodeKind.ClusterStorage, s.PrimarySnapshot.ScopeId);
+                            MsrDatacenterConsole.SetPreviewSelectedStorageServer(0L, cl);
+                            MsrDatacenterConsole.SetPreviewStorageLayout(0, null);
+                        }
+                    }
+                },
+                new CaptureShot
+                {
                     FileName = "04c_MsrVe_HostMigratePopup.png",
                     Configure = (c, s) =>
                     {
@@ -979,6 +1021,7 @@ namespace ModularServerRack.UiPreview
                 ctx.ClusterCreatePopup.Close();
                 ctx.ZpoolCreatePopup.Close();
                 ctx.ZpoolTopologyPopup.Close();
+                ctx.ZpoolReplicationPopup.Close();
                 ctx.GuidePopup.Close();
                 ctx.AutoNamePopup.Close();
                 ctx.ContractDeployPopup.Close();
@@ -1314,7 +1357,7 @@ namespace ModularServerRack.UiPreview
             Console.WriteLine("  Headless PNG capture mode:");
             Console.WriteLine("    dotnet run -c Release --project tools/UiPreview/UiPreview.csproj -- --capture [--out <dir>] [--scenario <name>] [--width 1920] [--height 1080] [--font-size 24] [--windowed] [--laptop] [--view-only] [--tabs <csv>]");
             Console.WriteLine("  Scenarios:");
-            Console.WriteLine("    MidGame_Blades_And_Labs (default), Starter_Onboarding, Faults_And_Contention, Stress_50_Racks");
+            Console.WriteLine("    MidGame_Blades_And_Labs (default), Starter_Onboarding, Faults_And_Contention, Stress_50_Racks, Storage_HA_And_Replication");
         }
     }
 }

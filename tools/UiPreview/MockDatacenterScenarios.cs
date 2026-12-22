@@ -12,7 +12,8 @@ namespace ModularServerRack.UiPreview
         MidGame_Blades_And_Labs = 0,
         Starter_Onboarding = 1,
         Faults_And_Contention = 2,
-        Stress_50_Racks = 3
+        Stress_50_Racks = 3,
+        Storage_HA_And_Replication = 4
     }
 
     internal sealed class PreviewScenarioState
@@ -43,9 +44,10 @@ namespace ModularServerRack.UiPreview
             {
                 case PreviewScenarioKind.MidGame_Blades_And_Labs: return "MidGame_Blades_And_Labs";
                 case PreviewScenarioKind.Starter_Onboarding:      return "Starter_Onboarding";
-                case PreviewScenarioKind.Faults_And_Contention:   return "Faults_And_Contention";
-                case PreviewScenarioKind.Stress_50_Racks:         return "Stress_50_Racks";
-                default:                                          return kind.ToString();
+                case PreviewScenarioKind.Faults_And_Contention:      return "Faults_And_Contention";
+                case PreviewScenarioKind.Stress_50_Racks:            return "Stress_50_Racks";
+                case PreviewScenarioKind.Storage_HA_And_Replication: return "Storage_HA_And_Replication";
+                default:                                             return kind.ToString();
             }
         }
 
@@ -88,6 +90,9 @@ namespace ModularServerRack.UiPreview
                     break;
                 case PreviewScenarioKind.Stress_50_Racks:
                     state = BuildStress50Racks();
+                    break;
+                case PreviewScenarioKind.Storage_HA_And_Replication:
+                    state = BuildStorageHaAndReplication();
                     break;
                 default:
                     state = BuildMidGameBladesAndLabs();
@@ -155,6 +160,22 @@ namespace ModularServerRack.UiPreview
             if (activeHw != null && activeHw.Phase == MsrResearchPhase.Computing && activeHw.LiveRpPerSec > 0f)
             {
                 activeHw.ProgressRp = Math.Min(activeHw.RequiredRp * 0.98, activeHw.ProgressRp + activeHw.LiveRpPerSec * dt * 25f);
+            }
+
+            // Gently animate Stage 2 ZFS replication seeding & snapshot age in live UI Sim
+            foreach (MsrZpoolReplicationState rs in MsrHypervisorContext.ZpoolReplicationStates.Values)
+            {
+                if (rs == null) continue;
+                if (rs.IsSeeding)
+                {
+                    rs.SeedDoneGb += Math.Max(1.5f, rs.LastReplRateGBps) * dt * 45f;
+                    if (rs.SeedDoneGb >= rs.SeedTotalGb * 0.96f)
+                        rs.SeedDoneGb = rs.SeedTotalGb * 0.28f; // loop preview seeding smoothly
+                }
+                else if (rs.HasValidSnapshot && !rs.IsPausedStale)
+                {
+                    rs.SecondsSinceLastSnapshot = (rs.SecondsSinceLastSnapshot + dt) % 60f;
+                }
             }
 
             if (state.SampleAccumSec >= 0.5f && telemetry != null)
@@ -1042,6 +1063,337 @@ namespace ModularServerRack.UiPreview
 
             SeedOffersAndHistory();
             SeedMockCreditCards(state.CarriedCards, 94_000, 50_000);
+            return state;
+        }
+
+        // =====================================================================
+        // SCENARIO 5: HOST-LEVEL STORAGE REDUNDANCY (STAGE 2 ZFS REPL + STAGE 3 HA RF=2/3)
+        // =====================================================================
+        private static PreviewScenarioState BuildStorageHaAndReplication()
+        {
+            var state = new PreviewScenarioState
+            {
+                Kind = PreviewScenarioKind.Storage_HA_And_Replication,
+                Label = "Storage HA & ZFS Replication",
+                Description = "Showcases Stage 2 ZFS Replication (Synced, Seeding, Many-to-1 BACKUP-POOL, Emergency Failover) & Stage 3 Multi-Host HA (RF=2 Mirror, RF=3 Quorum, PWR-A/B/C & UNWIRED Fault Domains)."
+            };
+
+            MsrHypervisorContext.AccountCredits = 164_200;
+            MsrHypervisorContext.SimClockSeconds = 26.5 * MsrCalendarAndMarketMath.ContractDaySeconds;
+            MsrHypervisorContext.OnboardingDismissed = true;
+            SetReputations(780, 520, 410, 340, 460, 280, 240, 190);
+            SeedMarket(worldDays: 26.5, seed: 77421, evA: 1, evB: 2);
+
+            const long scopeId = 5001L;
+
+            MsrSiteNetworkConfig netCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(scopeId);
+            netCfg.SiteNumber = 1;
+            netCfg.CustomSiteName = "HA Storage Vault";
+            netCfg.UpsertVlan(10, "HA-Finance-Pin", MsrVlanRoutingMode.FirewallPin, MsrVlanTenancyMode.SingleClientIsolated, 80);
+            netCfg.UpsertVlan(20, "DR-Replication", MsrVlanRoutingMode.PublicWan, MsrVlanTenancyMode.SharedMultiTenant, 70);
+
+            // Unlock Track 4B (ZFS Replication FW T2 + Multi-Host HA Storage FW T3) + T2/T3 prerequisites
+            UnlockNodes(
+                MsrResearchNodeId.SiliconCpuT2, MsrResearchNodeId.SiliconGpuT2, MsrResearchNodeId.SiliconT3,
+                MsrResearchNodeId.BladesT2, MsrResearchNodeId.BladeGpuT2,
+                MsrResearchNodeId.StorageT2, MsrResearchNodeId.StorageT3,
+                MsrResearchNodeId.NetworkT2, MsrResearchNodeId.NetworkT3,
+                MsrResearchNodeId.AutoDrs, MsrResearchNodeId.SanDedupT2,
+                MsrResearchNodeId.ZfsReplicationT2, MsrResearchNodeId.HaDistributedSanT3);
+
+            // Cluster 1: HA-FINANCE — full showcase of RF=2, RF=3, Synced Replication, Seeding, and Many-to-1 BACKUP-POOL
+            ConfigureCluster(scopeId, "HA-FINANCE", ovc: 2, thin: 1.5f,
+                MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.AutoLatencyAware, MsrClusterRole.Production,
+                cfg =>
+                {
+                    cfg.DefaultPoolVdevMode = MsrRaidMode.Raid5;
+                    cfg.DefaultPoolRedundancyMode = MsrStoragePoolRedundancyMode.HaMirrorRf2;
+
+                    cfg.UpsertStoragePool("QUORUM-VAULT", MsrPlacementPolicy.Balanced, MsrRaidMode.Raid5);
+                    cfg.SetStoragePoolRedundancyMode("QUORUM-VAULT", MsrStoragePoolRedundancyMode.HaQuorumRf3);
+
+                    cfg.UpsertStoragePool("FAST-PRIMARY", MsrPlacementPolicy.Balanced, MsrRaidMode.Raid10);
+                    cfg.SetStoragePoolReplicationConfig("FAST-PRIMARY", "BACKUP-POOL", 60, autoFailover: true);
+
+                    cfg.UpsertStoragePool("SEED-STAGING", MsrPlacementPolicy.Balanced, MsrRaidMode.Raid5);
+                    cfg.SetStoragePoolReplicationConfig("SEED-STAGING", "BACKUP-POOL", 120, autoFailover: false);
+
+                    cfg.UpsertStoragePool("BACKUP-POOL", MsrPlacementPolicy.Consolidated, MsrRaidMode.Raid6);
+                });
+            MsrHypervisorContext.SetClusterColorIndex(scopeId, "HA-FINANCE", 0); // Blue
+
+            // Cluster 2: DR-FAILOVER-LAB — showcases Emergency Failover to Replica (~4s), Stale stream, & HA Single-Rack/UNWIRED Risk
+            ConfigureCluster(scopeId, "DR-FAILOVER-LAB", ovc: 2, thin: 1.0f,
+                MsrPlacementPolicy.Balanced, MsrClusterHaPolicy.AutoQuorum, MsrClusterDrsMode.Manual, MsrClusterRole.Production,
+                cfg =>
+                {
+                    cfg.UpsertStoragePool("DEAD-PRIMARY", MsrPlacementPolicy.Balanced, MsrRaidMode.Raid5);
+                    cfg.SetStoragePoolReplicationConfig("DEAD-PRIMARY", "DR-REPLICA", 60, autoFailover: false);
+
+                    cfg.UpsertStoragePool("DR-REPLICA", MsrPlacementPolicy.Balanced, MsrRaidMode.Raid5);
+
+                    cfg.UpsertStoragePool("RISK-HA-POOL", MsrPlacementPolicy.Balanced, MsrRaidMode.Raid5);
+                    cfg.SetStoragePoolRedundancyMode("RISK-HA-POOL", MsrStoragePoolRedundancyMode.HaMirrorRf2);
+                });
+            MsrHypervisorContext.SetClusterColorIndex(scopeId, "DR-FAILOVER-LAB", 15); // Gold
+
+            var snap = new MsrNetworkSnapshot
+            {
+                NetworkName = "HA Storage Vault",
+                ScopeId = scopeId,
+                CableNetworkId = 55001L,
+                SiteNumber = 1,
+                CustomSiteName = "HA Storage Vault",
+                HasDataNetwork = true,
+                PrimaryFirewallRackOnline = true,
+                PreviewHasFirewall = true,
+                PreviewSecurityNetworkId = "NET-HA01",
+                PreviewHasPin = true,
+                PreviewWirelessEnabled = true,
+                SecurityLevel = MsrSecurityLevel.EncryptedPerimeter
+            };
+            snap.SdnDiagnostics.OnlineFirewallCount = 1;
+            snap.SdnDiagnostics.ConnectedConsoleCount = 1;
+
+            // RACK-A1 (PWR-A)
+            var rackA1 = CreateRack(scopeId, "RACK-A1", tempC: 23.5f, ambientC: 19.0f, kpa: 101.4f, MsrThermalStatus.Nominal);
+            rackA1.PowerFeedIndex = 1; // PWR-A
+            rackA1.PaintColorIndex = 0;
+            AddUnit(rackA1, BuildNetwork1U("NET-HA-01", 11, lanTiers: new[] { 3, 3 }, wanTiers: new[] { 3 }, hasFirewall: true));
+            var sanMirA = BuildStorage2U("SAN-MIR-A1", 9, "HA-FINANCE", ssdTier: 2, ssdCount: 8);
+            var sanQrmA = BuildStorage2U("SAN-QRM-A1", 7, "HA-FINANCE", ssdTier: 2, ssdCount: 8);
+            var sanFast1 = BuildStorage2U("SAN-FAST-01", 5, "HA-FINANCE", ssdTier: 3, ssdCount: 8);
+            var srvFin1 = BuildCompute2U("SRV-FIN-01", 3, "HA-FINANCE", cpuTier: 3, cpuCount: 2, ramTier: 3, ramCount: 8, gpuTier: 2, gpuCount: 1);
+            var srvDr1 = BuildCompute2U("SRV-DR-01", 1, "DR-FAILOVER-LAB", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 0, gpuCount: 0);
+            AddUnit(rackA1, sanMirA); AddUnit(rackA1, sanQrmA); AddUnit(rackA1, sanFast1);
+            AddUnit(rackA1, srvFin1); AddUnit(rackA1, srvDr1);
+            FinalizeRackTotals(rackA1, loadFactor: 0.54f);
+            snap.Racks.Add(rackA1);
+
+            // RACK-B1 (PWR-B)
+            var rackB1 = CreateRack(scopeId + 1, "RACK-B1", tempC: 24.2f, ambientC: 19.2f, kpa: 101.3f, MsrThermalStatus.Nominal);
+            rackB1.PowerFeedIndex = 2; // PWR-B
+            rackB1.PaintColorIndex = 13;
+            AddUnit(rackB1, BuildNetwork1U("NET-HA-02", 11, lanTiers: new[] { 3 }, wanTiers: new[] { 3 }, hasFirewall: false));
+            var sanMirB = BuildStorage2U("SAN-MIR-B1", 9, "HA-FINANCE", ssdTier: 2, ssdCount: 8);
+            var sanQrmB = BuildStorage2U("SAN-QRM-B1", 7, "HA-FINANCE", ssdTier: 2, ssdCount: 8);
+            var sanSeed1 = BuildStorage2U("SAN-SEED-01", 5, "HA-FINANCE", ssdTier: 2, ssdCount: 8);
+            var sanDrRep = BuildStorage2U("SAN-DR-REP", 3, "DR-FAILOVER-LAB", ssdTier: 2, ssdCount: 8);
+            var srvFin2 = BuildCompute2U("SRV-FIN-02", 1, "HA-FINANCE", cpuTier: 3, cpuCount: 2, ramTier: 3, ramCount: 8, gpuTier: 2, gpuCount: 1);
+            AddUnit(rackB1, sanMirB); AddUnit(rackB1, sanQrmB); AddUnit(rackB1, sanSeed1); AddUnit(rackB1, sanDrRep); AddUnit(rackB1, srvFin2);
+            FinalizeRackTotals(rackB1, loadFactor: 0.58f);
+            snap.Racks.Add(rackB1);
+
+            // RACK-C1 (PWR-C)
+            var rackC1 = CreateRack(scopeId + 2, "RACK-C1", tempC: 22.8f, ambientC: 18.8f, kpa: 101.5f, MsrThermalStatus.Nominal);
+            rackC1.PowerFeedIndex = 3; // PWR-C
+            rackC1.PaintColorIndex = 14;
+            var sanQrmC = BuildStorage2U("SAN-QRM-C1", 9, "HA-FINANCE", ssdTier: 2, ssdCount: 8);
+            var sanBkp1 = BuildStorage2U("SAN-BACKUP-01", 7, "HA-FINANCE", ssdTier: 3, ssdCount: 8);
+            var sanDead1 = BuildStorage2U("SAN-DEAD-01", 5, "DR-FAILOVER-LAB", ssdTier: 2, ssdCount: 8,
+                smartHealthPcts: new byte[] { 0, 0, 74, 81, 86, 79, 88, 92 });
+            var srvFin3 = BuildCompute2U("SRV-FIN-03", 3, "HA-FINANCE", cpuTier: 3, cpuCount: 2, ramTier: 3, ramCount: 8, gpuTier: 0, gpuCount: 0);
+            var srvDr2 = BuildCompute2U("SRV-DR-02", 1, "DR-FAILOVER-LAB", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 0, gpuCount: 0);
+            AddUnit(rackC1, sanQrmC); AddUnit(rackC1, sanBkp1); AddUnit(rackC1, sanDead1); AddUnit(rackC1, srvFin3); AddUnit(rackC1, srvDr2);
+            FinalizeRackTotals(rackC1, loadFactor: 0.48f);
+            snap.Racks.Add(rackC1);
+
+            // RACK-D1 (UNWIRED = PowerFeedIndex 0 — demonstrates UNWIRED + Single-Rack Risk on RISK-HA-POOL!)
+            var rackD1 = CreateRack(scopeId + 3, "RACK-D1", tempC: 25.1f, ambientC: 19.5f, kpa: 101.1f, MsrThermalStatus.Nominal);
+            rackD1.PowerFeedIndex = 0; // UNWIRED
+            var sanRisk1 = BuildStorage2U("SAN-RISK-01", 9, "DR-FAILOVER-LAB", ssdTier: 2, ssdCount: 8);
+            var sanRisk2 = BuildStorage2U("SAN-RISK-02", 7, "DR-FAILOVER-LAB", ssdTier: 2, ssdCount: 8);
+            var sanEmptySpare = BuildStorage2U("SAN-FREE-01", 5, "HA-FINANCE", ssdTier: 2, ssdCount: 8);
+            AddUnit(rackD1, sanRisk1); AddUnit(rackD1, sanRisk2); AddUnit(rackD1, sanEmptySpare);
+            FinalizeRackTotals(rackD1, loadFactor: 0.34f);
+            snap.Racks.Add(rackD1);
+
+            // Helper to populate standard healthy RAID arrays cleanly
+            MsrStorageArrayState MakePreviewArray(MsrUnitSnapshot u, string poolKey, MsrRaidMode mode, int ssdTier, float usableTb, float effIo, float allocTb, float liveTb, float liveIo, MsrArrayHealth health = MsrArrayHealth.Optimal, float replResTb = 0f, float syncDelayMs = 0f)
+            {
+                var a = new MsrStorageArrayState
+                {
+                    StorageRefId = u.ReferenceId,
+                    PoolName = poolKey,
+                    Mode = mode,
+                    MemberCount = 8,
+                    SpareBayIndex = -1,
+                    UsableTb = health == MsrArrayHealth.Offline ? 0f : usableTb,
+                    RawOnlineTb = health == MsrArrayHealth.Offline ? 0f : usableTb * 1.15f,
+                    EffectiveIoGbps = health == MsrArrayHealth.Offline ? 0f : effIo,
+                    AllocatedTb = allocTb + replResTb,
+                    LiveUsedTb = liveTb + replResTb,
+                    LiveIoGbps = liveIo,
+                    ReplicaReservedTb = replResTb,
+                    SanReplicationDelayMs = syncDelayMs,
+                    HostedVolumeCount = liveTb > 0.1f ? 1 : 0,
+                    ActiveLogicalMembers = health == MsrArrayHealth.Offline ? (byte)6 : (byte)8,
+                    ActiveLogicalFaults = health == MsrArrayHealth.Offline ? (byte)2 : (byte)0,
+                    Health = health,
+                    IsOnlineThisTick = health != MsrArrayHealth.Offline,
+                    HasTelemetryFromSync = true
+                };
+                for (int b = 0; b < 8; b++)
+                {
+                    a.LogicalMemberBays[b] = (sbyte)b;
+                    a.LastKnownMemberTiers[b] = (byte)ssdTier;
+                    a.LastBayTier[b] = (byte)ssdTier;
+                    a.LastBaySmartPct[b] = (u.Slots != null && b < u.Slots.Count) ? u.Slots[b].SmartHealthPct : (byte)94;
+                    a.BayRoles[b] = a.LastBaySmartPct[b] == 0 ? MsrBayRole.Failed
+                                  : (mode == MsrRaidMode.Raid6 && b >= 6) ? MsrBayRole.Parity
+                                  : (mode == MsrRaidMode.Raid5 && b == 7) ? MsrBayRole.Parity
+                                  : (mode == MsrRaidMode.Raid10 && (b % 2) == 1) ? MsrBayRole.Mirror
+                                  : MsrBayRole.Data;
+                }
+                MsrHypervisorContext.StorageArraysByRefId[u.ReferenceId] = a;
+                return a;
+            }
+
+            // Populate Storage Arrays across all 8 pools
+            MakePreviewArray(sanMirA, "",             MsrRaidMode.Raid5,  2,  84f, 17.5f, 38f, 31.4f, 5.2f);
+            MakePreviewArray(sanMirB, "",             MsrRaidMode.Raid5,  2,  84f, 17.5f, 38f, 31.4f, 4.9f);
+            MakePreviewArray(sanQrmA, "QUORUM-VAULT", MsrRaidMode.Raid5,  2,  84f, 17.5f, 26f, 22.0f, 3.8f);
+            MakePreviewArray(sanQrmB, "QUORUM-VAULT", MsrRaidMode.Raid5,  2,  84f, 17.5f, 26f, 22.0f, 3.6f);
+            MakePreviewArray(sanQrmC, "QUORUM-VAULT", MsrRaidMode.Raid5,  2,  84f, 17.5f, 26f, 22.0f, 5.9f);
+            MakePreviewArray(sanFast1, "FAST-PRIMARY", MsrRaidMode.Raid10, 3, 128f, 35.0f, 32f, 26.0f, 8.4f);
+            MakePreviewArray(sanSeed1, "SEED-STAGING", MsrRaidMode.Raid5,  2,  84f, 17.5f, 22f, 18.0f, 4.1f);
+            MakePreviewArray(sanBkp1,  "BACKUP-POOL",  MsrRaidMode.Raid6,  3, 192f, 28.0f,  0f,  0.0f, 3.8f, replResTb: 47.5f);
+            MakePreviewArray(sanEmptySpare, "", MsrRaidMode.Raid5, 2, 84f, 17.5f, 0f, 0f, 0f);
+
+            MakePreviewArray(sanDead1, "DEAD-PRIMARY", MsrRaidMode.Raid5, 2, 84f, 17.5f, 24f, 19.5f, 0f, MsrArrayHealth.Offline);
+            MakePreviewArray(sanDrRep, "DR-REPLICA",   MsrRaidMode.Raid5, 2, 84f, 17.5f,  0f,  0.0f, 0.2f, replResTb: 21.1f);
+            MakePreviewArray(sanRisk1, "RISK-HA-POOL", MsrRaidMode.Raid5, 2, 84f, 17.5f, 16f, 12.0f, 2.1f);
+            MakePreviewArray(sanRisk2, "RISK-HA-POOL", MsrRaidMode.Raid5, 2, 84f, 17.5f, 16f, 12.0f, 2.1f);
+
+            // Stage 2 Replication States
+            MsrZpoolReplicationState repFast = MsrHypervisorContext.GetOrCreateReplicationState(scopeId, "HA-FINANCE", "FAST-PRIMARY", "BACKUP-POOL");
+            repFast.SeedDoneGb = 26_000f; repFast.SeedTotalGb = 26_000f;
+            repFast.DirtyDeltaGb = 42f; repFast.SecondsSinceLastSnapshot = 22f;
+            repFast.LastReplRateGBps = 0f; repFast.ReservedReplicaTb = 28.08f;
+            repFast.HasValidSnapshot = true; repFast.IsPausedStale = false;
+
+            MsrZpoolReplicationState repSeed = MsrHypervisorContext.GetOrCreateReplicationState(scopeId, "HA-FINANCE", "SEED-STAGING", "BACKUP-POOL");
+            repSeed.SeedDoneGb = 11_520f; repSeed.SeedTotalGb = 18_000f;
+            repSeed.DirtyDeltaGb = 0f; repSeed.SecondsSinceLastSnapshot = 0f;
+            repSeed.LastReplRateGBps = 3.8f; repSeed.ReservedReplicaTb = 19.44f;
+            repSeed.HasValidSnapshot = false; repSeed.IsPausedStale = false;
+
+            MsrZpoolReplicationState repDead = MsrHypervisorContext.GetOrCreateReplicationState(scopeId, "DR-FAILOVER-LAB", "DEAD-PRIMARY", "DR-REPLICA");
+            repDead.SeedDoneGb = 19_500f; repDead.SeedTotalGb = 19_500f;
+            repDead.DirtyDeltaGb = 85f; repDead.SecondsSinceLastSnapshot = 38f;
+            repDead.PrimaryOfflineSeconds = 4.5f;
+            repDead.LastReplRateGBps = 0f; repDead.ReservedReplicaTb = 21.06f;
+            repDead.HasValidSnapshot = true; repDead.IsPausedStale = false;
+
+            // Active Contracts wired to HA & Replicated zpools
+            var conMir = AddSlaContract(
+                id: 1, client: "Ceres Clearing Corp", title: "RF=2 Synchronous Core Ledger", prefix: "cer-ha2",
+                path: MsrHostingPathKind.FinancialTrading, tier: 3, size: MsrContractSize.Medium, diurnal: MsrDiurnalProfile.AlwaysOn,
+                groupName: "HA-FINANCE", anchorRackId: rackA1.ReferenceId, vlanId: 10,
+                termDays: 28, elapsedDays: 9.4f, payoutCrHr: 1620, lockedMkt: 1.18f, slaHealth: 100f, extraSanTb: 28f,
+                reqPin: true, reqL2: false, strict: true,
+                new[]
+                {
+                    MakeVm("cer-ha2-tx-01", 8, 24, 0, 0, 3.0f, 1.4f, 0.9f, srvFin1, rackA1, 0.72f, 1.1f),
+                    MakeVm("cer-ha2-tx-02", 8, 24, 0, 0, 3.0f, 1.4f, 0.9f, srvFin2, rackB1, 0.69f, 1.2f)
+                });
+            conMir.PreferredStoragePool = "Default";
+            conMir.VolumeExtents.Add(new MsrVolumeExtent
+            {
+                StorageRefId = sanMirA.ReferenceId, BayMask = 0xFF, ShareWeight = 1f,
+                Replica1StorageRefId = sanMirB.ReferenceId, Replica1BayMask = 0xFF,
+                ReplicaFlags = MsrVolumeExtent.FlagPrimaryHwOk | MsrVolumeExtent.FlagReplica1HwOk
+            });
+
+            var conQrm = AddSlaContract(
+                id: 2, client: "Ganymede Central Bank", title: "RF=3 Quorum Settlement Vault", prefix: "gcb-ha3",
+                path: MsrHostingPathKind.ColdStorage, tier: 3, size: MsrContractSize.Medium, diurnal: MsrDiurnalProfile.AlwaysOn,
+                groupName: "HA-FINANCE", anchorRackId: rackA1.ReferenceId, vlanId: 1,
+                termDays: 35, elapsedDays: 12.1f, payoutCrHr: 1450, lockedMkt: 1.14f, slaHealth: 99.6f, extraSanTb: 20f,
+                reqPin: false, reqL2: false, strict: false,
+                new[]
+                {
+                    MakeVm("gcb-ha3-vlt-01", 6, 16, 0, 0, 2.0f, 1.1f, 0.5f, srvFin2, rackB1, 0.61f, 1.8f),
+                    MakeVm("gcb-ha3-vlt-02", 6, 16, 0, 0, 2.0f, 1.1f, 0.5f, srvFin3, rackC1, 0.59f, 1.7f)
+                });
+            conQrm.PreferredStoragePool = "QUORUM-VAULT";
+            conQrm.VolumeExtents.Add(new MsrVolumeExtent
+            {
+                StorageRefId = sanQrmA.ReferenceId, BayMask = 0xFF, ShareWeight = 1f,
+                Replica1StorageRefId = sanQrmB.ReferenceId, Replica1BayMask = 0xFF,
+                Replica2StorageRefId = sanQrmC.ReferenceId, Replica2BayMask = 0xFF,
+                Replica2DirtyGb = 14.0f,
+                ReplicaFlags = MsrVolumeExtent.FlagPrimaryHwOk | MsrVolumeExtent.FlagReplica1HwOk | MsrVolumeExtent.FlagReplica2HwOk | MsrVolumeExtent.FlagHealing
+            });
+
+            var conFast = AddSlaContract(
+                id: 3, client: "Helios Orbital Grid", title: "Replicated Telemetry Stream", prefix: "hel-rep",
+                path: MsrHostingPathKind.CloudVms, tier: 3, size: MsrContractSize.Medium, diurnal: MsrDiurnalProfile.DayPeak,
+                groupName: "HA-FINANCE", anchorRackId: rackA1.ReferenceId, vlanId: 20,
+                termDays: 20, elapsedDays: 4.8f, payoutCrHr: 1120, lockedMkt: 1.10f, slaHealth: 100f, extraSanTb: 24f,
+                reqPin: false, reqL2: false, strict: false,
+                new[]
+                {
+                    MakeVm("hel-rep-ing-01", 8, 16, 0, 0, 4.0f, 1.8f, 0.7f, srvFin1, rackA1, 0.64f, 1.4f),
+                    MakeVm("hel-rep-ing-02", 8, 16, 0, 0, 4.0f, 1.8f, 0.7f, srvFin3, rackC1, 0.62f, 1.3f)
+                });
+            conFast.PreferredStoragePool = "FAST-PRIMARY";
+            conFast.VolumeExtents.Add(new MsrVolumeExtent { StorageRefId = sanFast1.ReferenceId, BayMask = 0xFF, ShareWeight = 1f });
+
+            var conSeed = AddSlaContract(
+                id: 4, client: "Mars Geological Survey", title: "Seismic Core Archive (Seeding)", prefix: "mgs-sed",
+                path: MsrHostingPathKind.ColdStorage, tier: 2, size: MsrContractSize.Low, diurnal: MsrDiurnalProfile.AlwaysOn,
+                groupName: "HA-FINANCE", anchorRackId: rackA1.ReferenceId, vlanId: 20,
+                termDays: 14, elapsedDays: 2.0f, payoutCrHr: 640, lockedMkt: 1.04f, slaHealth: 100f, extraSanTb: 16f,
+                reqPin: false, reqL2: false, strict: false,
+                new[]
+                {
+                    MakeVm("mgs-sed-01", 4, 12, 0, 0, 4.0f, 0.9f, 0.4f, srvFin3, rackC1, 0.48f, 1.1f)
+                });
+            conSeed.PreferredStoragePool = "SEED-STAGING";
+            conSeed.VolumeExtents.Add(new MsrVolumeExtent { StorageRefId = sanSeed1.ReferenceId, BayMask = 0xFF, ShareWeight = 1f });
+
+            // Emergency Failover contract on DR-FAILOVER-LAB (Primary VDEV faulted -> Awaiting Replica Failover!)
+            var conFailover = AddSlaContract(
+                id: 5, client: "Europa Cryo Logistics", title: "Cryo Vault (Awaiting Failover)", prefix: "eur-dr",
+                path: MsrHostingPathKind.ColdStorage, tier: 2, size: MsrContractSize.Low, diurnal: MsrDiurnalProfile.AlwaysOn,
+                groupName: "DR-FAILOVER-LAB", anchorRackId: rackA1.ReferenceId, vlanId: 1,
+                termDays: 18, elapsedDays: 7.2f, payoutCrHr: 780, lockedMkt: 1.09f, slaHealth: 88.5f, extraSanTb: 18f,
+                reqPin: false, reqL2: false, strict: false,
+                new[]
+                {
+                    MakeVm("eur-dr-vlt-01", 4, 12, 0, 0, 6.0f, 0f, 0f, srvDr1, rackA1, 0f, 0f, status: MsrVmStatus.Offline, note: "Primary zpool lost — ZFS Replica ready")
+                });
+            conFailover.PreferredStoragePool = "DEAD-PRIMARY";
+            conFailover.AwaitingReplicaFailover = true;
+            conFailover.SlaFaultSeverity = MsrSlaFaultSeverity.SevereFault;
+            conFailover.HealthNote = "Primary zpool lost — Replica 'DR-REPLICA' ready (1-click Failover ~4s)";
+            conFailover.VolumeExtents.Add(new MsrVolumeExtent { StorageRefId = sanDead1.ReferenceId, BayMask = 0xFF, ShareWeight = 1f, NeedsResync = true });
+
+            var conRisk = AddSlaContract(
+                id: 6, client: "Phobos Refinery Ops", title: "Single-Rack HA Risk Workload", prefix: "pho-rsk",
+                path: MsrHostingPathKind.CloudVms, tier: 2, size: MsrContractSize.Low, diurnal: MsrDiurnalProfile.DayPeak,
+                groupName: "DR-FAILOVER-LAB", anchorRackId: rackA1.ReferenceId, vlanId: 1,
+                termDays: 12, elapsedDays: 3.5f, payoutCrHr: 520, lockedMkt: 1.02f, slaHealth: 100f, extraSanTb: 10f,
+                reqPin: false, reqL2: false, strict: false,
+                new[]
+                {
+                    MakeVm("pho-rsk-01", 4, 12, 0, 0, 2.0f, 0.8f, 0.3f, srvDr2, rackC1, 0.55f, 1.2f)
+                });
+            conRisk.PreferredStoragePool = "RISK-HA-POOL";
+            conRisk.VolumeExtents.Add(new MsrVolumeExtent
+            {
+                StorageRefId = sanRisk1.ReferenceId, BayMask = 0xFF, ShareWeight = 1f,
+                Replica1StorageRefId = sanRisk2.ReferenceId, Replica1BayMask = 0xFF,
+                ReplicaFlags = MsrVolumeExtent.FlagPrimaryHwOk | MsrVolumeExtent.FlagReplica1HwOk
+            });
+
+            SyncHostTelemetryFromVms();
+            MsrNetworkSnapshot.FinalizePreviewSnapshot(snap);
+            state.PrimarySnapshot = snap;
+
+            SeedOffersAndHistory();
+            SeedMockCreditCards(state.CarriedCards, 64_000, 32_000);
             return state;
         }
 

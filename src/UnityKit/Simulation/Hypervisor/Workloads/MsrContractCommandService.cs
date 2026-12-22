@@ -513,8 +513,14 @@ namespace ModularServerRack.Simulation
                     MsrHypervisorContext.RdEvacuatedStorageRefIds.Add(hostRefId);
                     MsrStorageMigrationService.CancelIncomingMovesToServer(hostRefId);
 
+                    long storScopeId = 0L;
+                    if (storSrv != null && storSrv.TryGetMountedRack(out MsrRack12U storRack) && storRack != null)
+                        storScopeId = MsrHypervisorContext.GetNetworkScopeId(storRack.DataCableNetwork, storRack);
+                    bool haPrepared = MsrStorageHaHealService.TryPrepareHaShelfForMaintenance(
+                        hostRefId, storScopeId, clusterNameHint, out bool haDegradedMaint);
+
                     bool hadVolumes = HasAnyHostedContractOrRdExtents(hostRefId);
-                    if (hadVolumes)
+                    if (hadVolumes && !haDegradedMaint)
                         MsrStorageMigrationService.TryStartMoveVolume(hostRefId, -1, 0L, -1, out _);
 
                     MsrStorageMigrationService.GetServerOutgoingMoveProgress(hostRefId, out int movingCnt, out float prog01);
@@ -532,9 +538,13 @@ namespace ModularServerRack.Simulation
                         rec.State = MsrHostMaintenanceState.InMaintenance;
                         rec.DrainElapsedSec = 1.0f;
                         rec.DrainDurationSec = 1.0f;
-                        feedback = hadVolumes
-                            ? "Storage Server entered Maintenance Mode (volumes quiesced — replace SSDs before exiting Maintenance)."
-                            : "Storage Server entered Maintenance Mode (0 volumes — safe for SSD swap, RAID format, or removal).";
+                        feedback = haDegradedMaint
+                            ? "HA Storage Server entered Maintenance Mode (primaries promoted at 0s downtime; pool running degraded 1/2 until restored)."
+                            : haPrepared
+                                ? "HA Storage Server entered Maintenance Mode (primaries promoted at 0s downtime; replicas auto-healing onto peer)."
+                                : hadVolumes
+                                    ? "Storage Server entered Maintenance Mode (volumes quiesced — replace SSDs before exiting Maintenance)."
+                                    : "Storage Server entered Maintenance Mode (0 volumes — safe for SSD swap, RAID format, or removal).";
                     }
                 }
                 else

@@ -48,6 +48,7 @@ namespace ModularServerRack.UI
             inst._ctx.ClusterCreatePopup.Close();
             inst._ctx.ZpoolCreatePopup.Close();
             inst._ctx.ZpoolTopologyPopup.Close();
+            inst._ctx.ZpoolReplicationPopup.Close();
             inst._ctx.GuidePopup.Close();
             inst._ctx.AutoNamePopup.Close();
             for (int i = 0; i < inst._tabs.Length; i++)
@@ -314,6 +315,7 @@ namespace ModularServerRack.UI
             _popupWindows.Add(_ctx.ClusterCreatePopup);
             _popupWindows.Add(_ctx.ZpoolCreatePopup);
             _popupWindows.Add(_ctx.ZpoolTopologyPopup);
+            _popupWindows.Add(_ctx.ZpoolReplicationPopup);
             _popupWindows.Add(_ctx.GuidePopup);
             _popupWindows.Add(_ctx.AutoNamePopup);
             _popupWindows.Add(_ctx.ComponentGallery);
@@ -351,6 +353,8 @@ namespace ModularServerRack.UI
             if (Instance._ctx.ZpoolCreatePopup.TryHandleEscape())
                 return;
             if (Instance._ctx.ZpoolTopologyPopup.TryHandleEscape())
+                return;
+            if (Instance._ctx.ZpoolReplicationPopup.TryHandleEscape())
                 return;
             if (Instance._ctx.AutoNamePopup.TryHandleEscape())
                 return;
@@ -480,6 +484,7 @@ namespace ModularServerRack.UI
             _ctx.ClusterCreatePopup?.Close();
             _ctx.ZpoolCreatePopup?.Close();
             _ctx.ZpoolTopologyPopup?.Close();
+            _ctx.ZpoolReplicationPopup?.Close();
             _ctx.GuidePopup?.Close();
             _ctx.AutoNamePopup?.Close();
 

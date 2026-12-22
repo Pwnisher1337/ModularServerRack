@@ -16,7 +16,7 @@ namespace ModularServerRack.Simulation
         {
             if (MsrHypervisorContext.HasStorageAllocatedVolumes(storageRefId))
                 return true;
-            if (arr != null && (arr.LiveUsedTb > 0.01f || arr.PendingIncomingLiveTb > 0.01f || arr.AllocatedTb > 0.01f || arr.HostedVolumeCount > 0 || arr.HasMovingVolume))
+            if (arr != null && (arr.LiveUsedTb > 0.01f || arr.PendingIncomingLiveTb > 0.01f || arr.ReplicaReservedTb > 0.01f || arr.AllocatedTb > 0.01f || arr.HostedVolumeCount > 0 || arr.HasMovingVolume))
                 return true;
             return false;
         }
@@ -31,7 +31,10 @@ namespace ModularServerRack.Simulation
             int contractId,
             out string feedback,
             MsrRaidMode vdevMode = MsrRaidMode.Raid5,
-            string destPoolName = null)
+            string destPoolName = null,
+            MsrStoragePoolRedundancyMode redundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs,
+            int snapshotRpoSeconds = 60,
+            bool autoFailoverEnabled = false)
         {
             feedback = string.Empty;
             string cleanGroup = MsrServerGroups.SanitizeGroupName(groupName);
@@ -59,6 +62,11 @@ namespace ModularServerRack.Simulation
                     {
                         feedback = $"Maximum of {MsrVeClusterConfig.MaxStoragePoolsPerCluster} ZFS pools reached in '{cleanGroup}'.";
                         return false;
+                    }
+                    if (redundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs &&
+                        MsrResearchEngine.IsUnlocked(MsrResearchNodeId.HaDistributedSanT3))
+                    {
+                        MsrHypervisorContext.SetStoragePoolRedundancyMode(scopeId, cleanGroup, cleanPool, redundancyMode);
                     }
                     int assigned = 0;
                     int blockedByData = 0;
@@ -176,6 +184,11 @@ namespace ModularServerRack.Simulation
                         feedback = "Default zpool is permanent and cannot be deleted.";
                         return false;
                     }
+                    if (MsrHypervisorContext.IsPoolReplicaTarget(scopeId, cleanGroup, cleanPool))
+                    {
+                        feedback = $"Cannot dissolve '{cleanPool}': it is an active ZFS Backup Target. Remove incoming replication links first.";
+                        return false;
+                    }
                     // OpenZFS rule: cannot dissolve a zpool while member VDEVs still host live ZVOL data!
                     foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
                     {
@@ -255,6 +268,30 @@ namespace ModularServerRack.Simulation
                     if (ok)
                         MsrStorageDrsEngine.NudgeSweep(3.5f);
                     return ok;
+                }
+
+                case MsrStoragePoolOp.ConfigureReplication:
+                {
+                    return MsrStorageReplicationService.TryConfigureReplication(
+                        scopeId, cleanGroup, poolName, destPoolName, snapshotRpoSeconds, autoFailoverEnabled, out feedback);
+                }
+
+                case MsrStoragePoolOp.FailoverToReplica:
+                {
+                    return MsrStorageReplicationService.TryFailoverToReplica(
+                        scopeId, cleanGroup, poolName, out feedback);
+                }
+
+                case MsrStoragePoolOp.RestoreFromReplica:
+                {
+                    return MsrStorageReplicationService.TryRestorePrimaryFromReplica(
+                        scopeId, cleanGroup, poolName, out feedback);
+                }
+
+                case MsrStoragePoolOp.SetPoolRedundancyMode:
+                {
+                    return MsrStorageHaHealService.TrySetPoolRedundancyMode(
+                        scopeId, cleanGroup, poolName, redundancyMode, out feedback);
                 }
 
                 case MsrStoragePoolOp.DrainAndMoveServersToPool:

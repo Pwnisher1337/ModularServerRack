@@ -36,10 +36,12 @@ namespace ModularServerRack.Simulation
         NetworkT3     = 10,
         StorageT4     = 11,
         NetworkT4     = 12,
-        AutoDrs       = 13,
-        SanDedupT2    = 14,
-        SchedTuningT3 = 15,
-        TunnelCompT4  = 16
+        AutoDrs            = 13,
+        SanDedupT2         = 14,
+        SchedTuningT3      = 15,
+        TunnelCompT4       = 16,
+        ZfsReplicationT2   = 17,
+        HaDistributedSanT3 = 18
     }
 
     public enum MsrResearchPhase
@@ -580,6 +582,46 @@ namespace ModularServerRack.Simulation
                     RequiredStorageTb = 240f,
                     UploadTelemetryGb = 18f,
                     VerificationSeconds = 300f
+                },
+
+                // =====================================================================
+                // Track 4B: Host-Level Storage HA Firmware (ZFS Replication & RF=2/3)
+                // =====================================================================
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.ZfsReplicationT2, Branch = MsrResearchBranch.Firmware, TargetTier = 2,
+                    IsSoftwareNode = true,
+                    Prerequisite = MsrResearchNodeId.StorageT2,
+                    Prerequisite2 = MsrResearchNodeId.SanDedupT2,
+                    Title = "ZFS Snapshots & Async Replication",
+                    ShortLabel = "ZFS Replication",
+                    UnlocksSummary = "Firmware: Primary -> Replica zpool snapshots (RPO 30/60/120s), Failover (~4s RTO), LAN Restore & Auto-Failover",
+                    AlloyHint = "No Blueprints — Survive Whole-Shelf & ZPool Destruction",
+                    LabProfileSummary = "SAN Snapshot & Metadata Sandbox (rd-bench, rd-meta)",
+                    BaseGrantCredits = 3800,
+                    DownloadDatasetGb = 3.5f,
+                    RequiredRp = 2_400_000.0,
+                    RequiredStorageTb = 36f,
+                    UploadTelemetryGb = 3.0f,
+                    VerificationSeconds = 105f
+                },
+                new MsrResearchNode
+                {
+                    Id = MsrResearchNodeId.HaDistributedSanT3, Branch = MsrResearchBranch.Firmware, TargetTier = 3,
+                    IsSoftwareNode = true,
+                    Prerequisite = MsrResearchNodeId.ZfsReplicationT2,
+                    Prerequisite2 = MsrResearchNodeId.StorageT3,
+                    Title = "Multi-Host HA Storage (RF=2 / RF=3)",
+                    ShortLabel = "HA Storage RF=2/3",
+                    UnlocksSummary = "Firmware: Synchronous cross-host RF=2 Mirror & RF=3 Quorum zpools (0.0s blackout/dismantle survival + Rack/Power fault domains)",
+                    AlloyHint = "No Blueprints — Zero-Downtime Whole-Rack Storage HA",
+                    LabProfileSummary = "Distributed SAN + East-West Fabric (rd-bench, rd-pkt, rd-lat)",
+                    BaseGrantCredits = 18000,
+                    DownloadDatasetGb = 12f,
+                    RequiredRp = 24_000_000.0,
+                    RequiredStorageTb = 140f,
+                    UploadTelemetryGb = 9f,
+                    VerificationSeconds = 210f
                 }
             };
         }

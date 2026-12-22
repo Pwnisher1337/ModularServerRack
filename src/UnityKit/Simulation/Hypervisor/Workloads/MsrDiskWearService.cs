@@ -97,17 +97,18 @@ namespace ModularServerRack.Simulation
         /// Zero-GC write wear routing for a contract's hosted LUN extents.
         /// Validates every extent against net.StorageByGroup[c.GroupName] so disconnected servers never leak writes.
         /// </summary>
-        public static void RecordContractWrittenGb(MsrActiveContract c, MsrNetworkBucket net, float writtenGb)
+        public static void RecordContractWrittenGb(MsrActiveContract c, MsrNetworkBucket net, float writtenGb, float dt = 0.5f)
         {
             if (c == null || net == null || writtenGb <= 0f) return;
-            if (GetEffectiveWearMultiplier() <= 0f) return;
-            RecordExtentListWrittenGb(c.VolumeExtents, net, c.GroupName, writtenGb);
+            RecordExtentListWrittenGb(c.VolumeExtents, net, c.GroupName, writtenGb, c.TotalLiveStorageTb * 1024f, dt);
         }
 
-        public static void RecordExtentListWrittenGb(List<MsrVolumeExtent> extents, MsrNetworkBucket net, string expectedGroup, float writtenGb)
+        public static void RecordExtentListWrittenGb(
+            List<MsrVolumeExtent> extents, MsrNetworkBucket net, string expectedGroup, float writtenGb,
+            float totalLiveGb = 0f, float dt = 0.5f)
         {
             if (extents == null || net == null || writtenGb <= 0f || extents.Count == 0) return;
-            if (GetEffectiveWearMultiplier() <= 0f) return;
+            bool wearEnabled = GetEffectiveWearMultiplier() > 0f;
 
             for (int i = 0; i < extents.Count; i++)
             {
@@ -119,6 +120,15 @@ namespace ModularServerRack.Simulation
 
                 float shareGb = writtenGb * ext.ShareWeight;
                 if (shareGb <= 0f) continue;
+
+                // Stage 2 ZFS Replication: accumulate pre-RAID logical dirty delta for Primary -> Replica snapshot stream
+                MsrStorageReplicationService.RecordLogicalPoolWriteGb(net.ScopeId, expectedGroup, srcArr.PoolName, shareGb);
+
+                // Stage 3 Multi-Host HA: synchronous 2x/3x replica writes + dirty tracking + East-West cross-rack LAN
+                if (ext.HasAnyReplica)
+                    MsrStorageHaHealService.RouteReplicaWritesAndDirtyTracking(ext, net, expectedGroup, shareGb, totalLiveGb * ext.ShareWeight, dt);
+
+                if (!wearEnabled) continue;
 
                 if (ext.IsMoving && !ext.IsIntraServerBayMove &&
                     IsArrayReachableInGroup(net, expectedGroup, ext.MovingToStorageRefId, out MsrStorageArrayState dstArr) &&

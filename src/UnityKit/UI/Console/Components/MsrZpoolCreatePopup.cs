@@ -68,6 +68,7 @@ namespace ModularServerRack.UI
         private string _nameInput = string.Empty;
         private string _suggestedName = "ZPOOL-01";
         private MsrRaidMode _vdevMode = MsrRaidMode.Raid5;
+        private MsrStoragePoolRedundancyMode _redundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
         private Action<string, int> _onCreated;
 
         private readonly HashSet<long> _selectedRefIds = new HashSet<long>();
@@ -115,6 +116,7 @@ namespace ModularServerRack.UI
             _targetScopeId = snap.ScopeId;
             _clusterName = clusterName;
             _vdevMode = initialTopology;
+            _redundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
             _onCreated = onCreated;
             _selectedRefIds.Clear();
             _feedback.Clear();
@@ -207,7 +209,9 @@ namespace ModularServerRack.UI
             int drainableCount = 0;
             int selectedEmptyCount = 0;
             int selectedDrainCount = 0;
-            float selectedProjTb = 0f;
+            float selectedRawProjTb = 0f;
+            float selMax1 = 0f, selMax2 = 0f;
+            int selPosCnt = 0;
             float worstFmtSec = 0f;
             for (int i = 0; i < _candidates.Count; i++)
             {
@@ -219,10 +223,18 @@ namespace ModularServerRack.UI
                 {
                     if (!c.HasHostedData) selectedEmptyCount++;
                     else selectedDrainCount++;
-                    selectedProjTb += c.ProjectedUsableTb;
+                    selectedRawProjTb += c.ProjectedUsableTb;
+                    if (c.ProjectedUsableTb > 0.001f)
+                    {
+                        selPosCnt++;
+                        if (c.ProjectedUsableTb >= selMax1) { selMax2 = selMax1; selMax1 = c.ProjectedUsableTb; }
+                        else if (c.ProjectedUsableTb > selMax2) selMax2 = c.ProjectedUsableTb;
+                    }
                     if (c.FormatSeconds > worstFmtSec) worstFmtSec = c.FormatSeconds;
                 }
             }
+            float selectedProjTb = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(selectedRawProjTb, selMax1, selMax2, selPosCnt, _redundancyMode);
+            float strandedTb = MsrStorageHaMirrorMath.ComputeStrandedAsymmetryTb(selectedRawProjTb, selMax1, selMax2, selPosCnt, _redundancyMode);
             int selectedCount = selectedEmptyCount + selectedDrainCount;
 
             // Main scrollable body (reserving fixed height for docked bottom footer bar)
@@ -230,7 +242,7 @@ namespace ModularServerRack.UI
             float bodyH = Mathf.Max(180f, ImGui.GetContentRegionAvail().y - footerH);
             if (ImGui.BeginChild("##CreateZpoolBody", new Vector2(0f, bodyH), false))
             {
-                DrawIdentityAndTopologyCard(ctx, cleanName, nameEmpty, nameIsDefault, nameDuplicate, poolLimitReached);
+                DrawIdentityAndTopologyCard(ctx, cleanName, nameEmpty, nameIsDefault, nameDuplicate, poolLimitReached, selectedCount, selectedProjTb, strandedTb);
                 ImGui.Spacing();
                 DrawShelfEnrollmentCard(ctx, emptyCount, drainableCount, selectedCount);
             }
@@ -248,7 +260,10 @@ namespace ModularServerRack.UI
             bool nameEmpty,
             bool nameIsDefault,
             bool nameDuplicate,
-            bool poolLimitReached)
+            bool poolLimitReached,
+            int selectedCount,
+            float selectedEffectiveTb,
+            float strandedAsymTb)
         {
             Vector4 modeAccent = GetTopologyAccent(_vdevMode);
             string modeShort = MsrStorageArrayMath.FormatRaidModeShort(_vdevMode);
@@ -373,10 +388,52 @@ namespace ModularServerRack.UI
                     }
 
                     ImGui.Spacing();
+                    ImGui.Spacing();
+
+                    // 3. HOST-LEVEL REDUNDANCY (Stage 3 Multi-Host HA RF=2 / RF=3)
+                    bool haUnlocked = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.HaDistributedSanT3);
+                    if (!haUnlocked) _redundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+                    MsrImGuiWidgets.TextColored(
+                        MsrImGuiStyle.TextMuted,
+                        haUnlocked
+                            ? "HOST REDUNDANCY  ·  Survive whole Storage Server or 12U Rack outages (0.0s downtime)"
+                            : "HOST REDUNDANCY  ·  Research 'HA Storage RF=2/3' (FW T3) to unlock cross-host mirroring");
+                    ImGui.SameLine(0f, 6f);
+                    MsrKit.HelpButton(ctx, MsrGuideTopicId.HaDistributedStorage, "CreateZpoolHaHelp", sizeOverride: MsrImGuiWidgets.LineHeight + 2f);
+                    ImGui.Spacing();
+
+                    if (MsrImGuiWidgets.Button("Single-Host (1x)##ZpcRed1", _redundancyMode == MsrStoragePoolRedundancyMode.SingleHostOpenZfs ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                        _redundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+
+                    ImGui.SameLine(0f, 8f);
+                    if (!haUnlocked) ImGui.BeginDisabled(true);
+                    string rf2Lbl = haUnlocked ? "HA Mirror RF=2 (50% · 2+ shelves)##ZpcRed2" : "HA Mirror RF=2 (FW T3 Locked)##ZpcRed2";
+                    if (MsrImGuiWidgets.Button(rf2Lbl, _redundancyMode == MsrStoragePoolRedundancyMode.HaMirrorRf2 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark) && haUnlocked)
+                        _redundancyMode = MsrStoragePoolRedundancyMode.HaMirrorRf2;
+                    ImGui.SameLine(0f, 8f);
+                    string rf3Lbl = haUnlocked ? "HA Quorum RF=3 (33% · 3+ shelves)##ZpcRed3" : "HA Quorum RF=3 (FW T3 Locked)##ZpcRed3";
+                    if (MsrImGuiWidgets.Button(rf3Lbl, _redundancyMode == MsrStoragePoolRedundancyMode.HaQuorumRf3 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark) && haUnlocked)
+                        _redundancyMode = MsrStoragePoolRedundancyMode.HaQuorumRf3;
+                    if (!haUnlocked) ImGui.EndDisabled();
+
+                    if (_redundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                    {
+                        int reqRf = MsrStorageHaMirrorMath.GetReplicationFactor(_redundancyMode);
+                        string haInfo = selectedCount < reqRf
+                            ? $"Requires {reqRf}+ shelves for disjoint-host mirroring (currently {selectedCount} selected). Uses {reqRf}x write I/O + cross-rack East-West LAN."
+                            : strandedAsymTb > 0.5f
+                                ? $"Disjoint-host usable: {MsrHardwareSpecs.FormatStorageTb(selectedEffectiveTb)} ({MsrHardwareSpecs.FormatStorageTb(strandedAsymTb)} stranded by mismatched shelf sizes — match shelf capacities for full {100 / reqRf}% efficiency)."
+                                : $"Disjoint-host usable: {MsrHardwareSpecs.FormatStorageTb(selectedEffectiveTb)} · {reqRf}x writes · place shelves in {reqRf}+ Racks on separate PWR feeds for full blackout survival!";
+                        MsrImGuiWidgets.TextColored(
+                            selectedCount < reqRf || strandedAsymTb > 0.5f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk,
+                            haInfo);
+                    }
+
+                    ImGui.Spacing();
                     ImGui.PushTextWrapPos(ImGui.GetCursorPos().x + availW);
                     MsrImGuiWidgets.TextColored(
                         MsrImGuiStyle.TextMuted,
-                        "Empty zpools can change VDEV topology anytime; enrolled shelves format automatically (~12–29s) before hosting ZVOLs.");
+                        "Empty zpools can change VDEV topology & Host Redundancy anytime; enrolled shelves format automatically (~12–29s) before hosting ZVOLs.");
                     ImGui.PopTextWrapPos();
                 });
         }
@@ -714,7 +771,9 @@ namespace ModularServerRack.UI
                     MsrPlacementPolicy.Balanced,
                     _commitRefIds.Count > 0 ? _commitRefIds : null,
                     0,
-                    _vdevMode);
+                    _vdevMode,
+                    null,
+                    _redundancyMode);
                 if (_commitDrainRefIds.Count > 0)
                 {
                     ctx.Motherboard.SendStoragePoolAction(
@@ -739,7 +798,9 @@ namespace ModularServerRack.UI
                     _commitServers.Count > 0 ? _commitServers : null,
                     0,
                     out _,
-                    _vdevMode);
+                    _vdevMode,
+                    null,
+                    _redundancyMode);
                 if (_commitDrainServers.Count > 0)
                 {
                     MsrHypervisorEngine.ExecuteStoragePoolAction(
@@ -873,7 +934,11 @@ namespace ModularServerRack.UI
                 bool canDrainMove = false;
                 if (hasData)
                 {
-                    if (u.IsDraining)
+                    if (u.ArrayReplicaReservedTb > 0.01f || u.ArrayHealth == MsrArrayHealth.Offline)
+                    {
+                        canDrainMove = false;
+                    }
+                    else if (u.IsDraining)
                     {
                         canDrainMove = true;
                     }
@@ -982,6 +1047,7 @@ namespace ModularServerRack.UI
             if (u == null) return false;
             return u.ArrayLiveUsedTb > 0.01f ||
                    u.ArrayAllocatedTb > 0.01f ||
+                   u.ArrayReplicaReservedTb > 0.01f ||
                    u.ArrayHostedVolumeCount > 0 ||
                    u.ArrayHasMovingVolume ||
                    MsrHypervisorEngine.HasStorageAllocatedVolumes(u.ReferenceId);

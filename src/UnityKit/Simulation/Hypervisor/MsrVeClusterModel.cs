@@ -417,6 +417,10 @@ namespace ModularServerRack.Simulation
         public string PoolName = string.Empty;
         public MsrPlacementPolicy Policy = MsrPlacementPolicy.Balanced;
         public MsrRaidMode VdevMode = MsrRaidMode.Raid5; // OpenZFS default: RAIDZ1
+        public MsrStoragePoolRedundancyMode RedundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+        public string ReplicaTargetPoolName = string.Empty; // Stage 2: empty = Off; "Default" = Default zpool; else named zpool
+        public int SnapshotRpoSeconds = 60;                 // 30 / 60 / 120 s
+        public bool AutoFailoverEnabled;                    // Opt-in auto-promote after Primary fault >= 12 s (while Replica online)
     }
 
     /// <summary>
@@ -431,6 +435,10 @@ namespace ModularServerRack.Simulation
         public MsrPlacementPolicy PlacementPolicy = MsrPlacementPolicy.Balanced;
         public MsrPlacementPolicy DefaultStoragePolicy = MsrPlacementPolicy.Balanced;
         public MsrRaidMode DefaultPoolVdevMode = MsrRaidMode.Raid5; // OpenZFS default: RAIDZ1
+        public MsrStoragePoolRedundancyMode DefaultPoolRedundancyMode = MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+        public string DefaultPoolReplicaTarget = string.Empty; // Empty = Off; else named zpool
+        public int DefaultPoolSnapshotRpoSeconds = 60;
+        public bool DefaultPoolAutoFailover;
         public string RdPreferredPool = string.Empty; // Empty = Auto zpool; "Default" = Default zpool; else named zpool
         public float SanThinRatio = 1.0f;
         public MsrClusterHaPolicy HaPolicy = MsrClusterHaPolicy.AutoQuorum;
@@ -463,6 +471,121 @@ namespace ModularServerRack.Simulation
                 return DefaultPoolVdevMode;
             MsrStoragePoolConfig found = FindStoragePool(rawPoolName);
             return found != null ? found.VdevMode : DefaultPoolVdevMode;
+        }
+
+        public MsrStoragePoolRedundancyMode GetStoragePoolRedundancyMode(string rawPoolName)
+        {
+            if (MsrStorageArrayMath.IsDefaultPoolName(rawPoolName))
+                return DefaultPoolRedundancyMode;
+            MsrStoragePoolConfig found = FindStoragePool(rawPoolName);
+            return found != null ? found.RedundancyMode : MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+        }
+
+        public bool SetStoragePoolRedundancyMode(string rawPoolName, MsrStoragePoolRedundancyMode mode)
+        {
+            if (MsrStorageArrayMath.IsDefaultPoolName(rawPoolName))
+            {
+                DefaultPoolRedundancyMode = mode;
+                return true;
+            }
+            MsrStoragePoolConfig sp = UpsertStoragePool(rawPoolName, MsrPlacementPolicy.Balanced);
+            if (sp == null) return false;
+            sp.RedundancyMode = mode;
+            return true;
+        }
+
+        public static int NormalizeSnapshotRpoSeconds(int raw)
+        {
+            if (raw <= 30) return 30;
+            if (raw <= 60) return 60;
+            return 120;
+        }
+
+        public static string NormalizeReplicaTargetStored(string rawTarget)
+        {
+            if (string.IsNullOrWhiteSpace(rawTarget)) return string.Empty;
+            string t = rawTarget.Trim();
+            if (string.Equals(t, "Off", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(t, "None", StringComparison.OrdinalIgnoreCase))
+                return string.Empty;
+            if (MsrStorageArrayMath.IsDefaultPoolName(t))
+                return "Default";
+            return MsrStorageArrayMath.SanitizePoolName(t);
+        }
+
+        public void GetStoragePoolReplicationConfig(
+            string rawPoolName,
+            out string replicaTargetStored,
+            out int snapshotRpoSeconds,
+            out bool autoFailover)
+        {
+            if (MsrStorageArrayMath.IsDefaultPoolName(rawPoolName))
+            {
+                replicaTargetStored = NormalizeReplicaTargetStored(DefaultPoolReplicaTarget);
+                snapshotRpoSeconds = NormalizeSnapshotRpoSeconds(DefaultPoolSnapshotRpoSeconds);
+                autoFailover = DefaultPoolAutoFailover;
+                return;
+            }
+            MsrStoragePoolConfig found = FindStoragePool(rawPoolName);
+            if (found != null)
+            {
+                replicaTargetStored = NormalizeReplicaTargetStored(found.ReplicaTargetPoolName);
+                snapshotRpoSeconds = NormalizeSnapshotRpoSeconds(found.SnapshotRpoSeconds);
+                autoFailover = found.AutoFailoverEnabled;
+                return;
+            }
+            replicaTargetStored = string.Empty;
+            snapshotRpoSeconds = 60;
+            autoFailover = false;
+        }
+
+        public bool SetStoragePoolReplicationConfig(
+            string rawPoolName,
+            string replicaTargetRaw,
+            int snapshotRpoSeconds,
+            bool autoFailover)
+        {
+            string targetStored = NormalizeReplicaTargetStored(replicaTargetRaw);
+            int cleanRpo = NormalizeSnapshotRpoSeconds(snapshotRpoSeconds);
+            if (MsrStorageArrayMath.IsDefaultPoolName(rawPoolName))
+            {
+                DefaultPoolReplicaTarget = targetStored;
+                DefaultPoolSnapshotRpoSeconds = cleanRpo;
+                DefaultPoolAutoFailover = !string.IsNullOrEmpty(targetStored) && autoFailover;
+                return true;
+            }
+            MsrStoragePoolConfig sp = UpsertStoragePool(rawPoolName, MsrPlacementPolicy.Balanced);
+            if (sp == null) return false;
+            sp.ReplicaTargetPoolName = targetStored;
+            sp.SnapshotRpoSeconds = cleanRpo;
+            sp.AutoFailoverEnabled = !string.IsNullOrEmpty(targetStored) && autoFailover;
+            return true;
+        }
+
+        public bool IsPoolReplicaTarget(string rawPoolName)
+        {
+            string poolKey = MsrStorageArrayMath.SanitizePoolName(rawPoolName);
+            if (!string.IsNullOrEmpty(DefaultPoolReplicaTarget))
+            {
+                string defTgtKey = MsrStorageArrayMath.SanitizePoolName(DefaultPoolReplicaTarget);
+                if (string.Equals(defTgtKey, poolKey, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            for (int i = 0; i < StoragePools.Count; i++)
+            {
+                MsrStoragePoolConfig sp = StoragePools[i];
+                if (sp == null || string.IsNullOrEmpty(sp.ReplicaTargetPoolName)) continue;
+                string tgtKey = MsrStorageArrayMath.SanitizePoolName(sp.ReplicaTargetPoolName);
+                if (string.Equals(tgtKey, poolKey, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        public bool HasOutboundReplication(string rawPoolName)
+        {
+            GetStoragePoolReplicationConfig(rawPoolName, out string tgt, out _, out _);
+            return !string.IsNullOrEmpty(tgt);
         }
 
         public MsrStoragePoolConfig UpsertStoragePool(string rawPoolName, MsrPlacementPolicy policy, MsrRaidMode? vdevMode = null)

@@ -22,5 +22,6 @@
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStorageArrayMath.cs" Link="Sim\MsrStorageArrayMath.cs" />
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStorageTopologyMath.cs" Link="Sim\MsrStorageTopologyMath.cs" />
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStoragePlacementMath.cs" Link="Sim\MsrStoragePlacementMath.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStorageHaMirrorMath.cs" Link="Sim\MsrStorageHaMirrorMath.cs" />
   </ItemGroup>
 </Project>

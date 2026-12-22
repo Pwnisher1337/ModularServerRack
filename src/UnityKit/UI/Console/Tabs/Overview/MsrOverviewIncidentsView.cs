@@ -159,7 +159,18 @@ namespace ModularServerRack.UI
                     MsrActiveContract con = contracts[i];
                     int cid = con.ContractId;
 
-                    if (con.HasAnyVolumeNeedingResync)
+                    if (con.AwaitingReplicaFailover)
+                    {
+                        string conGrp = con.GroupName;
+                        Add(new NocIncident(
+                            IncidentSeverity.Critical,
+                            "REPLICA FAILOVER",
+                            MsrImGuiStyle.StatusErr,
+                            $"'{con.Title}' ({conGrp}) lost its Primary zpool — local ZFS Replica is ready! Open Storage to Failover (~4s RTO).",
+                            "Storage",
+                            c => c.OpenCluster(conGrp, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L)));
+                    }
+                    else if (con.HasAnyVolumeNeedingResync)
                     {
                         string conGrp = con.GroupName;
                         Add(new NocIncident(
@@ -357,6 +368,56 @@ namespace ModularServerRack.UI
                             uRid != 0L
                                 ? (Action<MsrConsoleContext>)(c => c.InspectRack(uRid, uUid))
                                 : (c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L))));
+                    }
+                }
+
+                // Stage 2 ZFS Replication stale & Stage 3 HA degraded alerts per zpool
+                var seenPools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (int mi = 0; mi < gs.Members.Count; mi++)
+                {
+                    MsrUnitSnapshot u = gs.Members[mi].Unit;
+                    if (u == null || u.Kind != MsrUnitKind.Storage2U) continue;
+                    string pk = MsrStorageArrayMath.SanitizePoolName(u.ArrayPoolName);
+                    if (!seenPools.Add(pk)) continue;
+                    string pDisp = MsrStorageArrayMath.FormatPoolDisplayName(pk);
+
+                    MsrZpoolReplicationState repl = MsrHypervisorEngine.FindReplicationState(snap.ScopeId, gName, pk);
+                    if (repl != null && repl.IsPausedStale)
+                    {
+                        Add(new NocIncident(
+                            IncidentSeverity.Warning,
+                            "REPLICA STALE",
+                            MsrImGuiStyle.StatusWarn,
+                            $"ZPool '{pDisp}' ({gName}) replication to '{MsrStorageArrayMath.FormatPoolDisplayName(repl.ReplicaPoolName)}' is paused/stale.",
+                            "Storage",
+                            c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L)));
+                    }
+
+                    MsrStoragePoolRedundancyMode rMode = MsrHypervisorEngine.GetStoragePoolRedundancyMode(snap.ScopeId, gName, pk);
+                    if (rMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                    {
+                        int rf = MsrStorageHaMirrorMath.GetReplicationFactor(rMode);
+                        int onlineShelves = 0;
+                        for (int mj = 0; mj < gs.Members.Count; mj++)
+                        {
+                            MsrGroupMemberSnapshot gm2 = gs.Members[mj];
+                            MsrUnitSnapshot u2 = gm2.Unit;
+                            if (u2 == null || u2.Kind != MsrUnitKind.Storage2U) continue;
+                            if (!string.Equals(MsrStorageArrayMath.SanitizePoolName(u2.ArrayPoolName), pk, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (u2.IsInMaintenance || u2.IsDraining || u2.ArrayHealth == MsrArrayHealth.Offline) continue;
+                            if (gm2.Rack != null && (!gm2.Rack.IsOnline || gm2.Rack.IsHalted)) continue;
+                            if ((u2.ArrayUsableTb > 0.01f ? u2.ArrayUsableTb : u2.Specs.StorageTb) > 0.05f) onlineShelves++;
+                        }
+                        if (onlineShelves < rf)
+                        {
+                            Add(new NocIncident(
+                                IncidentSeverity.Warning,
+                                "HA DEGRADED",
+                                MsrImGuiStyle.StatusWarn,
+                                $"HA ZPool '{pDisp}' ({gName}) under-replicated ({onlineShelves}/{rf} online shelves for {MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)}).",
+                                "Storage",
+                                c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L)));
+                        }
                     }
                 }
             }

@@ -57,9 +57,10 @@ namespace ModularServerRack.Simulation
         public static readonly Dictionary<string, float> StorageWrittenGbByScopedGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         public static float DiskWearAccumSec;
 
-        // Per-server hardware storage arrays (SARR|), R&D Lab volumes (RVOL|), and per-server live load/lookup maps
+        // Per-server hardware storage arrays (SARR|), R&D Lab volumes (RVOL|), Stage 2 ZFS replication states (ZREP|), and per-server live load/lookup maps
         public static readonly Dictionary<long, MsrStorageArrayState> StorageArraysByRefId = new Dictionary<long, MsrStorageArrayState>();
         public static readonly Dictionary<string, List<MsrVolumeExtent>> RdVolumeExtentsByGroup = new Dictionary<string, List<MsrVolumeExtent>>(StringComparer.OrdinalIgnoreCase);
+        public static readonly Dictionary<string, MsrZpoolReplicationState> ZpoolReplicationStates = new Dictionary<string, MsrZpoolReplicationState>(StringComparer.OrdinalIgnoreCase);
         public static readonly Dictionary<long, float> StorageServerLoadByRefId = new Dictionary<long, float>();
         public static readonly Dictionary<long, MsrStorageServer> StorageServerByRefId = new Dictionary<long, MsrStorageServer>();
         public static readonly HashSet<long> SanFullArraysActive = new HashSet<long>();
@@ -360,6 +361,7 @@ namespace ModularServerRack.Simulation
             StorageWrittenGbByScopedGroup.Clear();
             StorageArraysByRefId.Clear();
             RdVolumeExtentsByGroup.Clear();
+            ZpoolReplicationStates.Clear();
             StorageServerLoadByRefId.Clear();
             StorageServerByRefId.Clear();
             SanFullArraysActive.Clear();
@@ -567,7 +569,7 @@ namespace ModularServerRack.Simulation
         {
             if (storageRefId == 0L) return false;
             if (StorageArraysByRefId.TryGetValue(storageRefId, out MsrStorageArrayState arr) &&
-                (arr.AllocatedTb > 0.01f || arr.HostedVolumeCount > 0))
+                (arr.AllocatedTb > 0.01f || arr.ReplicaReservedTb > 0.01f || arr.HostedVolumeCount > 0))
                 return true;
 
             for (int i = 0; i < ActiveContracts.Count; i++)
@@ -576,15 +578,15 @@ namespace ModularServerRack.Simulation
                 for (int e = 0; e < c.VolumeExtents.Count; e++)
                 {
                     MsrVolumeExtent ext = c.VolumeExtents[e];
-                    if (ext.NeedsResync) continue;
-                    if (ext.StorageRefId == storageRefId || ext.MovingToStorageRefId == storageRefId)
+                    if (ext.NeedsResync && !c.AwaitingReplicaFailover) continue;
+                    if (ext.ReferencesStorage(storageRefId))
                         return true;
                 }
                 for (int e = 0; e < c.MigrationDestExtents.Count; e++)
                 {
                     MsrVolumeExtent ext = c.MigrationDestExtents[e];
                     if (ext.NeedsResync) continue;
-                    if (ext.StorageRefId == storageRefId || ext.MovingToStorageRefId == storageRefId)
+                    if (ext.ReferencesStorage(storageRefId))
                         return true;
                 }
             }
@@ -596,7 +598,7 @@ namespace ModularServerRack.Simulation
                 for (int e = 0; e < list.Count; e++)
                 {
                     if (list[e].NeedsResync) continue;
-                    if (list[e].StorageRefId == storageRefId || list[e].MovingToStorageRefId == storageRefId)
+                    if (list[e].ReferencesStorage(storageRefId))
                         return true;
                 }
             }
@@ -1049,6 +1051,10 @@ namespace ModularServerRack.Simulation
                 PlacementPolicy = src.PlacementPolicy,
                 DefaultStoragePolicy = MsrPlacementPolicy.Balanced,
                 DefaultPoolVdevMode = src.DefaultPoolVdevMode,
+                DefaultPoolRedundancyMode = src.DefaultPoolRedundancyMode,
+                DefaultPoolReplicaTarget = src.DefaultPoolReplicaTarget ?? string.Empty,
+                DefaultPoolSnapshotRpoSeconds = MsrVeClusterConfig.NormalizeSnapshotRpoSeconds(src.DefaultPoolSnapshotRpoSeconds),
+                DefaultPoolAutoFailover = src.DefaultPoolAutoFailover,
                 RdPreferredPool = MsrStorageArrayMath.NormalizePreferredPoolStored(src.RdPreferredPool),
                 SanThinRatio = NormalizeSanThinRatio(src.SanThinRatio),
                 HaPolicy = src.HaPolicy,
@@ -1061,7 +1067,16 @@ namespace ModularServerRack.Simulation
             {
                 MsrStoragePoolConfig sp = src.StoragePools[i];
                 if (sp != null && !string.IsNullOrEmpty(sp.PoolName))
-                    copy.UpsertStoragePool(sp.PoolName, sp.Policy, sp.VdevMode);
+                {
+                    MsrStoragePoolConfig cloned = copy.UpsertStoragePool(sp.PoolName, sp.Policy, sp.VdevMode);
+                    if (cloned != null)
+                    {
+                        cloned.RedundancyMode = sp.RedundancyMode;
+                        cloned.ReplicaTargetPoolName = sp.ReplicaTargetPoolName ?? string.Empty;
+                        cloned.SnapshotRpoSeconds = MsrVeClusterConfig.NormalizeSnapshotRpoSeconds(sp.SnapshotRpoSeconds);
+                        cloned.AutoFailoverEnabled = sp.AutoFailoverEnabled;
+                    }
+                }
             }
             return copy;
         }
@@ -1158,6 +1173,27 @@ namespace ModularServerRack.Simulation
                 changed = true;
             }
 
+            if (ZpoolReplicationStates.Count > 0)
+            {
+                var repToMove = new List<(string oldKey, string newKey, MsrZpoolReplicationState st)>();
+                foreach (var kv in ZpoolReplicationStates)
+                {
+                    if (kv.Value != null && kv.Value.ScopeId == dyingRack.ReferenceId)
+                    {
+                        string nk = MakeScopedPoolKey(nextScopeId, kv.Value.GroupName, kv.Value.PrimaryPoolName);
+                        if (!string.IsNullOrEmpty(nk))
+                            repToMove.Add((kv.Key, nk, kv.Value));
+                    }
+                }
+                for (int i = 0; i < repToMove.Count; i++)
+                {
+                    ZpoolReplicationStates.Remove(repToMove[i].oldKey);
+                    repToMove[i].st.ScopeId = nextScopeId;
+                    ZpoolReplicationStates[repToMove[i].newKey] = repToMove[i].st;
+                    changed = true;
+                }
+            }
+
             if (changed) StateRevision++;
         }
 
@@ -1219,6 +1255,29 @@ namespace ModularServerRack.Simulation
                 changed = true;
             }
 
+            if (ZpoolReplicationStates.Count > 0)
+            {
+                var repRen = new List<(string oldKey, string newKey, MsrZpoolReplicationState st)>();
+                foreach (var kv in ZpoolReplicationStates)
+                {
+                    MsrZpoolReplicationState st = kv.Value;
+                    if (st != null && (st.ScopeId == scopeId || scopeId <= 0L) &&
+                        string.Equals(st.GroupName, cleanOld, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string nk = MakeScopedPoolKey(st.ScopeId, cleanNew, st.PrimaryPoolName);
+                        if (!string.IsNullOrEmpty(nk))
+                            repRen.Add((kv.Key, nk, st));
+                    }
+                }
+                for (int i = 0; i < repRen.Count; i++)
+                {
+                    ZpoolReplicationStates.Remove(repRen[i].oldKey);
+                    repRen[i].st.GroupName = cleanNew;
+                    ZpoolReplicationStates[repRen[i].newKey] = repRen[i].st;
+                    changed = true;
+                }
+            }
+
             MsrResearchEngine.OnGroupRenamed(scopeId, cleanOld, cleanNew);
             if (changed) StateRevision++;
         }
@@ -1232,6 +1291,22 @@ namespace ModularServerRack.Simulation
             GroupSanFullActive.Remove(scopedKey);
             if (RdVolumeExtentsByGroup.Remove(scopedKey))
                 changed = true;
+            if (ZpoolReplicationStates.Count > 0)
+            {
+                var delKeys = new List<string>();
+                foreach (var kv in ZpoolReplicationStates)
+                {
+                    MsrZpoolReplicationState st = kv.Value;
+                    if (st != null && (st.ScopeId == scopeId || scopeId <= 0L) &&
+                        string.Equals(st.GroupName, clean, StringComparison.OrdinalIgnoreCase))
+                        delKeys.Add(kv.Key);
+                }
+                for (int i = 0; i < delKeys.Count; i++)
+                {
+                    ZpoolReplicationStates.Remove(delKeys[i]);
+                    changed = true;
+                }
+            }
             string legacy = MakeScopedGroupKey(0L, clean);
             GroupSanFullActive.Remove(legacy);
             if (scopeId > 0L && ClusterConfigs.TryGetValue(legacy, out MsrVeClusterConfig legacyCfg))
@@ -1460,6 +1535,107 @@ namespace ModularServerRack.Simulation
             return MsrRaidMode.Raid5; // OpenZFS default: RAIDZ1
         }
 
+        public static MsrStoragePoolRedundancyMode GetStoragePoolRedundancyMode(long scopeId, string groupName, string poolName)
+        {
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
+            return cfg != null ? cfg.GetStoragePoolRedundancyMode(poolName) : MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+        }
+
+        public static bool SetStoragePoolRedundancyMode(long scopeId, string groupName, string poolName, MsrStoragePoolRedundancyMode mode)
+        {
+            MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, groupName);
+            if (cfg == null) return false;
+            if (!cfg.SetStoragePoolRedundancyMode(poolName, mode)) return false;
+            StateRevision++;
+            return true;
+        }
+
+        public static void GetStoragePoolReplicationConfig(
+            long scopeId, string groupName, string poolName,
+            out string replicaTargetStored, out int snapshotRpoSeconds, out bool autoFailover)
+        {
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
+            if (cfg != null)
+            {
+                cfg.GetStoragePoolReplicationConfig(poolName, out replicaTargetStored, out snapshotRpoSeconds, out autoFailover);
+                return;
+            }
+            replicaTargetStored = string.Empty;
+            snapshotRpoSeconds = 60;
+            autoFailover = false;
+        }
+
+        public static bool IsPoolReplicaTarget(long scopeId, string groupName, string poolName)
+        {
+            MsrVeClusterConfig cfg = FindClusterConfig(scopeId, groupName);
+            return cfg != null && cfg.IsPoolReplicaTarget(poolName);
+        }
+
+        public static string MakeScopedPoolKey(long scopeId, string groupName, string poolName)
+        {
+            string grpKey = MakeScopedGroupKey(scopeId, groupName);
+            if (string.IsNullOrEmpty(grpKey)) return string.Empty;
+            string pk = MsrStorageArrayMath.SanitizePoolName(poolName);
+            return grpKey + "::" + (string.IsNullOrEmpty(pk) ? "Default" : pk);
+        }
+
+        public static MsrZpoolReplicationState FindReplicationState(long scopeId, string groupName, string primaryPoolName)
+        {
+            string pk = MsrStorageArrayMath.SanitizePoolName(primaryPoolName);
+            string key = MakeScopedPoolKey(scopeId, groupName, pk);
+            if (!string.IsNullOrEmpty(key) && ZpoolReplicationStates.TryGetValue(key, out MsrZpoolReplicationState st))
+                return st;
+            if (scopeId > 0L)
+            {
+                string legKey = MakeScopedPoolKey(0L, groupName, pk);
+                if (!string.IsNullOrEmpty(legKey) && ZpoolReplicationStates.TryGetValue(legKey, out st))
+                    return st;
+            }
+            return null;
+        }
+
+        public static MsrZpoolReplicationState GetOrCreateReplicationState(long scopeId, string groupName, string primaryPoolName, string replicaPoolName)
+        {
+            string cleanGrp = MsrServerGroups.SanitizeGroupName(groupName);
+            string pk = MsrStorageArrayMath.SanitizePoolName(primaryPoolName);
+            string rk = MsrStorageArrayMath.SanitizePoolName(replicaPoolName);
+            string key = MakeScopedPoolKey(scopeId, cleanGrp, pk);
+            if (string.IsNullOrEmpty(key)) return null;
+            if (!ZpoolReplicationStates.TryGetValue(key, out MsrZpoolReplicationState st) || st == null)
+            {
+                st = new MsrZpoolReplicationState
+                {
+                    ScopeId = scopeId,
+                    GroupName = cleanGrp,
+                    PrimaryPoolName = pk,
+                    ReplicaPoolName = rk
+                };
+                ZpoolReplicationStates[key] = st;
+            }
+            else
+            {
+                st.ScopeId = scopeId;
+                st.GroupName = cleanGrp;
+                st.PrimaryPoolName = pk;
+                st.ReplicaPoolName = rk;
+            }
+            return st;
+        }
+
+        public static void RemoveReplicationState(long scopeId, string groupName, string primaryPoolName)
+        {
+            string pk = MsrStorageArrayMath.SanitizePoolName(primaryPoolName);
+            string key = MakeScopedPoolKey(scopeId, groupName, pk);
+            if (!string.IsNullOrEmpty(key))
+                ZpoolReplicationStates.Remove(key);
+            if (scopeId > 0L)
+            {
+                string legKey = MakeScopedPoolKey(0L, groupName, pk);
+                if (!string.IsNullOrEmpty(legKey))
+                    ZpoolReplicationStates.Remove(legKey);
+            }
+        }
+
         public static bool SetStoragePoolVdevMode(long scopeId, string groupName, string poolName, MsrRaidMode vdevMode)
         {
             MsrVeClusterConfig cfg = GetOrCreateClusterConfig(scopeId, groupName);
@@ -1530,6 +1706,28 @@ namespace ModularServerRack.Simulation
                     cfg.RdPreferredPool = string.Empty;
                     changed = true;
                 }
+                // Unlink any inbound replication pointing at the dissolved pool
+                if (!string.IsNullOrEmpty(cfg.DefaultPoolReplicaTarget) &&
+                    string.Equals(MsrStorageArrayMath.SanitizePoolName(cfg.DefaultPoolReplicaTarget), cleanPool, StringComparison.OrdinalIgnoreCase))
+                {
+                    cfg.DefaultPoolReplicaTarget = string.Empty;
+                    cfg.DefaultPoolAutoFailover = false;
+                    RemoveReplicationState(scopeId, groupName, string.Empty);
+                    changed = true;
+                }
+                for (int pi = 0; pi < cfg.StoragePools.Count; pi++)
+                {
+                    MsrStoragePoolConfig sp = cfg.StoragePools[pi];
+                    if (sp != null && !string.IsNullOrEmpty(sp.ReplicaTargetPoolName) &&
+                        string.Equals(MsrStorageArrayMath.SanitizePoolName(sp.ReplicaTargetPoolName), cleanPool, StringComparison.OrdinalIgnoreCase))
+                    {
+                        sp.ReplicaTargetPoolName = string.Empty;
+                        sp.AutoFailoverEnabled = false;
+                        RemoveReplicationState(scopeId, groupName, sp.PoolName);
+                        changed = true;
+                    }
+                }
+                RemoveReplicationState(scopeId, groupName, cleanPool);
             }
 
             // Strictly scope pool deletion to (scopeId, groupName) so identically named clusters/zpools on other Sites are untouched!

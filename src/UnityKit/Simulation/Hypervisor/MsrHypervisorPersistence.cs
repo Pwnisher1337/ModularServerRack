@@ -145,6 +145,7 @@ namespace ModularServerRack.Simulation
                 sb.Append(arr.IsNvmeStandby ? '1' : '0');
                 sb.Append('|');
                 sb.Append(Esc(arr.PoolName));
+                sb.AppendFormat(inv, "|{0:R}|{1:R}", arr.ReplicaReservedTb, arr.SanReplicationDelayMs);
                 sb.AppendLine();
             }
 
@@ -221,7 +222,7 @@ namespace ModularServerRack.Simulation
             {
                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
                 sb.AppendLine(string.Format(inv,
-                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}|{84}|{85}|{86}|{87}|{88}|{89:R}|{90}|{91}",
+                    "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}|{84}|{85}|{86}|{87}|{88}|{89:R}|{90}|{91}|{92}|{93}",
                     c.ContractId, Esc(c.ClientName), Esc(c.Title), Esc(c.VmPrefix), (int)c.Path, (int)c.Mode, c.Tier,
                     Esc(c.GroupName), c.AnchorRackRefId, c.AutoApproveScaling ? 1 : 0,
                     c.MinVms, c.MaxVms, c.MinExtraStorageTb, c.MaxExtraStorageTb, c.CurrentExtraStorageTb,
@@ -248,24 +249,29 @@ namespace ModularServerRack.Simulation
                     c.StatementElapsedSec, c.StatementHealthySec, c.StatementAccruedCr,
                     Esc(c.ClearanceRouteId),
                     (int)c.Faction, Esc(c.StoryChapterId), c.StoryStage, Esc(c.StoryBrief),
-                    c.InitialDownloadGb, Esc(c.PreferredStoragePool), Esc(c.MigratingToPool)));
+                    c.InitialDownloadGb, Esc(c.PreferredStoragePool), Esc(c.MigratingToPool),
+                    c.AwaitingReplicaFailover ? 1 : 0, c.IsReplicaLanRestore ? 1 : 0));
 
                 for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
                 {
                     MsrVolumeExtent ext = c.VolumeExtents[ei];
-                    sb.AppendFormat(inv, "SVOL|{0}|0|{1}|{2}|{3:R}|{4}|{5}|{6:R}|{7:R}|{8}|{9:R}|{10}",
+                    sb.AppendFormat(inv, "SVOL|{0}|0|{1}|{2}|{3:R}|{4}|{5}|{6:R}|{7:R}|{8}|{9:R}|{10}|{11}|{12}|{13}|{14}|{15}|{16:R}|{17:R}|{18:R}|{19:R}",
                         c.ContractId, ext.StorageRefId, ext.BayMask, ext.ShareWeight,
                         ext.MovingToStorageRefId, ext.MovingToBayMask, ext.MoveDoneGb, ext.MoveTotalGb,
-                        ext.NeedsResync ? 1 : 0, ext.LastMoveRateGBps, ext.IsBackgroundDrsMove ? 1 : 0);
+                        ext.NeedsResync ? 1 : 0, ext.LastMoveRateGBps, ext.IsBackgroundDrsMove ? 1 : 0,
+                        ext.Replica1StorageRefId, ext.Replica2StorageRefId, ext.Replica1BayMask, ext.Replica2BayMask,
+                        ext.ReplicaFlags, ext.PrimaryDirtyGb, ext.Replica1DirtyGb, ext.Replica2DirtyGb, ext.OutageGraceSec);
                     sb.AppendLine();
                 }
                 for (int ei = 0; ei < c.MigrationDestExtents.Count; ei++)
                 {
                     MsrVolumeExtent ext = c.MigrationDestExtents[ei];
-                    sb.AppendFormat(inv, "SVOL|{0}|1|{1}|{2}|{3:R}|{4}|{5}|{6:R}|{7:R}|{8}|{9:R}|{10}",
+                    sb.AppendFormat(inv, "SVOL|{0}|1|{1}|{2}|{3:R}|{4}|{5}|{6:R}|{7:R}|{8}|{9:R}|{10}|{11}|{12}|{13}|{14}|{15}|{16:R}|{17:R}|{18:R}|{19:R}",
                         c.ContractId, ext.StorageRefId, ext.BayMask, ext.ShareWeight,
                         ext.MovingToStorageRefId, ext.MovingToBayMask, ext.MoveDoneGb, ext.MoveTotalGb,
-                        ext.NeedsResync ? 1 : 0, ext.LastMoveRateGBps, ext.IsBackgroundDrsMove ? 1 : 0);
+                        ext.NeedsResync ? 1 : 0, ext.LastMoveRateGBps, ext.IsBackgroundDrsMove ? 1 : 0,
+                        ext.Replica1StorageRefId, ext.Replica2StorageRefId, ext.Replica1BayMask, ext.Replica2BayMask,
+                        ext.ReplicaFlags, ext.PrimaryDirtyGb, ext.Replica1DirtyGb, ext.Replica2DirtyGb, ext.OutageGraceSec);
                     sb.AppendLine();
                 }
 
@@ -304,7 +310,7 @@ namespace ModularServerRack.Simulation
             {
                 MsrVeClusterConfig cfg = kv.Value;
                 if (cfg == null) continue;
-                sb.AppendLine(string.Format(inv, "CLST|{0}|{1}|{2}|{3:R}|{4}|{5}|{6}|{7}|{8}|{9}|{10}",
+                sb.AppendLine(string.Format(inv, "CLST|{0}|{1}|{2}|{3:R}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12}|{13}|{14}",
                     Esc(kv.Key),
                     MsrHypervisorContext.NormalizeOvercommitRatio(cfg.OvercommitRatio),
                     (int)cfg.PlacementPolicy,
@@ -315,13 +321,20 @@ namespace ModularServerRack.Simulation
                     MsrHypervisorContext.NormalizeClusterColorIndex(cfg.ColorIndex),
                     (int)cfg.DefaultStoragePolicy,
                     (int)cfg.DefaultPoolVdevMode,
-                    Esc(cfg.RdPreferredPool)));
+                    Esc(cfg.RdPreferredPool),
+                    (int)cfg.DefaultPoolRedundancyMode,
+                    Esc(cfg.DefaultPoolReplicaTarget),
+                    MsrVeClusterConfig.NormalizeSnapshotRpoSeconds(cfg.DefaultPoolSnapshotRpoSeconds),
+                    cfg.DefaultPoolAutoFailover ? 1 : 0));
                 for (int pi = 0; pi < cfg.StoragePools.Count; pi++)
                 {
                     MsrStoragePoolConfig sp = cfg.StoragePools[pi];
                     if (sp == null || string.IsNullOrEmpty(sp.PoolName)) continue;
-                    sb.AppendLine(string.Format(inv, "SPOOL|{0}|{1}|{2}|{3}",
-                        Esc(kv.Key), Esc(sp.PoolName), (int)sp.Policy, (int)sp.VdevMode));
+                    sb.AppendLine(string.Format(inv, "SPOOL|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}",
+                        Esc(kv.Key), Esc(sp.PoolName), (int)sp.Policy, (int)sp.VdevMode,
+                        (int)sp.RedundancyMode, Esc(sp.ReplicaTargetPoolName),
+                        MsrVeClusterConfig.NormalizeSnapshotRpoSeconds(sp.SnapshotRpoSeconds),
+                        sp.AutoFailoverEnabled ? 1 : 0));
                 }
             }
 
@@ -415,12 +428,26 @@ namespace ModularServerRack.Simulation
                 for (int ei = 0; ei < rlist.Count; ei++)
                 {
                     MsrVolumeExtent ext = rlist[ei];
-                    sb.AppendFormat(inv, "RVOL|{0}|{1}|{2}|{3:R}|{4}|{5}|{6:R}|{7:R}|{8:R}|{9}",
+                    sb.AppendFormat(inv, "RVOL|{0}|{1}|{2}|{3:R}|{4}|{5}|{6:R}|{7:R}|{8:R}|{9}|{10}|{11}|{12}|{13}|{14}|{15:R}|{16:R}|{17:R}|{18:R}",
                         Esc(kv.Key), ext.StorageRefId, ext.BayMask, ext.ShareWeight,
                         ext.MovingToStorageRefId, ext.MovingToBayMask, ext.MoveDoneGb, ext.MoveTotalGb,
-                        ext.LastMoveRateGBps, ext.IsBackgroundDrsMove ? 1 : 0);
+                        ext.LastMoveRateGBps, ext.IsBackgroundDrsMove ? 1 : 0,
+                        ext.Replica1StorageRefId, ext.Replica2StorageRefId, ext.Replica1BayMask, ext.Replica2BayMask,
+                        ext.ReplicaFlags, ext.PrimaryDirtyGb, ext.Replica1DirtyGb, ext.Replica2DirtyGb, ext.OutageGraceSec);
                     sb.AppendLine();
                 }
+            }
+
+            foreach (var kv in MsrHypervisorContext.ZpoolReplicationStates)
+            {
+                MsrZpoolReplicationState st = kv.Value;
+                if (st == null || string.IsNullOrEmpty(st.GroupName)) continue;
+                string grpKey = MsrHypervisorContext.MakeScopedGroupKey(st.ScopeId, st.GroupName);
+                sb.AppendLine(string.Format(inv, "ZREP|{0}|{1}|{2}|{3}|{4:R}|{5:R}|{6:R}|{7:R}|{8:R}|{9:R}|{10}|{11:R}",
+                    Esc(grpKey), Esc(st.PrimaryPoolName), Esc(st.ReplicaPoolName),
+                    st.HasValidSnapshot ? 1 : 0, st.SeedDoneGb, st.SeedTotalGb, st.DirtyDeltaGb,
+                    st.SecondsSinceLastSnapshot, st.PrimaryOfflineSeconds, st.LastReplRateGBps,
+                    st.IsPausedStale ? 1 : 0, st.ReservedReplicaTb));
             }
 
             MsrResearchEngine.AppendSerializedLines(sb);
@@ -937,7 +964,9 @@ namespace ModularServerRack.Simulation
                                 StoryBrief = p.Length >= 90 ? Unesc(p[89]) : string.Empty,
                                 InitialDownloadGb = p.Length >= 91 ? Math.Max(1f, ParseFloat(p[90], 4f)) : Math.Max(4f, ParseFloat(p[33], 4f)),
                                 PreferredStoragePool = p.Length >= 92 ? Unesc(p[91]) : string.Empty,
-                                MigratingToPool = p.Length >= 93 ? Unesc(p[92]) : string.Empty
+                                MigratingToPool = p.Length >= 93 ? Unesc(p[92]) : string.Empty,
+                                AwaitingReplicaFailover = p.Length >= 94 && ParseInt(p[93]) != 0,
+                                IsReplicaLanRestore = p.Length >= 95 && ParseInt(p[94]) != 0
                             };
                             MsrHypervisorContext.ActiveContracts.Add(curContract);
                             if (contractById != null)
@@ -1064,6 +1093,16 @@ namespace ModularServerRack.Simulation
                                 cfg.RdPreferredPool = p.Length >= 12
                                     ? MsrStorageArrayMath.NormalizePreferredPoolStored(Unesc(p[11]))
                                     : string.Empty;
+                                cfg.DefaultPoolRedundancyMode = p.Length >= 13
+                                    ? (MsrStoragePoolRedundancyMode)Mathf.Clamp(ParseInt(p[12], 0), 0, 2)
+                                    : MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+                                cfg.DefaultPoolReplicaTarget = p.Length >= 14
+                                    ? MsrVeClusterConfig.NormalizeReplicaTargetStored(Unesc(p[13]))
+                                    : string.Empty;
+                                cfg.DefaultPoolSnapshotRpoSeconds = p.Length >= 15
+                                    ? MsrVeClusterConfig.NormalizeSnapshotRpoSeconds(ParseInt(p[14], 60))
+                                    : 60;
+                                cfg.DefaultPoolAutoFailover = p.Length >= 16 && ParseInt(p[15]) != 0;
                             }
                         }
                         break;
@@ -1079,7 +1118,41 @@ namespace ModularServerRack.Simulation
                                 MsrRaidMode vdevMode = p.Length >= 5
                                     ? (MsrRaidMode)Mathf.Clamp(ParseInt(p[4], (int)cfg.DefaultPoolVdevMode), 0, 3)
                                     : cfg.DefaultPoolVdevMode;
-                                cfg.UpsertStoragePool(poolName, MsrPlacementPolicy.Balanced, vdevMode);
+                                MsrStoragePoolConfig spCfg = cfg.UpsertStoragePool(poolName, MsrPlacementPolicy.Balanced, vdevMode);
+                                if (spCfg != null)
+                                {
+                                    spCfg.RedundancyMode = p.Length >= 6
+                                        ? (MsrStoragePoolRedundancyMode)Mathf.Clamp(ParseInt(p[5], 0), 0, 2)
+                                        : MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+                                    spCfg.ReplicaTargetPoolName = p.Length >= 7
+                                        ? MsrVeClusterConfig.NormalizeReplicaTargetStored(Unesc(p[6]))
+                                        : string.Empty;
+                                    spCfg.SnapshotRpoSeconds = p.Length >= 8
+                                        ? MsrVeClusterConfig.NormalizeSnapshotRpoSeconds(ParseInt(p[7], 60))
+                                        : 60;
+                                    spCfg.AutoFailoverEnabled = p.Length >= 9 && ParseInt(p[8]) != 0;
+                                }
+                            }
+                        }
+                        break;
+
+                    case "ZREP":
+                        if (p.Length >= 12 && MsrHypervisorContext.TryParseScopedGroupKey(Unesc(p[1]), out long zrScope, out string zrGroup))
+                        {
+                            string pPool = MsrStorageArrayMath.SanitizePoolName(Unesc(p[2]));
+                            string rPool = MsrStorageArrayMath.SanitizePoolName(Unesc(p[3]));
+                            MsrZpoolReplicationState st = MsrHypervisorContext.GetOrCreateReplicationState(zrScope, zrGroup, pPool, rPool);
+                            if (st != null)
+                            {
+                                st.HasValidSnapshot = ParseInt(p[4]) != 0;
+                                st.SeedDoneGb = Math.Max(0f, ParseFloat(p[5]));
+                                st.SeedTotalGb = Math.Max(0f, ParseFloat(p[6]));
+                                st.DirtyDeltaGb = Math.Max(0f, ParseFloat(p[7]));
+                                st.SecondsSinceLastSnapshot = Math.Max(0f, ParseFloat(p[8]));
+                                st.PrimaryOfflineSeconds = Math.Max(0f, ParseFloat(p[9]));
+                                st.LastReplRateGBps = Math.Max(0f, ParseFloat(p[10]));
+                                st.IsPausedStale = ParseInt(p[11]) != 0;
+                                st.ReservedReplicaTb = p.Length >= 13 ? Math.Max(0f, ParseFloat(p[12])) : 0f;
                             }
                         }
                         break;
@@ -1470,7 +1543,16 @@ namespace ModularServerRack.Simulation
                                 MoveTotalGb = Math.Max(0f, ParseFloat(p[9])),
                                 NeedsResync = ParseInt(p[10]) != 0,
                                 LastMoveRateGBps = p.Length >= 12 ? Math.Max(0f, ParseFloat(p[11])) : 0f,
-                                IsBackgroundDrsMove = p.Length >= 13 && ParseInt(p[12]) != 0
+                                IsBackgroundDrsMove = p.Length >= 13 && ParseInt(p[12]) != 0,
+                                Replica1StorageRefId = p.Length >= 14 ? ParseLong(p[13]) : 0L,
+                                Replica2StorageRefId = p.Length >= 15 ? ParseLong(p[14]) : 0L,
+                                Replica1BayMask = p.Length >= 16 ? (byte)Mathf.Clamp(ParseInt(p[15], 255), 0, 255) : (byte)0xFF,
+                                Replica2BayMask = p.Length >= 17 ? (byte)Mathf.Clamp(ParseInt(p[16], 255), 0, 255) : (byte)0xFF,
+                                ReplicaFlags = p.Length >= 18 ? (byte)Mathf.Clamp(ParseInt(p[17]), 0, 255) : (byte)0,
+                                PrimaryDirtyGb = p.Length >= 19 ? Math.Max(0f, ParseFloat(p[18])) : 0f,
+                                Replica1DirtyGb = p.Length >= 20 ? Math.Max(0f, ParseFloat(p[19])) : 0f,
+                                Replica2DirtyGb = p.Length >= 21 ? Math.Max(0f, ParseFloat(p[20])) : 0f,
+                                OutageGraceSec = p.Length >= 22 ? Math.Max(0f, ParseFloat(p[21])) : 0f
                             };
                             if (ParseInt(p[2]) != 0)
                                 curContract.MigrationDestExtents.Add(ext);
@@ -1500,7 +1582,16 @@ namespace ModularServerRack.Simulation
                                     MoveDoneGb = Math.Max(0f, ParseFloat(p[7])),
                                     MoveTotalGb = Math.Max(0f, ParseFloat(p[8])),
                                     LastMoveRateGBps = p.Length >= 10 ? Math.Max(0f, ParseFloat(p[9])) : 0f,
-                                    IsBackgroundDrsMove = p.Length >= 11 && ParseInt(p[10]) != 0
+                                    IsBackgroundDrsMove = p.Length >= 11 && ParseInt(p[10]) != 0,
+                                    Replica1StorageRefId = p.Length >= 12 ? ParseLong(p[11]) : 0L,
+                                    Replica2StorageRefId = p.Length >= 13 ? ParseLong(p[12]) : 0L,
+                                    Replica1BayMask = p.Length >= 14 ? (byte)Mathf.Clamp(ParseInt(p[13], 255), 0, 255) : (byte)0xFF,
+                                    Replica2BayMask = p.Length >= 15 ? (byte)Mathf.Clamp(ParseInt(p[14], 255), 0, 255) : (byte)0xFF,
+                                    ReplicaFlags = p.Length >= 16 ? (byte)Mathf.Clamp(ParseInt(p[15]), 0, 255) : (byte)0,
+                                    PrimaryDirtyGb = p.Length >= 17 ? Math.Max(0f, ParseFloat(p[16])) : 0f,
+                                    Replica1DirtyGb = p.Length >= 18 ? Math.Max(0f, ParseFloat(p[17])) : 0f,
+                                    Replica2DirtyGb = p.Length >= 19 ? Math.Max(0f, ParseFloat(p[18])) : 0f,
+                                    OutageGraceSec = p.Length >= 20 ? Math.Max(0f, ParseFloat(p[19])) : 0f
                                 });
                             }
                         }
@@ -1534,6 +1625,10 @@ namespace ModularServerRack.Simulation
                                     arr.IsNvmeStandby = ParseInt(p[13]) != 0;
                                 if (p.Length >= 15)
                                     arr.PoolName = MsrStorageArrayMath.SanitizePoolName(Unesc(p[14]));
+                                if (p.Length >= 16)
+                                    arr.ReplicaReservedTb = Math.Max(0f, ParseFloat(p[15]));
+                                if (p.Length >= 17)
+                                    arr.SanReplicationDelayMs = Math.Max(0f, ParseFloat(p[16]));
                             }
                         }
                         break;

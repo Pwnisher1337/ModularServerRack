@@ -522,6 +522,9 @@ namespace ModularServerRack.Simulation
 
         // Per-contract Storage LUN extents (bound across one or more 2U Storage Servers in a SAN Pool)
         public string PreferredStoragePool = string.Empty; // Empty = Auto Pool; "Default" = Default Pool; or custom SAN Pool name
+        public bool AwaitingReplicaFailover;               // Stage 2: tick-0 data-loss breach intercepted while paired Replica holds valid snapshot
+        public float ReplicaFailoverCutoverRemainingSec;   // Stage 2: transient ~4.0 s remount RTO window after Failover to Replica
+        public bool IsReplicaLanRestore;                   // Stage 2: local LAN/SAN restore from online Replica (5-40 GB/s, bypasses WAN cap)
         public readonly List<MsrVolumeExtent> VolumeExtents = new List<MsrVolumeExtent>(4);
         public readonly List<MsrVolumeExtent> MigrationDestExtents = new List<MsrVolumeExtent>(4);
 

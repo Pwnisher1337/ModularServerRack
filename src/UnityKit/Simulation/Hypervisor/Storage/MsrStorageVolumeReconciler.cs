@@ -80,6 +80,9 @@ namespace ModularServerRack.Simulation
                 }
             }
 
+            // 2b. Stage 2 ZFS Replication: reserve 1.08x snapshot space on active Replica zpools BEFORE IsSanFull evaluation
+            MsrStorageReplicationService.ReserveAllReplicaCapacity(buckets, contractsByBucket);
+
             // 3. Evaluate per-server IsSanFull / IsSanHigh hysteresis & Consolidated NVMe Standby (-50% Idle Watts)
             for (int b = 0; b < buckets.Count; b++)
             {
@@ -151,6 +154,18 @@ namespace ModularServerRack.Simulation
             {
                 MsrVolumeExtent ext = c.VolumeExtents[i];
                 if (ext.IsMoving) anyMoving = true;
+
+                // Stage 3 Multi-Host HA: same-tick 0.0 s SyncHealthy replica promotion + missing peer bind + replica reservations
+                float preExtAlloc = totalAlloc * ext.ShareWeight;
+                float preExtLive = totalLive * ext.ShareWeight;
+                MsrStorageHaHealService.ReconcileExtentHaState(
+                    ext, net, c.GroupName, preExtAlloc, preExtLive, effThin, isInitialBind: false,
+                    out bool isHaPool, out bool haHasSyncHealthyCopy);
+                if (isHaPool && !haHasSyncHealthyCopy)
+                {
+                    anyUnreachable = true;
+                    continue;
+                }
 
                 if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr))
                 {
@@ -247,11 +262,16 @@ namespace ModularServerRack.Simulation
                 string faultHostName = MsrHypervisorContext.StorageServerByRefId.TryGetValue(newlyFaultedStorageRefId, out MsrStorageServer fsrv) && fsrv != null
                     ? fsrv.HostDisplayName
                     : $"Storage #{newlyFaultedStorageRefId}";
-                MsrContractBillingService.ApplyStorageDataLossPenalty(
-                    c, MsrStorageDataLossCause.VdevFaultInPlace, faultHostName, out bool contractFailed, out _, out _);
-                MsrHypervisorContext.RequestImmediateNetworkSync();
-                if (contractFailed)
-                    return;
+                // Stage 2 ZFS Replication Interception: protect contract in AwaitingReplicaFailover if Replica holds a valid snapshot
+                if (!MsrStorageReplicationService.TryInterceptContractDataLoss(
+                        c, net.ScopeId, newlyFaultedStorageRefId, MsrStorageDataLossCause.VdevFaultInPlace, faultHostName))
+                {
+                    MsrContractBillingService.ApplyStorageDataLossPenalty(
+                        c, MsrStorageDataLossCause.VdevFaultInPlace, faultHostName, out bool contractFailed, out _, out _);
+                    MsrHypervisorContext.RequestImmediateNetworkSync();
+                    if (contractFailed)
+                        return;
+                }
             }
 
             // Live Contract Scale-Up / Autonomous Dedicated Spillover onto healthy sibling Storage Servers when current server physically fills up
@@ -634,6 +654,13 @@ namespace ModularServerRack.Simulation
                     continue;
                 }
 
+                // Stage 3 Stale-Copy Guard: a Primary with PrimaryDirtyGb > 0 is catching up and MUST NOT serve reads/writes
+                if (ext.PrimaryDirtyGb > MsrStorageHaMirrorMath.SyncDirtyEpsilonGb)
+                {
+                    anyOfflineUnreachable = true;
+                    continue;
+                }
+
                 if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, expectedGroup, ext.StorageRefId, out MsrStorageArrayState arr))
                 {
                     anyOfflineUnreachable = true;
@@ -649,7 +676,8 @@ namespace ModularServerRack.Simulation
                 reachableCount++;
                 if (arr.IsSanFull) anySanFull = true;
                 if (arr.IsSanHigh) anySanHigh = true;
-                if (arr.ArraySanIoDelayMs > worstSanDelayMs) worstSanDelayMs = arr.ArraySanIoDelayMs;
+                float totalDelay = arr.ArraySanIoDelayMs + arr.SanReplicationDelayMs;
+                if (totalDelay > worstSanDelayMs) worstSanDelayMs = totalDelay;
 
                 float availIo = MsrStoragePlacementMath.ComputeExtentWeightedIoCeiling(arr.EffectiveIoGbps, ext.ShareWeight);
                 if (availIo < minWeightedCap) minWeightedCap = availIo;

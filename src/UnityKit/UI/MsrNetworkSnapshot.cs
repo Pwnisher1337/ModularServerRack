@@ -93,8 +93,10 @@ namespace ModularServerRack.UI
         public float ArrayEffectiveIoGbps;
         public float ArrayAllocatedTb;
         public float ArrayLiveUsedTb;
+        public float ArrayReplicaReservedTb;
         public float ArrayLiveIoGbps;
         public float ArraySanIoDelayMs;
+        public float ArraySanReplicationDelayMs;
         public bool ArrayIsSanFull;
         public bool ArrayIsSanHigh;
         public int ArrayHostedVolumeCount;
@@ -104,6 +106,8 @@ namespace ModularServerRack.UI
         public bool ArrayHasPendingPoolMove;
         public string ArrayPendingPoolMoveTarget = string.Empty;
         public bool ArrayIsNvmeStandby;
+        public long FaultDomainRackRefId;
+        public int PowerFeedIndex; // 0 = UNWIRED; 1 = PWR-A, 2 = PWR-B...
 
         // Server Group / Cluster membership (Compute, Seated Blades & Storage Servers only; empty = Unassigned)
         public string GroupName = string.Empty;
@@ -235,6 +239,7 @@ namespace ModularServerRack.UI
         public bool IsHalted => IsThermalShutdown || IsEnvironmentFault;
         public MsrRackCapacity Specs;
         public int UsedU;
+        public int PowerFeedIndex; // 0 = UNWIRED; 1 = PWR-A, 2 = PWR-B...
         public readonly List<MsrUnitSnapshot> Units = new List<MsrUnitSnapshot>();
         public readonly MsrUnitSnapshot[] UnitByU = new MsrUnitSnapshot[RackSpecs.TotalUnits];
     }
@@ -490,6 +495,8 @@ namespace ModularServerRack.UI
                 for (int u = 0; u < rs.Units.Count; u++)
                 {
                     MsrUnitSnapshot us = rs.Units[u];
+                    us.FaultDomainRackRefId = rs.ReferenceId;
+                    us.PowerFeedIndex = rs.PowerFeedIndex;
                     switch (us.Kind)
                     {
                         case MsrUnitKind.Compute2U:
@@ -1077,8 +1084,76 @@ namespace ModularServerRack.UI
             snap.ComputeFingerprint();
         }
 
+        private static readonly Dictionary<CableNetwork, int> _snapPowerFeedScratch = new Dictionary<CableNetwork, int>(8);
+
+        private static void AssignSnapshotRackPowerFeeds(MsrNetworkSnapshot snap)
+        {
+            if (snap == null || snap.Racks.Count == 0) return;
+
+            bool anyLiveRack = false;
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                if (snap.Racks[r]?.RackRef != null) { anyLiveRack = true; break; }
+            }
+
+            if (anyLiveRack)
+            {
+                // Match MsrHypervisorNetworkTopology's deterministic RackOrder -> ReferenceId ordering
+                MsrSiteNetworkConfig siteCfg = snap.ScopeId > 0L
+                    ? MsrHypervisorContext.FindSiteNetworkConfig(snap.ScopeId)
+                    : null;
+                var ordered = new List<MsrRackSnapshot>(snap.Racks);
+                ordered.Sort((a, b) =>
+                {
+                    int oa = siteCfg != null ? siteCfg.GetRackOrderIndex(a.ReferenceId) : -1;
+                    int ob = siteCfg != null ? siteCfg.GetRackOrderIndex(b.ReferenceId) : -1;
+                    if (oa >= 0 && ob >= 0) return oa.CompareTo(ob);
+                    if (oa >= 0) return -1;
+                    if (ob >= 0) return 1;
+                    return a.ReferenceId.CompareTo(b.ReferenceId);
+                });
+
+                _snapPowerFeedScratch.Clear();
+                int nextIdx = 1;
+                for (int i = 0; i < ordered.Count; i++)
+                {
+                    MsrRackSnapshot rs = ordered[i];
+                    CableNetwork pNet = rs.RackRef != null && rs.RackRef.PowerCable != null
+                        ? rs.RackRef.PowerCable.CableNetwork
+                        : null;
+                    if (pNet == null)
+                    {
+                        rs.PowerFeedIndex = 0;
+                    }
+                    else
+                    {
+                        if (!_snapPowerFeedScratch.TryGetValue(pNet, out int feedIdx))
+                        {
+                            feedIdx = nextIdx++;
+                            _snapPowerFeedScratch[pNet] = feedIdx;
+                        }
+                        rs.PowerFeedIndex = feedIdx;
+                    }
+                }
+            }
+
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                MsrRackSnapshot rs = snap.Racks[r];
+                if (rs == null) continue;
+                for (int u = 0; u < rs.Units.Count; u++)
+                {
+                    MsrUnitSnapshot us = rs.Units[u];
+                    if (us == null) continue;
+                    us.FaultDomainRackRefId = rs.ReferenceId;
+                    us.PowerFeedIndex = rs.PowerFeedIndex;
+                }
+            }
+        }
+
         private static void BuildServerGroupSnapshots(MsrNetworkSnapshot snap, IEnumerable<string> extraDefinedGroups)
         {
+            AssignSnapshotRackPowerFeeds(snap);
             var byName = _groupSnapByNameScratch;
             byName.Clear();
 
@@ -1216,6 +1291,55 @@ namespace ModularServerRack.UI
                 }
                 grp.SplitQuorumOfflineVms = offlineSplitVms;
                 grp.IsSplitQuorumFault = grp.TotalRegisteredComputeHosts >= 2 && !grp.HasQuorum && offlineSplitVms > 0;
+
+                // Recompute OnlineStorageTb using Stage 3 disjoint-host water-filling bound per zpool (exact for RF=1/2/3!)
+                if (grp.StorageCount > 0 && cfg != null)
+                {
+                    bool anyHaPool = cfg.DefaultPoolRedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+                    for (int sp = 0; !anyHaPool && sp < cfg.StoragePools.Count; sp++)
+                        if (cfg.StoragePools[sp] != null && cfg.StoragePools[sp].RedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                            anyHaPool = true;
+                    if (anyHaPool)
+                    {
+                        var poolKeys = new List<string>(4);
+                        for (int m = 0; m < grp.Members.Count; m++)
+                        {
+                            MsrGroupMemberSnapshot mem = grp.Members[m];
+                            if (mem?.Unit == null || mem.Unit.Kind != MsrUnitKind.Storage2U) continue;
+                            if (mem.Rack == null || !mem.Rack.IsOnline || mem.Rack.IsHalted) continue;
+                            if (mem.Unit.MaintenanceState != MsrHostMaintenanceState.Active) continue;
+                            string pk = MsrStorageArrayMath.SanitizePoolName(mem.Unit.ArrayPoolName);
+                            bool exists = false;
+                            for (int j = 0; j < poolKeys.Count; j++)
+                                if (string.Equals(poolKeys[j], pk, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                            if (!exists) poolKeys.Add(pk);
+                        }
+                        float effTotalTb = 0f;
+                        for (int p = 0; p < poolKeys.Count; p++)
+                        {
+                            string pk = poolKeys[p];
+                            MsrStoragePoolRedundancyMode rMode = cfg.GetStoragePoolRedundancyMode(pk);
+                            float sum = 0f, max1 = 0f, max2 = 0f;
+                            int cnt = 0;
+                            for (int m = 0; m < grp.Members.Count; m++)
+                            {
+                                MsrGroupMemberSnapshot mem = grp.Members[m];
+                                if (mem?.Unit == null || mem.Unit.Kind != MsrUnitKind.Storage2U) continue;
+                                if (mem.Rack == null || !mem.Rack.IsOnline || mem.Rack.IsHalted) continue;
+                                if (mem.Unit.MaintenanceState != MsrHostMaintenanceState.Active) continue;
+                                if (!string.Equals(MsrStorageArrayMath.SanitizePoolName(mem.Unit.ArrayPoolName), pk, StringComparison.OrdinalIgnoreCase)) continue;
+                                float tb = mem.Unit.Specs.StorageTb;
+                                if (tb <= 0.0001f) continue;
+                                cnt++;
+                                sum += tb;
+                                if (tb >= max1) { max2 = max1; max1 = tb; }
+                                else if (tb > max2) { max2 = tb; }
+                            }
+                            effTotalTb += MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(sum, max1, max2, cnt, rMode);
+                        }
+                        grp.OnlineStorageTb = effTotalTb;
+                    }
+                }
             }
         }
 
@@ -1353,6 +1477,7 @@ namespace ModularServerRack.UI
                     h = h * 31 + r.ReferenceId.GetHashCode();
                     h = h * 31 + (r.DisplayName != null ? StringComparer.Ordinal.GetHashCode(r.DisplayName) : 0);
                     h = h * 31 + r.PaintColorIndex;
+                    h = h * 31 + r.PowerFeedIndex;
                     h = h * 31 + ((r.IsCompleted ? 4 : 0) | (r.IsOn ? 2 : 0) | (r.IsPowered ? 1 : 0));
                     h = h * 31 + ((int)r.ThermalStatus * 128 + Mathf.RoundToInt(r.ChassisTempC));
                     h = h * 31 + Mathf.RoundToInt(r.Watts * 10f);
@@ -1843,8 +1968,10 @@ namespace ModularServerRack.UI
             us.ArrayEffectiveIoGbps = arr.EffectiveIoGbps;
             us.ArrayAllocatedTb = arr.AllocatedTb;
             us.ArrayLiveUsedTb = arr.LiveUsedTb;
+            us.ArrayReplicaReservedTb = arr.ReplicaReservedTb;
             us.ArrayLiveIoGbps = arr.LiveIoGbps;
             us.ArraySanIoDelayMs = arr.ArraySanIoDelayMs;
+            us.ArraySanReplicationDelayMs = arr.SanReplicationDelayMs;
             us.ArrayIsSanFull = arr.IsSanFull;
             us.ArrayIsSanHigh = arr.IsSanHigh;
             us.ArrayHostedVolumeCount = arr.HostedVolumeCount;

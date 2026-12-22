@@ -156,119 +156,6 @@ namespace ModularServerRack.Simulation
             return false;
         }
 
-        public static bool TryGetStorageDismantleHazard(MsrStorageServer srv, out int liveContractCount)
-        {
-            liveContractCount = 0;
-            if (srv == null || srv.IsCursor || srv.ReferenceId == 0L) return false;
-            long refId = srv.ReferenceId;
-            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
-            {
-                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
-                if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
-                for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
-                {
-                    MsrVolumeExtent ext = c.VolumeExtents[ei];
-                    if (ext.StorageRefId == refId && !ext.NeedsResync)
-                    {
-                        liveContractCount++;
-                        break;
-                    }
-                }
-            }
-            return liveContractCount > 0;
-        }
-
-        public static bool TryGetSsdPullDataLossHazard(
-            MsrStorageServer srv,
-            int bayIdx,
-            out int affectedContracts,
-            out bool anyImmediateBreach)
-        {
-            affectedContracts = 0;
-            anyImmediateBreach = false;
-            if (srv == null || srv.IsCursor || srv.ReferenceId == 0L || bayIdx < 0 || bayIdx >= MsrStorageServer.DriveBayCount)
-                return false;
-
-            MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
-            if (arr == null) return false;
-
-            byte bit = (byte)(1 << bayIdx);
-            byte t0 = 0, t1 = 0, t2 = 0, t3 = 0, t4 = 0, t5 = 0, t6 = 0, t7 = 0;
-            bool h0 = false, h1 = false, h2 = false, h3 = false, h4 = false, h5 = false, h6 = false, h7 = false;
-            int remainingOccupied = 0;
-            if (srv.Slots != null)
-            {
-                int cnt = Math.Min(srv.Slots.Count, MsrStorageServer.DriveBayCount);
-                for (int b = 0; b < cnt; b++)
-                {
-                    if (b == bayIdx) continue;
-                    byte bt = 0;
-                    bool bh = false;
-                    if (srv.Slots[b]?.Get() is MsrComponentItem d && d.Kind == MsrComponentKind.Drive)
-                    {
-                        remainingOccupied++;
-                        bt = (byte)Mathf.Clamp(d.Tier, 1, 4);
-                        bh = !d.IsDriveFailed;
-                    }
-                    switch (b)
-                    {
-                        case 0: t0 = bt; h0 = bh; break;
-                        case 1: t1 = bt; h1 = bh; break;
-                        case 2: t2 = bt; h2 = bh; break;
-                        case 3: t3 = bt; h3 = bh; break;
-                        case 4: t4 = bt; h4 = bh; break;
-                        case 5: t5 = bt; h5 = bh; break;
-                        case 6: t6 = bt; h6 = bh; break;
-                        case 7: t7 = bt; h7 = bh; break;
-                    }
-                }
-            }
-
-            bool causesLoss;
-            byte checkMask = 0xFF;
-            if (arr.Mode == MsrRaidMode.Jbod)
-            {
-                causesLoss = true;
-                checkMask = remainingOccupied == 0 ? (byte)0xFF : bit;
-            }
-            else
-            {
-                MsrStorageUnitArrayMirror mir = srv.ArrayMirror;
-                MsrStorageArrayMath.ComputeCapacityFromMirror(
-                    in mir,
-                    t0, t1, t2, t3, t4, t5, t6, t7,
-                    h0, h1, h2, h3, h4, h5, h6, h7,
-                    out _, out _, out MsrArrayHealth projHealth, out _, out _);
-                causesLoss = projHealth == MsrArrayHealth.Offline || remainingOccupied == 0;
-            }
-
-            if (!causesLoss) return false;
-
-            long refId = srv.ReferenceId;
-            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
-            {
-                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
-                if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
-                for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
-                {
-                    MsrVolumeExtent ext = c.VolumeExtents[ei];
-                    if (ext.StorageRefId == refId && !ext.NeedsResync && (checkMask == 0xFF || (ext.BayMask & checkMask) != 0))
-                    {
-                        affectedContracts++;
-                        if (MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
-                                MsrStorageDataLossCause.RecklessDrivePull,
-                                c.Mode, c.Archetype, c.StrictZeroThrottle,
-                                c.BatchForbidInterruptions, c.RequiresBlackBoxL2))
-                        {
-                            anyImmediateBreach = true;
-                        }
-                        break;
-                    }
-                }
-            }
-            return affectedContracts > 0;
-        }
-
         /// <summary>
         /// Authoritative handler for destructive storage data loss (populated shelf dismantled or live SSD pull past VDEV
         /// fault tolerance). Flags affected extents, aborts migrations targeting a destroyed shelf, rolls back R&amp;D
@@ -325,7 +212,24 @@ namespace ModularServerRack.Simulation
                 for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
                 {
                     MsrVolumeExtent ext = c.VolumeExtents[ei];
-                    if (ext.StorageRefId == storageRefId && !ext.NeedsResync &&
+                    if (ext.NeedsResync) continue;
+
+                    bool hitAnySlot = (ext.StorageRefId == storageRefId && (affectedBayMask == 0xFF || (ext.BayMask & affectedBayMask) != 0)) ||
+                                      (ext.Replica1StorageRefId == storageRefId && (affectedBayMask == 0xFF || (ext.Replica1BayMask & affectedBayMask) != 0)) ||
+                                      (ext.Replica2StorageRefId == storageRefId && (affectedBayMask == 0xFF || (ext.Replica2BayMask & affectedBayMask) != 0));
+                    if (!hitAnySlot) continue;
+
+                    // Stage 3 Multi-Host HA Interception: if a SyncHealthy peer copy survives, 0.0 s downtime & 0 data lost!
+                    if (ext.HasAnyReplica &&
+                        MsrStorageHaHealService.TrySurviveExtentDestruction(ext, storageRefId, affectedBayMask, cause))
+                    {
+                        if (cause == MsrStorageDataLossCause.StorageHostDismantled)
+                            Debug.LogWarning($"[ModularServerRack] HA Storage survived live dismantle of '{cleanHost}' on '{c.Title}' (0s downtime — auto-healing).");
+                        anyAffected = true;
+                        continue;
+                    }
+
+                    if (ext.StorageRefId == storageRefId &&
                         (affectedBayMask == 0xFF || (ext.BayMask & affectedBayMask) != 0))
                     {
                         ext.NeedsResync = true;
@@ -340,6 +244,11 @@ namespace ModularServerRack.Simulation
 
                 if (!hitLiveExtent) continue;
                 anyAffected = true;
+
+                // Stage 2 ZFS Replication Interception: if paired Replica holds a valid snapshot (<= 15m old),
+                // intercept tick-0 catastrophic breach and place contract in AwaitingReplicaFailover!
+                if (MsrStorageReplicationService.TryInterceptContractDataLoss(c, 0L, storageRefId, cause, cleanHost))
+                    continue;
 
                 MsrContractBillingService.ApplyStorageDataLossPenalty(
                     c, cause, cleanHost, out bool contractFailed, out _, out _);
@@ -767,7 +676,6 @@ namespace ModularServerRack.Simulation
         {
             foreach (var kv in net.StorageByGroup)
             {
-                float sumTb = 0f;
                 float sumIo = 0f;
                 var slist = kv.Value;
                 for (int i = 0; i < slist.Count; i++)
@@ -776,11 +684,10 @@ namespace ModularServerRack.Simulation
                         continue;
                     if (net.UnitCapByRefId.TryGetValue(slist[i].HostRefId, out MsrUnitCapacity cap))
                     {
-                        sumTb += cap.StorageTb;
                         sumIo += cap.StorageThroughputGbps;
                     }
                 }
-                net.StorageTbByGroup[kv.Key] = sumTb;
+                net.StorageTbByGroup[kv.Key] = MsrStorageHaHealService.ComputeGroupEffectiveStorageTbInBucket(net, kv.Key);
                 net.StorageIoByGroup[kv.Key] = sumIo;
             }
         }

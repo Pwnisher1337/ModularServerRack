@@ -199,6 +199,18 @@ namespace ModularServerRack.Simulation
             Pkt("p2", 16, 32, 1), Lat("l2", 16, 32, 1)
         };
 
+        private static readonly MsrLabVmBlueprint[] ZfsReplicationT2Fleet =
+        {
+            Ctrl("c1", 2, 4, 0), Meta("m1", 4, 24, 1.0f, 0), Bench("b1", 4, 16, 1.4f, 0),
+            Bench("b2", 4, 16, 1.4f, 1)
+        };
+
+        private static readonly MsrLabVmBlueprint[] HaDistributedSanT3Fleet =
+        {
+            Ctrl("c1", 4, 8, 0), Bench("b1", 8, 32, 3.5f, 0), Pkt("p1", 12, 32, 0),
+            Bench("b2", 8, 32, 3.5f, 1), Lat("l1", 8, 16, 1)
+        };
+
         public static MsrLabVmBlueprint[] GetCoreBlueprint(MsrResearchNodeId id)
         {
             switch (id)
@@ -216,11 +228,13 @@ namespace ModularServerRack.Simulation
                 case MsrResearchNodeId.NetworkT2:     return NetworkT2Fleet;
                 case MsrResearchNodeId.NetworkT3:     return NetworkT3Fleet;
                 case MsrResearchNodeId.NetworkT4:     return NetworkT4Fleet;
-                case MsrResearchNodeId.AutoDrs:       return AutoDrsFleet;
-                case MsrResearchNodeId.SanDedupT2:    return SanDedupT2Fleet;
-                case MsrResearchNodeId.SchedTuningT3: return SchedTuningT3Fleet;
-                case MsrResearchNodeId.TunnelCompT4:  return TunnelCompT4Fleet;
-                default:                              return Array.Empty<MsrLabVmBlueprint>();
+                case MsrResearchNodeId.AutoDrs:            return AutoDrsFleet;
+                case MsrResearchNodeId.SanDedupT2:         return SanDedupT2Fleet;
+                case MsrResearchNodeId.SchedTuningT3:      return SchedTuningT3Fleet;
+                case MsrResearchNodeId.TunnelCompT4:       return TunnelCompT4Fleet;
+                case MsrResearchNodeId.ZfsReplicationT2:   return ZfsReplicationT2Fleet;
+                case MsrResearchNodeId.HaDistributedSanT3: return HaDistributedSanT3Fleet;
+                default:                                   return Array.Empty<MsrLabVmBlueprint>();
             }
         }
 
@@ -242,7 +256,9 @@ namespace ModularServerRack.Simulation
             if (node.Id == MsrResearchNodeId.StorageT2 ||
                 node.Id == MsrResearchNodeId.StorageT3 ||
                 node.Id == MsrResearchNodeId.StorageT4 ||
-                node.Id == MsrResearchNodeId.SanDedupT2)
+                node.Id == MsrResearchNodeId.SanDedupT2 ||
+                node.Id == MsrResearchNodeId.ZfsReplicationT2 ||
+                node.Id == MsrResearchNodeId.HaDistributedSanT3)
             {
                 return t == 2 ? new MsrLabVmBlueprint("ext", "rd-bench-ext", MsrResearchRoleKind.SanBench, MsrVmClass.Storage, MsrWorkloadArchetype.StorageArchival, 4, 16, 0, 0, 1.5f, 1.5f, 1, MsrLabRpFormula.Storage)
                      : t == 3 ? new MsrLabVmBlueprint("ext", "rd-bench-ext", MsrResearchRoleKind.SanBench, MsrVmClass.Storage, MsrWorkloadArchetype.StorageArchival, 8, 32, 0, 0, 2.0f, 3.5f, 1, MsrLabRpFormula.Storage)
@@ -307,11 +323,13 @@ namespace ModularServerRack.Simulation
                 case MsrResearchNodeId.NetworkT2:     return "t2net";
                 case MsrResearchNodeId.NetworkT3:     return "t3net";
                 case MsrResearchNodeId.NetworkT4:     return "t4net";
-                case MsrResearchNodeId.AutoDrs:       return "drs";
-                case MsrResearchNodeId.SanDedupT2:    return "dedup";
-                case MsrResearchNodeId.SchedTuningT3: return "kern";
-                case MsrResearchNodeId.TunnelCompT4:  return "tun";
-                default:                              return "rd";
+                case MsrResearchNodeId.AutoDrs:            return "drs";
+                case MsrResearchNodeId.SanDedupT2:         return "dedup";
+                case MsrResearchNodeId.SchedTuningT3:      return "kern";
+                case MsrResearchNodeId.TunnelCompT4:       return "tun";
+                case MsrResearchNodeId.ZfsReplicationT2:   return "zrep";
+                case MsrResearchNodeId.HaDistributedSanT3: return "hasan";
+                default:                                   return "rd";
             }
         }
 
