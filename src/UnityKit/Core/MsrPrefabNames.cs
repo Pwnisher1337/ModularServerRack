@@ -124,6 +124,17 @@ namespace ModularServerRack
         public static IEnumerable<string> AllPrefabNames() => DisplayNames.Keys;
 
         /// <summary>
+        /// Returns true if <paramref name="prefabName"/> belongs to any Modular Server Rack structure or item.
+        /// </summary>
+        public static bool IsModPrefab(string prefabName)
+        {
+            if (string.IsNullOrEmpty(prefabName)) return false;
+            if (DisplayNames.ContainsKey(prefabName)) return true;
+            return prefabName.StartsWith("StructureMsr", System.StringComparison.Ordinal) ||
+                   prefabName.StartsWith("ItemMsr", System.StringComparison.Ordinal);
+        }
+
+        /// <summary>
         /// Returns true for prefabs belonging to the Datacenter Servers module (Workbench, Compute/Storage/Network
         /// servers, T1-T4 components, server kits, and control motherboard). Core rack cabinet prefabs
         /// (Rack12U, KitRack12U, BlankingPlate1U) always remain enabled.

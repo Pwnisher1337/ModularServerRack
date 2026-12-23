@@ -50,6 +50,44 @@ namespace ModularServerRack.UI
         private const int OpsRdSlotCount = 2;
         private const int OpsContractRowCount = 4;
 
+        private static void SetTmp(TextMeshProUGUI lbl, string text)
+        {
+            if (lbl == null) return;
+            string s = text ?? string.Empty;
+            if (!string.Equals(lbl.text, s, StringComparison.Ordinal))
+                lbl.text = s;
+        }
+
+        private static void SetTmp(TextMeshProUGUI lbl, string text, Color col)
+        {
+            if (lbl == null) return;
+            string s = text ?? string.Empty;
+            if (!string.Equals(lbl.text, s, StringComparison.Ordinal))
+                lbl.text = s;
+            if (lbl.color != col)
+                lbl.color = col;
+        }
+
+        private static readonly Comparison<MsrRackSnapshot> RackUrgencyComparison = (a, b) =>
+        {
+            int sa = GetRackUrgencyScore(a);
+            int sb = GetRackUrgencyScore(b);
+            int cmp = sb.CompareTo(sa);
+            if (cmp != 0) return cmp;
+            cmp = b.ChassisTempC.CompareTo(a.ChassisTempC);
+            if (cmp != 0) return cmp;
+            return b.Watts.CompareTo(a.Watts);
+        };
+
+        private static readonly Comparison<MsrActiveContract> ContractUrgencyComparison = (a, b) =>
+        {
+            int ua = GetContractUrgencyScore(a);
+            int ub = GetContractUrgencyScore(b);
+            int cmp = ub.CompareTo(ua);
+            if (cmp != 0) return cmp;
+            return a.SlaHealth.CompareTo(b.SlaHealth);
+        };
+
         private sealed class KpiCardSlot
         {
             public Image AccentImg;
@@ -59,17 +97,9 @@ namespace ModularServerRack.UI
 
             public void Set(string value, string sub, Color accent, Color? valColor = null, Color? subColor = null)
             {
-                if (AccentImg != null) AccentImg.color = accent;
-                if (ValLbl != null)
-                {
-                    ValLbl.text = value ?? string.Empty;
-                    ValLbl.color = valColor ?? MsrUiTheme.TextPrimary;
-                }
-                if (SubLbl != null)
-                {
-                    SubLbl.text = sub ?? string.Empty;
-                    SubLbl.color = subColor ?? MsrUiTheme.TextSecondary;
-                }
+                if (AccentImg != null && AccentImg.color != accent) AccentImg.color = accent;
+                SetTmp(ValLbl, value, valColor ?? MsrUiTheme.TextPrimary);
+                SetTmp(SubLbl, sub, subColor ?? MsrUiTheme.TextSecondary);
             }
         }
 
@@ -104,21 +134,21 @@ namespace ModularServerRack.UI
                 Color badgeFg)
             {
                 if (Root != null && !Root.activeSelf) Root.SetActive(true);
-                if (StripeImg != null) StripeImg.color = stripeCol;
-                if (LeftLbl != null) { LeftLbl.text = leftText ?? string.Empty; LeftLbl.color = leftCol; }
+                if (StripeImg != null && StripeImg.color != stripeCol) StripeImg.color = stripeCol;
+                SetTmp(LeftLbl, leftText, leftCol);
                 if (TagRoot != null)
                 {
                     bool hasTag = !string.IsNullOrEmpty(tagText);
                     if (TagRoot.activeSelf != hasTag) TagRoot.SetActive(hasTag);
                     if (hasTag)
                     {
-                        if (TagBg != null) TagBg.color = tagBg;
-                        if (TagLbl != null) { TagLbl.text = tagText; TagLbl.color = tagFg; }
+                        if (TagBg != null && TagBg.color != tagBg) TagBg.color = tagBg;
+                        SetTmp(TagLbl, tagText, tagFg);
                     }
                 }
-                if (MidLbl != null) { MidLbl.text = midText ?? string.Empty; MidLbl.color = midCol; }
-                if (BadgeBg != null) BadgeBg.color = badgeBg;
-                if (BadgeLbl != null) { BadgeLbl.text = badgeText ?? string.Empty; BadgeLbl.color = badgeFg; }
+                SetTmp(MidLbl, midText, midCol);
+                if (BadgeBg != null && BadgeBg.color != badgeBg) BadgeBg.color = badgeBg;
+                SetTmp(BadgeLbl, badgeText, badgeFg);
             }
         }
 
@@ -132,8 +162,8 @@ namespace ModularServerRack.UI
             public void Set(float frac01, Color barCol, string pctText, string detailText, Color? detailCol = null)
             {
                 MsrUiBuilder.SetProgressBarFill(FillImg, frac01, barCol);
-                if (PctLbl != null) { PctLbl.text = pctText; PctLbl.color = barCol; }
-                if (DetailLbl != null) { DetailLbl.text = detailText; DetailLbl.color = detailCol ?? MsrUiTheme.TextSecondary; }
+                SetTmp(PctLbl, pctText, barCol);
+                SetTmp(DetailLbl, detailText, detailCol ?? MsrUiTheme.TextSecondary);
             }
         }
 
@@ -159,13 +189,13 @@ namespace ModularServerRack.UI
                 string badgeText, Color badgeBg, Color badgeFg)
             {
                 if (Root != null && !Root.activeSelf) Root.SetActive(true);
-                if (StripeImg != null) StripeImg.color = stripeCol;
-                if (NameLbl != null) NameLbl.text = name ?? string.Empty;
-                if (LoadLbl != null) { LoadLbl.text = loadText; LoadLbl.color = loadCol; }
-                if (TempLbl != null) { TempLbl.text = tempText; TempLbl.color = tempCol; }
-                if (PowerLbl != null) PowerLbl.text = pwrText;
-                if (BadgeBg != null) BadgeBg.color = badgeBg;
-                if (BadgeLbl != null) { BadgeLbl.text = badgeText; BadgeLbl.color = badgeFg; }
+                if (StripeImg != null && StripeImg.color != stripeCol) StripeImg.color = stripeCol;
+                SetTmp(NameLbl, name);
+                SetTmp(LoadLbl, loadText, loadCol);
+                SetTmp(TempLbl, tempText, tempCol);
+                SetTmp(PowerLbl, pwrText);
+                if (BadgeBg != null && BadgeBg.color != badgeBg) BadgeBg.color = badgeBg;
+                SetTmp(BadgeLbl, badgeText, badgeFg);
             }
         }
 
@@ -185,10 +215,10 @@ namespace ModularServerRack.UI
             public void Show(string title, string right, float frac01, Color barCol, string sub, Color subCol)
             {
                 if (Root != null && !Root.activeSelf) Root.SetActive(true);
-                if (TitleLbl != null) TitleLbl.text = title ?? string.Empty;
-                if (RightLbl != null) { RightLbl.text = right ?? string.Empty; RightLbl.color = barCol; }
+                SetTmp(TitleLbl, title);
+                SetTmp(RightLbl, right, barCol);
                 MsrUiBuilder.SetProgressBarFill(FillImg, frac01, barCol);
-                if (SubLbl != null) { SubLbl.text = sub ?? string.Empty; SubLbl.color = subCol; }
+                SetTmp(SubLbl, sub, subCol);
             }
         }
 
@@ -212,12 +242,12 @@ namespace ModularServerRack.UI
                 string metricText, Color metricCol, string badgeText, Color badgeBg, Color badgeFg)
             {
                 if (Root != null && !Root.activeSelf) Root.SetActive(true);
-                if (StripeImg != null) StripeImg.color = stripeCol;
-                if (TitleLbl != null) TitleLbl.text = title ?? string.Empty;
+                if (StripeImg != null && StripeImg.color != stripeCol) StripeImg.color = stripeCol;
+                SetTmp(TitleLbl, title);
                 MsrUiBuilder.SetProgressBarFill(BarFillImg, barFrac, barCol);
-                if (MetricLbl != null) { MetricLbl.text = metricText; MetricLbl.color = metricCol; }
-                if (BadgeBg != null) BadgeBg.color = badgeBg;
-                if (BadgeLbl != null) { BadgeLbl.text = badgeText; BadgeLbl.color = badgeFg; }
+                SetTmp(MetricLbl, metricText, metricCol);
+                if (BadgeBg != null && BadgeBg.color != badgeBg) BadgeBg.color = badgeBg;
+                SetTmp(BadgeLbl, badgeText, badgeFg);
             }
         }
 
@@ -1057,6 +1087,24 @@ namespace ModularServerRack.UI
                             m.LiveWanGbps += vm.LiveWanGbps;
                         }
                     }
+
+                    // Include active contract WAN ingest/upload/offboard (excluding local LAN replica restores from WAN) and live SAN migration throughput
+                    if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading ||
+                        (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice))
+                    {
+                        float xfer = Math.Max(0f, c.LastTransferRateGBps);
+                        if (c.IsReplicaLanRestore)
+                        {
+                            m.LiveSanIoGBps += xfer * 2f; // Local Replica read + Primary write (0 WAN!)
+                        }
+                        else
+                        {
+                            m.LiveSanIoGBps += xfer;
+                            m.LiveWanGbps += xfer * 8f;
+                        }
+                    }
+                    if (c.Phase == MsrContractPhase.Migrating && c.LastMigrationRateGBps > 0.001f)
+                        m.LiveSanIoGBps += c.LastMigrationRateGBps;
                 }
             }
 
@@ -1563,22 +1611,13 @@ namespace ModularServerRack.UI
             if (_monWatchHeader != null)
             {
                 string pressStr = m.MinRackPressureKpa > 0.1f ? $" · Min {m.MinRackPressureKpa:F0} kPa" : string.Empty;
-                _monWatchHeader.text = $"RACK THERMAL WATCHLIST  ({MsrHardwareSpecs.FormatPower(snap.TotalWatts)} · Max {snap.MaxRackTempC:F0}°C{pressStr})";
+                SetTmp(_monWatchHeader, $"RACK THERMAL WATCHLIST  ({MsrHardwareSpecs.FormatPower(snap.TotalWatts)} · Max {snap.MaxRackTempC:F0}°C{pressStr})");
             }
 
             _sortedRacksScratch.Clear();
             for (int i = 0; i < snap.Racks.Count; i++)
                 _sortedRacksScratch.Add(snap.Racks[i]);
-            _sortedRacksScratch.Sort((a, b) =>
-            {
-                int sa = GetRackUrgencyScore(a);
-                int sb = GetRackUrgencyScore(b);
-                int cmp = sb.CompareTo(sa);
-                if (cmp != 0) return cmp;
-                cmp = b.ChassisTempC.CompareTo(a.ChassisTempC);
-                if (cmp != 0) return cmp;
-                return b.Watts.CompareTo(a.Watts);
-            });
+            _sortedRacksScratch.Sort(RackUrgencyComparison);
 
             int showRacks = Math.Min(_sortedRacksScratch.Count, MonitorRackRowCount);
             for (int i = 0; i < showRacks; i++)
@@ -1607,7 +1646,7 @@ namespace ModularServerRack.UI
             if (_monWatchFooter != null)
             {
                 string tunStr = m.OnlineUpTunnels > 0 ? $" · {m.OnlineUpTunnels} Tunnel UP" : string.Empty;
-                _monWatchFooter.text = $"Top {showRacks} critical/hottest of {snap.TotalRacks} rack(s) · {snap.ComputeServers}C/{snap.StorageServers}S · {m.LiveCustVms + m.LiveRdVms} Live VMs{tunStr}";
+                SetTmp(_monWatchFooter, $"Top {showRacks} critical/hottest of {snap.TotalRacks} rack(s) · {snap.ComputeServers}C/{snap.StorageServers}S · {m.LiveCustVms + m.LiveRdVms} Live VMs{tunStr}");
             }
         }
 
@@ -1651,7 +1690,7 @@ namespace ModularServerRack.UI
             if (_opsRdHeader != null)
             {
                 string rpTag = activeRd.Count > 0 ? $" · {MsrResearchEngine.FormatRp(m.TotalRdRpPerSec)}/s · {MsrResearchEngine.TotalLabRunningVms} Lab VMs" : string.Empty;
-                _opsRdHeader.text = $"LIVING R&D LAB  ({m.UnlockedRdCount}/{m.TotalRdCount} Unlocked{rpTag})";
+                SetTmp(_opsRdHeader, $"LIVING R&D LAB  ({m.UnlockedRdCount}/{m.TotalRdCount} Unlocked{rpTag})");
             }
 
             if (activeRd.Count > 0)
@@ -1695,9 +1734,9 @@ namespace ModularServerRack.UI
                     if (_opsRdAdviceText.gameObject.activeSelf != showAdv) _opsRdAdviceText.gameObject.SetActive(showAdv);
                     if (showAdv)
                     {
-                        _opsRdAdviceText.text = $"Lab Advisor: {adv}";
-                        _opsRdAdviceText.color = (activeRd[0].QueuedVms.Count > 0 || activeRd[0].ContendedVmCount > 0)
-                            ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
+                        SetTmp(_opsRdAdviceText, $"Lab Advisor: {adv}",
+                            (activeRd[0].QueuedVms.Count > 0 || activeRd[0].ContendedVmCount > 0)
+                                ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk);
                     }
                 }
             }
@@ -1709,9 +1748,9 @@ namespace ModularServerRack.UI
                 if (_opsRdEmptyText != null)
                 {
                     if (!_opsRdEmptyText.gameObject.activeSelf) _opsRdEmptyText.gameObject.SetActive(true);
-                    _opsRdEmptyText.text = m.UnlockedRdCount >= m.TotalRdCount
-                        ? "All 17 Tech Tree hardware & firmware milestones certified!"
-                        : "No active R&D project — open Research Lab to launch the next tier.";
+                    SetTmp(_opsRdEmptyText, m.UnlockedRdCount >= m.TotalRdCount
+                        ? $"All {m.TotalRdCount} Tech Tree hardware & firmware milestones certified!"
+                        : "No active R&D project — open Research Lab to launch the next tier.");
                 }
             }
 
@@ -1730,14 +1769,7 @@ namespace ModularServerRack.UI
                         _sortedContractsScratch.Add(c);
                 }
             }
-            _sortedContractsScratch.Sort((a, b) =>
-            {
-                int ua = GetContractUrgencyScore(a);
-                int ub = GetContractUrgencyScore(b);
-                int cmp = ub.CompareTo(ua);
-                if (cmp != 0) return cmp;
-                return a.SlaHealth.CompareTo(b.SlaHealth);
-            });
+            _sortedContractsScratch.Sort(ContractUrgencyComparison);
 
             if (_opsConHeader != null)
             {
@@ -1947,7 +1979,7 @@ namespace ModularServerRack.UI
                     IsCritical = false,
                     Tag = "HA SAN",
                     Title = $"{m.DegradedHaPools} HA Storage Pool(s) Degraded",
-                    Detail = "Under-replicated RF=2/RF=3 pool — restore or add 2U shelf",
+                    Detail = "Under-replicated RF=2/RF=3 zpool — restore or add 2U VDEV",
                     Badge = "HA DEGR"
                 });
             }
@@ -2132,9 +2164,9 @@ namespace ModularServerRack.UI
         {
             if (_bodyContainer != null && _bodyContainer.activeSelf) _bodyContainer.SetActive(false);
             if (_noticePanel != null && !_noticePanel.activeSelf) _noticePanel.SetActive(true);
-            if (_noticeHeaderText != null) { _noticeHeaderText.text = header; _noticeHeaderText.color = headerCol; }
-            if (_noticeBodyText != null) _noticeBodyText.text = body;
-            if (_noticeFooterText != null) _noticeFooterText.text = footer;
+            SetTmp(_noticeHeaderText, header, headerCol);
+            SetTmp(_noticeBodyText, body);
+            SetTmp(_noticeFooterText, footer);
         }
 
         private void HideNotice()
@@ -2147,14 +2179,14 @@ namespace ModularServerRack.UI
         {
             if (_secPillRoot != null && _secPillRoot.activeSelf != visible) _secPillRoot.SetActive(visible);
             if (!visible) return;
-            if (_secPillText != null) { _secPillText.text = text; _secPillText.color = fg; }
-            if (_secPillBg != null) _secPillBg.color = bg;
+            SetTmp(_secPillText, text, fg);
+            if (_secPillBg != null && _secPillBg.color != bg) _secPillBg.color = bg;
         }
 
         private void SetStatusBadge(string text, Color fg, Color bg)
         {
-            if (_statusBadgeText != null) { _statusBadgeText.text = text; _statusBadgeText.color = fg; }
-            if (_statusBadgeBg != null) _statusBadgeBg.color = bg;
+            SetTmp(_statusBadgeText, text, fg);
+            if (_statusBadgeBg != null && _statusBadgeBg.color != bg) _statusBadgeBg.color = bg;
         }
     }
 }

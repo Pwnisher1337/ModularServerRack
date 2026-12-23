@@ -168,6 +168,7 @@ namespace ModularServerRack.Simulation
         public float ActiveWanTrafficGBps;
         public float ActiveLanTrafficGBps;
         public float LiveSanReplicationLanGBps;
+        public float LiveSyncHaReplicationLanGBps;
         public bool LanShortfall => ManagedServers > 0 && ManagedServers > TotalLanMaxServers;
 
         public readonly List<long> BridgedEstablishedScopes = new List<long>(4);
@@ -241,6 +242,7 @@ namespace ModularServerRack.Simulation
             ActiveWanTrafficGBps = 0f;
             ActiveLanTrafficGBps = 0f;
             LiveSanReplicationLanGBps = 0f;
+            LiveSyncHaReplicationLanGBps = 0f;
             BridgedEstablishedScopes.Clear();
             UnitCapByRefId.Clear();
             RackPowerFeedIndexByRackId.Clear();

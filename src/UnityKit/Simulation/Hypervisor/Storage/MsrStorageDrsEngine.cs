@@ -251,6 +251,9 @@ namespace ModularServerRack.Simulation
 
                 extentsOnHot++;
                 MsrVolumeExtent ext = c.VolumeExtents[hotIdxForC];
+                // Never move an HA extent's Primary onto its own Replica1/Replica2 shelf!
+                if (ext.Replica1StorageRefId == bestDst.StorageRefId || ext.Replica2StorageRefId == bestDst.StorageRefId)
+                    continue;
                 float hotDensity = ext.ShareWeight / Math.Max(1f, hotArr.UsableTb);
                 float dstDensity = dstWeightForC / Math.Max(1f, bestDst.UsableTb);
                 if (hotDensity <= dstDensity * 1.15f)
@@ -331,7 +334,7 @@ namespace ModularServerRack.Simulation
                         ? MsrStorageVolumeScheduler.SelectJbodBayMask(bestDst, Math.Max(splitAlloc, splitLive), effThin)
                         : (byte)0xFF;
 
-                    chosenContract.VolumeExtents.Add(new MsrVolumeExtent
+                    var splitExt = new MsrVolumeExtent
                     {
                         StorageRefId = hotArr.StorageRefId,
                         BayMask = targetExt.BayMask,
@@ -341,7 +344,9 @@ namespace ModularServerRack.Simulation
                         MoveDoneGb = 0f,
                         MoveTotalGb = MsrStorageArrayMath.ComputeMoveTotalGb(splitLive),
                         IsBackgroundDrsMove = true
-                    });
+                    };
+                    MsrStorageHaHealService.CopyNonCollidingHaReplicas(targetExt, splitExt, bestDst.StorageRefId);
+                    chosenContract.VolumeExtents.Add(splitExt);
                     bestDst.HasMovingVolume = true;
                     bestDst.DrsCooldownSec = 15.0f;
                     hotArr.HasMovingVolume = true;
@@ -361,8 +366,12 @@ namespace ModularServerRack.Simulation
             List<MsrActiveContract> contracts,
             float effThin)
         {
-            int targetWidth = Math.Min(16, poolArrays.Count);
+            int targetWidth = Math.Min(MsrStoragePlacementMath.MaxPoolStripeWidth, poolArrays.Count);
             if (targetWidth < 2) return false;
+
+            float totalPoolUsableTb = 0f;
+            for (int pi = 0; pi < poolArrays.Count; pi++)
+                totalPoolUsableTb += Math.Max(0f, poolArrays[pi].UsableTb);
 
             for (int ci = 0; ci < contracts.Count; ci++)
             {
@@ -408,7 +417,16 @@ namespace ModularServerRack.Simulation
                     if (cand.HasMovingVolume || cand.IsSanFull) continue;
                     bool already = false;
                     for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
-                        if (c.VolumeExtents[ei].StorageRefId == cand.StorageRefId) { already = true; break; }
+                    {
+                        MsrVolumeExtent ex = c.VolumeExtents[ei];
+                        if (ex.StorageRefId == cand.StorageRefId ||
+                            ex.Replica1StorageRefId == cand.StorageRefId ||
+                            ex.Replica2StorageRefId == cand.StorageRefId)
+                        {
+                            already = true;
+                            break;
+                        }
+                    }
                     if (already) continue;
 
                     float freePhys = Math.Max(0f, cand.UsableTb * 0.94f - cand.LiveUsedTb);
@@ -426,8 +444,10 @@ namespace ModularServerRack.Simulation
                 if (bestUnbound == null) continue;
 
                 int nextCount = c.VolumeExtents.Count + 1;
-                float newShare = Math.Min(widestWeight * 0.5f, 1.0f / nextCount);
-                if (newShare < 0.04f) continue;
+                float capIdealShare = totalPoolUsableTb > 0.1f ? (bestUnbound.UsableTb / totalPoolUsableTb) : (1.0f / nextCount);
+                float desiredShare = Math.Max(1.0f / nextCount, capIdealShare);
+                float newShare = Math.Min(widestWeight * 0.5f, desiredShare);
+                if (newShare < 0.007f) continue;
 
                 float splitAlloc = Math.Max(0.1f, c.TotalStorageTb * newShare);
                 float splitLive = Math.Max(0.05f, c.TotalLiveStorageTb * newShare);
@@ -440,7 +460,7 @@ namespace ModularServerRack.Simulation
                     ? MsrStorageVolumeScheduler.SelectJbodBayMask(bestUnbound, Math.Max(splitAlloc, splitLive), effThin)
                     : (byte)0xFF;
 
-                c.VolumeExtents.Add(new MsrVolumeExtent
+                var widenExt = new MsrVolumeExtent
                 {
                     StorageRefId = srcExt.StorageRefId,
                     BayMask = srcExt.BayMask,
@@ -450,7 +470,9 @@ namespace ModularServerRack.Simulation
                     MoveDoneGb = 0f,
                     MoveTotalGb = MsrStorageArrayMath.ComputeMoveTotalGb(splitLive),
                     IsBackgroundDrsMove = true
-                });
+                };
+                MsrStorageHaHealService.CopyNonCollidingHaReplicas(srcExt, widenExt, bestUnbound.StorageRefId);
+                c.VolumeExtents.Add(widenExt);
                 bestUnbound.HasMovingVolume = true;
                 if (srcArr != null) srcArr.HasMovingVolume = true;
                 MsrHypervisorContext.StateRevision++;
@@ -521,6 +543,8 @@ namespace ModularServerRack.Simulation
                 MsrStorageArrayState heavyArr = MsrHypervisorContext.GetStorageArrayState(heavyExt.StorageRefId);
                 MsrStorageArrayState lightArr = MsrHypervisorContext.GetStorageArrayState(lightExt.StorageRefId);
                 if (heavyArr == null || lightArr == null || lightArr.IsSanFull) continue;
+                if (heavyExt.Replica1StorageRefId == lightArr.StorageRefId || heavyExt.Replica2StorageRefId == lightArr.StorageRefId)
+                    continue;
 
                 float idealHeavyW = heavyArr.UsableTb / sumCap;
                 float idealLightW = lightArr.UsableTb / sumCap;
@@ -529,7 +553,8 @@ namespace ModularServerRack.Simulation
                 if ((rawMaxRatio - rawMinRatio) < 0.35f)
                     continue;
                 float deltaW = Math.Min(heavyExt.ShareWeight - idealHeavyW, idealLightW - lightExt.ShareWeight) * 0.65f;
-                if (deltaW < 0.03f) continue;
+                float minDeltaW = Math.Min(0.03f, Math.Max(0.006f, 0.20f / c.VolumeExtents.Count));
+                if (deltaW < minDeltaW) continue;
 
                 float moveLive = Math.Max(0.05f, c.TotalLiveStorageTb * deltaW);
                 float moveAlloc = Math.Max(0.05f, c.TotalStorageTb * deltaW);
@@ -547,7 +572,7 @@ namespace ModularServerRack.Simulation
                 byte dstMask = lightArr.Mode == MsrRaidMode.Jbod
                     ? MsrStorageVolumeScheduler.SelectJbodBayMask(lightArr, Math.Max(moveAlloc, moveLive), effThin)
                     : (byte)0xFF;
-                c.VolumeExtents.Add(new MsrVolumeExtent
+                var eqExt = new MsrVolumeExtent
                 {
                     StorageRefId = heavyExt.StorageRefId,
                     BayMask = heavyExt.BayMask,
@@ -557,7 +582,9 @@ namespace ModularServerRack.Simulation
                     MoveDoneGb = 0f,
                     MoveTotalGb = MsrStorageArrayMath.ComputeMoveTotalGb(moveLive),
                     IsBackgroundDrsMove = true
-                });
+                };
+                MsrStorageHaHealService.CopyNonCollidingHaReplicas(heavyExt, eqExt, lightArr.StorageRefId);
+                c.VolumeExtents.Add(eqExt);
                 heavyArr.HasMovingVolume = true;
                 heavyArr.DrsCooldownSec = 15.0f;
                 lightArr.HasMovingVolume = true;
@@ -636,6 +663,7 @@ namespace ModularServerRack.Simulation
                     continue;
 
                 float peerNomIo = 0f;
+                bool peerIsReplicaOfDrainSrc = false;
                 for (int ci = 0; ci < contracts.Count; ci++)
                 {
                     MsrActiveContract c = contracts[ci];
@@ -643,10 +671,18 @@ namespace ModularServerRack.Simulation
                     for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
                     {
                         MsrVolumeExtent ext = c.VolumeExtents[ei];
+                        if (ext.StorageRefId == drainSrc.StorageRefId &&
+                            (ext.Replica1StorageRefId == peer.StorageRefId || ext.Replica2StorageRefId == peer.StorageRefId))
+                        {
+                            peerIsReplicaOfDrainSrc = true;
+                            break;
+                        }
                         if (ext.StorageRefId == peer.StorageRefId && !ext.NeedsResync)
                             peerNomIo += c.TotalStorageIoGbps * ext.ShareWeight * 0.85f;
                     }
+                    if (peerIsReplicaOfDrainSrc) break;
                 }
+                if (peerIsReplicaOfDrainSrc) continue;
                 float peerConservativeIo = Math.Max(MsrStoragePlacementMath.GetObservedArrayLiveIoGbps(peer), peerNomIo);
                 float freeVirt = MsrStorageVolumeScheduler.GetArrayFreeVirtualTb(peer, effThin);
                 float freeSafePhys = Math.Max(0f, peer.UsableTb * 0.82f - peer.LiveUsedTb);

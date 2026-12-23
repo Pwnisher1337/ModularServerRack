@@ -98,10 +98,9 @@ namespace ModularServerRack.Simulation
             if (aboveCkpt <= 0.0001f || secondsSinceLastSnapshot <= 0.01f)
                 return clampedCur;
 
-            float speed = Math.Max(0.25f, liveBatchSpeedRatio);
-            float unitsPerSec = batchTotalUnits > 0.01f && nominalBatchSeconds > 1f
-                ? (batchTotalUnits / nominalBatchSeconds) * speed
-                : speed;
+            // BatchProgressUnits advances at 1.0 WU/s * LiveBatchSpeedRatio (MsrWorkloadSlaEvaluator).
+            // During AwaitingReplicaFailover LiveBatchSpeedRatio is 0, so fall back to 1.0 WU/s nominal speed.
+            float unitsPerSec = liveBatchSpeedRatio > 0.05f ? liveBatchSpeedRatio : 1.0f;
             float rollback = Math.Min(aboveCkpt, Math.Max(0f, secondsSinceLastSnapshot) * unitsPerSec);
             return Math.Max(clampedCkpt, clampedCur - rollback);
         }
@@ -305,7 +304,8 @@ namespace ModularServerRack.Simulation
             long excludeRef1,
             long excludeRef2,
             float needLiveTb,
-            Func<long, bool> isFenced = null)
+            Func<long, bool> isFenced = null,
+            long excludeRef3 = 0L)
         {
             if (poolArrays == null || poolArrays.Count == 0) return null;
 
@@ -317,18 +317,20 @@ namespace ModularServerRack.Simulation
             MsrStorageArrayState best = null;
             float bestScore = float.MinValue;
             MsrStorageArrayState fallback = null;
-            float fallbackFree = -1f;
+            float fallbackFree = 0.05f; // Never bind a new replica onto a 100%-full shelf!
 
             for (int i = 0; i < poolArrays.Count; i++)
             {
                 MsrStorageArrayState cand = poolArrays[i];
                 if (cand == null || cand.StorageRefId == 0L) continue;
-                if (cand.StorageRefId == excludeRef1 || cand.StorageRefId == excludeRef2) continue;
+                if (cand.StorageRefId == excludeRef1 || cand.StorageRefId == excludeRef2 ||
+                    (excludeRef3 != 0L && cand.StorageRefId == excludeRef3))
+                    continue;
                 if (cand.Health == MsrArrayHealth.Offline || cand.Health == MsrArrayHealth.Empty || cand.UsableTb <= 0.01f) continue;
                 if (isFenced != null && isFenced(cand.StorageRefId)) continue;
 
                 float freePhys = Math.Max(0f, cand.UsableTb * 0.96f - (cand.LiveUsedTb + cand.PendingIncomingLiveTb));
-                if (freePhys > fallbackFree)
+                if (!cand.IsSanFull && freePhys > fallbackFree)
                 {
                     fallbackFree = freePhys;
                     fallback = cand;
@@ -498,7 +500,8 @@ namespace ModularServerRack.Simulation
             bool primaryHwOkAfter,
             bool rep1HwOkAfter,
             bool rep2HwOkAfter,
-            bool detachDestroyedSlot)
+            bool detachDestroyedSlot,
+            float fullHealGb = 1f)
         {
             if (ext == null || destroyedStorageRefId == 0L) return false;
 
@@ -519,6 +522,8 @@ namespace ModularServerRack.Simulation
             bool survived = EvaluateAndPromoteSyncHealthyCopy(ext, pOk, r1Ok, r2Ok, out _);
             if (!survived)
                 return false;
+
+            float healMarkGb = Math.Max(1f, fullHealGb);
 
             // After promotion, the destroyed shelf is guaranteed to be in Replica1 or Replica2 (not Primary).
             if (ext.Replica1StorageRefId == destroyedStorageRefId &&
@@ -544,7 +549,8 @@ namespace ModularServerRack.Simulation
                 }
                 else
                 {
-                    ext.Replica1DirtyGb = Math.Max(ext.Replica1DirtyGb, 1f);
+                    ext.Replica1DirtyGb = Math.Max(ext.Replica1DirtyGb, healMarkGb);
+                    ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
                 }
             }
             else if (ext.Replica2StorageRefId == destroyedStorageRefId &&
@@ -559,7 +565,8 @@ namespace ModularServerRack.Simulation
                 }
                 else
                 {
-                    ext.Replica2DirtyGb = Math.Max(ext.Replica2DirtyGb, 1f);
+                    ext.Replica2DirtyGb = Math.Max(ext.Replica2DirtyGb, healMarkGb);
+                    ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
                 }
             }
 

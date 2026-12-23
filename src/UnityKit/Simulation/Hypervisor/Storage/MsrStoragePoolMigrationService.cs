@@ -46,8 +46,11 @@ namespace ModularServerRack.Simulation
 
             // Collect destination zpool active healthy VDEVs and scope rack IDs so multi-site clusters never collide
             var scopeRackIds = scopeId > 0L ? new HashSet<long>() : null;
+            MsrStoragePoolRedundancyMode dstRedMode = MsrHypervisorContext.GetStoragePoolRedundancyMode(scopeId, cleanGroup, dstKey);
+            int dstRf = MsrStorageHaMirrorMath.GetReplicationFactor(dstRedMode);
             int dstActiveCount = 0;
             float dstFreePhysTb = 0f;
+            float dstFreeSum = 0f, dstFreeMax1 = 0f, dstFreeMax2 = 0f;
             foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
             {
                 if (rack == null || rack.IsBeingDestroyed || rack.IsCursor) continue;
@@ -68,14 +71,22 @@ namespace ModularServerRack.Simulation
                         string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(arr.PoolName), dstKey, StringComparison.OrdinalIgnoreCase))
                     {
                         dstActiveCount++;
-                        dstFreePhysTb += Math.Max(0f, arr.UsableTb * 0.98f - (arr.LiveUsedTb + arr.PendingIncomingLiveTb));
+                        float f = Math.Max(0f, arr.UsableTb * 0.98f - (arr.LiveUsedTb + arr.PendingIncomingLiveTb));
+                        dstFreeSum += f;
+                        if (f >= dstFreeMax1) { dstFreeMax2 = dstFreeMax1; dstFreeMax1 = f; }
+                        else if (f > dstFreeMax2) { dstFreeMax2 = f; }
                     }
                 }
             }
+            dstFreePhysTb = dstRf >= 2
+                ? MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(dstFreeSum, dstFreeMax1, dstFreeMax2, dstActiveCount, dstRedMode)
+                : dstFreeSum;
 
-            if (dstActiveCount == 0)
+            if (dstActiveCount < dstRf)
             {
-                feedback = $"Cannot drain '{srcDisp}' -> '{dstDisp}': '{dstDisp}' has no active healthy VDEV shelves.";
+                feedback = dstRf >= 2
+                    ? $"Cannot migrate '{srcDisp}' -> '{dstDisp}': '{dstDisp}' ({MsrStorageHaMirrorMath.FormatRedundancyModeShort(dstRedMode)}) needs at least {dstRf} active healthy VDEVs (has {dstActiveCount})."
+                    : $"Cannot migrate '{srcDisp}' -> '{dstDisp}': '{dstDisp}' has no active healthy VDEVs.";
                 return false;
             }
 
@@ -415,6 +426,8 @@ namespace ModularServerRack.Simulation
                             ? MsrStorageVolumeScheduler.SelectJbodBayMask(dstArr, Math.Max(sliceAlloc, sliceLive), thinRatio)
                             : (byte)0xFF;
 
+                        bool keepR1 = srcE.Replica1StorageRefId != 0L && srcE.Replica1StorageRefId != dstPlan.StorageRefId;
+                        bool keepR2 = srcE.Replica2StorageRefId != 0L && srcE.Replica2StorageRefId != dstPlan.StorageRefId;
                         target.VolumeExtents.Add(new MsrVolumeExtent
                         {
                             StorageRefId = srcE.StorageRefId,
@@ -424,7 +437,16 @@ namespace ModularServerRack.Simulation
                             MovingToBayMask = dstMask,
                             MoveDoneGb = 0f,
                             MoveTotalGb = MsrStorageArrayMath.ComputeMoveTotalGb(sliceLive),
-                            IsBackgroundDrsMove = true
+                            IsBackgroundDrsMove = true,
+                            Replica1StorageRefId = keepR1 ? srcE.Replica1StorageRefId : 0L,
+                            Replica2StorageRefId = keepR2 ? srcE.Replica2StorageRefId : 0L,
+                            Replica1BayMask = keepR1 ? srcE.Replica1BayMask : (byte)0xFF,
+                            Replica2BayMask = keepR2 ? srcE.Replica2BayMask : (byte)0xFF,
+                            ReplicaFlags = (keepR1 || keepR2) ? srcE.ReplicaFlags : (byte)0,
+                            PrimaryDirtyGb = srcE.PrimaryDirtyGb,
+                            Replica1DirtyGb = keepR1 ? srcE.Replica1DirtyGb : 0f,
+                            Replica2DirtyGb = keepR2 ? srcE.Replica2DirtyGb : 0f,
+                            OutageGraceSec = srcE.OutageGraceSec
                         });
                         if (dstArr != null)
                         {
@@ -494,7 +516,7 @@ namespace ModularServerRack.Simulation
             {
                 MsrHypervisorContext.StateRevision++;
                 MsrHypervisorContext.RequestImmediateNetworkSync();
-                feedback = $"R&D Lab '{cleanGroup}' set to Auto zpool selection (stripes across all active VDEV shelves).";
+                feedback = $"R&D Lab '{cleanGroup}' set to Auto zpool selection (stripes across all active VDEVs).";
                 return true;
             }
 
@@ -544,7 +566,7 @@ namespace ModularServerRack.Simulation
             {
                 MsrHypervisorContext.StateRevision++;
                 MsrHypervisorContext.RequestImmediateNetworkSync();
-                feedback = $"R&D Lab '{cleanGroup}' pinned to '{dispPool}' (assign online VDEV shelves to '{dispPool}' to migrate).";
+                feedback = $"R&D Lab '{cleanGroup}' pinned to '{dispPool}' (enroll online VDEVs in '{dispPool}' to migrate).";
                 return true;
             }
 
@@ -627,7 +649,7 @@ namespace ModularServerRack.Simulation
                         ? MsrStorageTopologyMath.WidenJbodBayMaskForRd(dstArr, 0, Math.Max(0.5f, sliceLive), 0f)
                         : (byte)0xFF;
 
-                    extents.Add(new MsrVolumeExtent
+                    var rdSlice = new MsrVolumeExtent
                     {
                         StorageRefId = srcE.StorageRefId,
                         BayMask = srcE.BayMask,
@@ -637,7 +659,9 @@ namespace ModularServerRack.Simulation
                         MoveDoneGb = 0f,
                         MoveTotalGb = MsrStorageArrayMath.ComputeMoveTotalGb(sliceLive),
                         IsBackgroundDrsMove = true
-                    });
+                    };
+                    MsrStorageHaHealService.CopyNonCollidingHaReplicas(srcE, rdSlice, dstPlan.StorageRefId);
+                    extents.Add(rdSlice);
                     if (dstArr != null)
                     {
                         MsrStorageVolumeScheduler.ReserveIncomingMoveCapacity(dstArr, dstMask, sliceLive, sliceLive, 0f);

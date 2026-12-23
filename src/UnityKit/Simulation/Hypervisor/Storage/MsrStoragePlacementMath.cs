@@ -740,8 +740,15 @@ namespace ModularServerRack.Simulation
         }
 
         /// <summary>
+        /// Maximum number of VDEV shelves a single ZVOL can stripe across within one zpool.
+        /// Raised from 16 to 64 so large multi-rack storage pools never leave newly added or
+        /// post-maintenance shelves stuck at 0.0 TB.
+        /// </summary>
+        public const int MaxPoolStripeWidth = 64;
+
+        /// <summary>
         /// Multi-Server SAN Pool allocator supporting both:
-        ///   - <see cref="MsrPlacementPolicy.Balanced"/>: wide parallel striping across up to 16 VDEV servers in the pool
+        ///   - <see cref="MsrPlacementPolicy.Balanced"/>: wide parallel striping across up to <see cref="MaxPoolStripeWidth"/> VDEV servers in the pool
         ///     weighted by EffectiveIoGbps &amp; free TB for maximum aggregate bandwidth, 0 ms queue delay, and even SSD wear.
         ///   - <see cref="MsrPlacementPolicy.Consolidated"/>: Best-Fit packing onto already-active warm servers within the
         ///     70% zero-lag I/O envelope &amp; 85% physical TB ceiling (waking standby servers or striping across minimum K
@@ -766,11 +773,10 @@ namespace ModularServerRack.Simulation
             float reqVirt = Math.Max(0.1f, needTb);
             float reqLive = Math.Max(0f, liveTb);
             float reqSafeIo = Math.Max(0.15f, estIoGbps);
-            const int MaxPoolStripeWidth = 16;
 
             if (policy == MsrPlacementPolicy.Balanced && poolArrays.Count > 1)
             {
-                // Wide parallel stripe across all healthy non-full servers in the Pool (up to 16 VDEVs)
+                // Wide parallel stripe across all healthy non-full servers in the Pool (up to MaxPoolStripeWidth VDEVs)
                 float sumFreeVirt = 0f;
                 float sumFreePhys = 0f;
                 for (int pass = 0; pass < poolArrays.Count && dst.Count < MaxPoolStripeWidth; pass++)

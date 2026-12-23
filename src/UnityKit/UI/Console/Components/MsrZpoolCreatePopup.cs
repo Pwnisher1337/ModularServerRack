@@ -137,6 +137,8 @@ namespace ModularServerRack.UI
                         if (c.Unit.ReferenceId == id && (!c.HasHostedData || c.CanDrainAndMove))
                         {
                             _selectedRefIds.Add(id);
+                            // Always recompute sibling headroom (even when preselecting an empty shelf, since removing it reduces sibling space!)
+                            RebuildShelfCandidates(grp);
                             break;
                         }
                     }
@@ -330,7 +332,7 @@ namespace ModularServerRack.UI
                     float helpSz = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 4f);
                     MsrImGuiWidgets.TextColored(
                         MsrImGuiStyle.TextMuted,
-                        "VDEV TOPOLOGY  ·  Inherited by every 2U VDEV Shelf enrolled in this zpool");
+                        "VDEV TOPOLOGY  ·  Inherited by every 2U VDEV enrolled in this zpool");
                     ImGui.SameLine();
                     MsrImGuiWidgets.AlignRight(helpSz + padR, minGap: 8f);
                     MsrKit.HelpButton(ctx, MsrGuideTopicId.ZfsTopologies, "CreateZpoolTopo", sizeOverride: helpSz);
@@ -407,11 +409,11 @@ namespace ModularServerRack.UI
 
                     ImGui.SameLine(0f, 8f);
                     if (!haUnlocked) ImGui.BeginDisabled(true);
-                    string rf2Lbl = haUnlocked ? "HA Mirror RF=2 (50% · 2+ shelves)##ZpcRed2" : "HA Mirror RF=2 (FW T3 Locked)##ZpcRed2";
+                    string rf2Lbl = haUnlocked ? "HA Mirror RF=2 (50% · 2+ VDEVs)##ZpcRed2" : "HA Mirror RF=2 (FW T3 Locked)##ZpcRed2";
                     if (MsrImGuiWidgets.Button(rf2Lbl, _redundancyMode == MsrStoragePoolRedundancyMode.HaMirrorRf2 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark) && haUnlocked)
                         _redundancyMode = MsrStoragePoolRedundancyMode.HaMirrorRf2;
                     ImGui.SameLine(0f, 8f);
-                    string rf3Lbl = haUnlocked ? "HA Quorum RF=3 (33% · 3+ shelves)##ZpcRed3" : "HA Quorum RF=3 (FW T3 Locked)##ZpcRed3";
+                    string rf3Lbl = haUnlocked ? "HA Quorum RF=3 (33% · 3+ VDEVs)##ZpcRed3" : "HA Quorum RF=3 (FW T3 Locked)##ZpcRed3";
                     if (MsrImGuiWidgets.Button(rf3Lbl, _redundancyMode == MsrStoragePoolRedundancyMode.HaQuorumRf3 ? MsrImGuiStyle.ToneOk : MsrImGuiStyle.ToneDark) && haUnlocked)
                         _redundancyMode = MsrStoragePoolRedundancyMode.HaQuorumRf3;
                     if (!haUnlocked) ImGui.EndDisabled();
@@ -420,10 +422,10 @@ namespace ModularServerRack.UI
                     {
                         int reqRf = MsrStorageHaMirrorMath.GetReplicationFactor(_redundancyMode);
                         string haInfo = selectedCount < reqRf
-                            ? $"Requires {reqRf}+ shelves for disjoint-host mirroring (currently {selectedCount} selected). Uses {reqRf}x write I/O + cross-rack East-West LAN."
+                            ? $"Requires {reqRf}+ VDEVs for disjoint-host mirroring (currently {selectedCount} selected). Uses {reqRf}x write I/O + cross-rack East-West LAN."
                             : strandedAsymTb > 0.5f
-                                ? $"Disjoint-host usable: {MsrHardwareSpecs.FormatStorageTb(selectedEffectiveTb)} ({MsrHardwareSpecs.FormatStorageTb(strandedAsymTb)} stranded by mismatched shelf sizes — match shelf capacities for full {100 / reqRf}% efficiency)."
-                                : $"Disjoint-host usable: {MsrHardwareSpecs.FormatStorageTb(selectedEffectiveTb)} · {reqRf}x writes · place shelves in {reqRf}+ Racks on separate PWR feeds for full blackout survival!";
+                                ? $"Disjoint-host usable: {MsrHardwareSpecs.FormatStorageTb(selectedEffectiveTb)} ({MsrHardwareSpecs.FormatStorageTb(strandedAsymTb)} stranded by asymmetric VDEV capacities — match VDEV sizes for full {100 / reqRf}% efficiency)."
+                                : $"Disjoint-host usable: {MsrHardwareSpecs.FormatStorageTb(selectedEffectiveTb)} · {reqRf}x writes · place VDEVs across {reqRf}+ Racks on separate PWR feeds for full blackout survival!";
                         MsrImGuiWidgets.TextColored(
                             selectedCount < reqRf || strandedAsymTb > 0.5f ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk,
                             haInfo);
@@ -433,7 +435,7 @@ namespace ModularServerRack.UI
                     ImGui.PushTextWrapPos(ImGui.GetCursorPos().x + availW);
                     MsrImGuiWidgets.TextColored(
                         MsrImGuiStyle.TextMuted,
-                        "Empty zpools can change VDEV topology & Host Redundancy anytime; enrolled shelves format automatically (~12–29s) before hosting ZVOLs.");
+                        "Empty zpools can change VDEV topology & Host Redundancy anytime; enrolled VDEVs initialize automatically (~12–29s) before hosting ZVOLs.");
                     ImGui.PopTextWrapPos();
                 });
         }
@@ -455,7 +457,7 @@ namespace ModularServerRack.UI
                     string hdrStats = drainableCount > 0
                         ? $"{emptyCount} empty · {drainableCount} with data"
                         : $"{emptyCount} ready / {_candidates.Count} total";
-                    string shelfHdr = $"ENROLL 2U VDEV SHELVES (OPTIONAL)  ·  {hdrStats}";
+                    string shelfHdr = $"ENROLL 2U VDEVS (OPTIONAL)  ·  {hdrStats}";
                     string selAllLbl = $"Select All Empty ({emptyCount})##ZpWizSelAll";
                     string clrLbl = "Clear##ZpWizClr";
                     float rightW = MsrImGuiWidgets.MeasureButtonWidth(selAllLbl) + 6f + MsrImGuiWidgets.MeasureButtonWidth(clrLbl);
@@ -500,7 +502,7 @@ namespace ModularServerRack.UI
                     {
                         MsrImGuiWidgets.TextColored(
                             MsrImGuiStyle.TextMuted,
-                            "No 2U Storage Shelves assigned to this cluster yet — you can create the zpool now and enroll shelves later.");
+                            "No 2U VDEVs assigned to this cluster yet — you can create the zpool now and enroll VDEVs later.");
                         return;
                     }
 
@@ -510,10 +512,10 @@ namespace ModularServerRack.UI
                     float projW = Mathf.Max(
                         ImGui.CalcTextSize(projHdr).x + 16f,
                         ImGui.CalcTextSize("560 TB · ~27s").x + 16f);
-                    float stW = MsrKit.MeasureCellStatus("READY (MAINT)") + 10f;
+                    float stW = MsrKit.MeasureCellStatus("EVACUATE FIRST") + 10f;
 
                     _shelfCols[0] = MsrTableColumn.Fixed("Sel", chkW, ImGuiTableColumnFlags.NoSort);
-                    _shelfCols[1] = MsrTableColumn.Stretch("2U VDEV Shelf", 1.55f);
+                    _shelfCols[1] = MsrTableColumn.Stretch("2U VDEV", 1.55f);
                     _shelfCols[2] = MsrTableColumn.Stretch("Current zpool", 0.85f);
                     _shelfCols[3] = MsrTableColumn.Fixed("Drives", drvW);
                     _shelfCols[4] = MsrTableColumn.Fixed(projHdr, projW);
@@ -547,23 +549,23 @@ namespace ModularServerRack.UI
                                 if (c.HasHostedData && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                                 {
                                     string blkTip = c.SiblingCount == 0
-                                        ? $"Locked: '{u.DisplayName}' holds ZVOL data and has no sibling VDEVs in '{c.CurrentPoolDisplay}' — create an empty zpool first, then use 'Move data...' on '{c.CurrentPoolDisplay}'."
-                                        : $"Locked: Siblings in '{c.CurrentPoolDisplay}' only have {MsrHardwareSpecs.FormatStorageTb(c.SiblingFreeTb)} free (need {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)}) to empty this shelf.";
+                                        ? $"Locked: '{u.DisplayName}' holds ZVOL data and has no sibling VDEVs in '{c.CurrentPoolDisplay}' — create an empty zpool first, then use 'Migrate ZVOLs...' on '{c.CurrentPoolDisplay}'."
+                                        : $"Locked: Sibling VDEVs in '{c.CurrentPoolDisplay}' only have {MsrHardwareSpecs.FormatStorageTb(c.SiblingFreeTb)} free (need {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)}) to evacuate this VDEV.";
                                     MsrImGuiWidgets.SetHoverHint(blkTip, MsrHintTone.Warn, "NO ROOM");
                                 }
                             }
                             else if (c.HasHostedData && c.CanDrainAndMove && ImGui.IsItemHovered())
                             {
                                 MsrImGuiWidgets.SetHoverHint(
-                                    $"Moves {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} to the other shelves in '{c.CurrentPoolDisplay}' first, then the shelf joins this zpool.",
-                                    MsrHintTone.Info, "EMPTY FIRST");
+                                    $"Evacuates {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} onto sibling VDEVs in '{c.CurrentPoolDisplay}' first, then attaches this VDEV to the new zpool.",
+                                    MsrHintTone.Info, "EVACUATE FIRST");
                             }
 
-                            // Col 1: Shelf Name + Rack/U (cleanly truncated to cell width)
+                            // Col 1: VDEV Name + Rack/U (cleanly truncated to cell width)
                             ImGui.TableNextColumn();
                             if (MsrPaintColors.IsCustomPainted(u.PaintColorIndex))
                             {
-                                MsrPaintColors.DrawInlinePaintChipOnly(u.PaintColorIndex, "Shelf Paint");
+                                MsrPaintColors.DrawInlinePaintChipOnly(u.PaintColorIndex, "VDEV Paint");
                                 ImGui.SameLine(0f, 5f);
                             }
                             MsrKit.CellAlignText();
@@ -611,9 +613,9 @@ namespace ModularServerRack.UI
                             if (c.HasHostedData && c.CanDrainAndMove)
                             {
                                 MsrKit.CellStatusCol(
-                                    "EMPTY FIRST",
+                                    "EVACUATE FIRST",
                                     MsrImGuiStyle.AccentCyan,
-                                    $"Moves {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} to the other shelves in '{c.CurrentPoolDisplay}' first, then the shelf joins this zpool.");
+                                    $"Evacuates {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} onto sibling VDEVs in '{c.CurrentPoolDisplay}' first, then attaches this VDEV to the new zpool.");
                             }
                             else if (c.HasHostedData)
                             {
@@ -621,16 +623,16 @@ namespace ModularServerRack.UI
                                     c.SiblingCount == 0 ? "HOLDING DATA" : "NO ROOM",
                                     MsrImGuiStyle.StatusWarn,
                                     c.SiblingCount == 0
-                                        ? $"Only active VDEV in '{c.CurrentPoolDisplay}' — create an empty zpool first, then use 'Move data...' on '{c.CurrentPoolDisplay}'."
-                                        : $"Siblings in '{c.CurrentPoolDisplay}' only have {MsrHardwareSpecs.FormatStorageTb(c.SiblingFreeTb)} free (need {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)}).");
+                                        ? $"Sole active VDEV in '{c.CurrentPoolDisplay}' — create an empty zpool first, then use 'Migrate ZVOLs...' on '{c.CurrentPoolDisplay}'."
+                                        : $"Sibling VDEVs in '{c.CurrentPoolDisplay}' only have {MsrHardwareSpecs.FormatStorageTb(c.SiblingFreeTb)} free (need {MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)}).");
                             }
                             else if (u.IsInMaintenance)
                             {
-                                MsrKit.CellStatusCol("READY (MAINT)", MsrImGuiStyle.AccentCyan, "Empty shelf in Maintenance Mode — ready to move into this zpool.");
+                                MsrKit.CellStatusCol("READY (MAINT)", MsrImGuiStyle.AccentCyan, "Empty VDEV offline (maint) — ready to attach to this zpool.");
                             }
                             else
                             {
-                                MsrKit.CellStatusCol("READY", MsrImGuiStyle.StatusOk, "Empty VDEV shelf — ready to enroll immediately.");
+                                MsrKit.CellStatusCol("READY", MsrImGuiStyle.StatusOk, "Empty 2U VDEV — ready to enroll immediately.");
                             }
 
                             MsrKit.EndDataRow();
@@ -645,7 +647,7 @@ namespace ModularServerRack.UI
                         ImGui.PushTextWrapPos(ImGui.GetCursorPos().x + availW);
                         MsrImGuiWidgets.TextColored(
                             MsrImGuiStyle.TextMuted,
-                            "All shelves hold data without sibling headroom — create an empty zpool now, then use 'Move data...' on an existing zpool to migrate ZVOLs.");
+                            "All VDEVs hold live extents without sibling headroom — create an empty zpool now, then use 'Migrate ZVOLs...' on an existing zpool.");
                         ImGui.PopTextWrapPos();
                     }
                     else if (drainableCount > 0)
@@ -654,7 +656,7 @@ namespace ModularServerRack.UI
                         ImGui.PushTextWrapPos(ImGui.GetCursorPos().x + availW);
                         MsrImGuiWidgets.TextColored(
                             MsrImGuiStyle.TextMuted,
-                            "Shelves marked 'EMPTY FIRST' move their data to the other shelves in their zpool before they join.");
+                            "VDEVs marked 'EVACUATE FIRST' drain their blocks onto same-pool siblings before attaching to the new zpool.");
                         ImGui.PopTextWrapPos();
                     }
                 });

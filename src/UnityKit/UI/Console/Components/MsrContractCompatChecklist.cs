@@ -209,7 +209,7 @@ namespace ModularServerRack.UI
             string sanTargetTelemetry;
             if (grp.OnlineStorageCount <= 0)
             {
-                sanTargetTelemetry = "0 online VDEV Shelves";
+                sanTargetTelemetry = "0 online VDEVs";
             }
             else if (MsrZpoolPicker.TryFindSelectedPool(_zpoolTelemetryScratch, selectedPoolPref, out MsrZpoolOptionInfo selPool))
             {

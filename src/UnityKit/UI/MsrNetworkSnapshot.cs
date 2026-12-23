@@ -402,29 +402,64 @@ namespace ModularServerRack.UI
             return snap;
         }
 
+        private static readonly List<MsrRackSnapshot> _orderedRacksScratch = new List<MsrRackSnapshot>(16);
+        private static readonly List<string> _haPoolKeysScratch = new List<string>(8);
+
+        private sealed class ScopeRackComparer : IComparer<MsrRackSnapshot>
+        {
+            public long ScopeId;
+            public int Compare(MsrRackSnapshot a, MsrRackSnapshot b) =>
+                MsrHypervisorEngine.CompareRacks(ScopeId, a.ReferenceId, a.DisplayName, b.ReferenceId, b.DisplayName);
+        }
+
+        private sealed class ScopeMemberComparer : IComparer<MsrGroupMemberSnapshot>
+        {
+            public long ScopeId;
+            public int Compare(MsrGroupMemberSnapshot a, MsrGroupMemberSnapshot b)
+            {
+                int rc = MsrHypervisorEngine.CompareRacks(
+                    ScopeId,
+                    a.Rack != null ? a.Rack.ReferenceId : 0L, a.Rack?.DisplayName,
+                    b.Rack != null ? b.Rack.ReferenceId : 0L, b.Rack?.DisplayName);
+                if (rc != 0) return rc;
+                int slotA = a.Unit != null ? a.Unit.BottomU : 0;
+                int slotB = b.Unit != null ? b.Unit.BottomU : 0;
+                if (slotA != slotB) return slotB.CompareTo(slotA);
+                int bayA = a.Unit != null ? a.Unit.BladeBayIndex : -1;
+                int bayB = b.Unit != null ? b.Unit.BladeBayIndex : -1;
+                return bayA.CompareTo(bayB);
+            }
+        }
+
+        private sealed class RackOrderComparer : IComparer<MsrRackSnapshot>
+        {
+            public MsrSiteNetworkConfig SiteCfg;
+            public int Compare(MsrRackSnapshot a, MsrRackSnapshot b)
+            {
+                int oa = SiteCfg != null ? SiteCfg.GetRackOrderIndex(a.ReferenceId) : -1;
+                int ob = SiteCfg != null ? SiteCfg.GetRackOrderIndex(b.ReferenceId) : -1;
+                if (oa >= 0 && ob >= 0) return oa.CompareTo(ob);
+                if (oa >= 0) return -1;
+                if (ob >= 0) return 1;
+                return a.ReferenceId.CompareTo(b.ReferenceId);
+            }
+        }
+
+        private static readonly ScopeRackComparer _scopeRackComparer = new ScopeRackComparer();
+        private static readonly ScopeMemberComparer _scopeMemberComparer = new ScopeMemberComparer();
+        private static readonly RackOrderComparer _rackOrderComparer = new RackOrderComparer();
+
         internal static void SortSnapshotRacks(MsrNetworkSnapshot snap)
         {
             if (snap == null || snap.Racks.Count <= 1) return;
-            long scopeId = snap.ScopeId;
-            snap.Racks.Sort((a, b) => MsrHypervisorEngine.CompareRacks(scopeId, a.ReferenceId, a.DisplayName, b.ReferenceId, b.DisplayName));
+            _scopeRackComparer.ScopeId = snap.ScopeId;
+            snap.Racks.Sort(_scopeRackComparer);
+            _scopeMemberComparer.ScopeId = snap.ScopeId;
             for (int g = 0; g < snap.Groups.Count; g++)
             {
                 MsrGroupSnapshot grp = snap.Groups[g];
                 if (grp == null || grp.Members.Count <= 1) continue;
-                grp.Members.Sort((a, b) =>
-                {
-                    int rc = MsrHypervisorEngine.CompareRacks(
-                        scopeId,
-                        a.Rack != null ? a.Rack.ReferenceId : 0L, a.Rack?.DisplayName,
-                        b.Rack != null ? b.Rack.ReferenceId : 0L, b.Rack?.DisplayName);
-                    if (rc != 0) return rc;
-                    int slotA = a.Unit != null ? a.Unit.BottomU : 0;
-                    int slotB = b.Unit != null ? b.Unit.BottomU : 0;
-                    if (slotA != slotB) return slotB.CompareTo(slotA);
-                    int bayA = a.Unit != null ? a.Unit.BladeBayIndex : -1;
-                    int bayB = b.Unit != null ? b.Unit.BladeBayIndex : -1;
-                    return bayA.CompareTo(bayB);
-                });
+                grp.Members.Sort(_scopeMemberComparer);
             }
         }
 
@@ -1102,22 +1137,18 @@ namespace ModularServerRack.UI
                 MsrSiteNetworkConfig siteCfg = snap.ScopeId > 0L
                     ? MsrHypervisorContext.FindSiteNetworkConfig(snap.ScopeId)
                     : null;
-                var ordered = new List<MsrRackSnapshot>(snap.Racks);
-                ordered.Sort((a, b) =>
-                {
-                    int oa = siteCfg != null ? siteCfg.GetRackOrderIndex(a.ReferenceId) : -1;
-                    int ob = siteCfg != null ? siteCfg.GetRackOrderIndex(b.ReferenceId) : -1;
-                    if (oa >= 0 && ob >= 0) return oa.CompareTo(ob);
-                    if (oa >= 0) return -1;
-                    if (ob >= 0) return 1;
-                    return a.ReferenceId.CompareTo(b.ReferenceId);
-                });
+                _orderedRacksScratch.Clear();
+                for (int r = 0; r < snap.Racks.Count; r++)
+                    _orderedRacksScratch.Add(snap.Racks[r]);
+                _rackOrderComparer.SiteCfg = siteCfg;
+                _orderedRacksScratch.Sort(_rackOrderComparer);
+                _rackOrderComparer.SiteCfg = null;
 
                 _snapPowerFeedScratch.Clear();
                 int nextIdx = 1;
-                for (int i = 0; i < ordered.Count; i++)
+                for (int i = 0; i < _orderedRacksScratch.Count; i++)
                 {
-                    MsrRackSnapshot rs = ordered[i];
+                    MsrRackSnapshot rs = _orderedRacksScratch[i];
                     CableNetwork pNet = rs.RackRef != null && rs.RackRef.PowerCable != null
                         ? rs.RackRef.PowerCable.CableNetwork
                         : null;
@@ -1135,6 +1166,7 @@ namespace ModularServerRack.UI
                         rs.PowerFeedIndex = feedIdx;
                     }
                 }
+                _orderedRacksScratch.Clear();
             }
 
             for (int r = 0; r < snap.Racks.Count; r++)
@@ -1301,7 +1333,8 @@ namespace ModularServerRack.UI
                             anyHaPool = true;
                     if (anyHaPool)
                     {
-                        var poolKeys = new List<string>(4);
+                        float rawGroupOnlineStorageTb = grp.OnlineStorageTb;
+                        _haPoolKeysScratch.Clear();
                         for (int m = 0; m < grp.Members.Count; m++)
                         {
                             MsrGroupMemberSnapshot mem = grp.Members[m];
@@ -1310,14 +1343,14 @@ namespace ModularServerRack.UI
                             if (mem.Unit.MaintenanceState != MsrHostMaintenanceState.Active) continue;
                             string pk = MsrStorageArrayMath.SanitizePoolName(mem.Unit.ArrayPoolName);
                             bool exists = false;
-                            for (int j = 0; j < poolKeys.Count; j++)
-                                if (string.Equals(poolKeys[j], pk, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
-                            if (!exists) poolKeys.Add(pk);
+                            for (int j = 0; j < _haPoolKeysScratch.Count; j++)
+                                if (string.Equals(_haPoolKeysScratch[j], pk, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                            if (!exists) _haPoolKeysScratch.Add(pk);
                         }
                         float effTotalTb = 0f;
-                        for (int p = 0; p < poolKeys.Count; p++)
+                        for (int p = 0; p < _haPoolKeysScratch.Count; p++)
                         {
-                            string pk = poolKeys[p];
+                            string pk = _haPoolKeysScratch[p];
                             MsrStoragePoolRedundancyMode rMode = cfg.GetStoragePoolRedundancyMode(pk);
                             float sum = 0f, max1 = 0f, max2 = 0f;
                             int cnt = 0;
@@ -1338,6 +1371,9 @@ namespace ModularServerRack.UI
                             effTotalTb += MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(sum, max1, max2, cnt, rMode);
                         }
                         grp.OnlineStorageTb = effTotalTb;
+                        float haDiff = rawGroupOnlineStorageTb - effTotalTb;
+                        if (haDiff > 0.001f)
+                            snap.TotalStorageTb = Mathf.Max(0f, snap.TotalStorageTb - haDiff);
                     }
                 }
             }

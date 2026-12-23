@@ -1017,7 +1017,7 @@ namespace ModularServerRack.UI
                         string note = (grp != null && grp.OnlineActiveStorageCount >= 2 && hasLuns)
                                 ? "Sibling VDEVs online — Maintenance live-evacuates ZVOL stripes across the zpool."
                                 : hasLuns
-                                    ? "Sole VDEV shelf — Maintenance quiesces ZVOLs for safe SSD swap."
+                                    ? "Sole VDEV — Maintenance quiesces ZVOLs for safe SSD swap."
                                     : "0 ZVOL blocks — safe for instant Maintenance or SSD swap.";
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.TextSecondary,
@@ -1055,7 +1055,7 @@ namespace ModularServerRack.UI
 
                         MsrImGuiWidgets.Badge(badgeTxt, cardAccent);
                         ImGui.SameLine();
-                        string drainDesc = $"Evacuating ZVOL stripes to sibling VDEV shelves... {unit.MaintenanceDrainProgress01 * 100f:F0}%";
+                        string drainDesc = $"Evacuating ZVOL stripes to sibling VDEVs... {unit.MaintenanceDrainProgress01 * 100f:F0}%";
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.AccentCyan,
                             drainDesc,

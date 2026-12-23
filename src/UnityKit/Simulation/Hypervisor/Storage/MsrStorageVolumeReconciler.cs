@@ -163,8 +163,21 @@ namespace ModularServerRack.Simulation
                     out bool isHaPool, out bool haHasSyncHealthyCopy);
                 if (isHaPool && !haHasSyncHealthyCopy)
                 {
-                    anyUnreachable = true;
-                    continue;
+                    // Distinguish transient power/stale-rejoin pause on a CLEAN copy (keep waiting) from TOTAL permanent loss
+                    // of every clean copy (so a stale/dirty online replica can never deadlock an extent forever).
+                    bool anyTransientCopy = !skipGraceLoss &&
+                        ((ext.PrimaryDirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                          IsCopySlotTransientlyRecoverable(net, c.GroupName, ext.StorageRefId, ext.BayMask)) ||
+                         (ext.Replica1StorageRefId != 0L && ext.Replica1DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                          IsCopySlotTransientlyRecoverable(net, c.GroupName, ext.Replica1StorageRefId, ext.Replica1BayMask)) ||
+                         (ext.Replica2StorageRefId != 0L && ext.Replica2DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                          IsCopySlotTransientlyRecoverable(net, c.GroupName, ext.Replica2StorageRefId, ext.Replica2BayMask)));
+                    if (skipGraceLoss || anyTransientCopy)
+                    {
+                        anyUnreachable = true;
+                        continue;
+                    }
+                    // Every assigned copy is permanently faulted/missing -> fall through to mark NeedsResync & trigger Stage 2/breach!
                 }
 
                 if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr))
@@ -281,32 +294,31 @@ namespace ModularServerRack.Simulation
                 string wantSpillPool = !string.IsNullOrWhiteSpace(c.PreferredStoragePool)
                     ? MsrStorageVolumeScheduler.NormalizePoolKey(c.PreferredStoragePool)
                     : null;
-                MsrStorageVolumeScheduler.CandidateArraysScratch.Clear();
-                if (wantSpillPool != null)
+                if (wantSpillPool == null && c.VolumeExtents.Count > 0)
                 {
-                    // Strictly honor pinned zpool isolation: only spill across healthy sibling VDEVs within the same zpool!
-                    for (int i = 0; i < spillStorage.Count; i++)
-                    {
-                        if (!(spillStorage[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
-                        if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId)) continue;
-                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
-                        if (arr != null && arr.IsOnlineThisTick &&
-                            string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(arr.PoolName), wantSpillPool, StringComparison.OrdinalIgnoreCase))
-                        {
-                            MsrStorageVolumeScheduler.CandidateArraysScratch.Add(arr);
-                        }
-                    }
+                    // Keep Auto-zpool spillover strictly inside its current zpool so extents never cross redundancy modes
+                    // or accidentally spill onto a Stage 2 Backup/Replica target zpool!
+                    MsrStorageArrayState ownerArr = MsrHypervisorContext.GetStorageArrayState(c.VolumeExtents[0].StorageRefId);
+                    if (ownerArr != null)
+                        wantSpillPool = MsrStorageVolumeScheduler.NormalizePoolKey(ownerArr.PoolName);
                 }
-                else
+                MsrStorageVolumeScheduler.CandidateArraysScratch.Clear();
+                for (int i = 0; i < spillStorage.Count; i++)
                 {
-                    for (int i = 0; i < spillStorage.Count; i++)
+                    if (!(spillStorage[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                    if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId)) continue;
+                    MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                    if (arr == null || !arr.IsOnlineThisTick) continue;
+                    string candPool = MsrStorageVolumeScheduler.NormalizePoolKey(arr.PoolName);
+                    if (wantSpillPool != null)
                     {
-                        if (!(spillStorage[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
-                        if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId)) continue;
-                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
-                        if (arr != null && arr.IsOnlineThisTick)
-                            MsrStorageVolumeScheduler.CandidateArraysScratch.Add(arr);
+                        if (!string.Equals(candPool, wantSpillPool, StringComparison.OrdinalIgnoreCase)) continue;
                     }
+                    else if (MsrHypervisorContext.IsPoolReplicaTarget(net.ScopeId, c.GroupName, candPool))
+                    {
+                        continue;
+                    }
+                    MsrStorageVolumeScheduler.CandidateArraysScratch.Add(arr);
                 }
 
                 if (MsrStorageVolumeScheduler.CandidateArraysScratch.Count > 1 &&
@@ -413,13 +425,44 @@ namespace ModularServerRack.Simulation
 
             float totalAlloc = c.TotalStorageTb;
             float totalLive = c.TotalLiveStorageTb * c.MigrationFraction;
+            float dstEffThin = MsrHypervisorContext.NormalizeSanThinRatio(dstThin);
             for (int i = 0; i < c.MigrationDestExtents.Count; i++)
             {
                 MsrVolumeExtent ext = c.MigrationDestExtents[i];
+                float extAlloc = totalAlloc * ext.ShareWeight;
+                float extLive = totalLive * ext.ShareWeight;
+                MsrStorageHaHealService.ReconcileExtentHaState(
+                    ext, dstNet, c.MigratingToGroup, extAlloc, extLive, dstEffThin, isInitialBind: c.MigrationDoneGb <= 0.01f,
+                    out _, out _);
                 if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(dstNet, c.MigratingToGroup, ext.StorageRefId, out MsrStorageArrayState arr))
                     continue;
-                MsrStorageVolumeScheduler.ReserveExtentCapacity(arr, ext.BayMask, totalAlloc * ext.ShareWeight, totalLive * ext.ShareWeight, isMoving: true);
+                MsrStorageVolumeScheduler.ReserveExtentCapacity(arr, ext.BayMask, extAlloc, extLive, isMoving: true);
             }
+        }
+
+        private static bool IsCopySlotTransientlyRecoverable(
+            MsrNetworkBucket net, string grpName, long storageRefId, byte bayMask)
+        {
+            if (storageRefId == 0L) return false;
+            if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, grpName, storageRefId, out MsrStorageArrayState arr))
+            {
+                // Transiently powered off / thermal halt / cut cable / wrong group if server still exists in world!
+                return MsrHypervisorContext.StorageServerByRefId.ContainsKey(storageRefId);
+            }
+            if (MsrStorageVolumeScheduler.IsStorageQuiescedInMaintenance(storageRefId))
+                return true;
+            if (arr.Mode != MsrRaidMode.Jbod)
+                return arr.Health != MsrArrayHealth.Offline && arr.Health != MsrArrayHealth.Empty;
+
+            byte activeMask = MsrStorageTopologyMath.GetActiveMemberBayMask(arr);
+            if (activeMask == 0 || (bayMask & activeMask) == 0) return false;
+            for (int b = 0; b < 8; b++)
+            {
+                if ((bayMask & (1 << b)) == 0) continue;
+                MsrBayRole role = arr.BayRoles[b];
+                if (role == MsrBayRole.Failed || role == MsrBayRole.Empty) return false;
+            }
+            return true;
         }
 
         private static void ReconcileRdVolumes(MsrNetworkBucket net, string grpName, string scopedKey, float rdUsedTb)
@@ -455,6 +498,31 @@ namespace ModularServerRack.Simulation
             for (int i = extents.Count - 1; i >= 0; i--)
             {
                 MsrVolumeExtent ext = extents[i];
+
+                // Stage 3 Multi-Host HA for R&D Lab volumes: promote SyncHealthy peer, bind replicas & reserve replica capacity
+                float preRdTb = rdUsedTb * ext.ShareWeight;
+                MsrStorageHaHealService.ReconcileExtentHaState(
+                    ext, net, grpName, preRdTb, preRdTb, 1.0f, isInitialBind: false,
+                    out bool rdIsHa, out bool rdHasSyncHealthy);
+                if (rdIsHa && !rdHasSyncHealthy)
+                {
+                    bool anyTransient = skipGraceLoss ||
+                        (ext.PrimaryDirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                         IsCopySlotTransientlyRecoverable(net, grpName, ext.StorageRefId, ext.BayMask)) ||
+                        (ext.Replica1StorageRefId != 0L && ext.Replica1DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                         IsCopySlotTransientlyRecoverable(net, grpName, ext.Replica1StorageRefId, ext.Replica1BayMask)) ||
+                        (ext.Replica2StorageRefId != 0L && ext.Replica2DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                         IsCopySlotTransientlyRecoverable(net, grpName, ext.Replica2StorageRefId, ext.Replica2BayMask));
+                    if (anyTransient)
+                    {
+                        anyTransientUnreachable = true;
+                        continue;
+                    }
+                    lostWeight += ext.ShareWeight;
+                    extents.RemoveAt(i);
+                    continue;
+                }
+
                 if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, grpName, ext.StorageRefId, out MsrStorageArrayState arr))
                 {
                     // Distinguish transiently powered-off rack in this group from permanently destroyed/reassigned storage server

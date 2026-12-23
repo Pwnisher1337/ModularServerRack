@@ -107,6 +107,9 @@ namespace ModularServerRack.UI
             return true;
         }
 
+        private static readonly Dictionary<long, MsrWirelessEndpoint> _bestByKeyScratch = new Dictionary<long, MsrWirelessEndpoint>(8);
+        private static readonly Comparison<MsrWirelessEndpoint> DistanceComparison = (a, b) => a.DistanceMeters.CompareTo(b.DistanceMeters);
+
         /// <summary>
         /// Scans all active Hot-Swap Firewall Modules seated inside online 12U Racks within maxRange meters.
         /// Hidden (Stealth) networks are omitted unless includeHidden is true (used for manual Network ID lookup).
@@ -115,7 +118,20 @@ namespace ModularServerRack.UI
             Vector3 origin, float maxRange = WirelessRangeMeters, bool includeHidden = false)
         {
             var results = new List<MsrWirelessEndpoint>();
-            var bestByKey = new Dictionary<long, MsrWirelessEndpoint>();
+            DiscoverWirelessNetworks(origin, maxRange, includeHidden, results);
+            return results;
+        }
+
+        /// <summary>
+        /// Caller-buffered zero-collection-allocation variant of <see cref="DiscoverWirelessNetworks(Vector3, float, bool)"/>
+        /// for periodic handheld Tablet/HUD scans.
+        /// </summary>
+        public static void DiscoverWirelessNetworks(
+            Vector3 origin, float maxRange, bool includeHidden, List<MsrWirelessEndpoint> results)
+        {
+            if (results == null) return;
+            results.Clear();
+            _bestByKeyScratch.Clear();
 
             foreach (MsrFirewallModuleItem fw in MsrFirewallModuleItem.ActiveModules)
             {
@@ -143,13 +159,13 @@ namespace ModularServerRack.UI
                     RackCount = CountRacksOnNetwork(dataNet, hostRack)
                 };
 
-                if (bestByKey.TryGetValue(groupKey, out MsrWirelessEndpoint existing))
+                if (_bestByKeyScratch.TryGetValue(groupKey, out MsrWirelessEndpoint existing))
                 {
                     // Prefer deterministic primary Firewall (lowest ReferenceId), keeping closest distance for signal
                     if (fw.ReferenceId < existing.Firewall.ReferenceId)
                     {
                         ep.DistanceMeters = Mathf.Min(ep.DistanceMeters, existing.DistanceMeters);
-                        bestByKey[groupKey] = ep;
+                        _bestByKeyScratch[groupKey] = ep;
                     }
                     else
                     {
@@ -158,15 +174,16 @@ namespace ModularServerRack.UI
                 }
                 else
                 {
-                    bestByKey[groupKey] = ep;
+                    _bestByKeyScratch[groupKey] = ep;
                 }
             }
 
-            foreach (var kv in bestByKey)
+            foreach (var kv in _bestByKeyScratch)
                 results.Add(kv.Value);
+            _bestByKeyScratch.Clear();
 
-            results.Sort((a, b) => a.DistanceMeters.CompareTo(b.DistanceMeters));
-            return results;
+            if (results.Count > 1)
+                results.Sort(DistanceComparison);
         }
 
         public static bool TryFindWirelessByNetworkId(

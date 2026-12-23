@@ -46,9 +46,26 @@ namespace ModularServerRack.UI
             }
         }
 
+        private sealed class IncidentSeverityComparer : IComparer<NocIncident>
+        {
+            public int Compare(NocIncident a, NocIncident b) => a.Severity.CompareTo(b.Severity);
+        }
+
+        private static readonly IncidentSeverityComparer SeverityComparer = new IncidentSeverityComparer();
+
         private const int DefaultVisibleRows = 3;
         private bool _showAll;
         private readonly List<NocIncident> _incidents = new List<NocIncident>();
+        private readonly HashSet<string> _groupsWithFullVdevScratch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _seenPoolsScratch = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private MsrNetworkSnapshot _lastSnapRef;
+        private int _lastSnapFingerprint;
+        private int _lastHypRev = -1;
+        private int _lastRdRev = -1;
+        private int _lastTrdRev = -1;
+        private int _lastContractCount = -1;
+        private long _lastAccountCredits = long.MinValue;
 
         public int TotalCount => _incidents.Count;
         public int CriticalCount { get; private set; }
@@ -60,14 +77,54 @@ namespace ModularServerRack.UI
             _incidents.Clear();
             CriticalCount = 0;
             WarningCount = 0;
+            _lastSnapRef = null;
+            _lastHypRev = -1;
+            _lastRdRev = -1;
+            _lastTrdRev = -1;
+            _lastContractCount = -1;
+            _lastAccountCredits = long.MinValue;
         }
 
         public void Collect(MsrNetworkSnapshot snap, List<MsrActiveContract> contracts)
         {
+            if (snap == null)
+            {
+                _incidents.Clear();
+                CriticalCount = 0;
+                WarningCount = 0;
+                _lastSnapRef = null;
+                return;
+            }
+
+            int snapFp = snap.StateFingerprint;
+            int hypRev = MsrHypervisorEngine.StateRevision;
+            int rdRev = MsrResearchEngine.ResearchRevision;
+            int trdRev = MsrTradingEngine.TradingRevision;
+            int cCnt = contracts != null ? contracts.Count : 0;
+            long credits = MsrHypervisorEngine.AccountCredits;
+
+            if (ReferenceEquals(snap, _lastSnapRef) &&
+                snapFp == _lastSnapFingerprint &&
+                hypRev == _lastHypRev &&
+                rdRev == _lastRdRev &&
+                trdRev == _lastTrdRev &&
+                cCnt == _lastContractCount &&
+                credits == _lastAccountCredits)
+            {
+                return;
+            }
+
+            _lastSnapRef = snap;
+            _lastSnapFingerprint = snapFp;
+            _lastHypRev = hypRev;
+            _lastRdRev = rdRev;
+            _lastTrdRev = trdRev;
+            _lastContractCount = cCnt;
+            _lastAccountCredits = credits;
+
             _incidents.Clear();
             CriticalCount = 0;
             WarningCount = 0;
-            if (snap == null) return;
 
             // 0. Non-Destructive Bridged Network Hold (highest priority — accidental cable touch vs explicit merge)
             if (snap.SdnDiagnostics.HasPendingBridgeMerge)
@@ -323,7 +380,7 @@ namespace ModularServerRack.UI
             }
 
             // 3b. Storage Array Faults (per-server isolation)
-            var groupsWithFullVdevIncident = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            _groupsWithFullVdevScratch.Clear();
             for (int g = 0; g < snap.Groups.Count; g++)
             {
                 MsrGroupSnapshot gs = snap.Groups[g];
@@ -341,19 +398,19 @@ namespace ModularServerRack.UI
                             IncidentSeverity.Critical,
                             "VDEV FAULTED",
                             MsrImGuiStyle.StatusErr,
-                            $"VDEV '{u.DisplayName}' ({gName}): {MsrStorageArrayMath.FormatRaidModeShort(u.ArrayMode)} shelf faulted/offline.",
+                            $"VDEV '{u.DisplayName}' ({gName}): {MsrStorageArrayMath.FormatRaidModeShort(u.ArrayMode)} VDEV faulted.",
                             "Storage",
                             c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L)));
                     }
                     else if (u.ArrayIsSanFull)
                     {
-                        groupsWithFullVdevIncident.Add(gName);
+                        _groupsWithFullVdevScratch.Add(gName);
                         float uUsable = u.ArrayUsableTb > 0.01f ? u.ArrayUsableTb : u.Specs.StorageTb;
                         Add(new NocIncident(
                             IncidentSeverity.Critical,
                             "ZPOOL FULL",
                             MsrImGuiStyle.StatusErr,
-                            $"VDEV '{u.DisplayName}' ({gName}) is 100% full ({MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(uUsable)}) — add SSDs or another 2U VDEV shelf.",
+                            $"VDEV '{u.DisplayName}' ({gName}) is 100% full ({MsrHardwareSpecs.FormatStorageTb(u.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(uUsable)}) — add SSDs or another 2U VDEV.",
                             "Storage",
                             c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L)));
                     }
@@ -372,13 +429,13 @@ namespace ModularServerRack.UI
                 }
 
                 // Stage 2 ZFS Replication stale & Stage 3 HA degraded alerts per zpool
-                var seenPools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                _seenPoolsScratch.Clear();
                 for (int mi = 0; mi < gs.Members.Count; mi++)
                 {
                     MsrUnitSnapshot u = gs.Members[mi].Unit;
                     if (u == null || u.Kind != MsrUnitKind.Storage2U) continue;
                     string pk = MsrStorageArrayMath.SanitizePoolName(u.ArrayPoolName);
-                    if (!seenPools.Add(pk)) continue;
+                    if (!_seenPoolsScratch.Add(pk)) continue;
                     string pDisp = MsrStorageArrayMath.FormatPoolDisplayName(pk);
 
                     MsrZpoolReplicationState repl = MsrHypervisorEngine.FindReplicationState(snap.ScopeId, gName, pk);
@@ -414,7 +471,7 @@ namespace ModularServerRack.UI
                                 IncidentSeverity.Warning,
                                 "HA DEGRADED",
                                 MsrImGuiStyle.StatusWarn,
-                                $"HA ZPool '{pDisp}' ({gName}) under-replicated ({onlineShelves}/{rf} online shelves for {MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)}).",
+                                $"HA zpool '{pDisp}' ({gName}) under-replicated ({onlineShelves}/{rf} online VDEVs for {MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)}).",
                                 "Storage",
                                 c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage, c.Snapshot != null ? c.Snapshot.ScopeId : 0L)));
                         }
@@ -576,7 +633,7 @@ namespace ModularServerRack.UI
                     }
                     string waitMsg = (hotStor != null && idleSibs > 0)
                         ? $"'{hotStor.DisplayName}' in '{gName}' I/O hot-spot (+{alloc.GroupSanIoDelayMs:F0} ms; {idleSibs} sibling VDEV idle in zpool) — click Rebalance in MSR-VE -> Storage."
-                        : $"Cluster '{gName}' ZFS I/O / CoW wait at +{alloc.GroupSanIoDelayMs:F0} ms — add NVMe SSDs or another 2U VDEV shelf.";
+                        : $"Cluster '{gName}' ZFS I/O / CoW wait at +{alloc.GroupSanIoDelayMs:F0} ms — add NVMe SSDs or another 2U VDEV.";
                     Add(new NocIncident(
                         IncidentSeverity.Warning,
                         "ZFS WAIT",
@@ -587,13 +644,13 @@ namespace ModularServerRack.UI
                 }
                 if (alloc.IsSanFull)
                 {
-                    if (!groupsWithFullVdevIncident.Contains(gName))
+                    if (!_groupsWithFullVdevScratch.Contains(gName))
                     {
                         Add(new NocIncident(
                             IncidentSeverity.Critical,
                             "ZPOOL FULL",
                             MsrImGuiStyle.StatusErr,
-                            $"Cluster '{gName}' physical storage at 100% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}) — contracts draining SLA; add SSDs or a 2U VDEV shelf!",
+                            $"Cluster '{gName}' physical storage at 100% ({MsrHardwareSpecs.FormatStorageTb(alloc.LiveTotalStorageTb)} / {MsrHardwareSpecs.FormatStorageTb(grp.OnlineStorageTb)}) — contracts draining SLA; add SSDs or a 2U VDEV!",
                             "Storage",
                             c => c.OpenCluster(gName, MsrVeNodeKind.ClusterStorage)));
                     }
@@ -627,7 +684,7 @@ namespace ModularServerRack.UI
                 }
             }
 
-            _incidents.Sort((a, b) => a.Severity.CompareTo(b.Severity));
+            _incidents.Sort(SeverityComparer);
         }
 
         private void Add(NocIncident incident)
@@ -732,8 +789,8 @@ namespace ModularServerRack.UI
 
             // Render compact incident rows OUTSIDE FramedCard (never nest BeginTable inside FramedCard!)
             ImGuiStylePtr st = ImGui.GetStyle();
-            float badgeW = MsrKit.MeasureCellStatus("FLOOR BREACH") + st.CellPadding.x * 2f + 4f;
-            float actColW = MsrKit.MeasureRowAction("Workloads") + st.CellPadding.x * 2f + 6f;
+            float badgeW = MsrKit.MeasureCellStatus("REPLICA FAILOVER") + st.CellPadding.x * 2f + 4f;
+            float actColW = MsrKit.MeasureRowAction("Clear Liftoff") + st.CellPadding.x * 2f + 6f;
 
             if (ImGui.BeginTable("##OvIncidentsTbl", 3, MsrKit.DataTableFlags))
             {

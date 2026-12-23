@@ -71,10 +71,12 @@ namespace ModularServerRack.Simulation
             bool wasFormatting = arr.IsVdevFormatInit;
             bool inMaint = MsrHypervisorContext.GetHostMaintenanceState(srv.ReferenceId) == MsrHostMaintenanceState.InMaintenance;
 
-            // If recovering a faulted VDEV outside Maintenance Mode, ensure any surviving extent records are
-            // flagged NeedsResync before reinitializing, and ignore stale pre-fault LiveUsedTb from earlier in the tick.
+            // If recovering a faulted VDEV outside Maintenance Mode, route through HandleServerDataLoss so Stage 3 HA
+            // survival, Stage 2 interception, and breach rules are honored cleanly without bypass.
             if (wasOffline && !inMaint)
-                MsrStorageArrayService.MarkHostedExtentsLostForServer(srv.ReferenceId);
+                MsrStorageArrayService.HandleServerDataLoss(srv.ReferenceId, srv.HostDisplayName, MsrStorageDataLossCause.VdevFaultInPlace, 0xFF);
+            else if (wasOfflineOrEmpty && inMaint)
+                MsrStorageHaHealService.MarkReplicaDirtyForShelf(srv.ReferenceId);
 
             bool ignoreStaleUsed = wasOfflineOrEmpty && !inMaint;
             float previewLiveTb = ignoreStaleUsed ? 0f : (arr.LiveUsedTb + arr.PendingIncomingLiveTb);
@@ -131,20 +133,11 @@ namespace ModularServerRack.Simulation
             for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
             {
                 MsrActiveContract ac = MsrHypervisorContext.ActiveContracts[ci];
-                var exts = ac.VolumeExtents;
-                for (int ei = 0; ei < exts.Count; ei++)
-                    if (exts[ei].StorageRefId == srv.ReferenceId) exts[ei].BayMask = targetExtentMask;
-                var migExts = ac.MigrationDestExtents;
-                for (int ei = 0; ei < migExts.Count; ei++)
-                    if (migExts[ei].StorageRefId == srv.ReferenceId) migExts[ei].BayMask = targetExtentMask;
+                UpdateExtentListBayMasksForServer(ac.VolumeExtents, srv.ReferenceId, targetExtentMask);
+                UpdateExtentListBayMasksForServer(ac.MigrationDestExtents, srv.ReferenceId, targetExtentMask);
             }
             foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
-            {
-                var rlist = kv.Value;
-                if (rlist == null) continue;
-                for (int ei = 0; ei < rlist.Count; ei++)
-                    if (rlist[ei].StorageRefId == srv.ReferenceId) rlist[ei].BayMask = targetExtentMask;
-            }
+                UpdateExtentListBayMasksForServer(kv.Value, srv.ReferenceId, targetExtentMask);
 
             if (hasLiveData && targetMode != MsrRaidMode.Jbod)
             {
@@ -175,6 +168,18 @@ namespace ModularServerRack.Simulation
             MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arr, MsrStorageArrayService.BayTierScratch, MsrStorageArrayService.BayOccScratch, MsrStorageArrayService.BayHealthyScratch);
             MsrHypervisorContext.StateRevision++;
             return true;
+        }
+
+        private static void UpdateExtentListBayMasksForServer(List<MsrVolumeExtent> extents, long serverRefId, byte targetMask)
+        {
+            if (extents == null) return;
+            for (int ei = 0; ei < extents.Count; ei++)
+            {
+                MsrVolumeExtent ext = extents[ei];
+                if (ext.StorageRefId == serverRefId) ext.BayMask = targetMask;
+                if (ext.Replica1StorageRefId == serverRefId) ext.Replica1BayMask = targetMask;
+                if (ext.Replica2StorageRefId == serverRefId) ext.Replica2BayMask = targetMask;
+            }
         }
 
         public static bool TrySetPoolVdevTopology(
@@ -312,8 +317,8 @@ namespace ModularServerRack.Simulation
             MsrHypervisorContext.RequestImmediateNetworkSync();
             string underNote = underWidthCount > 0 ? $" ({underWidthCount} under-width VDEV will auto-promote as SSDs are added)" : string.Empty;
             feedback = formatting > 0
-                ? $"Initializing {formatting} VDEV shelf(s) in '{dispPool}' as {modeLabel} ({MsrHardwareSpecs.FormatStorageTb(sumProjUsableTb)} usable once formatting completes){underNote}."
-                : $"ZFS Pool '{dispPool}' topology set to {modeLabel}{underNote}.";
+                ? $"Initializing {formatting} VDEV(s) in '{dispPool}' as {modeLabel} ({MsrHardwareSpecs.FormatStorageTb(sumProjUsableTb)} usable once initialization completes){underNote}."
+                : $"zpool '{dispPool}' topology set to {modeLabel}{underNote}.";
             return true;
         }
 

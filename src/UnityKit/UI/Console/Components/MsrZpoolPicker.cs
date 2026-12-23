@@ -160,8 +160,9 @@ namespace ModularServerRack.UI
                     int rf = MsrStorageHaMirrorMath.GetReplicationFactor(info.RedundancyMode);
                     info.UsableTb = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(
                         info.UsableTb, info.Max1UsableTb, info.Max2UsableTb, info.OnlinePopulatedVdevs, info.RedundancyMode);
-                    info.LiveUsedTb = Mathf.Max(0f, info.LiveUsedTb - info.ReplicaReservedTb) / rf + info.ReplicaReservedTb;
-                    info.AllocatedTb = Mathf.Max(0f, info.AllocatedTb - info.ReplicaReservedTb) / rf + info.ReplicaReservedTb;
+                    info.LiveUsedTb /= rf;
+                    info.AllocatedTb /= rf;
+                    info.ReplicaReservedTb /= rf;
                 }
                 info.IsStripeOnly = info.VdevMode == MsrRaidMode.Jbod;
                 dst[i] = info;
@@ -271,11 +272,18 @@ namespace ModularServerRack.UI
             bool changed = false;
             if (MsrImGuiWidgets.BeginAutoCombo(comboId, preview, minWidth: minWidth, maxWidth: maxWidth))
             {
+                bool hasNonBackup = false;
+                for (int i = 0; i < scratch.Count; i++)
+                {
+                    if (!scratch[i].IsReplicaTarget) { hasNonBackup = true; break; }
+                }
+
                 float totFreeVirtTb = 0f;
                 float totFreeIo = 0f;
                 for (int i = 0; i < scratch.Count; i++)
                 {
                     MsrZpoolOptionInfo p = scratch[i];
+                    if (hasNonBackup && p.IsReplicaTarget) continue;
                     float pFreeVirt = Mathf.Max(0f, p.UsableTb * thin - p.AllocatedTb);
                     float pFreePhys = Mathf.Max(0f, p.UsableTb - p.LiveUsedTb);
                     totFreeVirtTb += Mathf.Min(pFreeVirt, pFreePhys * thin);

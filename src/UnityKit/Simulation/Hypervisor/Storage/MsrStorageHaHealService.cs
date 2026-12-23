@@ -16,6 +16,7 @@ namespace ModularServerRack.Simulation
         private static readonly List<MsrStorageArrayState> _poolPeersScratch = new List<MsrStorageArrayState>(16);
         private static readonly List<MsrStorageArrayState> _bucketPoolArraysScratch = new List<MsrStorageArrayState>(16);
         private static readonly List<string> _bucketPoolsScratch = new List<string>(8);
+        private static readonly Func<long, bool> _isFencedPredicate = MsrStorageVolumeScheduler.IsStorageFencedForMaintenance;
 
         internal static void ResetScratchState()
         {
@@ -62,7 +63,7 @@ namespace ModularServerRack.Simulation
             // Require 0 hosted ZVOL data on the pool (matching VDEV topology reformat rule)
             if (DoesPoolHoldHostedZvolData(scopeId, cleanGroup, cleanPool))
             {
-                feedback = $"Cannot change Host Redundancy on '{dispPool}' while hosting ZVOL data — drain/move data out of '{dispPool}' first.";
+                feedback = $"Cannot change Host Redundancy on '{dispPool}' while hosting ZVOL datasets — migrate ZVOLs out of '{dispPool}' first.";
                 return false;
             }
 
@@ -105,10 +106,20 @@ namespace ModularServerRack.Simulation
             string poolKey = ResolveExtentPoolKey(ext);
             MsrStoragePoolRedundancyMode mode = MsrHypervisorContext.GetStoragePoolRedundancyMode(net.ScopeId, grpName, poolKey);
             int rf = MsrStorageHaMirrorMath.GetReplicationFactor(mode);
-            if (rf <= 1 && !ext.HasAnyReplica)
-                return true;
 
-            isHaPool = rf > 1;
+            // Enforce disjoint-host and same-pool invariants:
+            // - Moving into an RF=1 pool clears any stale replicas so old-pool shelves never stay reserved
+            // - Moving into an RF=2 pool clears any extra Replica2 slot
+            // - Never allow Primary == Replica1/2, Replica1 == Replica2, or cross-pool replica leaks
+            if (rf <= 1)
+            {
+                if (ext.HasAnyReplica)
+                    ClearAllReplicaSlots(ext);
+                return true;
+            }
+            SanitizeExtentReplicaSlots(ext, rf, poolKey);
+
+            isHaPool = true;
 
             bool pHwOk = IsSlotReachableAndHealthy(net, grpName, ext.StorageRefId, ext.BayMask, out MsrStorageArrayState pArr);
             bool r1HwOk = ext.Replica1StorageRefId != 0L &&
@@ -133,7 +144,7 @@ namespace ModularServerRack.Simulation
                 {
                     MsrStorageArrayState peer1 = MsrStorageHaMirrorMath.PickBestReplicaPeer(
                         _poolPeersScratch, net.StorageFaultDomains, ext.StorageRefId, ext.Replica2StorageRefId, extLiveTb,
-                        MsrStorageVolumeScheduler.IsStorageFencedForMaintenance);
+                        _isFencedPredicate, ext.MovingToStorageRefId);
                     if (peer1 != null)
                     {
                         ext.Replica1StorageRefId = peer1.StorageRefId;
@@ -151,7 +162,7 @@ namespace ModularServerRack.Simulation
                 {
                     MsrStorageArrayState peer2 = MsrStorageHaMirrorMath.PickBestReplicaPeer(
                         _poolPeersScratch, net.StorageFaultDomains, ext.StorageRefId, ext.Replica1StorageRefId, extLiveTb,
-                        MsrStorageVolumeScheduler.IsStorageFencedForMaintenance);
+                        _isFencedPredicate, ext.MovingToStorageRefId);
                     if (peer2 != null)
                     {
                         ext.Replica2StorageRefId = peer2.StorageRefId;
@@ -168,8 +179,8 @@ namespace ModularServerRack.Simulation
             }
 
             // Reserve replica capacities on Replica1 and Replica2 (per-bay for Stripe!)
-            ReserveReplicaSlot(net, grpName, ext.Replica1StorageRefId, ref ext.Replica1BayMask, extAllocTb, extLiveTb, effThin);
-            ReserveReplicaSlot(net, grpName, ext.Replica2StorageRefId, ref ext.Replica2BayMask, extAllocTb, extLiveTb, effThin);
+            ReserveReplicaSlot(net, grpName, ext.Replica1StorageRefId, ref ext.Replica1BayMask, ref ext.Replica1DirtyGb, ref ext.ReplicaFlags, extAllocTb, extLiveTb, effThin);
+            ReserveReplicaSlot(net, grpName, ext.Replica2StorageRefId, ref ext.Replica2BayMask, ref ext.Replica2DirtyGb, ref ext.ReplicaFlags, extAllocTb, extLiveTb, effThin);
 
             return hasSyncHealthyCopy;
         }
@@ -179,6 +190,8 @@ namespace ModularServerRack.Simulation
             string grpName,
             long replicaRefId,
             ref byte replicaBayMask,
+            ref float replicaDirtyGb,
+            ref byte replicaFlags,
             float extAllocTb,
             float extLiveTb,
             float effThin)
@@ -192,10 +205,22 @@ namespace ModularServerRack.Simulation
             if (rArr.Mode == MsrRaidMode.Jbod)
             {
                 byte activeMask = MsrStorageTopologyMath.GetActiveMemberBayMask(rArr);
-                if (activeMask != 0 && (replicaBayMask & activeMask) == 0)
-                    replicaBayMask = MsrStorageVolumeScheduler.SelectJbodBayMask(rArr, Math.Max(extAllocTb, extLiveTb), effThin);
-                else if (activeMask != 0)
-                    replicaBayMask &= activeMask;
+                if (activeMask != 0 && (replicaBayMask & activeMask) != replicaBayMask)
+                {
+                    byte prevMask = replicaBayMask;
+                    if ((replicaBayMask & activeMask) == 0)
+                        replicaBayMask = MsrStorageVolumeScheduler.SelectJbodBayMask(rArr, Math.Max(extAllocTb, extLiveTb), effThin);
+                    else
+                        replicaBayMask &= activeMask;
+
+                    // Any lost/reassigned JBOD bay means this replica is missing blocks and MUST NOT appear SyncHealthy!
+                    if (MsrHypervisorContext.WorldLoadGraceRemainingSec <= 0f && prevMask != 0 && extLiveTb > 0.01f)
+                    {
+                        float fullHeal = Math.Max(1f, MsrStorageArrayMath.ComputeMoveTotalGb(extLiveTb));
+                        if (replicaDirtyGb < fullHeal) replicaDirtyGb = fullHeal;
+                        replicaFlags |= MsrVolumeExtent.FlagHealing;
+                    }
+                }
             }
             else
             {
@@ -216,7 +241,8 @@ namespace ModularServerRack.Simulation
             MsrVolumeExtent ext,
             long destroyedStorageRefId,
             byte affectedBayMask,
-            MsrStorageDataLossCause cause)
+            MsrStorageDataLossCause cause,
+            float extLiveTb = 0f)
         {
             if (ext == null || !ext.HasAnyReplica) return false;
 
@@ -228,14 +254,66 @@ namespace ModularServerRack.Simulation
                         IsLiveServerArrayHealthy(ext.Replica2StorageRefId, ext.Replica2BayMask);
 
             bool detach = cause == MsrStorageDataLossCause.StorageHostDismantled;
+            float fullHealGb = extLiveTb > 0.001f ? MsrStorageArrayMath.ComputeMoveTotalGb(extLiveTb) : 1f;
             bool survived = MsrStorageHaMirrorMath.TrySurviveCopyDestruction(
-                ext, destroyedStorageRefId, affectedBayMask, pOk, r1Ok, r2Ok, detach);
+                ext, destroyedStorageRefId, affectedBayMask, pOk, r1Ok, r2Ok, detach, fullHealGb);
             if (survived)
             {
                 MsrHypervisorContext.StateRevision++;
                 return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Marks any HA replica slot referencing <paramref name="storageRefId"/> as requiring a full heal
+        /// (used when drives are removed/reinitialized on an InMaintenance HA shelf so blank SSDs never masquerade as SyncHealthy).
+        /// </summary>
+        internal static void MarkReplicaDirtyForShelf(long storageRefId)
+        {
+            if (storageRefId == 0L) return;
+            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
+                float totalLive = Math.Max(0.1f, c.TotalLiveStorageTb);
+                for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                {
+                    MsrVolumeExtent ext = c.VolumeExtents[ei];
+                    if (ext.NeedsResync) continue;
+                    float fullGb = MsrStorageArrayMath.ComputeMoveTotalGb(totalLive * ext.ShareWeight);
+                    if (ext.Replica1StorageRefId == storageRefId)
+                    {
+                        ext.Replica1DirtyGb = Math.Max(ext.Replica1DirtyGb, fullGb);
+                        ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
+                    }
+                    if (ext.Replica2StorageRefId == storageRefId)
+                    {
+                        ext.Replica2DirtyGb = Math.Max(ext.Replica2DirtyGb, fullGb);
+                        ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
+                    }
+                }
+            }
+            foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
+            {
+                var rlist = kv.Value;
+                if (rlist == null) continue;
+                for (int ei = 0; ei < rlist.Count; ei++)
+                {
+                    MsrVolumeExtent ext = rlist[ei];
+                    if (ext.NeedsResync) continue;
+                    if (ext.Replica1StorageRefId == storageRefId)
+                    {
+                        ext.Replica1DirtyGb = Math.Max(ext.Replica1DirtyGb, 20f);
+                        ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
+                    }
+                    if (ext.Replica2StorageRefId == storageRefId)
+                    {
+                        ext.Replica2DirtyGb = Math.Max(ext.Replica2DirtyGb, 20f);
+                        ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
+                    }
+                }
+            }
         }
 
         // =====================================================================
@@ -253,20 +331,22 @@ namespace ModularServerRack.Simulation
                 return;
 
             long primaryRack = net.StorageFaultDomains.TryGetValue(ext.StorageRefId, out var pDom) ? pDom.RackRefId : 0L;
+            MsrStorageArrayState pArr = MsrHypervisorContext.GetStorageArrayState(ext.StorageRefId);
             float writeRateGBps = dt > 0.0001f ? (shareWrittenGb / dt) : 0f;
 
             // Replica 1
             if (ext.Replica1StorageRefId != 0L)
-                ApplyReplicaWriteOrDirty(net, grpName, ext.Replica1StorageRefId, ext.Replica1BayMask, primaryRack, shareWrittenGb, writeRateGBps, extLiveGb, ref ext.Replica1DirtyGb);
+                ApplyReplicaWriteOrDirty(net, grpName, pArr, ext.Replica1StorageRefId, ext.Replica1BayMask, primaryRack, shareWrittenGb, writeRateGBps, extLiveGb, ref ext.Replica1DirtyGb);
 
             // Replica 2
             if (ext.Replica2StorageRefId != 0L)
-                ApplyReplicaWriteOrDirty(net, grpName, ext.Replica2StorageRefId, ext.Replica2BayMask, primaryRack, shareWrittenGb, writeRateGBps, extLiveGb, ref ext.Replica2DirtyGb);
+                ApplyReplicaWriteOrDirty(net, grpName, pArr, ext.Replica2StorageRefId, ext.Replica2BayMask, primaryRack, shareWrittenGb, writeRateGBps, extLiveGb, ref ext.Replica2DirtyGb);
         }
 
         private static void ApplyReplicaWriteOrDirty(
             MsrNetworkBucket net,
             string grpName,
+            MsrStorageArrayState pArr,
             long repRefId,
             byte repBayMask,
             long primaryRackRefId,
@@ -287,12 +367,15 @@ namespace ModularServerRack.Simulation
                 {
                     net.ActiveLanTrafficGBps += writeRateGBps;
                     net.LiveSanReplicationLanGBps += writeRateGBps;
+                    net.LiveSyncHaReplicationLanGBps += writeRateGBps;
+                    rArr.HadCrossRackSyncWriteThisTick = true;
+                    if (pArr != null) pArr.HadCrossRackSyncWriteThisTick = true;
                 }
             }
             else
             {
-                // Offline or still catching up: track dirty delta capped at live extent size
-                float cap = Math.Max(1f, extLiveGb);
+                // Offline or still catching up: track dirty delta capped at full-heal transfer size (ComputeMoveTotalGb)
+                float cap = Math.Max(1f, MsrStorageArrayMath.ComputeMoveTotalGb(extLiveGb / 1024f));
                 repDirtyGb = Math.Min(cap, repDirtyGb + shareWrittenGb);
             }
         }
@@ -306,6 +389,15 @@ namespace ModularServerRack.Simulation
             float dt)
         {
             if (buckets == null || dt <= 0f) return;
+
+            // Clear stale SanReplicationDelayMs on powered-off, unassigned, bridge-held, or idle shelves
+            foreach (var kv in MsrHypervisorContext.StorageArraysByRefId)
+            {
+                MsrStorageArrayState arr = kv.Value;
+                if (arr == null) continue;
+                if (!arr.IsOnlineThisTick || string.IsNullOrEmpty(arr.ActiveGroupName) || !arr.HadCrossRackSyncWriteThisTick)
+                    arr.SanReplicationDelayMs = 0f;
+            }
 
             for (int b = 0; b < buckets.Count; b++)
             {
@@ -348,25 +440,27 @@ namespace ModularServerRack.Simulation
                     }
                 }
 
-                // 3. Stamp synchronous cross-rack replication LAN latency on HA pools when LAN > 90% saturated
-                float syncLanDelayMs = net.LiveSanReplicationLanGBps > 0.001f
+                // 3. Stamp synchronous cross-rack replication LAN latency ONLY from Stage 3 synchronous cross-rack writes
+                //    onto arrays that actually participated in cross-rack sync writes this tick (carried over for next tick's Pass B/C!)
+                float syncLanDelayMs = net.LiveSyncHaReplicationLanGBps > 0.001f
                     ? MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(net.ActiveLanTrafficGBps, net.TotalLanFabricGbps)
                     : 0f;
-                if (syncLanDelayMs > 0.01f)
+                foreach (var kv in net.StorageByGroup)
                 {
-                    foreach (var kv in net.StorageByGroup)
+                    string grpName = kv.Key;
+                    var slist = kv.Value;
+                    if (slist == null) continue;
+                    for (int i = 0; i < slist.Count; i++)
                     {
-                        string grpName = kv.Key;
-                        var slist = kv.Value;
-                        if (slist == null) continue;
-                        for (int i = 0; i < slist.Count; i++)
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(slist[i].HostRefId);
+                        if (arr == null) continue;
+                        if (!arr.IsOnlineThisTick || syncLanDelayMs <= 0.01f || !arr.HadCrossRackSyncWriteThisTick)
                         {
-                            MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(slist[i].HostRefId);
-                            if (arr == null || !arr.IsOnlineThisTick) continue;
-                            MsrStoragePoolRedundancyMode rMode = MsrHypervisorContext.GetStoragePoolRedundancyMode(net.ScopeId, grpName, arr.PoolName);
-                            if (rMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
-                                arr.SanReplicationDelayMs = syncLanDelayMs;
+                            arr.SanReplicationDelayMs = 0f;
+                            continue;
                         }
+                        MsrStoragePoolRedundancyMode rMode = MsrHypervisorContext.GetStoragePoolRedundancyMode(net.ScopeId, grpName, arr.PoolName);
+                        arr.SanReplicationDelayMs = rMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs ? syncLanDelayMs : 0f;
                     }
                 }
             }
@@ -405,16 +499,18 @@ namespace ModularServerRack.Simulation
             // Cross-peer auto re-replication once OutageGraceSec >= 30 s (or draining slot)
             bool r1Draining = ext.Replica1StorageRefId != 0L && MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(ext.Replica1StorageRefId);
             bool r2Draining = ext.Replica2StorageRefId != 0L && MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(ext.Replica2StorageRefId);
+            bool graceExpired = ext.OutageGraceSec >= MsrStorageHaMirrorMath.HaOutageGraceSec;
+            bool needR1Rebind = rf >= 2 && (ext.Replica1StorageRefId == 0L || r1Draining || (!r1Ok && graceExpired));
+            bool needR2Rebind = rf >= 3 && (ext.Replica2StorageRefId == 0L || r2Draining || (!r2Ok && graceExpired));
 
-            if ((rf >= 2 && (ext.Replica1StorageRefId == 0L || r1Draining || (!r1Ok && ext.OutageGraceSec >= MsrStorageHaMirrorMath.HaOutageGraceSec))) ||
-                (rf >= 3 && (ext.Replica2StorageRefId == 0L || r2Draining || (!r2Ok && ext.OutageGraceSec >= MsrStorageHaMirrorMath.HaOutageGraceSec))))
+            if (needR1Rebind || needR2Rebind)
             {
                 CollectHealthyPoolPeersInBucket(net, grpName, poolKey, _poolPeersScratch);
-                if (rf >= 2 && (ext.Replica1StorageRefId == 0L || r1Draining || (!r1Ok && ext.OutageGraceSec >= MsrStorageHaMirrorMath.HaOutageGraceSec)))
+                if (needR1Rebind)
                 {
                     MsrStorageArrayState newPeer = MsrStorageHaMirrorMath.PickBestReplicaPeer(
                         _poolPeersScratch, net.StorageFaultDomains, ext.StorageRefId, ext.Replica2StorageRefId, extLiveTb,
-                        MsrStorageVolumeScheduler.IsStorageFencedForMaintenance);
+                        _isFencedPredicate, ext.MovingToStorageRefId);
                     if (newPeer != null && newPeer.StorageRefId != ext.Replica1StorageRefId)
                     {
                         ext.Replica1StorageRefId = newPeer.StorageRefId;
@@ -422,17 +518,17 @@ namespace ModularServerRack.Simulation
                             ? MsrStorageVolumeScheduler.SelectJbodBayMask(newPeer, Math.Max(extAllocTb, extLiveTb), effThin)
                             : (byte)0xFF;
                         ext.Replica1DirtyGb = MsrStorageArrayMath.ComputeMoveTotalGb(extLiveTb);
-                        ext.OutageGraceSec = 0f;
+                        newPeer.PendingIncomingLiveTb += extLiveTb;
                         r1Ok = true;
                         r1Arr = newPeer;
                         MsrHypervisorContext.StateRevision++;
                     }
                 }
-                if (rf >= 3 && (ext.Replica2StorageRefId == 0L || r2Draining || (!r2Ok && ext.OutageGraceSec >= MsrStorageHaMirrorMath.HaOutageGraceSec)))
+                if (needR2Rebind)
                 {
                     MsrStorageArrayState newPeer = MsrStorageHaMirrorMath.PickBestReplicaPeer(
                         _poolPeersScratch, net.StorageFaultDomains, ext.StorageRefId, ext.Replica1StorageRefId, extLiveTb,
-                        MsrStorageVolumeScheduler.IsStorageFencedForMaintenance);
+                        _isFencedPredicate, ext.MovingToStorageRefId);
                     if (newPeer != null && newPeer.StorageRefId != ext.Replica2StorageRefId)
                     {
                         ext.Replica2StorageRefId = newPeer.StorageRefId;
@@ -440,11 +536,16 @@ namespace ModularServerRack.Simulation
                             ? MsrStorageVolumeScheduler.SelectJbodBayMask(newPeer, Math.Max(extAllocTb, extLiveTb), effThin)
                             : (byte)0xFF;
                         ext.Replica2DirtyGb = MsrStorageArrayMath.ComputeMoveTotalGb(extLiveTb);
-                        ext.OutageGraceSec = 0f;
+                        newPeer.PendingIncomingLiveTb += extLiveTb;
                         r2Ok = true;
                         r2Arr = newPeer;
                         MsrHypervisorContext.StateRevision++;
                     }
+                }
+                if ((rf < 2 || (ext.Replica1StorageRefId != 0L && r1Ok)) &&
+                    (rf < 3 || (ext.Replica2StorageRefId != 0L && r2Ok)))
+                {
+                    ext.OutageGraceSec = 0f;
                 }
             }
 
@@ -484,8 +585,10 @@ namespace ModularServerRack.Simulation
             bool crossRack = srcRack != 0L && dstRack != 0L && srcRack != dstRack;
             if (crossRack)
             {
-                float lanCapGBps = Math.Max(2.5f, net.TotalLanFabricGbps / 8f);
-                float freeLanGBps = Math.Max(0.25f, lanCapGBps * 0.85f - net.ActiveLanTrafficGBps);
+                if (net.TotalLanFabricGbps <= 0.01f)
+                    return; // No online LAN switch fabric -> stall cross-rack heal cleanly
+                float lanCapGBps = net.TotalLanFabricGbps / 8f;
+                float freeLanGBps = Math.Max(0.10f, lanCapGBps * 0.85f - net.ActiveLanTrafficGBps);
                 rateGBps = Math.Min(rateGBps, freeLanGBps);
             }
 
@@ -529,18 +632,72 @@ namespace ModularServerRack.Simulation
             int rf = MsrStorageHaMirrorMath.GetReplicationFactor(mode);
             if (rf <= 1) return false;
 
-            // Count healthy unfenced sibling shelves in this HA pool
+            // Count healthy unfenced sibling shelves in this HA pool (O(R) via resolved bucket/cable network)
+            int activePeers = CountActiveUnfencedHaPeers(scopeId, groupName, poolKey, storageRefId);
+            if (activePeers == 0)
+                return false; // Cannot enter maintenance on the last online shelf in an HA pool without losing quorum
+
+            // Promote any Primary extents (Contracts + R&D) on this shelf to their SyncHealthy replica immediately (0.0 s downtime!)
+            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+            {
+                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
+                PromotePrimaryOffShelfInList(c.VolumeExtents, storageRefId);
+            }
+            foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
+                PromotePrimaryOffShelfInList(kv.Value, storageRefId);
+
+            // If pool only has RF shelves total (activePeers < rf), allow parking the replica copy in degraded Maintenance (1/2)
+            // while the surviving peer serves 100% of live traffic with 0 downtime!
+            allowDegradedPark = activePeers < rf;
+            return true;
+        }
+
+        private static void PromotePrimaryOffShelfInList(List<MsrVolumeExtent> extents, long storageRefId)
+        {
+            if (extents == null) return;
+            for (int ei = 0; ei < extents.Count; ei++)
+            {
+                MsrVolumeExtent ext = extents[ei];
+                if (ext.StorageRefId != storageRefId || !ext.HasAnyReplica) continue;
+                bool r1Ok = ext.Replica1StorageRefId != 0L && IsLiveServerArrayHealthy(ext.Replica1StorageRefId, ext.Replica1BayMask) &&
+                            ext.Replica1DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb;
+                bool r2Ok = ext.Replica2StorageRefId != 0L && IsLiveServerArrayHealthy(ext.Replica2StorageRefId, ext.Replica2BayMask) &&
+                            ext.Replica2DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb;
+                if (r1Ok) MsrStorageHaMirrorMath.SwapPrimaryWithReplica1(ext);
+                else if (r2Ok) MsrStorageHaMirrorMath.SwapPrimaryWithReplica2(ext);
+            }
+        }
+
+        internal static int CountActiveUnfencedHaPeers(long scopeId, string groupName, string poolKey, long excludeRefId)
+        {
             int activePeers = 0;
+            MsrNetworkBucket bucket = FindBucketByScopeId(scopeId);
+            if (bucket != null && bucket.StorageByGroup.TryGetValue(groupName, out var slist) && slist != null)
+            {
+                for (int i = 0; i < slist.Count; i++)
+                {
+                    if (!(slist[i] is MsrStorageServer srv) || srv.IsBeingDestroyed || srv.ReferenceId == excludeRefId) continue;
+                    if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId)) continue;
+                    MsrStorageArrayState pArr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                    if (pArr != null && pArr.IsOnlineThisTick && pArr.Health != MsrArrayHealth.Offline && pArr.Health != MsrArrayHealth.Empty &&
+                        pArr.UsableTb > 0.01f && string.Equals(MsrStorageArrayMath.SanitizePoolName(pArr.PoolName), poolKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        activePeers++;
+                    }
+                }
+                return activePeers;
+            }
+
             foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
             {
                 if (rack == null || rack.IsBeingDestroyed || rack.IsCursor || !rack.IsEffectivelyOnline) continue;
-                long rScope = MsrHypervisorContext.GetNetworkScopeId(rack.DataCableNetwork, rack);
-                if (scopeId > 0L && rScope != scopeId) continue;
+                if (scopeId > 0L && MsrHypervisorContext.GetNetworkScopeId(rack.DataCableNetwork, rack) != scopeId) continue;
                 var structs = rack.RailBoard?.Structures;
                 if (structs == null) continue;
                 for (int i = 0; i < structs.Count; i++)
                 {
-                    if (!(structs[i] is MsrStorageServer srv) || srv.IsBeingDestroyed || srv.ReferenceId == storageRefId) continue;
+                    if (!(structs[i] is MsrStorageServer srv) || srv.IsBeingDestroyed || srv.ReferenceId == excludeRefId) continue;
                     if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId)) continue;
                     if (!string.Equals(MsrServerGroups.SanitizeGroupName(srv.GroupName), groupName, StringComparison.OrdinalIgnoreCase)) continue;
                     MsrStorageArrayState pArr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
@@ -549,38 +706,189 @@ namespace ModularServerRack.Simulation
                         activePeers++;
                 }
             }
+            return activePeers;
+        }
 
-            if (activePeers == 0)
-                return false; // Cannot enter maintenance on the last online shelf in an HA pool without losing quorum
-
-            // Promote any Primary extents on this shelf to their SyncHealthy replica immediately (0.0 s downtime!)
-            for (int ci = 0; ci < MsrHypervisorContext.ActiveContracts.Count; ci++)
+        internal static MsrNetworkBucket FindBucketByScopeId(long scopeId)
+        {
+            if (scopeId <= 0L) return null;
+            var buckets = MsrHypervisorNetworkTopology.LastBuckets;
+            if (buckets == null) return null;
+            for (int i = 0; i < buckets.Count; i++)
             {
-                MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
+                if (buckets[i] != null && buckets[i].ScopeId == scopeId)
+                    return buckets[i];
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Immediately rebinds any Stage 3 HA Replica1/Replica2 copies off a draining shelf onto healthy unfenced
+        /// peers (so Pass A Drain &amp; Move completion does not abort before Pass D runs!).
+        /// Returns how many replica slots were rebound off <paramref name="drainingRefId"/>.
+        /// </summary>
+        public static int TryRebindDrainingHaReplicasOffShelf(long drainingRefId)
+        {
+            MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(drainingRefId);
+            if (arr == null || string.IsNullOrEmpty(arr.ActiveGroupName)) return 0;
+
+            string grpName = arr.ActiveGroupName;
+            string poolKey = MsrStorageArrayMath.SanitizePoolName(arr.PoolName);
+            MsrNetworkBucket net = null;
+            var buckets = MsrHypervisorNetworkTopology.LastBuckets;
+            if (buckets != null)
+            {
+                for (int b = 0; b < buckets.Count; b++)
+                {
+                    MsrNetworkBucket cand = buckets[b];
+                    if (cand != null && !cand.HasPendingBridgeMerge &&
+                        MsrStorageVolumeScheduler.IsStorageReachableInGroup(cand, grpName, drainingRefId, out _))
+                    {
+                        net = cand;
+                        break;
+                    }
+                }
+            }
+            if (net == null) return 0;
+
+            MsrStoragePoolRedundancyMode mode = MsrHypervisorContext.GetStoragePoolRedundancyMode(net.ScopeId, grpName, poolKey);
+            int rf = MsrStorageHaMirrorMath.GetReplicationFactor(mode);
+            if (rf <= 1) return 0;
+
+            CollectHealthyPoolPeersInBucket(net, grpName, poolKey, _poolPeersScratch);
+            if (_poolPeersScratch.Count == 0) return 0;
+
+            int rebound = 0;
+            float effThin = MsrHypervisorContext.NormalizeSanThinRatio(MsrHypervisorContext.GetGroupSanThinRatio(net.ScopeId, grpName));
+
+            var contracts = MsrHypervisorContext.ActiveContracts;
+            for (int ci = 0; ci < contracts.Count; ci++)
+            {
+                MsrActiveContract c = contracts[ci];
                 if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed) continue;
+                if (!string.Equals(c.GroupName, grpName, StringComparison.OrdinalIgnoreCase)) continue;
                 for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
                 {
                     MsrVolumeExtent ext = c.VolumeExtents[ei];
-                    if (ext.StorageRefId != storageRefId || !ext.HasAnyReplica) continue;
-                    bool r1Ok = ext.Replica1StorageRefId != 0L && IsLiveServerArrayHealthy(ext.Replica1StorageRefId, ext.Replica1BayMask) &&
-                                ext.Replica1DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb;
-                    bool r2Ok = ext.Replica2StorageRefId != 0L && IsLiveServerArrayHealthy(ext.Replica2StorageRefId, ext.Replica2BayMask) &&
-                                ext.Replica2DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb;
-                    if (r1Ok) MsrStorageHaMirrorMath.SwapPrimaryWithReplica1(ext);
-                    else if (r2Ok) MsrStorageHaMirrorMath.SwapPrimaryWithReplica2(ext);
+                    if (ext.NeedsResync) continue;
+                    if (ext.Replica1StorageRefId != drainingRefId && ext.Replica2StorageRefId != drainingRefId) continue;
+                    float extAlloc = Math.Max(0.1f, c.TotalStorageTb * ext.ShareWeight);
+                    float extLive = Math.Max(0.05f, c.TotalLiveStorageTb * ext.ShareWeight);
+                    rebound += TryRebindSingleExtentReplicaOffShelf(net, ext, drainingRefId, extAlloc, extLive, effThin);
                 }
             }
 
-            // If pool only has RF shelves total (activePeers < rf), allow parking the replica copy in degraded Maintenance (1/2)
-            // while the surviving peer serves 100% of live traffic with 0 downtime!
-            allowDegradedPark = activePeers < rf;
-            return true;
+            string scopedKey = MsrHypervisorContext.MakeScopedGroupKey(net.ScopeId, grpName);
+            if (!string.IsNullOrEmpty(scopedKey) &&
+                MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(scopedKey, out var rlist) &&
+                rlist != null)
+            {
+                float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(net.ScopeId, grpName);
+                for (int ei = 0; ei < rlist.Count; ei++)
+                {
+                    MsrVolumeExtent ext = rlist[ei];
+                    if (ext.NeedsResync) continue;
+                    if (ext.Replica1StorageRefId != drainingRefId && ext.Replica2StorageRefId != drainingRefId) continue;
+                    float extTb = Math.Max(0.1f, rdTb * ext.ShareWeight);
+                    rebound += TryRebindSingleExtentReplicaOffShelf(net, ext, drainingRefId, extTb, extTb, 1.0f);
+                }
+            }
+
+            if (rebound > 0)
+                MsrHypervisorContext.StateRevision++;
+            return rebound;
+        }
+
+        private static int TryRebindSingleExtentReplicaOffShelf(
+            MsrNetworkBucket net,
+            MsrVolumeExtent ext,
+            long drainingRefId,
+            float extAllocTb,
+            float extLiveTb,
+            float effThin)
+        {
+            int count = 0;
+            if (ext.Replica1StorageRefId == drainingRefId)
+            {
+                MsrStorageArrayState newPeer = MsrStorageHaMirrorMath.PickBestReplicaPeer(
+                    _poolPeersScratch, net.StorageFaultDomains, ext.StorageRefId, ext.Replica2StorageRefId, extLiveTb,
+                    _isFencedPredicate, ext.MovingToStorageRefId);
+                if (newPeer != null && newPeer.StorageRefId != drainingRefId)
+                {
+                    ext.Replica1StorageRefId = newPeer.StorageRefId;
+                    ext.Replica1BayMask = newPeer.Mode == MsrRaidMode.Jbod
+                        ? MsrStorageVolumeScheduler.SelectJbodBayMask(newPeer, Math.Max(extAllocTb, extLiveTb), effThin)
+                        : (byte)0xFF;
+                    ext.Replica1DirtyGb = MsrStorageArrayMath.ComputeMoveTotalGb(extLiveTb);
+                    ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
+                    newPeer.PendingIncomingLiveTb += extLiveTb;
+                    count++;
+                }
+            }
+            if (ext.Replica2StorageRefId == drainingRefId)
+            {
+                MsrStorageArrayState newPeer = MsrStorageHaMirrorMath.PickBestReplicaPeer(
+                    _poolPeersScratch, net.StorageFaultDomains, ext.StorageRefId, ext.Replica1StorageRefId, extLiveTb,
+                    _isFencedPredicate, ext.MovingToStorageRefId);
+                if (newPeer != null && newPeer.StorageRefId != drainingRefId)
+                {
+                    ext.Replica2StorageRefId = newPeer.StorageRefId;
+                    ext.Replica2BayMask = newPeer.Mode == MsrRaidMode.Jbod
+                        ? MsrStorageVolumeScheduler.SelectJbodBayMask(newPeer, Math.Max(extAllocTb, extLiveTb), effThin)
+                        : (byte)0xFF;
+                    ext.Replica2DirtyGb = MsrStorageArrayMath.ComputeMoveTotalGb(extLiveTb);
+                    ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
+                    newPeer.PendingIncomingLiveTb += extLiveTb;
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Copies non-colliding Stage 3 HA replica metadata from a source extent onto a newly split moving slice
+        /// so DRS / vMotion / pool-drain splits preserve existing mirror copies instead of triggering redundant full heals.
+        /// </summary>
+        public static void CopyNonCollidingHaReplicas(MsrVolumeExtent src, MsrVolumeExtent dst, long destStorageRefId)
+        {
+            if (src == null || dst == null || !src.HasAnyReplica) return;
+            long r1 = src.Replica1StorageRefId;
+            byte r1Mask = src.Replica1BayMask;
+            float r1Dirty = src.Replica1DirtyGb;
+            if (r1 == dst.StorageRefId || (destStorageRefId != 0L && r1 == destStorageRefId))
+            {
+                r1 = 0L; r1Mask = 0xFF; r1Dirty = 0f;
+            }
+
+            long r2 = src.Replica2StorageRefId;
+            byte r2Mask = src.Replica2BayMask;
+            float r2Dirty = src.Replica2DirtyGb;
+            if (r2 == dst.StorageRefId || r2 == r1 || (destStorageRefId != 0L && r2 == destStorageRefId))
+            {
+                r2 = 0L; r2Mask = 0xFF; r2Dirty = 0f;
+            }
+
+            if (r1 == 0L && r2 != 0L)
+            {
+                r1 = r2; r1Mask = r2Mask; r1Dirty = r2Dirty;
+                r2 = 0L; r2Mask = 0xFF; r2Dirty = 0f;
+            }
+
+            dst.Replica1StorageRefId = r1;
+            dst.Replica1BayMask = r1Mask;
+            dst.Replica1DirtyGb = r1Dirty;
+            dst.Replica2StorageRefId = r2;
+            dst.Replica2BayMask = r2Mask;
+            dst.Replica2DirtyGb = r2Dirty;
+            dst.PrimaryDirtyGb = src.PrimaryDirtyGb;
+            dst.ReplicaFlags = src.ReplicaFlags;
+            dst.OutageGraceSec = src.OutageGraceSec;
         }
 
         // =====================================================================
         // DISJOINT-HOST EFFECTIVE POOL CAPACITY ROLLUP (FOR BUCKET TOTALS)
         // =====================================================================
-        public static float ComputeGroupEffectiveStorageTbInBucket(MsrNetworkBucket net, string grpName)
+        public static float ComputeGroupEffectiveStorageTbInBucket(MsrNetworkBucket net, string grpName, bool excludeRdEvacuated = false)
         {
             if (net == null || !net.StorageByGroup.TryGetValue(grpName, out var slist) || slist == null || slist.Count == 0)
                 return 0f;
@@ -588,9 +896,12 @@ namespace ModularServerRack.Simulation
             _bucketPoolsScratch.Clear();
             for (int i = 0; i < slist.Count; i++)
             {
-                if (MsrHypervisorContext.GetHostMaintenanceState(slist[i].HostRefId) != MsrHostMaintenanceState.Active)
+                long hostId = slist[i].HostRefId;
+                if (MsrHypervisorContext.GetHostMaintenanceState(hostId) != MsrHostMaintenanceState.Active)
                     continue;
-                MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(slist[i].HostRefId);
+                MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(hostId);
+                if (excludeRdEvacuated && MsrHypervisorContext.RdEvacuatedStorageRefIds.Contains(hostId) && (arr == null || arr.HostedVolumeCount == 0))
+                    continue;
                 string pk = arr != null ? MsrStorageArrayMath.SanitizePoolName(arr.PoolName) : string.Empty;
                 bool found = false;
                 for (int j = 0; j < _bucketPoolsScratch.Count; j++)
@@ -609,12 +920,15 @@ namespace ModularServerRack.Simulation
                 int cnt = 0;
                 for (int i = 0; i < slist.Count; i++)
                 {
-                    if (MsrHypervisorContext.GetHostMaintenanceState(slist[i].HostRefId) != MsrHostMaintenanceState.Active)
+                    long hostId = slist[i].HostRefId;
+                    if (MsrHypervisorContext.GetHostMaintenanceState(hostId) != MsrHostMaintenanceState.Active)
                         continue;
-                    MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(slist[i].HostRefId);
+                    MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(hostId);
+                    if (excludeRdEvacuated && MsrHypervisorContext.RdEvacuatedStorageRefIds.Contains(hostId) && (arr == null || arr.HostedVolumeCount == 0))
+                        continue;
                     string apk = arr != null ? MsrStorageArrayMath.SanitizePoolName(arr.PoolName) : string.Empty;
                     if (!string.Equals(apk, pk, StringComparison.OrdinalIgnoreCase)) continue;
-                    float tb = net.UnitCapByRefId.TryGetValue(slist[i].HostRefId, out var cap) ? cap.StorageTb : 0f;
+                    float tb = net.UnitCapByRefId.TryGetValue(hostId, out var cap) ? cap.StorageTb : 0f;
                     if (tb <= 0.0001f) continue;
                     cnt++;
                     sum += tb;
@@ -629,11 +943,76 @@ namespace ModularServerRack.Simulation
         // =====================================================================
         // INTERNAL HELPERS
         // =====================================================================
+        private static void ClearAllReplicaSlots(MsrVolumeExtent ext)
+        {
+            ext.Replica1StorageRefId = 0L;
+            ext.Replica2StorageRefId = 0L;
+            ext.Replica1BayMask = 0xFF;
+            ext.Replica2BayMask = 0xFF;
+            ext.ReplicaFlags = 0;
+            ext.PrimaryDirtyGb = 0f;
+            ext.Replica1DirtyGb = 0f;
+            ext.Replica2DirtyGb = 0f;
+            ext.OutageGraceSec = 0f;
+        }
+
+        private static void SanitizeExtentReplicaSlots(MsrVolumeExtent ext, int rf, string primaryPoolKey)
+        {
+            if (ext.Replica1StorageRefId != 0L)
+            {
+                bool invalid = ext.Replica1StorageRefId == ext.StorageRefId;
+                if (!invalid)
+                {
+                    MsrStorageArrayState r1 = MsrHypervisorContext.GetStorageArrayState(ext.Replica1StorageRefId);
+                    if (r1 != null && !string.Equals(MsrStorageArrayMath.SanitizePoolName(r1.PoolName), primaryPoolKey, StringComparison.OrdinalIgnoreCase))
+                        invalid = true;
+                }
+                if (invalid)
+                {
+                    ext.Replica1StorageRefId = 0L;
+                    ext.Replica1BayMask = 0xFF;
+                    ext.Replica1DirtyGb = 0f;
+                }
+            }
+
+            if (ext.Replica2StorageRefId != 0L)
+            {
+                bool invalid = rf < 3 ||
+                               ext.Replica2StorageRefId == ext.StorageRefId ||
+                               ext.Replica2StorageRefId == ext.Replica1StorageRefId;
+                if (!invalid)
+                {
+                    MsrStorageArrayState r2 = MsrHypervisorContext.GetStorageArrayState(ext.Replica2StorageRefId);
+                    if (r2 != null && !string.Equals(MsrStorageArrayMath.SanitizePoolName(r2.PoolName), primaryPoolKey, StringComparison.OrdinalIgnoreCase))
+                        invalid = true;
+                }
+                if (invalid)
+                {
+                    ext.Replica2StorageRefId = 0L;
+                    ext.Replica2BayMask = 0xFF;
+                    ext.Replica2DirtyGb = 0f;
+                }
+            }
+
+            // Pack Replica2 into Replica1 if Replica1 was cleared
+            if (ext.Replica1StorageRefId == 0L && ext.Replica2StorageRefId != 0L)
+            {
+                ext.Replica1StorageRefId = ext.Replica2StorageRefId;
+                ext.Replica1BayMask = ext.Replica2BayMask;
+                ext.Replica1DirtyGb = ext.Replica2DirtyGb;
+                ext.Replica2StorageRefId = 0L;
+                ext.Replica2BayMask = 0xFF;
+                ext.Replica2DirtyGb = 0f;
+            }
+        }
+
         private static bool IsSlotReachableAndHealthy(
             MsrNetworkBucket net, string grpName, long storageRefId, byte bayMask, out MsrStorageArrayState arr)
         {
             arr = null;
             if (storageRefId == 0L) return false;
+            if (MsrStorageVolumeScheduler.IsStorageQuiescedInMaintenance(storageRefId))
+                return false;
             if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, grpName, storageRefId, out arr))
                 return false;
             return MsrStorageHaMirrorMath.IsCopySlotHardwareHealthy(arr, bayMask);
@@ -642,6 +1021,8 @@ namespace ModularServerRack.Simulation
         private static bool IsLiveServerArrayHealthy(long storageRefId, byte bayMask)
         {
             if (storageRefId == 0L) return false;
+            if (MsrStorageVolumeScheduler.IsStorageQuiescedInMaintenance(storageRefId))
+                return false;
             MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(storageRefId);
             if (arr == null || !arr.IsOnlineThisTick) return false;
             return MsrStorageHaMirrorMath.IsCopySlotHardwareHealthy(arr, bayMask);
@@ -678,6 +1059,30 @@ namespace ModularServerRack.Simulation
 
         private static bool DoesPoolHoldHostedZvolData(long scopeId, string cleanGroup, string poolKey)
         {
+            MsrNetworkBucket bucket = FindBucketByScopeId(scopeId);
+            if (bucket != null)
+            {
+                for (int ri = 0; ri < bucket.Racks.Count; ri++)
+                {
+                    MsrRack12U rack = bucket.Racks[ri];
+                    if (rack == null || rack.IsBeingDestroyed || rack.IsCursor || rack.RailBoard?.Structures == null) continue;
+                    var structs = rack.RailBoard.Structures;
+                    for (int i = 0; i < structs.Count; i++)
+                    {
+                        if (!(structs[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                        if (!string.Equals(MsrServerGroups.SanitizeGroupName(srv.GroupName), cleanGroup, StringComparison.OrdinalIgnoreCase)) continue;
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                        if (arr != null &&
+                            string.Equals(MsrStorageArrayMath.SanitizePoolName(arr.PoolName), poolKey, StringComparison.OrdinalIgnoreCase) &&
+                            MsrStoragePoolService.DoesServerHoldHostedData(srv.ReferenceId, arr))
+                        {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
             foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
             {
                 if (rack == null || rack.IsBeingDestroyed || rack.IsCursor || rack.RailBoard?.Structures == null) continue;

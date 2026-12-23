@@ -214,7 +214,18 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < _activeDeliveries.Count; i++)
             {
                 MsrFreightDelivery d = _activeDeliveries[i];
-                if (d?.ActiveShuttle != null)
+                if (d == null) continue;
+                if (d.PadCenterRefId != 0L && GameManager.GameState == GameState.Running)
+                {
+                    try
+                    {
+                        LandingPadCenter pad = MsrLandingPadScanner.FindPadCenterByRefId(d.PadCenterRefId);
+                        if (pad != null && !pad.IsBeingDestroyed && pad.CurrentTradingContact == null)
+                            SetPadContactMode(pad, ContactStatus.NoContact);
+                    }
+                    catch { }
+                }
+                if (d.ActiveShuttle != null)
                 {
                     try { d.ActiveShuttle.DestroyShuttle(); } catch { }
                     d.ActiveShuttle = null;

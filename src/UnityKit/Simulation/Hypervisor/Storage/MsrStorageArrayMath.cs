@@ -32,6 +32,33 @@ namespace ModularServerRack.Simulation
 
         public static string SanitizePoolName(string raw)
         {
+            if (string.IsNullOrEmpty(raw)) return string.Empty;
+
+            // Zero-allocation fast path for already-sanitized pool names on hot 0.5 s tick loops
+            int len = raw.Length;
+            if (len <= MaxPoolNameLength && !char.IsWhiteSpace(raw[0]) && !char.IsWhiteSpace(raw[len - 1]))
+            {
+                bool dirty = false;
+                for (int i = 0; i < len; i++)
+                {
+                    char ch = raw[i];
+                    if (ch == '|' || ch == ',' || ch == '\r' || ch == '\n')
+                    {
+                        dirty = true;
+                        break;
+                    }
+                }
+                if (!dirty)
+                {
+                    if ((len == 7 && string.Equals(raw, "Default", StringComparison.OrdinalIgnoreCase)) ||
+                        (len == 12 && string.Equals(raw, "Default Pool", StringComparison.OrdinalIgnoreCase)) ||
+                        (len == 13 && string.Equals(raw, DefaultPoolLabel, StringComparison.OrdinalIgnoreCase)) ||
+                        (len == 4 && string.Equals(raw, "Auto", StringComparison.OrdinalIgnoreCase)))
+                        return string.Empty;
+                    return raw;
+                }
+            }
+
             if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
             string s = raw.Replace("|", string.Empty).Replace(",", string.Empty).Replace("\r", string.Empty).Replace("\n", string.Empty).Trim();
             if (s.Length > MaxPoolNameLength)

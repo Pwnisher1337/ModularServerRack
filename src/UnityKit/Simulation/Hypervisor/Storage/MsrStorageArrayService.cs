@@ -19,6 +19,8 @@ namespace ModularServerRack.Simulation
         internal static readonly bool[] BayHealthyScratch = new bool[8];
         internal static readonly long[] BayRefScratch = new long[8];
         internal static readonly byte[] BaySmartScratch = new byte[8];
+        private static readonly List<(long scopeId, string groupName, string poolKey)> _deferredAutoFailoverScratch =
+            new List<(long scopeId, string groupName, string poolKey)>(4);
 
         internal static void ReadServerSlots(MsrStorageServer srv, MsrStorageArrayState arr, bool forceUnityRead = false)
         {
@@ -170,6 +172,7 @@ namespace ModularServerRack.Simulation
             if (storageRefId == 0L) return false;
             bool anyAffected = false;
             string cleanHost = string.IsNullOrWhiteSpace(hostName) ? $"Storage #{storageRefId}" : hostName;
+            _deferredAutoFailoverScratch.Clear();
 
             for (int ci = MsrHypervisorContext.ActiveContracts.Count - 1; ci >= 0; ci--)
             {
@@ -220,8 +223,9 @@ namespace ModularServerRack.Simulation
                     if (!hitAnySlot) continue;
 
                     // Stage 3 Multi-Host HA Interception: if a SyncHealthy peer copy survives, 0.0 s downtime & 0 data lost!
+                    float extLiveTb = Math.Max(0.05f, c.TotalLiveStorageTb * ext.ShareWeight);
                     if (ext.HasAnyReplica &&
-                        MsrStorageHaHealService.TrySurviveExtentDestruction(ext, storageRefId, affectedBayMask, cause))
+                        MsrStorageHaHealService.TrySurviveExtentDestruction(ext, storageRefId, affectedBayMask, cause, extLiveTb))
                     {
                         if (cause == MsrStorageDataLossCause.StorageHostDismantled)
                             Debug.LogWarning($"[ModularServerRack] HA Storage survived live dismantle of '{cleanHost}' on '{c.Title}' (0s downtime — auto-healing).");
@@ -229,8 +233,24 @@ namespace ModularServerRack.Simulation
                         continue;
                     }
 
-                    if (ext.StorageRefId == storageRefId &&
-                        (affectedBayMask == 0xFF || (ext.BayMask & affectedBayMask) != 0))
+                    bool hitPrimary = ext.StorageRefId == storageRefId &&
+                                      (affectedBayMask == 0xFF || (ext.BayMask & affectedBayMask) != 0);
+                    bool hitRep1 = ext.Replica1StorageRefId == storageRefId &&
+                                   (affectedBayMask == 0xFF || (ext.Replica1BayMask & affectedBayMask) != 0);
+                    bool hitRep2 = ext.Replica2StorageRefId == storageRefId &&
+                                   (affectedBayMask == 0xFF || (ext.Replica2BayMask & affectedBayMask) != 0);
+
+                    // If a dismantled/faulted Replica1/2 was the ONLY SyncHealthy copy (e.g., Primary was stale/dirty),
+                    // destroying it causes true live data loss even though it sat in a replica slot!
+                    bool destroyedWasLastSyncCopy =
+                        (hitRep1 && ext.Replica1DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                         ext.PrimaryDirtyGb > MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                         (ext.Replica2StorageRefId == 0L || ext.Replica2DirtyGb > MsrStorageHaMirrorMath.SyncDirtyEpsilonGb)) ||
+                        (hitRep2 && ext.Replica2DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                         ext.PrimaryDirtyGb > MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                         (ext.Replica1StorageRefId == 0L || ext.Replica1DirtyGb > MsrStorageHaMirrorMath.SyncDirtyEpsilonGb));
+
+                    if (hitPrimary || destroyedWasLastSyncCopy)
                     {
                         ext.NeedsResync = true;
                         ext.MovingToStorageRefId = 0L;
@@ -240,6 +260,36 @@ namespace ModularServerRack.Simulation
                         ext.LastMoveRateGBps = 0f;
                         hitLiveExtent = true;
                     }
+                    else if (cause == MsrStorageDataLossCause.StorageHostDismantled)
+                    {
+                        // Primary was transiently powered off (still intact on disk!), but this replica shelf was dismantled:
+                        // detach the dismantled replica slot cleanly so it never points at a nonexistent server!
+                        if (hitRep1)
+                        {
+                            ext.Replica1StorageRefId = ext.Replica2StorageRefId;
+                            ext.Replica1BayMask = ext.Replica2BayMask;
+                            ext.Replica1DirtyGb = ext.Replica2DirtyGb;
+                            ext.Replica2StorageRefId = 0L;
+                            ext.Replica2BayMask = 0xFF;
+                            ext.Replica2DirtyGb = 0f;
+                            ext.OutageGraceSec = MsrStorageHaMirrorMath.HaOutageGraceSec;
+                            anyAffected = true;
+                        }
+                        else if (hitRep2)
+                        {
+                            ext.Replica2StorageRefId = 0L;
+                            ext.Replica2BayMask = 0xFF;
+                            ext.Replica2DirtyGb = 0f;
+                            ext.OutageGraceSec = MsrStorageHaMirrorMath.HaOutageGraceSec;
+                            anyAffected = true;
+                        }
+                    }
+                    else
+                    {
+                        float fullHealGb = MsrStorageArrayMath.ComputeMoveTotalGb(extLiveTb);
+                        if (hitRep1) { ext.Replica1DirtyGb = Math.Max(ext.Replica1DirtyGb, fullHealGb); ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing; anyAffected = true; }
+                        if (hitRep2) { ext.Replica2DirtyGb = Math.Max(ext.Replica2DirtyGb, fullHealGb); ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing; anyAffected = true; }
+                    }
                 }
 
                 if (!hitLiveExtent) continue;
@@ -247,14 +297,42 @@ namespace ModularServerRack.Simulation
 
                 // Stage 2 ZFS Replication Interception: if paired Replica holds a valid snapshot (<= 15m old),
                 // intercept tick-0 catastrophic breach and place contract in AwaitingReplicaFailover!
-                if (MsrStorageReplicationService.TryInterceptContractDataLoss(c, 0L, storageRefId, cause, cleanHost))
+                // Defer Auto-Failover until all contracts on this faulted shelf have been intercepted symmetrically.
+                if (MsrStorageReplicationService.TryInterceptContractDataLoss(
+                        c, 0L, storageRefId, cause, cleanHost, deferAutoFailover: true,
+                        out long afScope, out string afGrp, out string afPool))
+                {
+                    if (afScope > 0L && !string.IsNullOrEmpty(afGrp))
+                    {
+                        bool exists = false;
+                        for (int k = 0; k < _deferredAutoFailoverScratch.Count; k++)
+                        {
+                            var cur = _deferredAutoFailoverScratch[k];
+                            if (cur.scopeId == afScope &&
+                                string.Equals(cur.groupName, afGrp, StringComparison.OrdinalIgnoreCase) &&
+                                string.Equals(cur.poolKey, afPool, StringComparison.OrdinalIgnoreCase))
+                            {
+                                exists = true;
+                                break;
+                            }
+                        }
+                        if (!exists) _deferredAutoFailoverScratch.Add((afScope, afGrp, afPool));
+                    }
                     continue;
+                }
 
                 MsrContractBillingService.ApplyStorageDataLossPenalty(
                     c, cause, cleanHost, out bool contractFailed, out _, out _);
                 if (contractFailed)
                     MsrHypervisorContext.ActiveContracts.RemoveAt(ci);
             }
+
+            for (int afi = 0; afi < _deferredAutoFailoverScratch.Count; afi++)
+            {
+                var af = _deferredAutoFailoverScratch[afi];
+                MsrStorageReplicationService.TryFailoverToReplica(af.scopeId, af.groupName, af.poolKey, out _);
+            }
+            _deferredAutoFailoverScratch.Clear();
 
             foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
             {
@@ -265,11 +343,39 @@ namespace ModularServerRack.Simulation
                 for (int ei = rlist.Count - 1; ei >= 0; ei--)
                 {
                     MsrVolumeExtent ext = rlist[ei];
-                    if (ext.StorageRefId == storageRefId && !ext.NeedsResync &&
-                        (affectedBayMask == 0xFF || (ext.BayMask & affectedBayMask) != 0))
+                    if (ext.NeedsResync) continue;
+
+                    bool hitPrimary = ext.StorageRefId == storageRefId && (affectedBayMask == 0xFF || (ext.BayMask & affectedBayMask) != 0);
+                    bool hitRep1 = ext.Replica1StorageRefId == storageRefId && (affectedBayMask == 0xFF || (ext.Replica1BayMask & affectedBayMask) != 0);
+                    bool hitRep2 = ext.Replica2StorageRefId == storageRefId && (affectedBayMask == 0xFF || (ext.Replica2BayMask & affectedBayMask) != 0);
+                    if (!hitPrimary && !hitRep1 && !hitRep2) continue;
+
+                    bool destroyedWasLastSyncCopy = false;
+                    if (!hitPrimary && (hitRep1 || hitRep2))
+                    {
+                        bool destroyedWasClean = hitRep1
+                            ? ext.Replica1DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb
+                            : ext.Replica2DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb;
+                        bool primaryClean = ext.PrimaryDirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb;
+                        bool otherRepClean = hitRep1
+                            ? (ext.Replica2StorageRefId != 0L && ext.Replica2DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb)
+                            : (ext.Replica1StorageRefId != 0L && ext.Replica1DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb);
+                        if (destroyedWasClean && !primaryClean && !otherRepClean)
+                            destroyedWasLastSyncCopy = true;
+                    }
+
+                    // Stage 3 Multi-Host HA survival for R&D Lab volumes!
+                    if (ext.HasAnyReplica &&
+                        MsrStorageHaHealService.TrySurviveExtentDestruction(ext, storageRefId, affectedBayMask, cause, 10f))
                     {
                         anyAffected = true;
-                        if (cause == MsrStorageDataLossCause.StorageHostDismantled)
+                        continue;
+                    }
+
+                    if (hitPrimary || destroyedWasLastSyncCopy)
+                    {
+                        anyAffected = true;
+                        if (cause == MsrStorageDataLossCause.StorageHostDismantled || destroyedWasLastSyncCopy)
                         {
                             removedWeight += ext.ShareWeight;
                             rlist.RemoveAt(ei);
@@ -283,6 +389,38 @@ namespace ModularServerRack.Simulation
                             ext.MoveTotalGb = 0f;
                             ext.LastMoveRateGBps = 0f;
                         }
+                    }
+                    else if (cause == MsrStorageDataLossCause.StorageHostDismantled)
+                    {
+                        if (hitRep1)
+                        {
+                            ext.Replica1StorageRefId = ext.Replica2StorageRefId;
+                            ext.Replica1BayMask = ext.Replica2BayMask;
+                            ext.Replica1DirtyGb = ext.Replica2DirtyGb;
+                            ext.Replica2StorageRefId = 0L;
+                            ext.Replica2BayMask = 0xFF;
+                            ext.Replica2DirtyGb = 0f;
+                            ext.OutageGraceSec = MsrStorageHaMirrorMath.HaOutageGraceSec;
+                            anyAffected = true;
+                        }
+                        else if (hitRep2)
+                        {
+                            ext.Replica2StorageRefId = 0L;
+                            ext.Replica2BayMask = 0xFF;
+                            ext.Replica2DirtyGb = 0f;
+                            ext.OutageGraceSec = MsrStorageHaMirrorMath.HaOutageGraceSec;
+                            anyAffected = true;
+                        }
+                    }
+                    else
+                    {
+                        // Non-dismantle fault/pull on replica while Primary is transiently offline: mark replica dirty
+                        // so a recovered/blank disk never poses as SyncHealthy later.
+                        float fullHealGb = Math.Max(1f, MsrStorageArrayMath.ComputeMoveTotalGb(10f));
+                        if (hitRep1) ext.Replica1DirtyGb = Math.Max(ext.Replica1DirtyGb, fullHealGb);
+                        if (hitRep2) ext.Replica2DirtyGb = Math.Max(ext.Replica2DirtyGb, fullHealGb);
+                        ext.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
+                        anyAffected = true;
                     }
                 }
 
@@ -419,6 +557,8 @@ namespace ModularServerRack.Simulation
                 // (so 1-click hot-swap onto a live Stripe drive never bypasses data-loss consequences).
                 if (liveLossAllowed)
                     HandleServerDataLoss(srv.ReferenceId, srv.HostDisplayName, MsrStorageDataLossCause.RecklessDrivePull, bit);
+                else if (pastGrace)
+                    MsrStorageHaHealService.MarkReplicaDirtyForShelf(srv.ReferenceId);
             }
             else if (arr.Health == MsrArrayHealth.Offline)
             {
@@ -426,6 +566,8 @@ namespace ModularServerRack.Simulation
                 // so inserting fresh blank SSDs within the same tick can never bypass breach/WAN Resync recovery.
                 if (liveLossAllowed)
                     HandleServerDataLoss(srv.ReferenceId, srv.HostDisplayName, MsrStorageDataLossCause.RecklessDrivePull, 0xFF);
+                else if (pastGrace)
+                    MsrStorageHaHealService.MarkReplicaDirtyForShelf(srv.ReferenceId);
 
                 // Once all 8 bays are physically empty, clear the dead VDEV geometry ONLY if no undrained live extents remain.
                 // (If a player powered off / entered Maint without draining and stripped all 8 SSDs, keeping Offline ensures
@@ -543,8 +685,13 @@ namespace ModularServerRack.Simulation
                                 if (BayOccScratch[kb]) { stillEmpty = false; break; }
                             if (stillEmpty)
                             {
-                                if (MsrHypervisorContext.GetHostMaintenanceState(srv.ReferenceId) != MsrHostMaintenanceState.InMaintenance)
-                                    MarkHostedExtentsLostForServer(srv.ReferenceId);
+                                bool inMaint = MsrHypervisorContext.GetHostMaintenanceState(srv.ReferenceId) == MsrHostMaintenanceState.InMaintenance;
+                                // Never reset Offline -> Empty while an undrained shelf sits in Maintenance Mode, so
+                                // inserting blank SSDs cannot bypass HandleServerDataLoss!
+                                if (inMaint && HasLiveUndrainedContractExtents(srv.ReferenceId))
+                                    continue;
+                                if (!inMaint)
+                                    HandleServerDataLoss(srv.ReferenceId, srv.DisplayName, MsrStorageDataLossCause.VdevFaultInPlace);
                                 ResetDeadVdevMetadataToEmpty(arr);
                                 MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arr, BayTierScratch, BayOccScratch, BayHealthyScratch);
                                 PushMirrorIfChanged(srv, arr, rackOnline);

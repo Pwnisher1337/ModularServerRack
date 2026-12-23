@@ -101,7 +101,7 @@ namespace ModularServerRack.Simulation
 
             bool inMaint = MsrHypervisorContext.GetHostMaintenanceState(srv.ReferenceId) == MsrHostMaintenanceState.InMaintenance;
             if (wasOffline && !inMaint)
-                MsrStorageArrayService.MarkHostedExtentsLostForServer(srv.ReferenceId);
+                MsrStorageArrayService.HandleServerDataLoss(srv.ReferenceId, srv.HostDisplayName, MsrStorageDataLossCause.VdevFaultInPlace, 0xFF);
 
             long scopeId = 0L;
             if (srv.TryGetMountedRack(out MsrRack12U rack) && rack != null)
@@ -339,6 +339,11 @@ namespace ModularServerRack.Simulation
                 c.MigrationDestExtents.Clear();
             }
 
+            // Clear any pending Stage 2 replica failover flags once explicit WAN resync takes over
+            c.AwaitingReplicaFailover = false;
+            c.IsReplicaLanRestore = false;
+            c.ReplicaFailoverCutoverRemainingSec = 0f;
+
             // If contract is already Terminating (offboarding), rebinding healthy storage lets offboard WAN export finish without resurrecting it!
             if (c.Phase == MsrContractPhase.Terminating)
             {
@@ -559,7 +564,7 @@ namespace ModularServerRack.Simulation
                         feedback = $"Configured {MsrStorageArrayMath.FormatRaidModeShort((MsrRaidMode)Mathf.Clamp(modeOrArg, 0, 3))} on {changedCount} Storage Server(s) ({MsrHardwareSpecs.FormatStorageTb(totalUsableTb)} usable){skipSuffix}.";
                         break;
                     case MsrBatchStorageOp.AutoAssignHotSpare:
-                        feedback = $"Assigned standby Hot Spare on {changedCount} ZFS VDEV Shelf(s){skipSuffix}.";
+                        feedback = $"Assigned standby Hot Spare on {changedCount} OpenZFS VDEV(s){skipSuffix}.";
                         break;
                     case MsrBatchStorageOp.ClearHotSpares:
                         feedback = $"Cleared Hot Spares on {changedCount} Storage Server(s){skipSuffix}.";

@@ -68,7 +68,14 @@ Unlock higher hardware tiers live in the Electronics Printer through R&amp;D ([b
 
 [h2]In-Game Guide &amp; Source[/h2]
 Press [b]F1[/b] in-game to browse full hardware specs and recipes in [b]Stationpedia[/b].
-Open source on GitHub (including custom XML contract docs): [url=https://github.com/Pwnisher1337/ModularServerRack]https://github.com/Pwnisher1337/ModularServerRack[/url]</Description>
+Open source on GitHub (including custom XML contract docs): [url=https://github.com/Pwnisher1337/ModularServerRack]https://github.com/Pwnisher1337/ModularServerRack[/url]
+
+[h2]Removing From a Save[/h2]
+To cleanly remove this mod from an existing save without XML errors:
+[olist]
+[*]Load your save with the mod enabled, press [b]F3[/b], and run [b]msr_uninstall[/b] to scan for any remaining mod items (or [b]msr_uninstall confirm[/b] to delete all mod hardware, items, and simulation data automatically).
+[*]Save your game, exit to the main menu, and disable the mod.
+[/olist]</Description>
   <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.9.0)</color></b>
 <i>Active Early Alpha — feedback and screenshots are always welcome!</i>
 
@@ -89,7 +96,10 @@ Turn a sealed wing of your base into a living off-world datacenter — hosting f
 Press <b>F1</b> in-game for full hardware specs and recipes.
 
 <b><color=#66D9FF>Source Code & Issues</color></b>
-https://github.com/Pwnisher1337/ModularServerRack]]></InGameDescription>
+https://github.com/Pwnisher1337/ModularServerRack
+
+<b><color=#66D9FF>Removing From a Save</color></b>
+Load your save with the mod enabled, press <b>F3</b>, run <b>msr_uninstall confirm</b>, then save, exit, and disable the mod.]]></InGameDescription>
   <Tags>
     <Tag>StationeersLaunchPad</Tag>
   </Tags>

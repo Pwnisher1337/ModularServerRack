@@ -1290,11 +1290,14 @@ namespace ModularServerRack.SimBench
             float rolledBatch = MsrStorageHaMirrorMath.ComputeBatchRpoRollbackUnits(
                 currentProgressUnits: 580f, lastCheckpointUnits: 400f, secondsSinceLastSnapshot: 60f,
                 liveBatchSpeedRatio: 1.0f, batchTotalUnits: 1000f, nominalBatchSeconds: 180f);
+            float rolledBatchFast = MsrStorageHaMirrorMath.ComputeBatchRpoRollbackUnits(
+                currentProgressUnits: 580f, lastCheckpointUnits: 400f, secondsSinceLastSnapshot: 60f,
+                liveBatchSpeedRatio: 2.0f, batchTotalUnits: 1000f, nominalBatchSeconds: 180f);
             float rolledBatchClamped = MsrStorageHaMirrorMath.ComputeBatchRpoRollbackUnits(
                 currentProgressUnits: 410f, lastCheckpointUnits: 400f, secondsSinceLastSnapshot: 120f,
                 liveBatchSpeedRatio: 1.0f, batchTotalUnits: 1000f, nominalBatchSeconds: 180f);
-            Check(rolledBatch < 580f && rolledBatch >= 400f && Math.Abs(rolledBatchClamped - 400f) < 0.01f,
-                $"Stage 2 Batch RPO rollback rewinds <= RPO without dropping below SAN checkpoint (mid={rolledBatch:F1}, clamped={rolledBatchClamped:F1})");
+            Check(Math.Abs(rolledBatch - 520f) < 0.01f && Math.Abs(rolledBatchFast - 460f) < 0.01f && Math.Abs(rolledBatchClamped - 400f) < 0.01f,
+                $"Stage 2 Batch RPO rollback rewinds exact 1.0 WU/s * speedRatio without dropping below SAN checkpoint (1x={rolledBatch:F1}, 2x={rolledBatchFast:F1}, clamped={rolledBatchClamped:F1})");
 
             bool afOnlineOk = MsrStorageHaMirrorMath.ShouldAdvanceAutoFailover(true, true, replicaOnlineHealthyWithRoom: true);
             bool afBlackoutHold = !MsrStorageHaMirrorMath.ShouldAdvanceAutoFailover(true, true, replicaOnlineHealthyWithRoom: false);
@@ -1399,16 +1402,143 @@ namespace ModularServerRack.SimBench
             Check(stripeBay0Ok && stripeBay1Failed,
                 "Stage 3 Stripe (JBOD) per-bay ReplicaBayMask isolates failed Bay 2 while Bay 1 remains healthy");
 
-            // Stage 3 East-West sync LAN latency curve & ClearTickTelemetry reset
+            // Stage 3 East-West sync LAN latency curve & ClearTickTelemetry carry-over semantics
             float lan85 = MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(activeLanTrafficGBps: 8.5f, totalLanFabricGbps: 80f);  // 85% of 10 GB/s -> 0 ms
             float lan115 = MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(activeLanTrafficGBps: 11.5f, totalLanFabricGbps: 80f); // 115% -> mid ramp
             float lan150 = MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(activeLanTrafficGBps: 15.0f, totalLanFabricGbps: 80f); // 150% -> 28 ms cap
             haArr1.ReplicaReservedTb = 42f;
+            haArr1.HadCrossRackSyncWriteThisTick = true;
             haArr1.SanReplicationDelayMs = lan115;
             haArr1.ClearTickTelemetry();
             Check(lan85 == 0f && lan115 > 4f && lan115 < 20f && Math.Abs(lan150 - 28f) < 0.05f &&
-                  haArr1.ReplicaReservedTb == 0f && haArr1.SanReplicationDelayMs == 0f,
-                $"Stage 3 East-West sync LAN delay curve (85%={lan85:F1}ms, 115%={lan115:F1}ms, 150%={lan150:F1}ms) & ClearTickTelemetry reset");
+                  haArr1.ReplicaReservedTb == 0f && !haArr1.HadCrossRackSyncWriteThisTick &&
+                  Math.Abs(haArr1.SanReplicationDelayMs - lan115) < 0.001f,
+                $"Stage 3 East-West sync LAN delay curve (85%={lan85:F1}ms, 115%={lan115:F1}ms, 150%={lan150:F1}ms) & ClearTickTelemetry carries SanReplicationDelayMs across ticks");
+
+            // 6q. Audit regression checks: excludeRef3 (in-flight vMotion dest), 100%-full peer rejection, & in-place fault full-heal dirty stamp
+            MsrStorageArrayState peerExclMove = MsrStorageHaMirrorMath.PickBestReplicaPeer(
+                haPool, haDomains, excludeRef1: 7101L, excludeRef2: 0L, needLiveTb: 20f, excludeRef3: 7103L);
+            Check(peerExclMove != null && peerExclMove.StorageRefId == 7102L,
+                $"Stage 3 PickBestReplicaPeer respects excludeRef3 (MovingToStorageRefId=7103 -> picked={peerExclMove?.StorageRefId})");
+
+            haArr2.LiveUsedTb = haArr2.UsableTb; haArr2.IsSanFull = true;
+            haArr3.LiveUsedTb = haArr3.UsableTb - 0.01f;
+            MsrStorageArrayState peerAllFull = MsrStorageHaMirrorMath.PickBestReplicaPeer(
+                haPool, haDomains, excludeRef1: 7101L, excludeRef2: 0L, needLiveTb: 20f);
+            haArr2.LiveUsedTb = 0f; haArr2.IsSanFull = false; haArr3.LiveUsedTb = 0f;
+            Check(peerAllFull == null,
+                "Stage 3 PickBestReplicaPeer refuses to fall back onto 100%-full / IsSanFull shelves");
+
+            var faultInPlaceExt = new MsrVolumeExtent
+            {
+                StorageRefId = 7101L, BayMask = 0xFF,
+                Replica1StorageRefId = 7102L, Replica1BayMask = 0xFF
+            };
+            bool faultInPlaceOk = MsrStorageHaMirrorMath.TrySurviveCopyDestruction(
+                faultInPlaceExt, destroyedStorageRefId: 7101L, affectedBayMask: 0xFF,
+                primaryHwOkAfter: false, rep1HwOkAfter: true, rep2HwOkAfter: false,
+                detachDestroyedSlot: false, fullHealGb: 15000f);
+            Check(faultInPlaceOk && faultInPlaceExt.StorageRefId == 7102L && faultInPlaceExt.Replica1StorageRefId == 7101L &&
+                  Math.Abs(faultInPlaceExt.Replica1DirtyGb - 15000f) < 0.1f &&
+                  (faultInPlaceExt.ReplicaFlags & MsrVolumeExtent.FlagHealing) != 0,
+                $"Stage 3 in-place VDEV fault promotes peer & stamps full-heal dirty GB ({faultInPlaceExt.Replica1DirtyGb:F0} GB, healing={(faultInPlaceExt.ReplicaFlags & MsrVolumeExtent.FlagHealing) != 0})");
+
+            // 6r. Second-pass audit regressions: capped Stage 2 reservation math (never over-subtracts real workloads) & RF=2 Backup logical fill
+            float capShelfUsable = 100f;
+            float capExistingLive = 70f;
+            float capWantRsv = 60f * MsrStorageHaMirrorMath.ReplicaReservationMult; // 64.8 TB
+            float capApplied = Math.Min(capWantRsv, Math.Max(0f, capShelfUsable * 0.99f - capExistingLive)); // 29.0 TB
+            float capPostLive = capExistingLive + capApplied; // 99.0 TB
+            float capWithoutRsv = Math.Max(0f, capPostLive - capApplied); // 70.0 TB exact!
+            float capEffFill = (capWithoutRsv + 60f) / capShelfUsable; // 1.30 >= 0.95 -> Stale!
+            bool capCanHost = (capShelfUsable * 0.98f - capWithoutRsv) >= 60f - 0.05f; // false!
+            Check(Math.Abs(capWithoutRsv - 70f) < 0.01f && capEffFill >= MsrStorageHaMirrorMath.ReplicaStaleFillCeilingFrac && !capCanHost,
+                $"Stage 2 capped appliedTb reservation preserves real workload accounting (liveWithoutRsv={capWithoutRsv:F1} TB, effFill={capEffFill * 100f:F0}%, canHost={capCanHost})");
+
+            float bkpRf2EffUsable = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(new[] { 20f, 20f }, MsrStoragePoolRedundancyMode.HaMirrorRf2); // 20 TB
+            float bkpRf2PhysRsv = 10f * MsrStorageHaMirrorMath.ReplicaReservationMult * 2; // 21.6 TB physical across 2 shelves
+            float bkpRf2LogicalFill = (bkpRf2PhysRsv / 2f) / bkpRf2EffUsable; // 10.8 / 20 = 54%
+            Check(Math.Abs(bkpRf2LogicalFill - 0.54f) < 0.01f,
+                $"Stage 3 HA (RF=2) Backup Target scales physical 2x snapshot reservation cleanly by 1/rf ({bkpRf2LogicalFill * 100f:F0}% fill)");
+
+            // 6s. Storage realism & 17+ shelf striping + point-in-time snapshot state regressions
+            var pool17 = new List<MsrStorageArrayState>(17);
+            for (int s = 0; s < 17; s++)
+            {
+                var a17 = new MsrStorageArrayState
+                {
+                    StorageRefId = 98000L + s,
+                    Mode = MsrRaidMode.Raid6,
+                    MemberCount = 8,
+                    SpareBayIndex = -1,
+                    IsOnlineThisTick = true,
+                    PoolName = string.Empty
+                };
+                for (int b = 0; b < 8; b++)
+                {
+                    a17.LogicalMemberBays[b] = (sbyte)b;
+                    a17.LastKnownMemberTiers[b] = (byte)(s < 6 ? 3 : 2);
+                    a17.LastBayTier[b] = (byte)(s < 6 ? 3 : 2);
+                    tiers[b] = (byte)(s < 6 ? 3 : 2); occ[b] = true; ok[b] = true;
+                }
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(a17, tiers, occ, ok);
+                pool17.Add(a17);
+            }
+            var exts17 = new List<MsrVolumeExtent>();
+            bool ok17 = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                exts17, pool17, MsrPlacementPolicy.Balanced,
+                needTb: 150f, liveTb: 90f, estIoGbps: 20f, effThin: 1.0f);
+            Check(MsrStoragePlacementMath.MaxPoolStripeWidth >= 32 && ok17 && exts17.Count == 17,
+                $"Balanced pool stripes cleanly across all 17+ shelves without 16-shelf cap (maxWidth={MsrStoragePlacementMath.MaxPoolStripeWidth}, bound={exts17.Count})");
+
+            // Dynamic contract-correlated disk I/O + I/O-coupled visible disk growth
+            var dynContract = new MsrActiveContract
+            {
+                ContractId = 4201,
+                Title = "SimBench Storage Wave",
+                Mode = MsrWorkloadMode.SlaContinuous,
+                Phase = MsrContractPhase.Running,
+                CurrentExtraStorageTb = 100f,
+                LiveExtraStorageTb = 55f
+            };
+            var dynVm = new MsrVmInstance
+            {
+                VmId = 1,
+                Name = "vault-01",
+                Status = MsrVmStatus.Running,
+                StorageTb = 50f,
+                LiveStorageTb = 27.5f,
+                StorageIoGbps = 12.0f
+            };
+            dynContract.Vms.Add(dynVm);
+            float minDynIo = float.MaxValue, maxDynIo = 0f;
+            float startTotalLive = dynContract.LiveExtraStorageTb + dynVm.LiveStorageTb;
+            bool ioWithinCap = true;
+            for (int step = 0; step < 120; step++)
+            {
+                MsrLivingVmSim.StepContractAndVmStorage(
+                    dynContract, dt: 1.0f, simTimeSec: step * 1.0, diurnalMult: 1.0f,
+                    blockDiskGrowth: false, emergencyCompaction: false, out _);
+                if (dynVm.LiveStorageIoGbps < minDynIo) minDynIo = dynVm.LiveStorageIoGbps;
+                if (dynVm.LiveStorageIoGbps > maxDynIo) maxDynIo = dynVm.LiveStorageIoGbps;
+                if (dynVm.LiveStorageIoGbps > dynVm.StorageIoGbps + 0.001f) ioWithinCap = false;
+            }
+            float endTotalLive = dynContract.LiveExtraStorageTb + dynVm.LiveStorageTb;
+            float ioSwingRatio = minDynIo > 0.01f ? (maxDynIo / minDynIo) : 0f;
+            Check(ioWithinCap && ioSwingRatio >= 2.0f && (endTotalLive - startTotalLive) > 1.0f &&
+                  dynContract.LiveExtraStorageTb <= dynContract.CurrentExtraStorageTb * 0.9501f &&
+                  dynVm.LiveStorageTb <= dynVm.StorageTb * 0.9501f,
+                $"Dynamic storage I/O varies visibly & drives I/O-coupled growth (min={minDynIo:F2}, max={maxDynIo:F2} GB/s, swing={ioSwingRatio:F2}x, growth=+{endTotalLive - startTotalLive:F2} TB/2m)");
+
+            // Point-in-time snapshot transfer state (IsSendingIncremental & SnapshotSendFraction)
+            var snapSt = new MsrZpoolReplicationState
+            {
+                HasValidSnapshot = true,
+                SnapshotSendTotalGb = 400f,
+                SnapshotSendRemainingGb = 100f
+            };
+            Check(snapSt.IsSendingIncremental && Math.Abs(snapSt.SnapshotSendFraction - 0.75f) < 0.001f,
+                $"Point-in-time incremental ZFS snapshot state reports IsSendingIncremental & exact progress ({snapSt.SnapshotSendFraction * 100f:F0}%)");
 
             // 7. Zero-GC steady-state benchmark on array eval + write routing + R&D RVOL reconcile + Stage 2/3 HA hot math (100 arrays)
             const int arrayCount = 100;
@@ -1447,6 +1577,7 @@ namespace ModularServerRack.SimBench
                 MsrStorageHaMirrorMath.EvaluateAndPromoteSyncHealthyCopy(haExt, true, true, false, out _);
                 MsrStorageHaMirrorMath.ComputeSyncReplicationLanDelayMs(11.5f, 80f);
                 MsrStorageHaMirrorMath.CanInterceptStage2DataLoss(freshSnap);
+                MsrStorageArrayMath.SanitizePoolName("SAN-POOL-01");
                 for (int i = 0; i < arrayCount; i++)
                 {
                     MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(arrays[i], tiers, occ, ok);

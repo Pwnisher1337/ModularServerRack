@@ -4,6 +4,7 @@ using BepInEx;
 using BepInEx.Logging;
 using HarmonyLib;
 using LaunchPadBooster;
+using Util.Commands;
 
 namespace ModularServerRack
 {
@@ -40,6 +41,8 @@ namespace ModularServerRack
                 LaunchPadMod.AddSaveDataType<MsrFirewallModuleSaveData>();
                 LaunchPadMod.AddSaveDataType<MsrMotherboardSaveData>();
                 LaunchPadMod.AddSaveDataType<MsrWorldSimSaveData>();
+
+                CommandLine.AddCommand("msr_uninstall", new MsrUninstallCommand());
 
                 _harmony = new Harmony(PluginGuid);
                 HarmonyInstance = _harmony;

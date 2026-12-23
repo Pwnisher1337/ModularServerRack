@@ -76,12 +76,12 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
             {
                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
-                sb.AppendLine(string.Format(inv, "CTEL|{0}|{1:R}|{2}|{3:R}|{4}|{5}|{6}|{7}|{8:R}|{9:R}|{10:R}|{11:R}|{12:R}|{13:R}",
+                sb.AppendLine(string.Format(inv, "CTEL|{0}|{1:R}|{2}|{3:R}|{4}|{5}|{6}|{7}|{8:R}|{9:R}|{10:R}|{11:R}|{12:R}|{13:R}|{14:R}",
                     c.ContractId, c.LastTransferRateGBps, Esc(c.TransferBottleneck),
                     c.LastMigrationRateGBps, Esc(c.MigrationBottleneck), Esc(c.HealthNote),
                     c.IsDedicatedFloorBreached ? 1 : 0,
                     (int)c.SlaFaultSeverity, c.LiveUsageIndex, c.LiveRateCrHr, c.LiveExtraStorageIoGbps,
-                    c.WorstVmDelayMs, c.GroupSanIoDelayMs, c.LiveBatchSpeedRatio));
+                    c.WorstVmDelayMs, c.GroupSanIoDelayMs, c.LiveBatchSpeedRatio, c.ReplicaFailoverCutoverRemainingSec));
 
                 for (int v = 0; v < c.Vms.Count; v++)
                 {
@@ -445,7 +445,7 @@ namespace ModularServerRack.Simulation
                 string grpKey = MsrHypervisorContext.MakeScopedGroupKey(st.ScopeId, st.GroupName);
                 sb.AppendLine(string.Format(inv, "ZREP|{0}|{1}|{2}|{3}|{4:R}|{5:R}|{6:R}|{7:R}|{8:R}|{9:R}|{10}|{11:R}",
                     Esc(grpKey), Esc(st.PrimaryPoolName), Esc(st.ReplicaPoolName),
-                    st.HasValidSnapshot ? 1 : 0, st.SeedDoneGb, st.SeedTotalGb, st.DirtyDeltaGb,
+                    st.HasValidSnapshot ? 1 : 0, st.SeedDoneGb, st.SeedTotalGb, st.DirtyDeltaGb + st.SnapshotSendRemainingGb,
                     st.SecondsSinceLastSnapshot, st.PrimaryOfflineSeconds, st.LastReplRateGBps,
                     st.IsPausedStale ? 1 : 0, st.ReservedReplicaTb));
             }
@@ -560,11 +560,11 @@ namespace ModularServerRack.Simulation
                             }
                             else if (u is IMsrComputeHostContainer container)
                             {
-                                var blades = new List<IMsrComputeHost>(8);
-                                container.CollectComputeHosts(blades);
-                                for (int b = 0; b < blades.Count; b++)
+                                _syncBladeScratch.Clear();
+                                container.CollectComputeHosts(_syncBladeScratch);
+                                for (int b = 0; b < _syncBladeScratch.Count; b++)
                                 {
-                                    long bid = blades[b].HostRefId;
+                                    long bid = _syncBladeScratch[b].HostRefId;
                                     byte bCur = MsrHypervisorContext.GetUnitLedFlags(bid);
                                     byte bPrev = MsrHypervisorContext.PrevUnitLedFlagsByRefId.TryGetValue(bid, out byte bpf) ? bpf : (byte)0;
                                     if (bCur != bPrev) { markLedsDirty = true; break; }
@@ -1328,6 +1328,8 @@ namespace ModularServerRack.Simulation
                                 cTel.GroupSanIoDelayMs = Math.Max(0f, ParseFloat(p[13]));
                                 cTel.LiveBatchSpeedRatio = Math.Max(0f, ParseFloat(p[14], 1f));
                             }
+                            if (p.Length >= 16)
+                                cTel.ReplicaFailoverCutoverRemainingSec = Math.Max(0f, ParseFloat(p[15]));
                         }
                         break;
 
@@ -1906,18 +1908,34 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        private static readonly List<IMsrComputeHost> _syncBladeScratch = new List<IMsrComputeHost>(8);
+
         private static void AccumulateHydratedExtents(List<MsrVolumeExtent> exts, float totalAllocTb, float totalLiveTb)
         {
             if (exts == null) return;
             for (int ei = 0; ei < exts.Count; ei++)
             {
                 MsrVolumeExtent ext = exts[ei];
+                float extAlloc = totalAllocTb * ext.ShareWeight;
+                float extLive = totalLiveTb * ext.ShareWeight;
                 if (MsrHypervisorContext.StorageArraysByRefId.TryGetValue(ext.StorageRefId, out MsrStorageArrayState arr) && arr != null)
                 {
                     if (ext.IsMoving)
                         arr.HasMovingVolume = true;
                     if (!ext.NeedsResync && arr.Mode == MsrRaidMode.Jbod)
-                        DistributeHydratedJbodUsage(arr, ext.BayMask, totalAllocTb * ext.ShareWeight, totalLiveTb * ext.ShareWeight);
+                        DistributeHydratedJbodUsage(arr, ext.BayMask, extAlloc, extLive);
+                }
+                if (!ext.NeedsResync && ext.Replica1StorageRefId != 0L &&
+                    MsrHypervisorContext.StorageArraysByRefId.TryGetValue(ext.Replica1StorageRefId, out MsrStorageArrayState r1Arr) &&
+                    r1Arr != null && r1Arr.Mode == MsrRaidMode.Jbod)
+                {
+                    DistributeHydratedJbodUsage(r1Arr, ext.Replica1BayMask, extAlloc, extLive);
+                }
+                if (!ext.NeedsResync && ext.Replica2StorageRefId != 0L &&
+                    MsrHypervisorContext.StorageArraysByRefId.TryGetValue(ext.Replica2StorageRefId, out MsrStorageArrayState r2Arr) &&
+                    r2Arr != null && r2Arr.Mode == MsrRaidMode.Jbod)
+                {
+                    DistributeHydratedJbodUsage(r2Arr, ext.Replica2BayMask, extAlloc, extLive);
                 }
                 if (ext.IsMoving && ext.MovingToStorageRefId != 0L &&
                     MsrHypervisorContext.StorageArraysByRefId.TryGetValue(ext.MovingToStorageRefId, out MsrStorageArrayState dstArr) && dstArr != null)
@@ -1925,8 +1943,14 @@ namespace ModularServerRack.Simulation
                     dstArr.HasMovingVolume = true;
                     if (dstArr.Mode == MsrRaidMode.Jbod)
                     {
-                        float frac = ext.MoveFraction;
-                        DistributeHydratedJbodUsage(dstArr, ext.MovingToBayMask, totalAllocTb * ext.ShareWeight, totalLiveTb * ext.ShareWeight * frac);
+                        byte dstMask = ext.MovingToStorageRefId == ext.StorageRefId
+                            ? (byte)(ext.MovingToBayMask & ~ext.BayMask)
+                            : ext.MovingToBayMask;
+                        if (dstMask != 0)
+                        {
+                            float frac = ext.MoveFraction;
+                            DistributeHydratedJbodUsage(dstArr, dstMask, extAlloc, extLive * frac);
+                        }
                     }
                 }
             }

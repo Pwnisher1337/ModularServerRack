@@ -265,7 +265,7 @@ namespace ModularServerRack.UI
                 summary,
                 badge,
                 badgeCol,
-                "SSDs can be swapped at the rack front while the shelf runs. Hot spares don't wear while they wait.",
+                "NVMe SSDs can be hot-swapped at the rack front while the VDEV runs. Standby hot spares incur 0 wear.",
                 MsrImGuiStyle.UnitStorage,
                 rightInset: rightInset);
             ImGui.Spacing();

@@ -63,7 +63,9 @@ namespace ModularServerRack.Simulation
         public string ReplicaPoolName = string.Empty; // "" = Default zpool (when active)
         public float SeedDoneGb;
         public float SeedTotalGb;
-        public float DirtyDeltaGb;            // Pre-RAID logical writes accumulated since last snapshot
+        public float DirtyDeltaGb;            // Coalesced unique dirty blocks accumulated since last snapshot cut
+        public float SnapshotSendTotalGb;     // Ephemeral point-in-time incremental snapshot transfer size (GB)
+        public float SnapshotSendRemainingGb; // Ephemeral remaining GB for the currently streaming incremental snapshot
         public float SecondsSinceLastSnapshot;
         public float PrimaryOfflineSeconds;   // Advances toward 12 s ONLY while Replica zpool is online & healthy
         public float LastReplRateGBps;
@@ -75,6 +77,10 @@ namespace ModularServerRack.Simulation
         public float SeedFraction => SeedTotalGb > 0.01f
             ? MsrStorageArrayMath.Clamp01(SeedDoneGb / SeedTotalGb)
             : (HasValidSnapshot ? 1f : 0f);
+        public bool IsSendingIncremental => HasValidSnapshot && !IsSeeding && (SnapshotSendRemainingGb > 0.001f || LastReplRateGBps > 0.01f);
+        public float SnapshotSendFraction => SnapshotSendTotalGb > 0.01f
+            ? MsrStorageArrayMath.Clamp01(1f - SnapshotSendRemainingGb / SnapshotSendTotalGb)
+            : 0f;
     }
 
     public enum MsrStoragePoolOp : byte
@@ -295,7 +301,8 @@ namespace ModularServerRack.Simulation
         public float ReplicaReservedTb;     // Stage 2: 1.08x snapshot reservation held on this shelf as a Replica target
         public float LiveIoGbps;
         public float ArraySanIoDelayMs;
-        public float SanReplicationDelayMs; // Stage 3: East-West synchronous cross-rack LAN saturation penalty (ms)
+        public float SanReplicationDelayMs; // Stage 3: East-West synchronous cross-rack LAN saturation penalty (ms, carried across tick for Pass B/C)
+        public bool HadCrossRackSyncWriteThisTick;
         public bool IsSanFull;
         public bool IsSanHigh;
         public float LastRebuildRateGBps;
@@ -361,7 +368,7 @@ namespace ModularServerRack.Simulation
             MoveIoGbps = 0f;
             BackgroundMoveIoGbps = 0f;
             ArraySanIoDelayMs = 0f;
-            SanReplicationDelayMs = 0f;
+            HadCrossRackSyncWriteThisTick = false;
             HostedVolumeCount = 0;
             HasMovingVolume = false;
             IsOnlineThisTick = false;

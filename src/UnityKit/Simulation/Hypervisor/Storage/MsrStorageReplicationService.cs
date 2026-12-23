@@ -21,6 +21,7 @@ namespace ModularServerRack.Simulation
         private static readonly List<MsrVolumeExtent> _rebindPlanScratch = new List<MsrVolumeExtent>(16);
         private static readonly HashSet<long> _primaryRacksScratch = new HashSet<long>();
         private static readonly HashSet<long> _replicaRacksScratch = new HashSet<long>();
+        private static readonly Dictionary<long, float> _reclaimLiveScratch = new Dictionary<long, float>(16);
 
         internal static void ResetScratchState()
         {
@@ -31,6 +32,7 @@ namespace ModularServerRack.Simulation
             _rebindPlanScratch.Clear();
             _primaryRacksScratch.Clear();
             _replicaRacksScratch.Clear();
+            _reclaimLiveScratch.Clear();
         }
 
         // =====================================================================
@@ -165,26 +167,53 @@ namespace ModularServerRack.Simulation
                         if (st == null) continue;
 
                         float primaryLiveTb = ComputePrimaryPoolLiveTbInBucket(net, grpName, primaryKey, netContracts);
-                        float reserveTb = primaryLiveTb * MsrStorageHaMirrorMath.ReplicaReservationMult;
-                        st.ReservedReplicaTb = reserveTb;
+                        MsrStoragePoolRedundancyMode repRed = MsrHypervisorContext.GetStoragePoolRedundancyMode(net.ScopeId, grpName, replicaKey);
+                        int repRf = MsrStorageHaMirrorMath.GetReplicationFactor(repRed);
+                        float logicalReserveTb = primaryLiveTb * MsrStorageHaMirrorMath.ReplicaReservationMult;
+                        float physicalReserveTb = logicalReserveTb * repRf;
+                        st.ReservedReplicaTb = 0f;
 
-                        if (reserveTb <= 0.001f) continue;
+                        if (physicalReserveTb <= 0.001f) continue;
 
-                        CollectPoolArraysInBucket(net, grpName, replicaKey, _replicaArraysScratch, requireHealthy: true, requireUnfenced: false);
+                        CollectPoolArraysInBucket(net, grpName, replicaKey, _replicaArraysScratch, requireHealthy: true, requireUnfenced: true);
+                        if (_replicaArraysScratch.Count == 0)
+                            CollectPoolArraysInBucket(net, grpName, replicaKey, _replicaArraysScratch, requireHealthy: true, requireUnfenced: false);
                         float sumUsable = 0f;
                         for (int ai = 0; ai < _replicaArraysScratch.Count; ai++)
                             sumUsable += _replicaArraysScratch[ai].UsableTb;
                         if (sumUsable <= 0.001f) continue;
 
                         float invUsable = 1f / sumUsable;
+                        float appliedPhysSum = 0f;
                         for (int ai = 0; ai < _replicaArraysScratch.Count; ai++)
                         {
                             MsrStorageArrayState rArr = _replicaArraysScratch[ai];
-                            float shareTb = reserveTb * (rArr.UsableTb * invUsable);
-                            rArr.ReplicaReservedTb += shareTb;
-                            rArr.LiveUsedTb += shareTb;
-                            rArr.AllocatedTb += shareTb;
+                            float rawShareTb = physicalReserveTb * (rArr.UsableTb * invUsable);
+                            // Cap physical reservation just below UsableTb so snapshot reservation itself never self-triggers IsSanFull,
+                            // and record the EXACT appliedTb in ReplicaReservedTb/AllocatedTb so subtraction never erases real live workloads!
+                            float maxSafeAdd = Math.Max(0f, rArr.UsableTb * 0.99f - rArr.LiveUsedTb);
+                            float appliedTb = Math.Min(rawShareTb, maxSafeAdd);
+                            rArr.ReplicaReservedTb += appliedTb;
+                            rArr.LiveUsedTb += appliedTb;
+                            rArr.AllocatedTb += appliedTb;
+                            appliedPhysSum += appliedTb;
+                            if (rArr.Mode == MsrRaidMode.Jbod && appliedTb > 0.001f)
+                            {
+                                byte activeMask = MsrStorageTopologyMath.GetActiveMemberBayMask(rArr);
+                                float maskCap = activeMask != 0 ? MsrStorageVolumeScheduler.GetJbodMaskCapacityTb(rArr, activeMask) : 0f;
+                                if (maskCap > 0.001f)
+                                {
+                                    for (int bay = 0; bay < 8; bay++)
+                                    {
+                                        if ((activeMask & (1 << bay)) == 0) continue;
+                                        float frac = MsrStorageArrayMath.GetDriveCapacityTb(rArr.LastBayTier[bay]) / maskCap;
+                                        rArr.JbodBayAllocatedTb[bay] += appliedTb * frac;
+                                        rArr.JbodBayLiveUsedTb[bay] += appliedTb * frac;
+                                    }
+                                }
+                            }
                         }
+                        st.ReservedReplicaTb = appliedPhysSum / Math.Max(1, repRf);
                     }
                 }
             }
@@ -193,13 +222,17 @@ namespace ModularServerRack.Simulation
         // =====================================================================
         // LOGICAL WRITE ACCUMULATION (CALLED FROM MsrDiskWearService, ZERO-GC)
         // =====================================================================
+        // Real OpenZFS `zfs send -i` coalesces overwritten hot blocks/WAL/temp churn within an RPO window
+        // into unique changed blocks (~12% of raw sequential write volume, matching ComputeMoveTotalGb sim transfer scale).
+        private const float ZfsIncrementalCoalesceFactor = 0.12f;
+
         public static void RecordLogicalPoolWriteGb(long scopeId, string groupName, string poolKey, float logicalWrittenGb)
         {
             if (logicalWrittenGb <= 0.0001f || string.IsNullOrEmpty(groupName)) return;
             MsrZpoolReplicationState st = MsrHypervisorContext.FindReplicationState(scopeId, groupName, poolKey);
             if (st == null) return;
             float dedupMult = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.SanDedupT2) ? 0.88f : 1.0f;
-            st.DirtyDeltaGb += logicalWrittenGb * dedupMult;
+            st.DirtyDeltaGb += logicalWrittenGb * ZfsIncrementalCoalesceFactor * dedupMult;
         }
 
         // =====================================================================
@@ -257,22 +290,33 @@ namespace ModularServerRack.Simulation
                         st.LastReplRateGBps = 0f;
 
                         CollectPoolArraysInBucket(net, grpName, primaryKey, _primaryArraysScratch, requireHealthy: true, requireUnfenced: false);
-                        CollectPoolArraysInBucket(net, grpName, replicaKey, _replicaArraysScratch, requireHealthy: true, requireUnfenced: false);
+                        CollectPoolArraysInBucket(net, grpName, replicaKey, _replicaArraysScratch, requireHealthy: true, requireUnfenced: true);
 
-                        float repUsableTb = 0f, repLiveWithoutThisRsvTb = 0f, repTotalLiveTb = 0f;
+                        MsrStoragePoolRedundancyMode repRed = MsrHypervisorContext.GetStoragePoolRedundancyMode(net.ScopeId, grpName, replicaKey);
+                        int repRf = MsrStorageHaMirrorMath.GetReplicationFactor(repRed);
+                        float repUsableSum = 0f, repUsableMax1 = 0f, repUsableMax2 = 0f;
+                        float repTotalLiveTb = 0f, repTotalRsvTb = 0f;
                         for (int i = 0; i < _replicaArraysScratch.Count; i++)
                         {
                             MsrStorageArrayState ra = _replicaArraysScratch[i];
-                            repUsableTb += ra.UsableTb;
+                            float u = ra.UsableTb;
+                            repUsableSum += u;
+                            if (u >= repUsableMax1) { repUsableMax2 = repUsableMax1; repUsableMax1 = u; }
+                            else if (u > repUsableMax2) { repUsableMax2 = u; }
                             repTotalLiveTb += ra.LiveUsedTb;
+                            repTotalRsvTb += ra.ReplicaReservedTb;
                         }
-                        repLiveWithoutThisRsvTb = Math.Max(0f, repTotalLiveTb - st.ReservedReplicaTb);
+                        float repEffUsableTb = repRf >= 2
+                            ? MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(repUsableSum, repUsableMax1, repUsableMax2, _replicaArraysScratch.Count, repRed)
+                            : repUsableSum;
+                        float repLogicalLiveWithoutThisRsvTb = Math.Max(0f, (repTotalLiveTb - Math.Min(repTotalLiveTb, st.ReservedReplicaTb * repRf)) / Math.Max(1, repRf));
                         float primaryLiveTb = ComputePrimaryPoolLiveTbInBucket(net, grpName, primaryKey, netContracts);
 
-                        bool replicaOnline = _replicaArraysScratch.Count > 0 && repUsableTb > 0.01f;
-                        float repFill01 = repUsableTb > 0.01f ? (repTotalLiveTb / repUsableTb) : 1f;
-                        bool replicaOverFill = !replicaOnline || repFill01 >= MsrStorageHaMirrorMath.ReplicaStaleFillCeilingFrac;
-                        bool replicaCanHostPrimary = replicaOnline && (repUsableTb * 0.98f - repLiveWithoutThisRsvTb) >= primaryLiveTb - 0.05f;
+                        bool replicaOnline = _replicaArraysScratch.Count >= repRf && repEffUsableTb > 0.01f;
+                        // Compare actual logical load (without 1.08x buffer self-inflation!) so identically-sized pools don't stall at 88% fill!
+                        float repEffFill01 = repEffUsableTb > 0.01f ? ((repLogicalLiveWithoutThisRsvTb + primaryLiveTb) / repEffUsableTb) : 1f;
+                        bool replicaOverFill = !replicaOnline || repEffFill01 >= MsrStorageHaMirrorMath.ReplicaStaleFillCeilingFrac;
+                        bool replicaCanHostPrimary = replicaOnline && (repEffUsableTb * 0.98f - repLogicalLiveWithoutThisRsvTb) >= primaryLiveTb - 0.05f;
 
                         // Check if Primary has any faulted, awaiting-failover, or unreachable contract extents
                         bool primaryHasFaultOrOffline = DoesPrimaryPoolHaveFaultOrOfflineWorkload(net, grpName, primaryKey, netContracts);
@@ -321,13 +365,34 @@ namespace ModularServerRack.Simulation
                             }
                         }
 
-                        bool needsStream = st.IsSeeding ||
-                                           (st.HasValidSnapshot && st.SecondsSinceLastSnapshot >= rpoSec && st.DirtyDeltaGb > 0.001f);
+                        // Cap un-cut dirty delta at a full seed size so a stalled pool never balloons past a full re-seed
+                        float fullSeedCapGb = Math.Max(1f, MsrStorageArrayMath.ComputeMoveTotalGb(Math.Max(0.1f, primaryLiveTb)));
+                        if (st.DirtyDeltaGb > fullSeedCapGb)
+                            st.DirtyDeltaGb = fullSeedCapGb;
+
+                        // Point-in-time ZFS snapshot cut (`zfs snapshot && zfs send -i`):
+                        // When RPO elapses and no incremental send is already in flight, freeze DirtyDeltaGb into a finite
+                        // SnapshotSendRemainingGb transfer so continuous live writes accumulate into the NEXT RPO cycle instead of
+                        // starving the current snapshot forever!
+                        if (st.HasValidSnapshot && !st.IsSeeding && st.SnapshotSendRemainingGb <= 0.001f && st.SecondsSinceLastSnapshot >= rpoSec)
+                        {
+                            if (st.DirtyDeltaGb <= 0.001f)
+                            {
+                                st.SecondsSinceLastSnapshot = 0f;
+                                continue;
+                            }
+                            st.SnapshotSendTotalGb = Math.Min(st.DirtyDeltaGb, fullSeedCapGb);
+                            st.SnapshotSendRemainingGb = st.SnapshotSendTotalGb;
+                            st.DirtyDeltaGb = 0f;
+                        }
+
+                        bool needsStream = st.IsSeeding || st.SnapshotSendRemainingGb > 0.001f;
                         if (!needsStream)
                             continue;
 
-                        // Compute scavenger-priority I/O headroom (<= 68% foreground knee so VMs see 0 ms queue lag!)
-                        float primarySpareGBps = ComputePoolScavengerIoGBps(_primaryArraysScratch);
+                        // Compute scavenger-priority I/O headroom (<= 68% foreground knee so VMs see 0 ms queue lag!).
+                        // Primary reads ONLY come from shelves that actually hold live data (never empty 0.0 TB shelves!).
+                        float primarySpareGBps = ComputePrimaryReadScavengerIoGBps(_primaryArraysScratch);
                         float replicaSpareGBps = ComputePoolScavengerIoGBps(_replicaArraysScratch);
                         float rateGBps = Math.Min(primarySpareGBps, replicaSpareGBps);
                         if (rateGBps <= 0.01f) continue;
@@ -335,8 +400,10 @@ namespace ModularServerRack.Simulation
                         float crossRackFrac = ComputeCrossRackFraction(net, _primaryArraysScratch, _replicaArraysScratch);
                         if (crossRackFrac > 0.001f)
                         {
+                            if (net.TotalLanFabricGbps <= 0.01f)
+                                continue; // No online LAN switch fabric -> stall cross-rack replication cleanly
                             float lanCapGBps = net.TotalLanFabricGbps / 8f;
-                            float freeLanGBps = Math.Max(0.25f, lanCapGBps * 0.85f - net.ActiveLanTrafficGBps);
+                            float freeLanGBps = Math.Max(0.10f, lanCapGBps * 0.85f - net.ActiveLanTrafficGBps);
                             rateGBps = Math.Min(rateGBps, freeLanGBps / crossRackFrac);
                         }
                         if (rateGBps <= 0.01f) continue;
@@ -354,16 +421,19 @@ namespace ModularServerRack.Simulation
                                 st.HasValidSnapshot = true;
                                 st.SecondsSinceLastSnapshot = 0f;
                                 st.DirtyDeltaGb = 0f;
+                                st.SnapshotSendTotalGb = 0f;
+                                st.SnapshotSendRemainingGb = 0f;
                                 MsrHypervisorContext.StateRevision++;
                             }
                         }
                         else
                         {
-                            actualGb = Math.Min(maxTransferGb, st.DirtyDeltaGb);
-                            st.DirtyDeltaGb = Math.Max(0f, st.DirtyDeltaGb - actualGb);
-                            if (st.DirtyDeltaGb <= 0.001f)
+                            actualGb = Math.Min(maxTransferGb, st.SnapshotSendRemainingGb);
+                            st.SnapshotSendRemainingGb = Math.Max(0f, st.SnapshotSendRemainingGb - actualGb);
+                            if (st.SnapshotSendRemainingGb <= 0.001f)
                             {
-                                st.DirtyDeltaGb = 0f;
+                                st.SnapshotSendRemainingGb = 0f;
+                                st.SnapshotSendTotalGb = 0f;
                                 st.SecondsSinceLastSnapshot = 0f;
                             }
                         }
@@ -371,8 +441,8 @@ namespace ModularServerRack.Simulation
                         float actualRateGBps = dt > 0.0001f ? (actualGb / dt) : 0f;
                         st.LastReplRateGBps = actualRateGBps;
 
-                        // Primary read I/O (0 TBW wear)
-                        DistributePoolIo(_primaryArraysScratch, actualRateGBps, isBackground: true);
+                        // Primary read I/O (0 TBW wear) — weighted strictly by LiveUsedTb so empty 0.0 TB shelves stay at 0.0 GB/s!
+                        DistributePrimaryReadIo(_primaryArraysScratch, actualRateGBps, isBackground: true);
                         // Cross-rack LAN traffic
                         if (crossRackFrac > 0.001f)
                         {
@@ -427,6 +497,24 @@ namespace ModularServerRack.Simulation
             MsrStorageDataLossCause cause,
             string hostName)
         {
+            return TryInterceptContractDataLoss(c, scopeId, faultedStorageRefId, cause, hostName,
+                deferAutoFailover: false, out _, out _, out _);
+        }
+
+        public static bool TryInterceptContractDataLoss(
+            MsrActiveContract c,
+            long scopeId,
+            long faultedStorageRefId,
+            MsrStorageDataLossCause cause,
+            string hostName,
+            bool deferAutoFailover,
+            out long autoFailoverScopeId,
+            out string autoFailoverGroup,
+            out string autoFailoverPool)
+        {
+            autoFailoverScopeId = 0L;
+            autoFailoverGroup = null;
+            autoFailoverPool = null;
             if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed)
                 return false;
 
@@ -440,20 +528,36 @@ namespace ModularServerRack.Simulation
             if (!DoesPoolHaveAnySurvivingServer(effScope, c.GroupName, st.ReplicaPoolName, excludeRefId: faultedStorageRefId))
                 return false;
 
+            // Pin Auto-zpool contracts to primaryPoolKey before StorageArraysByRefId deletes the destroyed shelf,
+            // so ResolveContractPrimaryPoolKey never loses the pool association 0.5 s later!
+            if (string.IsNullOrWhiteSpace(c.PreferredStoragePool))
+                c.PreferredStoragePool = string.IsNullOrEmpty(primaryPoolKey) ? "Default" : primaryPoolKey;
+
+            bool wasAlreadyAwaiting = c.AwaitingReplicaFailover;
             c.AwaitingReplicaFailover = true;
             string repDisp = MsrStorageArrayMath.FormatPoolDisplayName(st.ReplicaPoolName);
 
             if (cause == MsrStorageDataLossCause.StorageHostDismantled)
             {
-                // Reckless-pull shock (-10% SLA) while saving the contract from 1.50x catastrophic termination!
-                c.SlaHealth = Math.Max(1f, c.SlaHealth - MsrStorageHaMirrorMath.RecklessDismantleShockDip);
-                c.HealthNote = $"Primary shelf '{hostName}' dismantled — Replica '{repDisp}' intercepted breach (-10% SLA). Click Failover to Replica!";
+                // Apply reckless-pull shock (-10% SLA) at most ONCE per incident (not repeatedly if 2+ shelves dismantled)
+                if (!wasAlreadyAwaiting)
+                    c.SlaHealth = Math.Max(1f, c.SlaHealth - MsrStorageHaMirrorMath.RecklessDismantleShockDip);
+                c.HealthNote = $"Primary VDEV host '{hostName}' dismantled — Replica '{repDisp}' intercepted breach (-10% SLA). Click Failover to Replica!";
 
                 MsrHypervisorContext.GetStoragePoolReplicationConfig(effScope, c.GroupName, primaryPoolKey, out _, out _, out bool autoFailover);
                 if (autoFailover)
                 {
-                    // Immediate auto-promote on dismantle if Auto-Failover is enabled and Replica is online
-                    TryFailoverToReplica(effScope, c.GroupName, primaryPoolKey, out _);
+                    if (deferAutoFailover)
+                    {
+                        autoFailoverScopeId = effScope;
+                        autoFailoverGroup = c.GroupName;
+                        autoFailoverPool = primaryPoolKey;
+                    }
+                    else
+                    {
+                        // Immediate auto-promote on dismantle if Auto-Failover is enabled and Replica is online
+                        TryFailoverToReplica(effScope, c.GroupName, primaryPoolKey, out _);
+                    }
                 }
             }
             else
@@ -505,51 +609,63 @@ namespace ModularServerRack.Simulation
 
             // Collect healthy online shelves in Replica pool across live racks
             CollectLivePoolArrays(scopeId, cleanGroup, replicaKey, _replicaArraysScratch);
-            if (_replicaArraysScratch.Count == 0)
+            MsrStoragePoolRedundancyMode repRed = MsrHypervisorContext.GetStoragePoolRedundancyMode(scopeId, cleanGroup, replicaKey);
+            int repRf = MsrStorageHaMirrorMath.GetReplicationFactor(repRed);
+            if (_replicaArraysScratch.Count < repRf)
             {
-                feedback = $"Cannot failover: Replica zpool '{replicaDisp}' has 0 online healthy VDEV shelves.";
+                feedback = repRf >= 2
+                    ? $"Cannot failover: Replica '{replicaDisp}' ({MsrStorageHaMirrorMath.FormatRedundancyModeShort(repRed)}) needs at least {repRf} active healthy VDEVs (has {_replicaArraysScratch.Count})."
+                    : $"Cannot failover: Replica zpool '{replicaDisp}' has 0 online healthy VDEVs.";
                 return false;
             }
 
-            // Step 1: Release snapshot reservation FIRST so snapshot space converts in-place into live ZVOL space
-            float releasedRsvTb = st.ReservedReplicaTb;
-            if (releasedRsvTb > 0.001f)
-            {
-                float sumRsv = 0f;
-                for (int i = 0; i < _replicaArraysScratch.Count; i++)
-                    sumRsv += _replicaArraysScratch[i].ReplicaReservedTb;
-                if (sumRsv > 0.001f)
-                {
-                    float scale = Math.Min(1f, releasedRsvTb / sumRsv);
-                    for (int i = 0; i < _replicaArraysScratch.Count; i++)
-                    {
-                        MsrStorageArrayState ra = _replicaArraysScratch[i];
-                        float drop = ra.ReplicaReservedTb * scale;
-                        ra.ReplicaReservedTb = Math.Max(0f, ra.ReplicaReservedTb - drop);
-                        ra.LiveUsedTb = Math.Max(0f, ra.LiveUsedTb - drop);
-                        ra.AllocatedTb = Math.Max(0f, ra.AllocatedTb - drop);
-                    }
-                }
-                st.ReservedReplicaTb = 0f;
-            }
-
-            // Collect all contracts belonging to Primary pool in this (scopeId, groupName)
+            // Collect all contracts belonging to Primary pool in this (scopeId, groupName) and validate HA-aware fit
+            // BEFORE releasing any snapshot reservation!
             CollectContractsOnPool(scopeId, cleanGroup, primaryKey, _affectedContractsScratch);
             float totalLiveTb = 0f;
             for (int i = 0; i < _affectedContractsScratch.Count; i++)
                 totalLiveTb += _affectedContractsScratch[i].TotalLiveStorageTb;
 
-            float replicaFreePhysTb = 0f;
+            float releasedRsvPhysTb = st.ReservedReplicaTb * repRf;
+            float sumRsv = 0f;
+            for (int i = 0; i < _replicaArraysScratch.Count; i++)
+                sumRsv += _replicaArraysScratch[i].ReplicaReservedTb;
+            float rsvScale = sumRsv > 0.001f ? Math.Min(1f, releasedRsvPhysTb / sumRsv) : 0f;
+
+            float repFreeSum = 0f, repFreeMax1 = 0f, repFreeMax2 = 0f;
             for (int i = 0; i < _replicaArraysScratch.Count; i++)
             {
                 MsrStorageArrayState ra = _replicaArraysScratch[i];
-                replicaFreePhysTb += Math.Max(0f, ra.UsableTb * 0.98f - (ra.LiveUsedTb + ra.PendingIncomingLiveTb));
+                float drop = ra.ReplicaReservedTb * rsvScale;
+                float projLive = Math.Max(0f, ra.LiveUsedTb - drop);
+                float f = Math.Max(0f, ra.UsableTb * 0.98f - (projLive + ra.PendingIncomingLiveTb));
+                repFreeSum += f;
+                if (f >= repFreeMax1) { repFreeMax2 = repFreeMax1; repFreeMax1 = f; }
+                else if (f > repFreeMax2) { repFreeMax2 = f; }
             }
-            if (totalLiveTb > 0.05f && replicaFreePhysTb < totalLiveTb - 0.05f)
+            float replicaEffFreePhysTb = repRf >= 2
+                ? MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(repFreeSum, repFreeMax1, repFreeMax2, _replicaArraysScratch.Count, repRed)
+                : repFreeSum;
+
+            if (totalLiveTb > 0.05f && replicaEffFreePhysTb < totalLiveTb - 0.05f)
             {
-                feedback = $"Cannot failover to '{replicaDisp}': needs {MsrHardwareSpecs.FormatStorageTb(totalLiveTb)} physical room, but '{replicaDisp}' only has {MsrHardwareSpecs.FormatStorageTb(replicaFreePhysTb)} free.";
+                feedback = $"Cannot failover to '{replicaDisp}': needs {MsrHardwareSpecs.FormatStorageTb(totalLiveTb)} effective space, but '{replicaDisp}' only has {MsrHardwareSpecs.FormatStorageTb(replicaEffFreePhysTb)} free.";
                 return false;
             }
+
+            // Step 1: Release snapshot reservation now that fit is confirmed
+            if (releasedRsvPhysTb > 0.001f && sumRsv > 0.001f)
+            {
+                for (int i = 0; i < _replicaArraysScratch.Count; i++)
+                {
+                    MsrStorageArrayState ra = _replicaArraysScratch[i];
+                    float drop = ra.ReplicaReservedTb * rsvScale;
+                    ra.ReplicaReservedTb = Math.Max(0f, ra.ReplicaReservedTb - drop);
+                    ra.LiveUsedTb = Math.Max(0f, ra.LiveUsedTb - drop);
+                    ra.AllocatedTb = Math.Max(0f, ra.AllocatedTb - drop);
+                }
+            }
+            st.ReservedReplicaTb = 0f;
 
             float thinRatio = MsrHypervisorContext.NormalizeSanThinRatio(MsrHypervisorContext.GetGroupSanThinRatio(scopeId, cleanGroup));
             float snapAgeSec = st.SecondsSinceLastSnapshot;
@@ -560,11 +676,6 @@ namespace ModularServerRack.Simulation
             for (int ci = 0; ci < _affectedContractsScratch.Count; ci++)
             {
                 MsrActiveContract c = _affectedContractsScratch[ci];
-                c.PreferredStoragePool = replicaPrefStored;
-                c.AwaitingReplicaFailover = false;
-                c.IsReplicaLanRestore = false;
-                c.ReplicaFailoverCutoverRemainingSec = MsrStorageHaMirrorMath.FailoverCutoverRtoSec;
-
                 float needAlloc = Math.Max(0.1f, c.TotalStorageTb);
                 float needLive = Math.Max(0.05f, c.TotalLiveStorageTb);
                 float estIo = Math.Max(0.25f, c.TotalStorageIoGbps);
@@ -573,6 +684,12 @@ namespace ModularServerRack.Simulation
                 bool bound = BindPhysicalSafeElastic(_rebindPlanScratch, _replicaArraysScratch, needAlloc, needLive, estIo, thinRatio, c.Path);
                 if (!bound || _rebindPlanScratch.Count == 0)
                     continue;
+
+                bool wasLanRestore = c.IsReplicaLanRestore;
+                c.PreferredStoragePool = replicaPrefStored;
+                c.AwaitingReplicaFailover = false;
+                c.IsReplicaLanRestore = false;
+                c.ReplicaFailoverCutoverRemainingSec = MsrStorageHaMirrorMath.FailoverCutoverRtoSec;
 
                 c.VolumeExtents.Clear();
                 for (int ei = 0; ei < _rebindPlanScratch.Count; ei++)
@@ -591,11 +708,33 @@ namespace ModularServerRack.Simulation
                     c.VolumeExtents.Add(ext);
                 }
 
+                // If contract was mid-LAN-restore from Replica onto a re-faulting Primary, wake it directly to Running on Replica
+                // instead of falling through to a full WAN download!
+                if (wasLanRestore && c.Phase == MsrContractPhase.Downloading)
+                {
+                    c.Phase = MsrContractPhase.Running;
+                    c.TransferDoneGb = c.TransferTotalGb;
+                    c.LastTransferRateGBps = 0f;
+                    c.TransferBottleneck = string.Empty;
+                    for (int vi = 0; vi < c.Vms.Count; vi++)
+                    {
+                        if (c.Vms[vi].Status == MsrVmStatus.Downloading)
+                        {
+                            c.Vms[vi].Status = MsrVmStatus.Provisioning;
+                            c.Vms[vi].LifecycleProgress = 0.5f;
+                            c.Vms[vi].LifecycleDurationSec = 2.0f;
+                            c.Vms[vi].StatusNote = "[ZFS Failover] remounting replica...";
+                        }
+                    }
+                }
+
                 // Apply RPO rollback & gentle failover cutover impact
                 if (c.Mode == MsrWorkloadMode.BatchJob)
                 {
                     c.BatchProgressUnits = MsrStorageHaMirrorMath.ComputeBatchRpoRollbackUnits(
                         c.BatchProgressUnits, c.BatchLastCheckpointUnits, snapAgeSec, c.LiveBatchSpeedRatio, c.BatchTotalUnits);
+                    c.BatchFaultDebounceSec = 0f;
+                    c.BatchRolledBackThisOutage = false;
                 }
                 else
                 {
@@ -623,16 +762,22 @@ namespace ModularServerRack.Simulation
                     rlist.Clear(); // ReconcileRdVolumes rebinds cleanly onto replicaPrefStored next tick
             }
 
-            // Step 4: Unlink dead Primary -> Replica direction so Replica is now live standalone Primary
-            cfg.SetStoragePoolReplicationConfig(primaryKey, string.Empty, 60, false);
-            MsrHypervisorContext.RemoveReplicationState(scopeId, cleanGroup, primaryKey);
+            // Step 4: Unlink dead Primary -> Replica direction ONLY when every contract promoted cleanly (keep state if any contract still awaits room)
+            bool allPromoted = promotedContracts >= _affectedContractsScratch.Count;
+            if (allPromoted)
+            {
+                cfg.SetStoragePoolReplicationConfig(primaryKey, string.Empty, 60, false);
+                MsrHypervisorContext.RemoveReplicationState(scopeId, cleanGroup, primaryKey);
+            }
 
             MsrHypervisorContext.TickAccumulator = MsrHypervisorContext.TickIntervalSeconds;
             MsrHypervisorContext.StateRevision++;
             MsrHypervisorContext.RequestImmediateNetworkSync();
-            feedback = promotedContracts > 0
-                ? $"Failover complete: promoted {promotedContracts} contract(s) onto '{replicaDisp}' (~4s RTO, RPO {snapAgeSec:F0}s)."
-                : $"Promoted '{replicaDisp}' as standalone Primary zpool.";
+            feedback = !allPromoted
+                ? $"Partial failover: promoted {promotedContracts}/{_affectedContractsScratch.Count} contract(s) onto '{replicaDisp}' — free more Replica space for the remainder."
+                : promotedContracts > 0
+                    ? $"Failover complete: promoted {promotedContracts} contract(s) onto '{replicaDisp}' (~4s RTO, RPO {snapAgeSec:F0}s)."
+                    : $"Promoted '{replicaDisp}' as standalone Primary zpool.";
             return true;
         }
 
@@ -662,18 +807,72 @@ namespace ModularServerRack.Simulation
             CollectLivePoolArrays(scopeId, cleanGroup, replicaKey, _replicaArraysScratch);
             if (_replicaArraysScratch.Count == 0)
             {
-                feedback = $"Replica '{replicaDisp}' has no online healthy VDEV shelves.";
+                feedback = $"Replica '{replicaDisp}' has no online healthy VDEVs.";
                 return false;
             }
 
             CollectLivePoolArrays(scopeId, cleanGroup, primaryKey, _primaryArraysScratch);
-            if (_primaryArraysScratch.Count == 0)
+            MsrStoragePoolRedundancyMode priRed = MsrHypervisorContext.GetStoragePoolRedundancyMode(scopeId, cleanGroup, primaryKey);
+            int priRf = MsrStorageHaMirrorMath.GetReplicationFactor(priRed);
+            if (_primaryArraysScratch.Count < priRf)
             {
-                feedback = $"Primary '{primaryDisp}' has no online healthy VDEV shelves yet — replace dead SSDs and reinitialize first.";
+                feedback = priRf >= 2
+                    ? $"Primary '{primaryDisp}' ({MsrStorageHaMirrorMath.FormatRedundancyModeShort(priRed)}) needs at least {priRf} online healthy VDEVs to restore."
+                    : $"Primary '{primaryDisp}' has no online healthy VDEVs yet — replace failed SSDs and reinitialize first.";
                 return false;
             }
 
             CollectContractsOnPool(scopeId, cleanGroup, primaryKey, _affectedContractsScratch);
+            _reclaimLiveScratch.Clear();
+            float totalRestoreLiveTb = 0f;
+            int needRestoreCount = 0;
+            for (int ci = 0; ci < _affectedContractsScratch.Count; ci++)
+            {
+                MsrActiveContract c = _affectedContractsScratch[ci];
+                if (!c.AwaitingReplicaFailover && !c.HasAnyVolumeNeedingResync) continue;
+                needRestoreCount++;
+                totalRestoreLiveTb += c.TotalLiveStorageTb;
+                // Credit surviving non-NeedsResync extents of contracts about to be rebound so we don't double-count them!
+                for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                {
+                    MsrVolumeExtent ex = c.VolumeExtents[ei];
+                    if (ex.NeedsResync) continue;
+                    float exLive = c.TotalLiveStorageTb * ex.ShareWeight;
+                    if (exLive <= 0.0001f) continue;
+                    if (ex.StorageRefId != 0L)
+                        _reclaimLiveScratch[ex.StorageRefId] = (_reclaimLiveScratch.TryGetValue(ex.StorageRefId, out float v0) ? v0 : 0f) + exLive;
+                    if (ex.Replica1StorageRefId != 0L)
+                        _reclaimLiveScratch[ex.Replica1StorageRefId] = (_reclaimLiveScratch.TryGetValue(ex.Replica1StorageRefId, out float v1) ? v1 : 0f) + exLive;
+                    if (ex.Replica2StorageRefId != 0L)
+                        _reclaimLiveScratch[ex.Replica2StorageRefId] = (_reclaimLiveScratch.TryGetValue(ex.Replica2StorageRefId, out float v2) ? v2 : 0f) + exLive;
+                }
+            }
+            if (needRestoreCount == 0)
+            {
+                feedback = $"No faulted contracts on '{primaryDisp}' needed restore from '{replicaDisp}'.";
+                return false;
+            }
+
+            float priFreeSum = 0f, priFreeMax1 = 0f, priFreeMax2 = 0f;
+            for (int i = 0; i < _primaryArraysScratch.Count; i++)
+            {
+                MsrStorageArrayState pa = _primaryArraysScratch[i];
+                float reclaim = _reclaimLiveScratch.TryGetValue(pa.StorageRefId, out float rl) ? rl : 0f;
+                float projLive = Math.Max(0f, pa.LiveUsedTb - reclaim);
+                float f = Math.Max(0f, pa.UsableTb * 0.98f - (projLive + pa.PendingIncomingLiveTb));
+                priFreeSum += f;
+                if (f >= priFreeMax1) { priFreeMax2 = priFreeMax1; priFreeMax1 = f; }
+                else if (f > priFreeMax2) { priFreeMax2 = f; }
+            }
+            float priEffFreeTb = priRf >= 2
+                ? MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(priFreeSum, priFreeMax1, priFreeMax2, _primaryArraysScratch.Count, priRed)
+                : priFreeSum;
+            if (totalRestoreLiveTb > 0.05f && priEffFreeTb < totalRestoreLiveTb - 0.05f)
+            {
+                feedback = $"Cannot restore onto '{primaryDisp}': needs {MsrHardwareSpecs.FormatStorageTb(totalRestoreLiveTb)} effective space, but '{primaryDisp}' only has {MsrHardwareSpecs.FormatStorageTb(priEffFreeTb)} free.";
+                return false;
+            }
+
             float thinRatio = MsrHypervisorContext.NormalizeSanThinRatio(MsrHypervisorContext.GetGroupSanThinRatio(scopeId, cleanGroup));
             int restored = 0;
 
@@ -687,9 +886,15 @@ namespace ModularServerRack.Simulation
                 float needLive = Math.Max(0.05f, c.TotalLiveStorageTb);
                 float estIo = Math.Max(0.25f, c.TotalStorageIoGbps);
 
+                // Release c's own surviving non-NeedsResync extents on Primary shelves BEFORE re-binding so BindPhysicalSafeElastic
+                // sees accurate free space on surviving sibling shelves (restore on failure).
+                ReleaseContractSurvivingReservations(c, restoreSign: -1f);
                 _rebindPlanScratch.Clear();
                 if (!BindPhysicalSafeElastic(_rebindPlanScratch, _primaryArraysScratch, needAlloc, needLive, estIo, thinRatio, c.Path))
+                {
+                    ReleaseContractSurvivingReservations(c, restoreSign: +1f);
                     continue;
+                }
 
                 c.VolumeExtents.Clear();
                 for (int ei = 0; ei < _rebindPlanScratch.Count; ei++)
@@ -708,11 +913,38 @@ namespace ModularServerRack.Simulation
                     c.VolumeExtents.Add(ext);
                 }
 
+                // Clear any interrupted live migration so MigrationDestExtents never stay orphaned
+                if (c.Phase == MsrContractPhase.Migrating || c.MigrationDestExtents.Count > 0 || !string.IsNullOrEmpty(c.MigratingToGroup))
+                {
+                    c.MigratingToGroup = string.Empty;
+                    c.MigratingToPool = string.Empty;
+                    c.MigratingToScopeId = 0L;
+                    c.MigratingToVlanId = 1;
+                    c.MigrationTotalGb = 0f;
+                    c.MigrationDoneGb = 0f;
+                    c.LastMigrationRateGBps = 0f;
+                    c.MigrationBottleneck = string.Empty;
+                    c.MigrationDestExtents.Clear();
+                }
+
                 c.AwaitingReplicaFailover = false;
+                if (c.Phase == MsrContractPhase.Terminating)
+                {
+                    // Never resurrect an offboarding contract back to Downloading/Running!
+                    c.IsReplicaLanRestore = false;
+                    c.LastTransferRateGBps = 0f;
+                    c.TransferBottleneck = c.IsInOffboardNotice ? "Notice period active..." : "Resuming WAN offboard export...";
+                    c.HealthNote = $"Volume rebound onto '{primaryDisp}' — continuing offboarding";
+                    restored++;
+                    continue;
+                }
+
                 if (c.Mode == MsrWorkloadMode.BatchJob)
                 {
                     c.BatchProgressUnits = MsrStorageHaMirrorMath.ComputeBatchRpoRollbackUnits(
                         c.BatchProgressUnits, c.BatchLastCheckpointUnits, st.SecondsSinceLastSnapshot, c.LiveBatchSpeedRatio, c.BatchTotalUnits);
+                    c.BatchFaultDebounceSec = 0f;
+                    c.BatchRolledBackThisOutage = false;
                 }
 
                 float restoreGb = Math.Max(4f, MsrStorageArrayMath.ComputeMoveTotalGb(needLive));
@@ -765,6 +997,26 @@ namespace ModularServerRack.Simulation
                 return;
             }
 
+            // Verify every bound target extent on Primary is actually reachable & healthy (never finish restore onto an offline/lost shelf!)
+            bool allTargetExtentsOnline = c.VolumeExtents.Count > 0;
+            for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+            {
+                MsrVolumeExtent ext = c.VolumeExtents[ei];
+                if (ext.NeedsResync ||
+                    !MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState pArr) ||
+                    pArr == null || !pArr.IsOnlineThisTick || pArr.Health == MsrArrayHealth.Offline || pArr.Health == MsrArrayHealth.Empty)
+                {
+                    allTargetExtentsOnline = false;
+                    break;
+                }
+            }
+            if (!allTargetExtentsOnline)
+            {
+                c.LastTransferRateGBps = 0f;
+                c.TransferBottleneck = "Waiting for Primary target VDEV online...";
+                return;
+            }
+
             float repReadGBps = 0f;
             for (int i = 0; i < _replicaArraysScratch.Count; i++)
                 repReadGBps += Math.Max(0.5f, _replicaArraysScratch[i].EffectiveIoGbps * 0.85f);
@@ -772,8 +1024,15 @@ namespace ModularServerRack.Simulation
             for (int i = 0; i < _primaryArraysScratch.Count; i++)
                 priWriteGBps += Math.Max(0.5f, _primaryArraysScratch[i].EffectiveIoGbps * 0.85f);
 
-            float lanCapGBps = Math.Max(2.5f, net.TotalLanFabricGbps / 8f);
-            float freeLanGBps = Math.Max(1.0f, lanCapGBps - net.ActiveLanTrafficGBps * 0.5f);
+            float crossRackFrac = ComputeCrossRackFraction(net, _replicaArraysScratch, _primaryArraysScratch);
+            if (crossRackFrac > 0.001f && net.TotalLanFabricGbps <= 0.01f)
+            {
+                c.LastTransferRateGBps = 0f;
+                c.TransferBottleneck = "Waiting for online LAN Switch fabric...";
+                return;
+            }
+            float lanCapGBps = crossRackFrac > 0.001f ? (net.TotalLanFabricGbps / 8f) : Math.Max(repReadGBps, priWriteGBps);
+            float freeLanGBps = crossRackFrac > 0.001f ? Math.Max(0.10f, lanCapGBps - net.ActiveLanTrafficGBps * 0.5f) : lanCapGBps;
             float rateGBps = Math.Min(freeLanGBps, Math.Min(repReadGBps, priWriteGBps));
             float stepGb = rateGBps * dt;
 
@@ -781,11 +1040,26 @@ namespace ModularServerRack.Simulation
             c.LastTransferRateGBps = rateGBps;
             c.TransferBottleneck = $"LAN Restore ({rateGBps:F1} GB/s)";
 
-            float crossRackFrac = ComputeCrossRackFraction(net, _replicaArraysScratch, _primaryArraysScratch);
-            net.ActiveLanTrafficGBps += rateGBps * Math.Max(0.25f, crossRackFrac);
-            net.LiveSanReplicationLanGBps += rateGBps * Math.Max(0.25f, crossRackFrac);
+            if (crossRackFrac > 0.001f)
+            {
+                net.ActiveLanTrafficGBps += rateGBps * crossRackFrac;
+                net.LiveSanReplicationLanGBps += rateGBps * crossRackFrac;
+            }
             DistributePoolIo(_replicaArraysScratch, rateGBps, isBackground: false);
-            DistributePoolIoAndWear(_primaryArraysScratch, rateGBps, stepGb, isBackground: false);
+            // Attribute Primary restore I/O & wear directly to the contract's bound VolumeExtents (respects JBOD BayMask & skips non-hosting shelves)
+            for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+            {
+                MsrVolumeExtent ext = c.VolumeExtents[ei];
+                if (ext.NeedsResync) continue;
+                if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState pArr))
+                    continue;
+                float extRate = rateGBps * ext.ShareWeight;
+                float extStepGb = stepGb * ext.ShareWeight;
+                pArr.MoveIoGbps += extRate;
+                pArr.LiveIoGbps += extRate;
+                if (extStepGb > 0.0001f)
+                    MsrStorageTopologyMath.AccumulateWriteGb(pArr, ext.BayMask, extStepGb, allowWriteAmp: true);
+            }
 
             if (c.TransferDoneGb >= c.TransferTotalGb - 0.01f)
             {
@@ -810,6 +1084,30 @@ namespace ModularServerRack.Simulation
         // =====================================================================
         // HELPERS (ZERO-GC IN STEADY TICK)
         // =====================================================================
+        private static void ReleaseContractSurvivingReservations(MsrActiveContract c, float restoreSign)
+        {
+            if (c == null || c.VolumeExtents == null) return;
+            for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+            {
+                MsrVolumeExtent ex = c.VolumeExtents[ei];
+                if (ex.NeedsResync) continue;
+                float dAlloc = c.TotalStorageTb * ex.ShareWeight * restoreSign;
+                float dLive = c.TotalLiveStorageTb * ex.ShareWeight * restoreSign;
+                AdjustArrayReservation(ex.StorageRefId, dAlloc, dLive);
+                AdjustArrayReservation(ex.Replica1StorageRefId, dAlloc, dLive);
+                AdjustArrayReservation(ex.Replica2StorageRefId, dAlloc, dLive);
+            }
+        }
+
+        private static void AdjustArrayReservation(long storageRefId, float dAlloc, float dLive)
+        {
+            if (storageRefId == 0L) return;
+            MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(storageRefId);
+            if (arr == null) return;
+            arr.AllocatedTb = Math.Max(0f, arr.AllocatedTb + dAlloc);
+            arr.LiveUsedTb = Math.Max(0f, arr.LiveUsedTb + dLive);
+        }
+
         private static void CollectConfiguredPrimaryPools(MsrVeClusterConfig cfg, List<string> dst)
         {
             dst.Clear();
@@ -850,6 +1148,24 @@ namespace ModularServerRack.Simulation
         private static void CollectLivePoolArrays(long scopeId, string grpName, string poolKey, List<MsrStorageArrayState> dst)
         {
             dst.Clear();
+            MsrNetworkBucket bucket = MsrStorageHaHealService.FindBucketByScopeId(scopeId);
+            if (bucket != null && bucket.StorageByGroup.TryGetValue(grpName, out var slist) && slist != null)
+            {
+                for (int i = 0; i < slist.Count; i++)
+                {
+                    if (!(slist[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                    if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId)) continue;
+                    MsrStorageArrayService.EnsureArrayEvaluatedForCommand(srv);
+                    MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                    if (arr != null && arr.Health != MsrArrayHealth.Offline && arr.Health != MsrArrayHealth.Empty && !arr.IsVdevFormatInit && arr.UsableTb > 0.01f &&
+                        string.Equals(MsrStorageArrayMath.SanitizePoolName(arr.PoolName), poolKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        dst.Add(arr);
+                    }
+                }
+                return;
+            }
+
             foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
             {
                 if (rack == null || rack.IsBeingDestroyed || rack.IsCursor || !rack.IsEffectivelyOnline) continue;
@@ -875,6 +1191,27 @@ namespace ModularServerRack.Simulation
 
         private static bool DoesPoolHaveAnySurvivingServer(long scopeId, string grpName, string poolKey, long excludeRefId)
         {
+            MsrNetworkBucket bucket = MsrStorageHaHealService.FindBucketByScopeId(scopeId);
+            if (bucket != null)
+            {
+                for (int ri = 0; ri < bucket.Racks.Count; ri++)
+                {
+                    MsrRack12U rack = bucket.Racks[ri];
+                    if (rack == null || rack.IsBeingDestroyed || rack.IsCursor || rack.RailBoard?.Structures == null) continue;
+                    var structs = rack.RailBoard.Structures;
+                    for (int i = 0; i < structs.Count; i++)
+                    {
+                        if (!(structs[i] is MsrStorageServer srv) || srv.IsBeingDestroyed || srv.ReferenceId == excludeRefId) continue;
+                        if (!string.Equals(MsrServerGroups.SanitizeGroupName(srv.GroupName), grpName, StringComparison.OrdinalIgnoreCase)) continue;
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                        if (arr != null && arr.Health != MsrArrayHealth.Offline && arr.Health != MsrArrayHealth.Empty &&
+                            string.Equals(MsrStorageArrayMath.SanitizePoolName(arr.PoolName), poolKey, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                }
+                return false;
+            }
+
             foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
             {
                 if (rack == null || rack.IsBeingDestroyed || rack.IsCursor) continue;
@@ -938,6 +1275,19 @@ namespace ModularServerRack.Simulation
                 if (!string.Equals(c.GroupName, grpName, StringComparison.OrdinalIgnoreCase)) continue;
                 if (scopeId > 0L && ResolveScopeForContract(c) != scopeId) continue;
                 sum += ComputeContractLiveTbOnPool(c, primaryKey);
+            }
+
+            string scopedKey = MsrHypervisorContext.MakeScopedGroupKey(scopeId, grpName);
+            float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, grpName);
+            if (rdTb > 0.01f && !string.IsNullOrEmpty(scopedKey) &&
+                MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(scopedKey, out var rlist) && rlist != null)
+            {
+                for (int ei = 0; ei < rlist.Count; ei++)
+                {
+                    MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(rlist[ei].StorageRefId);
+                    if (arr != null && string.Equals(MsrStorageArrayMath.SanitizePoolName(arr.PoolName), primaryKey, StringComparison.OrdinalIgnoreCase))
+                        sum += rdTb * rlist[ei].ShareWeight;
+                }
             }
             return sum;
         }
@@ -1095,6 +1445,11 @@ namespace ModularServerRack.Simulation
                 MsrActiveContract c = MsrHypervisorContext.ActiveContracts[ci];
                 if (c == null || !c.AwaitingReplicaFailover) continue;
                 if (!string.Equals(MsrServerGroups.SanitizeGroupName(c.GroupName), grpName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (scopeId > 0L)
+                {
+                    long cScope = ResolveScopeForContract(c);
+                    if (cScope > 0L && cScope != scopeId) continue;
+                }
                 if (!string.Equals(ResolveContractPrimaryPoolKey(c), poolKey, StringComparison.OrdinalIgnoreCase)) continue;
 
                 c.AwaitingReplicaFailover = false;
@@ -1103,6 +1458,22 @@ namespace ModularServerRack.Simulation
                 if (failed)
                     MsrHypervisorContext.ActiveContracts.RemoveAt(ci);
             }
+        }
+
+        private static float ComputePrimaryReadScavengerIoGBps(List<MsrStorageArrayState> arrays)
+        {
+            float sumPopulated = 0f;
+            bool anyPopulated = false;
+            for (int i = 0; i < arrays.Count; i++)
+            {
+                MsrStorageArrayState a = arrays[i];
+                if (a.LiveUsedTb <= 0.01f) continue;
+                anyPopulated = true;
+                float fg = Math.Max(0f, a.LiveIoGbps - a.BackgroundMoveIoGbps);
+                float safeCeiling = a.EffectiveIoGbps * 0.68f;
+                sumPopulated += Math.Max(0f, safeCeiling - fg - a.BackgroundMoveIoGbps);
+            }
+            return anyPopulated ? sumPopulated : ComputePoolScavengerIoGBps(arrays);
         }
 
         private static float ComputePoolScavengerIoGBps(List<MsrStorageArrayState> arrays)
@@ -1144,13 +1515,40 @@ namespace ModularServerRack.Simulation
             return dstArrays.Count > 0 ? ((float)crossDst / dstArrays.Count) : 0f;
         }
 
+        private static void DistributePrimaryReadIo(List<MsrStorageArrayState> arrays, float totalRateGBps, bool isBackground)
+        {
+            if (arrays.Count == 0 || totalRateGBps <= 0.0001f) return;
+            float sumLive = 0f;
+            for (int i = 0; i < arrays.Count; i++)
+                if (arrays[i].LiveUsedTb > 0.01f) sumLive += arrays[i].LiveUsedTb;
+            if (sumLive <= 0.01f)
+            {
+                DistributePoolIo(arrays, totalRateGBps, isBackground);
+                return;
+            }
+            float invLive = 1f / sumLive;
+            for (int i = 0; i < arrays.Count; i++)
+            {
+                MsrStorageArrayState a = arrays[i];
+                if (a.LiveUsedTb <= 0.01f) continue;
+                float share = totalRateGBps * (a.LiveUsedTb * invLive);
+                a.MoveIoGbps += share;
+                a.LiveIoGbps += share;
+                if (isBackground)
+                    a.BackgroundMoveIoGbps += share;
+            }
+        }
+
         private static void DistributePoolIo(List<MsrStorageArrayState> arrays, float totalRateGBps, bool isBackground)
         {
             if (arrays.Count == 0 || totalRateGBps <= 0.0001f) return;
-            float inv = 1f / arrays.Count;
-            float per = totalRateGBps * inv;
+            float sumUsable = 0f;
+            for (int i = 0; i < arrays.Count; i++) sumUsable += Math.Max(0f, arrays[i].UsableTb);
+            float inv = sumUsable > 0.01f ? (1f / sumUsable) : (1f / arrays.Count);
             for (int i = 0; i < arrays.Count; i++)
             {
+                float weight = sumUsable > 0.01f ? (Math.Max(0f, arrays[i].UsableTb) * inv) : inv;
+                float per = totalRateGBps * weight;
                 arrays[i].MoveIoGbps += per;
                 arrays[i].LiveIoGbps += per;
                 if (isBackground)
@@ -1161,12 +1559,15 @@ namespace ModularServerRack.Simulation
         private static void DistributePoolIoAndWear(List<MsrStorageArrayState> arrays, float totalRateGBps, float totalWrittenGb, bool isBackground)
         {
             if (arrays.Count == 0) return;
-            float inv = 1f / arrays.Count;
-            float perRate = totalRateGBps * inv;
-            float perGb = totalWrittenGb * inv;
+            float sumUsable = 0f;
+            for (int i = 0; i < arrays.Count; i++) sumUsable += Math.Max(0f, arrays[i].UsableTb);
+            float inv = sumUsable > 0.01f ? (1f / sumUsable) : (1f / arrays.Count);
             for (int i = 0; i < arrays.Count; i++)
             {
                 MsrStorageArrayState a = arrays[i];
+                float weight = sumUsable > 0.01f ? (Math.Max(0f, a.UsableTb) * inv) : inv;
+                float perRate = totalRateGBps * weight;
+                float perGb = totalWrittenGb * weight;
                 a.MoveIoGbps += perRate;
                 a.LiveIoGbps += perRate;
                 if (isBackground)
@@ -1201,6 +1602,20 @@ namespace ModularServerRack.Simulation
         private static long ResolveScopeForContract(MsrActiveContract c)
         {
             if (c == null) return 0L;
+            // Prefer authoritative live AnchorRack scope when available (prevents stale LastBuckets.ScopeId
+            // during OnRackDestroying when the lowest-RefId rack is dismantled right before its child shelves!).
+            if (c.AnchorRackRefId > 0L)
+            {
+                foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
+                {
+                    if (rack != null && !rack.IsBeingDestroyed && !rack.IsCursor && rack.ReferenceId == c.AnchorRackRefId)
+                    {
+                        long liveScope = MsrHypervisorContext.GetNetworkScopeId(rack.DataCableNetwork, rack);
+                        if (liveScope > 0L) return liveScope;
+                        break;
+                    }
+                }
+            }
             var buckets = MsrHypervisorNetworkTopology.LastBuckets;
             if (buckets != null)
             {

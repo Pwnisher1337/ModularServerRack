@@ -609,7 +609,7 @@ namespace ModularServerRack.UI
                 {
                     MsrGroupSnapshot grp = snap.Groups[gi];
                     EvaluateGroupSan(snap, scopeId, siteId, grp, multiSite);
-                    EvaluateGroupStorageRedundancy(scopeId, siteId, grp, contracts, multiSite);
+                    EvaluateGroupStorageRedundancy(snaps, snap, primarySnap, scopeId, siteId, grp, contracts, multiSite);
 
                     if (grp.IsSplitQuorumFault)
                     {
@@ -1202,7 +1202,7 @@ namespace ModularServerRack.UI
                     BadgeText = "ZPOOL FULL",
                     BadgeColor = MsrImGuiStyle.StatusErr,
                     TargetLabel = targetLabel,
-                    Diagnosis = $"VDEV shelf full ({MsrHardwareSpecs.FormatStorageTb(unit.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(uUsable)}) — add SSDs, add a 2U VDEV shelf, or Rebalance in MSR-VE -> Storage.",
+                    Diagnosis = $"VDEV full ({MsrHardwareSpecs.FormatStorageTb(unit.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(uUsable)}) — add SSDs, add a 2U VDEV, or Rebalance in MSR-VE -> Storage.",
                     LocateRackRefId = rack.ReferenceId,
                     LocateUnitRefId = unit.ReferenceId,
                     LocateLabel = locLabel,
@@ -1507,7 +1507,7 @@ namespace ModularServerRack.UI
                     }
                     else if (hotStorUnit.ArrayHealth == MsrArrayHealth.Rebuilding || hotStorUnit.ArrayRebuildingBayIndex != -1)
                     {
-                        diag = $"'{hotStorUnit.DisplayName}' I/O queue at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s during ZFS resilver; {hotIdleSiblings} sibling VDEV(s) idle) — rebalance the zpool or use 'Empty shelf' if latency-sensitive.";
+                        diag = $"'{hotStorUnit.DisplayName}' I/O queue at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s during ZFS resilver; {hotIdleSiblings} sibling VDEV(s) idle) — rebalance the zpool or Evacuate if latency-sensitive.";
                     }
                     else
                     {
@@ -1518,8 +1518,8 @@ namespace ModularServerRack.UI
                 {
                     float fillFrac = grp.OnlineStorageTb > 0.01f ? (alloc.LiveTotalStorageTb / grp.OnlineStorageTb) : 0f;
                     diag = fillFrac >= MsrStorageArrayMath.ZfsCowOptimalCeilingFrac
-                        ? $"ZFS CoW low-slack wait at +{sanDelay:F0} ms ({fillFrac * 100f:F0}% written >= 80% CoW ceiling) — add a 2U VDEV shelf or higher-tier NVMe SSDs."
-                        : $"ZFS Pool I/O queue at +{sanDelay:F0} ms ({alloc.LiveStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s) — add a 2U VDEV shelf or NVMe SSDs.";
+                        ? $"ZFS CoW low-slack wait at +{sanDelay:F0} ms ({fillFrac * 100f:F0}% written >= 80% CoW ceiling) — add a 2U VDEV or higher-tier NVMe SSDs."
+                        : $"ZFS Pool I/O queue at +{sanDelay:F0} ms ({alloc.LiveStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s) — add a 2U VDEV or NVMe SSDs.";
                 }
 
                 AddItem(new MsrBottleneckItem
@@ -1579,6 +1579,9 @@ namespace ModularServerRack.UI
         }
 
         private void EvaluateGroupStorageRedundancy(
+            IReadOnlyList<MsrNetworkSnapshot> snaps,
+            MsrNetworkSnapshot snap,
+            MsrNetworkSnapshot primarySnap,
             long scopeId,
             string siteId,
             MsrGroupSnapshot grp,
@@ -1682,12 +1685,43 @@ namespace ModularServerRack.UI
                     for (int ci = 0; ci < contracts.Count && !anyDegradedExtent; ci++)
                     {
                         MsrActiveContract con = contracts[ci];
-                        if (con == null || !string.Equals(con.GroupName, grp.GroupName, StringComparison.OrdinalIgnoreCase)) continue;
-                        string cPk = MsrStorageArrayMath.SanitizePoolName(con.PreferredStoragePool);
-                        if (!string.Equals(cPk, pk, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (con == null || con.VolumeExtents == null || con.VolumeExtents.Count == 0) continue;
+                        if (!string.Equals(con.GroupName, grp.GroupName, StringComparison.OrdinalIgnoreCase)) continue;
+                        if ((FindOwningSnapshot(snaps, con) ?? primarySnap) != snap) continue;
                         for (int ei = 0; ei < con.VolumeExtents.Count; ei++)
                         {
                             MsrVolumeExtent ex = con.VolumeExtents[ei];
+                            if (!_unitByRefId.TryGetValue(ex.StorageRefId, out UnitRackPair extPair) || extPair.Unit == null)
+                                continue;
+                            string extPk = MsrStorageArrayMath.SanitizePoolName(extPair.Unit.ArrayPoolName);
+                            if (!string.Equals(extPk, pk, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            if (ex.PrimaryDirtyGb > 0.05f || ex.Replica1DirtyGb > 0.05f || ex.Replica2DirtyGb > 0.05f ||
+                                (ex.ReplicaFlags & MsrVolumeExtent.FlagHealing) != 0 ||
+                                (rf >= 2 && ex.Replica1StorageRefId == 0L) ||
+                                (rf >= 3 && ex.Replica2StorageRefId == 0L))
+                            {
+                                anyDegradedExtent = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!anyDegradedExtent)
+                {
+                    string rdScopeKey = MsrHypervisorContext.MakeScopedGroupKey(scopeId, grp.GroupName);
+                    if (!string.IsNullOrEmpty(rdScopeKey) &&
+                        MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(rdScopeKey, out var rdExts) &&
+                        rdExts != null)
+                    {
+                        for (int ei = 0; ei < rdExts.Count; ei++)
+                        {
+                            MsrVolumeExtent ex = rdExts[ei];
+                            if (!_unitByRefId.TryGetValue(ex.StorageRefId, out UnitRackPair extPair) || extPair.Unit == null)
+                                continue;
+                            string extPk = MsrStorageArrayMath.SanitizePoolName(extPair.Unit.ArrayPoolName);
+                            if (!string.Equals(extPk, pk, StringComparison.OrdinalIgnoreCase))
+                                continue;
                             if (ex.PrimaryDirtyGb > 0.05f || ex.Replica1DirtyGb > 0.05f || ex.Replica2DirtyGb > 0.05f ||
                                 (ex.ReplicaFlags & MsrVolumeExtent.FlagHealing) != 0 ||
                                 (rf >= 2 && ex.Replica1StorageRefId == 0L) ||
@@ -1715,8 +1749,8 @@ namespace ModularServerRack.UI
                         BadgeColor = MsrImGuiStyle.StatusWarn,
                         TargetLabel = poolTarget,
                         Diagnosis = fdStatus == MsrHaFaultDomainStatus.UnderReplicated
-                            ? $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} has only {activeShelves}/{rf} online shelves — restore or add a 2U Storage Server to restore redundancy."
-                            : $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} is healing or running on reduced replica copies — avoid pulling healthy shelves until synced.",
+                            ? $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} has only {activeShelves}/{rf} online VDEVs — restore or add a 2U Storage Host to restore redundancy."
+                            : $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} is healing or running on reduced replica copies — avoid pulling healthy VDEVs until synced.",
                         JumpKind = MsrBottleneckJumpKind.OpenGroup,
                         JumpSiteScopeId = scopeId,
                         JumpGroupName = grp.GroupName,
@@ -1737,8 +1771,8 @@ namespace ModularServerRack.UI
                         BadgeColor = MsrImGuiStyle.AccentOrange,
                         TargetLabel = poolTarget,
                         Diagnosis = singleRack
-                            ? $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} shelves all share 1 physical 12U Rack — spread across {rf}+ Racks to survive a rack overheat or blackout."
-                            : $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} shelves share a single power grid ({_haPowerFeedsScratch.Count}/{rf} distinct PWR feeds) — wire racks to separate APC/Battery circuits.",
+                            ? $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} VDEVs all share 1 physical 12U Rack — spread across {rf}+ Racks to survive a rack overheat or blackout."
+                            : $"{MsrStorageHaMirrorMath.FormatRedundancyModeShort(rMode)} VDEVs share a single power grid ({_haPowerFeedsScratch.Count}/{rf} distinct PWR feeds) — wire racks to separate APC/Battery circuits.",
                         JumpKind = MsrBottleneckJumpKind.OpenGroup,
                         JumpSiteScopeId = scopeId,
                         JumpGroupName = grp.GroupName,

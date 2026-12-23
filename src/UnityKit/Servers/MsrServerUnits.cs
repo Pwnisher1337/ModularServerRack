@@ -1549,6 +1549,18 @@ namespace ModularServerRack
 
         public virtual int[] NormalizeHashes(int[] hashes) => MsrComputeServer.NormalizeComponentHashes(hashes);
 
+        /// <summary>
+        /// Zero-allocation read-only view of <see cref="InstalledComponentHashes"/> when it already
+        /// matches <see cref="ComponentSlotCount"/> (for UI/Tablet polling); callers MUST NOT mutate the returned array.
+        /// </summary>
+        internal int[] GetReadOnlyNormalizedHashes()
+        {
+            int[] cur = InstalledComponentHashes;
+            if (cur != null && cur.Length == ComponentSlotCount)
+                return cur;
+            return NormalizeHashes(cur);
+        }
+
         public virtual MsrComponentKind GetExpectedKindForSlot(int slotIndex)
         {
             if (slotIndex < 0 || slotIndex >= ComponentSlotCount) return MsrComponentKind.None;
@@ -1628,7 +1640,7 @@ namespace ModularServerRack
 
         public string BuildPopulatedSummarySuffix()
         {
-            int[] hashes = NormalizeHashes(InstalledComponentHashes);
+            int[] hashes = GetReadOnlyNormalizedHashes();
             int cpus = 0, rams = 0, gpus = 0;
             for (int i = 0; i < hashes.Length; i++)
             {

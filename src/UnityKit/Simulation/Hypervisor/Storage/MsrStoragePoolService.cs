@@ -12,6 +12,49 @@ namespace ModularServerRack.Simulation
         // =====================================================================
         // SAN POOL MANAGEMENT COMMANDS (Create / Policy / Assign / Delete / Rebalance)
         // =====================================================================
+        internal static bool DoesPoolHaveAnyHostedVolumes(long scopeId, string cleanGroup, string poolKey)
+        {
+            MsrNetworkBucket bucket = MsrStorageHaHealService.FindBucketByScopeId(scopeId);
+            if (bucket != null)
+            {
+                for (int ri = 0; ri < bucket.Racks.Count; ri++)
+                {
+                    MsrRack12U rack = bucket.Racks[ri];
+                    if (rack == null || rack.IsBeingDestroyed || rack.IsCursor || rack.RailBoard?.Structures == null) continue;
+                    var structs = rack.RailBoard.Structures;
+                    for (int i = 0; i < structs.Count; i++)
+                    {
+                        if (!(structs[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                        if (!string.Equals(MsrServerGroups.SanitizeGroupName(srv.GroupName), cleanGroup, StringComparison.OrdinalIgnoreCase)) continue;
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                        if (arr != null &&
+                            string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(arr.PoolName), poolKey, StringComparison.OrdinalIgnoreCase) &&
+                            DoesServerHoldHostedData(srv.ReferenceId, arr))
+                            return true;
+                    }
+                }
+                return false;
+            }
+
+            foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
+            {
+                if (rack == null || rack.IsBeingDestroyed || rack.IsCursor || rack.RailBoard?.Structures == null) continue;
+                if (scopeId > 0L && MsrHypervisorContext.GetNetworkScopeId(rack.DataCableNetwork, rack) != scopeId) continue;
+                var structs = rack.RailBoard.Structures;
+                for (int i = 0; i < structs.Count; i++)
+                {
+                    if (!(structs[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                    if (!string.Equals(MsrServerGroups.SanitizeGroupName(srv.GroupName), cleanGroup, StringComparison.OrdinalIgnoreCase)) continue;
+                    MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                    if (arr != null &&
+                        string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(arr.PoolName), poolKey, StringComparison.OrdinalIgnoreCase) &&
+                        DoesServerHoldHostedData(srv.ReferenceId, arr))
+                        return true;
+                }
+            }
+            return false;
+        }
+
         internal static bool DoesServerHoldHostedData(long storageRefId, MsrStorageArrayState arr)
         {
             if (MsrHypervisorContext.HasStorageAllocatedVolumes(storageRefId))
@@ -58,6 +101,25 @@ namespace ModularServerRack.Simulation
                         feedback = "Invalid cluster name.";
                         return false;
                     }
+
+                    // Guard existing pools hosting live ZVOL data from silent topology/redundancy mutation via UpsertPoolPolicy
+                    bool poolAlreadyExists = string.IsNullOrEmpty(cleanPool) ||
+                                             MsrHypervisorContext.FindClusterConfig(scopeId, cleanGroup)?.FindStoragePool(cleanPool) != null;
+                    if (poolAlreadyExists)
+                    {
+                        MsrRaidMode curMode = MsrHypervisorContext.GetStoragePoolVdevMode(scopeId, cleanGroup, cleanPool);
+                        MsrStoragePoolRedundancyMode curRed = MsrHypervisorContext.GetStoragePoolRedundancyMode(scopeId, cleanGroup, cleanPool);
+                        bool wantsRedChange = redundancyMode != curRed &&
+                                              (redundancyMode == MsrStoragePoolRedundancyMode.SingleHostOpenZfs ||
+                                               MsrResearchEngine.IsUnlocked(MsrResearchNodeId.HaDistributedSanT3));
+                        if ((curMode != vdevMode || wantsRedChange) &&
+                            DoesPoolHaveAnyHostedVolumes(scopeId, cleanGroup, cleanPool))
+                        {
+                            feedback = $"Cannot modify layout of '{MsrStorageArrayMath.FormatPoolDisplayName(cleanPool)}' while it hosts live ZVOL data — drain it first.";
+                            return false;
+                        }
+                    }
+
                     if (!MsrHypervisorContext.SetStoragePoolVdevMode(scopeId, cleanGroup, cleanPool, vdevMode))
                     {
                         feedback = $"Maximum of {MsrVeClusterConfig.MaxStoragePoolsPerCluster} ZFS pools reached in '{cleanGroup}'.";
@@ -101,7 +163,7 @@ namespace ModularServerRack.Simulation
                     feedback = assigned > 0
                         ? (blockedByData > 0
                             ? $"ZFS Pool '{dispPool}' ({topoLbl}) created with {assigned} empty VDEV(s) ({blockedByData} skipped — hold data, Drain/Evacuate to current zpool first)."
-                            : $"ZFS Pool '{dispPool}' ({topoLbl}) created with {assigned} VDEV Shelf(s).")
+                            : $"zpool '{dispPool}' ({topoLbl}) created with {assigned} VDEV(s).")
                         : (blockedByData > 0
                             ? $"ZFS Pool '{dispPool}' ({topoLbl}) created empty ({blockedByData} selected VDEV(s) hold data — Drain/Evacuate to current zpool before moving)."
                             : $"ZFS Pool '{dispPool}' ({topoLbl}) ready.");
@@ -112,7 +174,7 @@ namespace ModularServerRack.Simulation
                 {
                     if (string.IsNullOrEmpty(cleanGroup) || targetServers == null || targetServers.Count == 0)
                     {
-                        feedback = "Select at least one 2U VDEV Shelf to assign to a ZFS Pool.";
+                        feedback = "Select at least one 2U VDEV to attach to a zpool.";
                         return false;
                     }
                     if (!string.IsNullOrEmpty(cleanPool))
@@ -170,7 +232,7 @@ namespace ModularServerRack.Simulation
                     MsrHypervisorContext.RequestImmediateNetworkSync();
                     string skipPart = blockedByData > 0 ? $" ({blockedByData} skipped — hold data, Drain/Evacuate first)" : string.Empty;
                     feedback = moved > 0
-                        ? $"Moved {moved} empty VDEV Shelf(s) to '{dispPool}'" + (recovered > 0 ? $" ({recovered} faulted VDEV reinitialized)" : string.Empty) + skipPart + "."
+                        ? $"Attached {moved} empty VDEV(s) to '{dispPool}'" + (recovered > 0 ? $" ({recovered} faulted VDEV reinitialized)" : string.Empty) + skipPart + "."
                         : recovered > 0
                             ? $"Reinitialized {recovered} faulted VDEV(s) in '{dispPool}'{skipPart}."
                             : $"Target server(s) are already in '{dispPool}'.";
@@ -214,7 +276,7 @@ namespace ModularServerRack.Simulation
                     {
                         MsrStorageDrsEngine.NudgeSweep(2.5f);
                         MsrHypervisorContext.RequestImmediateNetworkSync();
-                        feedback = $"Dissolved ZFS Pool '{cleanPool}' — empty VDEV shelves returned to Default zpool.";
+                        feedback = $"Dissolved zpool '{cleanPool}' — empty VDEVs returned to Default zpool.";
                     }
                     else
                     {
@@ -242,7 +304,7 @@ namespace ModularServerRack.Simulation
                 {
                     if (targetServers == null || targetServers.Count == 0)
                     {
-                        feedback = "No target VDEV Shelf selected.";
+                        feedback = "No target VDEV selected.";
                         return false;
                     }
                     int okCnt = 0;
@@ -257,7 +319,7 @@ namespace ModularServerRack.Simulation
                     if (okCnt > 0)
                         MsrStorageDrsEngine.NudgeSweep(2.5f);
                     feedback = okCnt > 1
-                        ? $"Reinitialized {okCnt} faulted VDEV shelf(s)."
+                        ? $"Reinitialized {okCnt} faulted VDEV(s)."
                         : (!string.IsNullOrEmpty(lastMsg) ? lastMsg : "No faulted VDEV could be reinitialized.");
                     return okCnt > 0;
                 }
@@ -298,7 +360,7 @@ namespace ModularServerRack.Simulation
                 {
                     if (string.IsNullOrEmpty(cleanGroup) || targetServers == null || targetServers.Count == 0)
                     {
-                        feedback = "Select at least one shelf to move.";
+                        feedback = "Select at least one VDEV to attach.";
                         return false;
                     }
                     if (!string.IsNullOrEmpty(cleanPool))
@@ -412,7 +474,7 @@ namespace ModularServerRack.Simulation
                     else if (drainingToMove > 0)
                         feedback = $"Draining {drainingToMove} VDEV(s) in their current zpool -> auto-moving to '{dispPool}' once empty{skipPart}.";
                     else
-                        feedback = $"Moved {movedNow} empty VDEV Shelf(s) to '{dispPool}'{skipPart}.";
+                        feedback = $"Attached {movedNow} empty VDEV(s) to '{dispPool}'{skipPart}.";
                     return true;
                 }
             }
@@ -492,13 +554,13 @@ namespace ModularServerRack.Simulation
             if (sibCount == 0 && curMoving == 0)
             {
                 RollbackPreFencedDrainEntry(entry);
-                reason = $"Cannot empty '{srv.DisplayName}': no other working shelf in '{srcPoolDisp}' to take its data — use 'Move data...' on '{srcPoolDisp}' instead.";
+                reason = $"Cannot evacuate '{srv.DisplayName}': no healthy sibling VDEV in '{srcPoolDisp}' to absorb extents — use 'Migrate ZVOLs...' on '{srcPoolDisp}' instead.";
                 return -1;
             }
             if (curMoving == 0 && arr.LiveUsedTb > 0.05f && sibFreePhysTb < arr.LiveUsedTb - 0.05f)
             {
                 RollbackPreFencedDrainEntry(entry);
-                reason = $"Cannot empty '{srv.DisplayName}': the other shelves in '{srcPoolDisp}' only have {MsrHardwareSpecs.FormatStorageTb(sibFreePhysTb)} free (need {MsrHardwareSpecs.FormatStorageTb(arr.LiveUsedTb)}).";
+                reason = $"Cannot evacuate '{srv.DisplayName}': sibling VDEVs in '{srcPoolDisp}' only have {MsrHardwareSpecs.FormatStorageTb(sibFreePhysTb)} free (need {MsrHardwareSpecs.FormatStorageTb(arr.LiveUsedTb)}).";
                 return -1;
             }
 
@@ -525,6 +587,25 @@ namespace ModularServerRack.Simulation
                 MsrHypervisorContext.MaintenanceHosts.Remove(srv.ReferenceId);
                 MsrHypervisorContext.RdEvacuatedStorageRefIds.Remove(srv.ReferenceId);
                 return 1;
+            }
+
+            // Stage 3 HA replica-only shelf: if this shelf belongs to an RF=2/RF=3 pool and only holds Replica1/Replica2
+            // copies (so TryStartMoveVolume queued 0 primary moves), keep it fenced in Draining with PendingPoolMove so
+            // StepExtentHaHealing re-replicates its replica copies onto surviving unfenced peers cleanly!
+            MsrStoragePoolRedundancyMode srcRed = MsrHypervisorContext.GetStoragePoolRedundancyMode(scopeId, cleanGroup, srcPoolKey);
+            if (MsrStorageHaMirrorMath.GetReplicationFactor(srcRed) >= 2 &&
+                MsrStorageHaHealService.TryPrepareHaShelfForMaintenance(srv.ReferenceId, scopeId, cleanGroup, out bool allowDegraded) &&
+                !allowDegraded)
+            {
+                arr.HasPendingPoolMove = true;
+                arr.PendingPoolMoveTarget = destPoolKey;
+                if (MsrHypervisorContext.MaintenanceHosts.TryGetValue(srv.ReferenceId, out MsrHostMaintenanceRecord haDrainRec) && haDrainRec != null)
+                {
+                    haDrainRec.State = MsrHostMaintenanceState.Draining;
+                    haDrainRec.DrainElapsedSec = 0f;
+                    haDrainRec.DrainDurationSec = 1.0f;
+                }
+                return 2;
             }
 
             // Roll back fencing if no evacuation moves could be queued (e.g., all remaining extents are NeedsResync or unmovable)
@@ -643,11 +724,11 @@ namespace ModularServerRack.Simulation
             {
                 MsrHypervisorContext.StateRevision++;
                 MsrHypervisorContext.RequestImmediateNetworkSync();
-                feedback = $"Scrub & Rebalance started on '{dispPool}': striping {actions} ZVOL extent(s) evenly across {MsrStorageVolumeScheduler.PoolArraysScratch.Count} VDEV shelves.";
+                feedback = $"Rebalance started on '{dispPool}': striping {actions} ZVOL extent(s) evenly across {MsrStorageVolumeScheduler.PoolArraysScratch.Count} VDEVs.";
                 return true;
             }
 
-            feedback = $"'{dispPool}' ZVOLs are already balanced across all {MsrStorageVolumeScheduler.PoolArraysScratch.Count} active VDEV shelves.";
+            feedback = $"'{dispPool}' ZVOLs are already balanced across all {MsrStorageVolumeScheduler.PoolArraysScratch.Count} active VDEVs.";
             return false;
         }
     }

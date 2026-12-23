@@ -339,6 +339,7 @@ namespace ModularServerRack.Simulation
                         float nonEvacIo = 0f;
                         int nonEvacCnt = 0;
                         float poolTb = 0f;
+                        float poolMax1 = 0f, poolMax2 = 0f;
                         float poolIo = 0f;
                         float poolAllocTb = 0f;
                         float poolLiveTb = 0f;
@@ -370,6 +371,8 @@ namespace ModularServerRack.Simulation
                                     if (string.Equals(arrPoolNorm, wantPoolNorm, StringComparison.OrdinalIgnoreCase))
                                     {
                                         poolTb += sCap.StorageTb;
+                                        if (sCap.StorageTb >= poolMax1) { poolMax2 = poolMax1; poolMax1 = sCap.StorageTb; }
+                                        else if (sCap.StorageTb > poolMax2) { poolMax2 = sCap.StorageTb; }
                                         poolIo += sCap.StorageThroughputGbps;
                                         if (arr != null)
                                         {
@@ -392,6 +395,11 @@ namespace ModularServerRack.Simulation
                         }
                         else if (filterPool && poolCnt > 0 && poolTb > 0.01f)
                         {
+                            MsrStoragePoolRedundancyMode rdPoolRed = MsrHypervisorContext.GetStoragePoolRedundancyMode(net.ScopeId, g, wantPoolNorm);
+                            int rdPoolRf = MsrStorageHaMirrorMath.GetReplicationFactor(rdPoolRed);
+                            float effPoolCapTb = rdPoolRf >= 2
+                                ? MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(poolTb, poolMax1, poolMax2, poolCnt, rdPoolRed)
+                                : poolTb;
                             // Exclude THIS R&D Lab's own RVOL reservation from poolAllocTb/poolLiveTb so MsrResearchEngine
                             // does not double-subtract R&D's own scratch storage (which caused false SAN FULL at <=50% fill!)
                             float rdOnPoolTb = 0f;
@@ -411,16 +419,17 @@ namespace ModularServerRack.Simulation
                                     }
                                 }
                             }
-                            capTb = poolTb;
+                            float invRf = rdPoolRf >= 2 ? (1f / rdPoolRf) : 1f;
+                            capTb = effPoolCapTb;
                             capIo = poolIo;
-                            usedTb = Math.Max(0f, poolAllocTb - rdOnPoolTb);
-                            liveCustTb = Math.Max(0f, poolLiveTb - rdOnPoolTb);
+                            usedTb = Math.Max(0f, poolAllocTb * invRf - rdOnPoolTb);
+                            liveCustTb = Math.Max(0f, poolLiveTb * invRf - rdOnPoolTb);
                             usedIo = poolLiveIo;
                             storSrvCount = poolCnt;
                         }
                         else if (anyExcluded)
                         {
-                            capTb = nonEvacTb;
+                            capTb = MsrStorageHaHealService.ComputeGroupEffectiveStorageTbInBucket(net, g, excludeRdEvacuated: true);
                             capIo = nonEvacIo;
                             storSrvCount = nonEvacCnt;
                         }
@@ -603,7 +612,10 @@ namespace ModularServerRack.Simulation
                 if (cs.PendingLiveSanIoGBps > 0f && rvolExt != null && rvolExt.Count > 0)
                     MsrStorageVolumeReconciler.AddExtentListLiveIo(rvolExt, cs.Bucket, cs.GroupName, cs.PendingLiveSanIoGBps);
                 if (cs.PendingWrittenSanGb > 0f && rvolExt != null && rvolExt.Count > 0)
-                    MsrDiskWearService.RecordExtentListWrittenGb(rvolExt, cs.Bucket, cs.GroupName, cs.PendingWrittenSanGb);
+                {
+                    float rdLiveGb = MsrResearchEngine.GetGroupRdStorageUsedTb(cs.ScopeId, cs.GroupName) * 1024f;
+                    MsrDiskWearService.RecordExtentListWrittenGb(rvolExt, cs.Bucket, cs.GroupName, cs.PendingWrittenSanGb, rdLiveGb, dt);
+                }
 
                 float actIo = cs.Bucket.StorageActiveIoByGroup.TryGetValue(cs.GroupName, out float sAct) ? sAct : 0f;
                 MsrHypervisorContext.RecordRdGroupIoGbps(skey, actIo);
@@ -619,7 +631,8 @@ namespace ModularServerRack.Simulation
                         float fill01 = arr.UsableTb > 0.01f ? (arr.LiveUsedTb / arr.UsableTb) : 0f;
                         float arrDelay = MsrStorageArrayMath.ComputeArraySanIoDelayMs(arr.LiveIoGbps, arr.EffectiveIoGbps, arr.IsSanFull, fill01);
                         arr.ArraySanIoDelayMs = arrDelay;
-                        if (arrDelay > sanDelayMs) sanDelayMs = arrDelay;
+                        float totalArrDelay = arrDelay + arr.SanReplicationDelayMs;
+                        if (totalArrDelay > sanDelayMs) sanDelayMs = totalArrDelay;
                         anyRvolArr = true;
                     }
                 }

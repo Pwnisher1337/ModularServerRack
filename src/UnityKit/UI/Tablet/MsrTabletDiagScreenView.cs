@@ -145,6 +145,8 @@ namespace ModularServerRack.UI
         private readonly List<MsrSiteTunnelRecord> _tunnelScratch = new List<MsrSiteTunnelRecord>(8);
         private readonly List<MsrRack12U> _netRacksScratch = new List<MsrRack12U>(16);
         private readonly List<MsrFirewallModuleItem> _netFwScratch = new List<MsrFirewallModuleItem>(8);
+        private readonly List<MsrWirelessEndpoint> _wifiScratch = new List<MsrWirelessEndpoint>(8);
+        private readonly List<string> _poolKeysScratch = new List<string>(8);
         private readonly int[] _tierCountA = new int[5];
         private readonly int[] _tierCountB = new int[5];
         private readonly int[] _tierCountC = new int[5];
@@ -522,7 +524,8 @@ namespace ModularServerRack.UI
                 SetText(_locateDistText, "--", MsrUiTheme.TextMuted);
             }
 
-            List<MsrWirelessEndpoint> eps = MsrLaptopBridge.DiscoverWirelessNetworks(observerWorldPos, MsrLaptopBridge.WirelessRangeMeters, includeHidden: false);
+            MsrLaptopBridge.DiscoverWirelessNetworks(observerWorldPos, MsrLaptopBridge.WirelessRangeMeters, includeHidden: false, _wifiScratch);
+            List<MsrWirelessEndpoint> eps = _wifiScratch;
             int shown = 0;
             for (int i = 0; i < MaxWifiRows; i++)
             {
@@ -778,7 +781,7 @@ namespace ModularServerRack.UI
                 RenderComputeHardwarePage(
                     title: isBlade ? $"BLADE {target.BladeRef.BladeTypeCode} SOCKETS ({target.BladeRef.ComponentSlotCount})" : $"SERVER SOCKETS ({GetComputeTotalSockets(target.UnitRef)})",
                     rightSummary: $"{cap.CpuCores}C · {cap.RamGb}G RAM · {cap.GpuCores}G",
-                    hashes: isBlade ? target.BladeRef.NormalizeHashes(target.BladeRef.InstalledComponentHashes) : null,
+                    hashes: isBlade ? target.BladeRef.GetReadOnlyNormalizedHashes() : null,
                     computeUnit: isBlade ? null : target.UnitRef as MsrComputeServer,
                     cpuSlots: isBlade ? target.BladeRef.CpuSlotCount : ((target.UnitRef as MsrComputeServer)?.CpuSlotCount ?? 2),
                     ramSlots: isBlade ? target.BladeRef.RamSlotCount : ((target.UnitRef as MsrComputeServer)?.RamSlotCount ?? 8),
@@ -982,8 +985,9 @@ namespace ModularServerRack.UI
                 out float clusterOnlineTb, out float clusterOnlineIo, out float clusterUsedTb, out float clusterLiveTb,
                 out float clusterLiveIo, out float thinRatio, out bool sanFull, out bool sanHigh,
                 filterPoolName: storPoolKey);
-            float sanDelay = arr != null && arr.ArraySanIoDelayMs > 0.05f
-                ? arr.ArraySanIoDelayMs
+            float arrDelay = arr != null ? (arr.ArraySanIoDelayMs + arr.SanReplicationDelayMs) : 0f;
+            float sanDelay = arrDelay > 0.05f
+                ? arrDelay
                 : (string.IsNullOrEmpty(cleanGrp) ? 0f : MsrHypervisorEngine.GetGroupSanIoDelayMs(scopeId, cleanGrp));
 
             if (pageIndex == 0)
@@ -1090,10 +1094,10 @@ namespace ModularServerRack.UI
                                                     : warnSsds > 0
                                                         ? $"WARNING: {warnSsds} SSD{(warnSsds == 1 ? "" : "s")} SMART WARN (worst {worstPct}%) — Replace soon"
                                                         : sanHigh
-                                                            ? "WARNING: LOW CoW SLACK (>=80%) — Add 2U VDEV Shelf to zpool"
+                                                            ? "WARNING: COW >80% SLACK — Add 2U VDEV to zpool"
                                                             : (sanDelay > 12f
                                                                 ? $"ZFS I/O CONTENTION (+{sanDelay:F1} ms) — Add VDEVs or upgrade SSDs"
-                                                                : $"Nominal OpenZFS VDEV Shelf · Fault Domain {pwrDomainStr}");
+                                                                : $"Nominal OpenZFS 2U VDEV · Fault Domain {pwrDomainStr}");
                 Color line2Col = (halted || vdevOffline || sanFull || popSsds == 0 || failedSsds > 0) ? MsrUiTheme.StatusErr
                                : (vdevFormatting || vdevResilvering) ? MsrUiTheme.AccentCyan
                                : (vdevDegraded || replStale || sanHigh || warnSsds > 0 || sanDelay > 12f) ? MsrUiTheme.StatusWarn : MsrUiTheme.StatusOk;
@@ -1105,32 +1109,85 @@ namespace ModularServerRack.UI
                 MsrGroupRdTelemetry rdTel = default;
                 bool hasRd = !string.IsNullOrEmpty(cleanGrp) && MsrResearchEngine.TryGetGroupTelemetry(scopeId, cleanGrp, out rdTel);
                 float rdTb = !string.IsNullOrEmpty(cleanGrp) ? MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, cleanGrp) : 0f;
-                int totalVols = _contractScratch.Count + ((hasRd && (rdTel.RdEnabled || rdTb > 0.01f)) ? 1 : 0);
-                SetText(_workloadsHeaderLeft, $"CLUSTER SAN VOLUMES ({totalVols})", MsrUiTheme.UnitStorageAccent);
-                SetText(_workloadsHeaderRight, $"Live {clusterLiveTb:F1} TB · {clusterLiveIo:F1} GB/s", MsrUiTheme.TextSecondary);
 
+                // Determine R&D share in this specific zpool
+                float rdPoolShare = 0f;
+                string rdScopedKey = !string.IsNullOrEmpty(cleanGrp) ? MsrHypervisorContext.MakeScopedGroupKey(scopeId, cleanGrp) : null;
+                if (!string.IsNullOrEmpty(rdScopedKey) &&
+                    MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(rdScopedKey, out var rdExts) &&
+                    rdExts != null && rdExts.Count > 0)
+                {
+                    for (int ei = 0; ei < rdExts.Count; ei++)
+                    {
+                        MsrStorageArrayState eArr = MsrHypervisorEngine.GetStorageArrayState(rdExts[ei].StorageRefId);
+                        string ePool = eArr != null ? MsrStorageArrayMath.SanitizePoolName(eArr.PoolName) : string.Empty;
+                        if (string.Equals(ePool, storPoolKey, StringComparison.OrdinalIgnoreCase))
+                            rdPoolShare += rdExts[ei].ShareWeight;
+                    }
+                }
+                else if (hasRd && (rdTel.RdEnabled || rdTb > 0.01f))
+                {
+                    string rdPref = MsrStorageArrayMath.SanitizePoolName(MsrHypervisorEngine.GetGroupRdStoragePool(scopeId, cleanGrp));
+                    if (string.Equals(rdPref, storPoolKey, StringComparison.OrdinalIgnoreCase))
+                        rdPoolShare = 1f;
+                }
+                bool rdInPool = rdPoolShare > 0.001f && (rdTb > 0.01f || (hasRd && rdTel.RdEnabled));
+
+                int poolConCount = 0;
                 int row = 0;
-                for (int i = 0; i < _contractScratch.Count && row < MaxListRows; i++, row++)
+                for (int i = 0; i < _contractScratch.Count; i++)
                 {
                     MsrActiveContract c = _contractScratch[i];
-                    Color col = c.IsSlaPayoutSuspended ? MsrUiTheme.StatusErr : MsrUiTheme.StatusOk;
-                    SetCompactRow(ref _workloadRows[row], true, col,
-                        c.Title, $"VLAN {c.VlanId} · {c.Vms.Count} VM{(c.Vms.Count == 1 ? "" : "s")}",
-                        $"{c.TotalLiveStorageTb:F1} TB · {c.TotalLiveStorageIoGbps:F1} GB/s", col);
+                    float poolShare = 0f;
+                    if (c.VolumeExtents != null && c.VolumeExtents.Count > 0)
+                    {
+                        for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                        {
+                            MsrStorageArrayState eArr = MsrHypervisorEngine.GetStorageArrayState(c.VolumeExtents[ei].StorageRefId);
+                            string ePool = eArr != null
+                                ? MsrStorageArrayMath.SanitizePoolName(eArr.PoolName)
+                                : MsrStorageArrayMath.SanitizePoolName(c.PreferredStoragePool);
+                            if (string.Equals(ePool, storPoolKey, StringComparison.OrdinalIgnoreCase))
+                                poolShare += c.VolumeExtents[ei].ShareWeight;
+                        }
+                    }
+                    else
+                    {
+                        string cPref = MsrStorageArrayMath.SanitizePoolName(c.PreferredStoragePool);
+                        if (string.Equals(cPref, storPoolKey, StringComparison.OrdinalIgnoreCase))
+                            poolShare = 1f;
+                    }
+                    if (poolShare <= 0.001f) continue;
+
+                    poolConCount++;
+                    if (row < MaxListRows)
+                    {
+                        Color col = c.IsSlaPayoutSuspended ? MsrUiTheme.StatusErr : MsrUiTheme.StatusOk;
+                        float shareClamp = Mathf.Clamp01(poolShare);
+                        SetCompactRow(ref _workloadRows[row], true, col,
+                            c.Title, $"VLAN {c.VlanId} · {c.Vms.Count} VM{(c.Vms.Count == 1 ? "" : "s")}",
+                            $"{c.TotalLiveStorageTb * shareClamp:F1} TB · {c.TotalLiveStorageIoGbps * shareClamp:F1} GB/s", col);
+                        row++;
+                    }
                 }
-                if (row < MaxListRows && (rdTb > 0.01f || (hasRd && rdTel.RdEnabled)))
+                if (rdInPool && row < MaxListRows)
                 {
                     SetCompactRow(ref _workloadRows[row], true, MsrUiTheme.AccentCyan,
                         "[R&D] Research Scratch",
-                        $"Cluster Dataset ({cleanGrp})",
-                        $"{rdTb:F1} TB", MsrUiTheme.AccentCyan);
+                        $"ZPool '{storPoolDisp}' ({cleanGrp})",
+                        $"{rdTb * Mathf.Clamp01(rdPoolShare):F1} TB", MsrUiTheme.AccentCyan);
                     row++;
                 }
+
+                int totalVols = poolConCount + (rdInPool ? 1 : 0);
+                SetText(_workloadsHeaderLeft, $"ZPOOL '{storPoolDisp}' VOLUMES ({totalVols})", MsrUiTheme.UnitStorageAccent);
+                SetText(_workloadsHeaderRight, $"Live {clusterLiveTb:F1} TB · {clusterLiveIo:F1} GB/s", MsrUiTheme.TextSecondary);
+
                 if (row == 0)
                 {
                     SetCompactRow(ref _workloadRows[0], true, MsrUiTheme.TextMuted,
                         "No SAN Volumes Stored",
-                        string.IsNullOrEmpty(cleanGrp) ? "Unassigned Storage Server" : $"Cluster '{cleanGrp}' has 0 contracts",
+                        string.IsNullOrEmpty(cleanGrp) ? "Unassigned Storage Server" : $"ZPool '{storPoolDisp}' has 0 ZVOLs",
                         $"{unitCap.StorageTb:F0} TB Free", MsrUiTheme.TextMuted);
                     row = 1;
                 }
@@ -1411,7 +1468,9 @@ namespace ModularServerRack.UI
             ResolveRackAndUnitStatus(rack, 0L, out bool online, out bool halted,
                 out string statusTxt, out Color statusBg, out Color statusCol, out float perfScale);
             bool located = MsrLocateBeacon.IsTargetRack(rack.ReferenceId);
-            Color stripeCol = located && MsrLocateBeacon.IsBlinkPhaseOn ? MsrUiTheme.AccentOrange : MsrUiTheme.AccentOrange;
+            Color stripeCol = located
+                ? (MsrLocateBeacon.IsBlinkPhaseOn ? MsrUiTheme.StatusWarn : MsrUiTheme.BorderStrong)
+                : MsrUiTheme.AccentOrange;
             SetChrome("12U RACK", MsrUiTheme.AccentOrange, MsrUiTheme.TextDark,
                 rack.DisplayName, located ? "LOCATE" : statusTxt, statusBg, statusCol, stripeCol);
 
@@ -1604,7 +1663,7 @@ namespace ModularServerRack.UI
             int cpuSlots = port != null ? port.CpuSlotCount : comp.CpuSlotCount;
             int ramSlots = port != null ? port.RamSlotCount : comp.RamSlotCount;
             int gpuSlots = port != null ? port.GpuSlotCount : comp.GpuSlotCount;
-            int[] hashes = port != null ? port.NormalizeHashes(port.InstalledComponentHashes) : null;
+            int[] hashes = port != null ? port.GetReadOnlyNormalizedHashes() : null;
 
             if (pageIndex == 0)
             {
@@ -1928,6 +1987,19 @@ namespace ModularServerRack.UI
             if (string.IsNullOrEmpty(cleanGrp)) return;
 
             CollectRacksOnSameNetwork(targetRack, _netRacksScratch);
+            float poolSumTb = 0f, poolMax1 = 0f, poolMax2 = 0f;
+            int poolActiveCnt = 0;
+            MsrVeClusterConfig clusterCfg = !poolScoped ? MsrHypervisorContext.FindClusterConfig(scopeId, cleanGrp) : null;
+            bool clusterHasHa = false;
+            if (clusterCfg != null)
+            {
+                clusterHasHa = clusterCfg.DefaultPoolRedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs;
+                for (int sp = 0; !clusterHasHa && sp < clusterCfg.StoragePools.Count; sp++)
+                    if (clusterCfg.StoragePools[sp] != null && clusterCfg.StoragePools[sp].RedundancyMode != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                        clusterHasHa = true;
+            }
+            if (!poolScoped && clusterHasHa) _poolKeysScratch.Clear();
+
             for (int r = 0; r < _netRacksScratch.Count; r++)
             {
                 MsrRack12U rk = _netRacksScratch[r];
@@ -1943,25 +2015,90 @@ namespace ModularServerRack.UI
                             continue;
 
                         MsrStorageArrayState stArr = MsrHypervisorEngine.GetStorageArrayState(st.ReferenceId);
+                        string stPool = stArr != null ? MsrStorageArrayMath.SanitizePoolName(stArr.PoolName) : string.Empty;
                         if (poolScoped)
                         {
-                            string stPool = stArr != null ? MsrStorageArrayMath.SanitizePoolName(stArr.PoolName) : string.Empty;
                             if (!string.Equals(stPool, cleanPool, StringComparison.OrdinalIgnoreCase))
                                 continue;
                         }
+                        else if (clusterHasHa)
+                        {
+                            bool exists = false;
+                            for (int k = 0; k < _poolKeysScratch.Count; k++)
+                                if (string.Equals(_poolKeysScratch[k], stPool, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                            if (!exists) _poolKeysScratch.Add(stPool);
+                        }
 
                         MsrUnitCapacity uc = MsrHardwareSpecs.ComputeUnitCapacity(st);
-                        onlineTb += uc.StorageTb;
                         onlineIoGbps += uc.StorageThroughputGbps;
-                        if (poolScoped && stArr != null)
+                        if (poolScoped)
                         {
-                            usedTb += stArr.AllocatedTb;
-                            liveTb += stArr.LiveUsedTb;
-                            liveIo += stArr.LiveIoGbps;
-                            if (stArr.IsSanFull)
-                                sanFull = true;
+                            if (uc.StorageTb > 0.001f && (stArr == null || (stArr.Health != MsrArrayHealth.Offline && !stArr.IsVdevFormatInit)))
+                            {
+                                poolActiveCnt++;
+                                poolSumTb += uc.StorageTb;
+                                if (uc.StorageTb >= poolMax1) { poolMax2 = poolMax1; poolMax1 = uc.StorageTb; }
+                                else if (uc.StorageTb > poolMax2) poolMax2 = uc.StorageTb;
+                            }
+                            if (stArr != null)
+                            {
+                                usedTb += stArr.AllocatedTb;
+                                liveTb += stArr.LiveUsedTb;
+                                liveIo += stArr.LiveIoGbps;
+                                if (stArr.IsSanFull)
+                                    sanFull = true;
+                            }
+                        }
+                        else if (!clusterHasHa)
+                        {
+                            onlineTb += uc.StorageTb;
                         }
                     }
+                }
+            }
+
+            if (poolScoped)
+            {
+                MsrStoragePoolRedundancyMode poolRed = MsrHypervisorEngine.GetStoragePoolRedundancyMode(scopeId, cleanGrp, cleanPool);
+                onlineTb = MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(poolSumTb, poolMax1, poolMax2, poolActiveCnt, poolRed);
+                if (poolRed != MsrStoragePoolRedundancyMode.SingleHostOpenZfs)
+                {
+                    int rf = MsrStorageHaMirrorMath.GetReplicationFactor(poolRed);
+                    usedTb /= rf;
+                    liveTb /= rf;
+                }
+            }
+            else if (clusterHasHa)
+            {
+                for (int pkIdx = 0; pkIdx < _poolKeysScratch.Count; pkIdx++)
+                {
+                    string pk = _poolKeysScratch[pkIdx];
+                    MsrStoragePoolRedundancyMode pRed = clusterCfg.GetStoragePoolRedundancyMode(pk);
+                    float sum = 0f, m1 = 0f, m2 = 0f;
+                    int cnt = 0;
+                    for (int r = 0; r < _netRacksScratch.Count; r++)
+                    {
+                        MsrRack12U rk = _netRacksScratch[r];
+                        var structs = rk.IsEffectivelyOnline ? rk.RailBoard?.Structures : null;
+                        if (structs == null) continue;
+                        for (int i = 0; i < structs.Count; i++)
+                        {
+                            if (!(structs[i] is MsrStorageServer st) || st.IsBeingDestroyed) continue;
+                            if (!string.Equals(MsrServerGroups.SanitizeGroupName(st.GroupName), cleanGrp, StringComparison.OrdinalIgnoreCase)) continue;
+                            if (MsrHypervisorEngine.GetHostMaintenanceState(st.ReferenceId) != MsrHostMaintenanceState.Active) continue;
+                            MsrStorageArrayState stArr = MsrHypervisorEngine.GetStorageArrayState(st.ReferenceId);
+                            string stPool = stArr != null ? MsrStorageArrayMath.SanitizePoolName(stArr.PoolName) : string.Empty;
+                            if (!string.Equals(stPool, pk, StringComparison.OrdinalIgnoreCase)) continue;
+                            MsrUnitCapacity uc = MsrHardwareSpecs.ComputeUnitCapacity(st);
+                            if (uc.StorageTb <= 0.001f) continue;
+                            if (stArr != null && (stArr.Health == MsrArrayHealth.Offline || stArr.IsVdevFormatInit)) continue;
+                            cnt++;
+                            sum += uc.StorageTb;
+                            if (uc.StorageTb >= m1) { m2 = m1; m1 = uc.StorageTb; }
+                            else if (uc.StorageTb > m2) m2 = uc.StorageTb;
+                        }
+                    }
+                    onlineTb += MsrStorageHaMirrorMath.ComputePoolEffectiveUsableTb(sum, m1, m2, cnt, pRed);
                 }
             }
 
@@ -2295,7 +2432,7 @@ namespace ModularServerRack.UI
                 IdleWatts = portable is MsrPortableComputeServer1U ? MsrHardwareSpecs.Compute1UChassisIdleWatts : MsrHardwareSpecs.ComputeChassisIdleWatts,
                 PeakLoadWatts = portable is MsrPortableComputeServer1U ? MsrHardwareSpecs.Compute1UChassisIdleWatts : MsrHardwareSpecs.ComputeChassisIdleWatts
             };
-            int[] hashes = portable.NormalizeHashes(portable.InstalledComponentHashes);
+            int[] hashes = portable.GetReadOnlyNormalizedHashes();
             if (hashes == null) return cap;
             for (int i = 0; i < hashes.Length; i++)
             {

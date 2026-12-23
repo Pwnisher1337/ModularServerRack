@@ -179,8 +179,8 @@ namespace ModularServerRack.UI
                     if (ImGui.IsItemHovered())
                     {
                         string lockHint = storSoleBacking
-                            ? $"Sole active VDEV shelf backing live data in '{unit.GroupName}' — assign a replacement 2U Storage Server first."
-                            : "Evacuate all hosted ZVOLs from this 2U VDEV Shelf in MSR-VE -> Storage before reassigning.";
+                            ? $"Sole active VDEV backing live data in '{unit.GroupName}' — assign a replacement 2U Storage Host first."
+                            : "Evacuate all hosted ZVOLs from this 2U VDEV in MSR-VE -> Storage before reassigning.";
                         MsrImGuiWidgets.SetHoverHint(lockHint, MsrHintTone.Warn, "LOCKED");
                     }
                 }

@@ -145,15 +145,17 @@ namespace ModularServerRack.Simulation
             }
         }
 
-        public static void RecordRdWrittenGb(long scopeId, string groupName, MsrNetworkBucket net, float writtenGb)
+        public static void RecordRdWrittenGb(long scopeId, string groupName, MsrNetworkBucket net, float writtenGb, float dt = 0.5f)
         {
             if (net == null || writtenGb <= 0f || string.IsNullOrEmpty(groupName)) return;
-            if (GetEffectiveWearMultiplier() <= 0f) return;
+            // Always run RecordExtentListWrittenGb even when SSD wear is Off/Creative so Stage 2 replication deltas
+            // and Stage 3 HA synchronous writes / dirty tracking still execute accurately!
             string scopedKey = MsrHypervisorContext.MakeScopedGroupKey(scopeId, groupName);
             if (string.IsNullOrEmpty(scopedKey)) return;
             if (MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(scopedKey, out var extents) && extents != null && extents.Count > 0)
             {
-                RecordExtentListWrittenGb(extents, net, groupName, writtenGb);
+                float rdLiveGb = MsrResearchEngine.GetGroupRdStorageUsedTb(scopeId, groupName) * 1024f;
+                RecordExtentListWrittenGb(extents, net, groupName, writtenGb, rdLiveGb, dt);
             }
         }
 

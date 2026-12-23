@@ -519,11 +519,43 @@ namespace ModularServerRack.UI
             Vector2 sPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, src.Row, src.Col);
             Vector2 dPos = GetCardPos(gridStartX, gridTopY, laneLblH, cardW, colGap, rowPitch, dst.Row, dst.Col);
 
-            // Case A: Straight vertical cross-track pipe in same column (SiliconCpuT2 -> BladesT2, SiliconGpuT2 -> BladeGpuT2,
-            // SiliconT3 -> BladeHeavyT3, SanDedupT2 -> ZfsReplicationT2, StorageT3 -> HaDistributedSanT3).
+            // Case A: Vertical cross-track pipe in same column
+            //   - Adjacent rows (SiliconCpuT2 -> BladesT2, SiliconGpuT2 -> BladeGpuT2, SiliconT3 -> BladeHeavyT3,
+            //     SanDedupT2 -> ZfsReplicationT2): clean straight drop.
+            //   - Multi-row skip (e.g. StorageT3 -> HaDistributedSanT3): route around intermediate cards via
+            //     the inter-column gutter so the pipe never cuts through NetworkT3 / SchedTuningT3.
             if (src.Col == dst.Col && src.Row < dst.Row)
             {
-                float vx = sPos.x + cardW * (src.Col == 0 ? 0.80f : (dst.Row - src.Row > 1 ? 0.78f : 0.50f));
+                if (dst.Row - src.Row > 1)
+                {
+                    bool routeLeft = src.Col > 0;
+                    float gutterX = routeLeft
+                        ? (sPos.x - colGap * 0.34f)
+                        : (sPos.x + cardW + colGap * 0.34f);
+                    float exitX = routeLeft ? (sPos.x + cardW * 0.14f) : (sPos.x + cardW * 0.86f);
+                    float dropY = sPos.y + cardH + rowGap * 0.45f;
+                    float enterY = dPos.y + cardH * 0.28f;
+                    float enterX = routeLeft ? dPos.x : (dPos.x + cardW);
+
+                    Vector2 p0 = new Vector2(exitX, sPos.y + cardH);
+                    Vector2 p1 = new Vector2(exitX, dropY);
+                    Vector2 p2 = new Vector2(gutterX, dropY);
+                    Vector2 p3 = new Vector2(gutterX, enterY);
+                    Vector2 p4 = new Vector2(enterX, enterY);
+
+                    dl.AddCircleFilled(p0, 2.6f, col, 8);
+                    dl.AddLine(p0, p1, col, thickness);
+                    dl.AddLine(p1, p2, col, thickness);
+                    dl.AddLine(p2, p3, col, thickness);
+                    dl.AddLine(p3, p4, col, thickness);
+                    if (routeLeft)
+                        DrawArrowHeadRight(dl, p4, col);
+                    else
+                        dl.AddTriangleFilled(p4, new Vector2(p4.x + 6f, p4.y - 3.5f), new Vector2(p4.x + 6f, p4.y + 3.5f), col);
+                    return;
+                }
+
+                float vx = sPos.x + cardW * (src.Col == 0 ? 0.80f : 0.50f);
                 Vector2 a = new Vector2(vx, sPos.y + cardH);
                 Vector2 b = new Vector2(vx, dPos.y);
                 dl.AddCircleFilled(a, 2.6f, col, 8);
@@ -560,9 +592,13 @@ namespace ModularServerRack.UI
                 return;
             }
 
-            // General stepped orthogonal pipe
-            float midX = (sPos.x + cardW + dPos.x) * 0.5f;
-            Vector2 q0 = new Vector2(sPos.x + cardW, sPos.y + cardH * 0.5f);
+            // General stepped orthogonal pipe (e.g. StorageT2 -> ZfsReplicationT2):
+            // Offset vertical exit cleanly away from the 0.50f same-row horizontal trunk.
+            float exitYFrac = dst.Row > src.Row ? 0.78f : (dst.Row < src.Row ? 0.22f : 0.50f);
+            float midX = dst.Col == src.Col + 1
+                ? (sPos.x + cardW + colGap * 0.42f)
+                : ((sPos.x + cardW + dPos.x) * 0.5f);
+            Vector2 q0 = new Vector2(sPos.x + cardW, sPos.y + cardH * exitYFrac);
             Vector2 q1 = new Vector2(midX, q0.y);
             Vector2 q2 = new Vector2(midX, dPos.y + cardH * 0.5f);
             Vector2 q3 = new Vector2(dPos.x, q2.y);

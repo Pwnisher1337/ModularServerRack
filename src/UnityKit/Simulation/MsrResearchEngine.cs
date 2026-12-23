@@ -596,7 +596,7 @@ namespace ModularServerRack.Simulation
                     Title = "ZFS Snapshots & Async Replication",
                     ShortLabel = "ZFS Replication",
                     UnlocksSummary = "Firmware: Primary -> Replica zpool snapshots (RPO 30/60/120s), Failover (~4s RTO), LAN Restore & Auto-Failover",
-                    AlloyHint = "No Blueprints — Survive Whole-Shelf & ZPool Destruction",
+                    AlloyHint = "No Blueprints — Survive Whole-Host & ZPool Destruction",
                     LabProfileSummary = "SAN Snapshot & Metadata Sandbox (rd-bench, rd-meta)",
                     BaseGrantCredits = 3800,
                     DownloadDatasetGb = 3.5f,
@@ -764,6 +764,7 @@ namespace ModularServerRack.Simulation
                 n.CoreFleetRunning = 0;
                 n.SweepWorkerCount = 0;
                 n.AvgLabHostDelayMs = 0f;
+                n.CtrlDbAvgDelayMs = 0f;
                 n.ClockCappedVmCount = 0;
                 n.ContendedVmCount = 0;
                 n.ScaleOutAdvice = string.Empty;
@@ -1508,26 +1509,29 @@ namespace ModularServerRack.Simulation
             string key = MsrHypervisorEngine.MakeScopedGroupKey(scopeId, tel.GroupName);
             if (string.IsNullOrEmpty(key)) return;
             tel.ScopeId = scopeId;
+
+            // O(1) incremental world rollup instead of O(G^2) full dictionary re-sum per cluster!
+            if (GroupTelemetry.TryGetValue(key, out MsrGroupRdTelemetry prev) && prev.RdEnabled)
+            {
+                TotalWorldRpPerSec = Math.Max(0f, TotalWorldRpPerSec - prev.RpPerSec);
+                TotalWorldRdFreeStorageTb = Math.Max(0f, TotalWorldRdFreeStorageTb - prev.FreeStorageTb);
+                TotalWorldRdStorageIoGBps = Math.Max(0f, TotalWorldRdStorageIoGBps - prev.FreeStorageIoGbps);
+                TotalLabRunningVms = Math.Max(0, TotalLabRunningVms - prev.RunningVmCount);
+                TotalLabQueuedVms = Math.Max(0, TotalLabQueuedVms - prev.QueuedVmCount);
+                ContributingGroupCount = Math.Max(0, ContributingGroupCount - 1);
+            }
+
             GroupTelemetry[key] = tel;
 
-            float rpSum = 0f, tbSum = 0f, ioSum = 0f;
-            int contrib = 0, runSum = 0, qSum = 0;
-            foreach (var kv in GroupTelemetry)
+            if (tel.RdEnabled)
             {
-                if (!kv.Value.RdEnabled) continue;
-                rpSum += kv.Value.RpPerSec;
-                tbSum += kv.Value.FreeStorageTb;
-                ioSum += kv.Value.FreeStorageIoGbps;
-                runSum += kv.Value.RunningVmCount;
-                qSum += kv.Value.QueuedVmCount;
-                contrib++;
+                TotalWorldRpPerSec += tel.RpPerSec;
+                TotalWorldRdFreeStorageTb += tel.FreeStorageTb;
+                TotalWorldRdStorageIoGBps += tel.FreeStorageIoGbps;
+                TotalLabRunningVms += tel.RunningVmCount;
+                TotalLabQueuedVms += tel.QueuedVmCount;
+                ContributingGroupCount++;
             }
-            TotalWorldRpPerSec = rpSum;
-            TotalWorldRdFreeStorageTb = tbSum;
-            TotalWorldRdStorageIoGBps = ioSum;
-            ContributingGroupCount = contrib;
-            TotalLabRunningVms = runSum;
-            TotalLabQueuedVms = qSum;
         }
 
         private static void AwardCleanCertificationRoi(MsrResearchNode n, out int rebateCr, out int xpPerPath)

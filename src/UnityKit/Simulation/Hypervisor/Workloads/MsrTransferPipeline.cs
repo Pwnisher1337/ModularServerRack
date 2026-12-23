@@ -196,7 +196,7 @@ namespace ModularServerRack.Simulation
                 net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curIo) ? curIo : 0f) + rateGBps;
                 MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, rateGBps);
                 if (expVm != null || c.Phase == MsrContractPhase.Downloading)
-                    MsrDiskWearService.RecordContractWrittenGb(c, net, rateGBps * dt);
+                    MsrDiskWearService.RecordContractWrittenGb(c, net, rateGBps * dt, dt);
 
                 if (expVm != null)
                 {
@@ -360,7 +360,7 @@ namespace ModularServerRack.Simulation
                 net.StorageActiveIoByGroup[dst] = (net.StorageActiveIoByGroup.TryGetValue(dst, out float curD) ? curD : 0f) + rate;
                 MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, rate);
                 MsrStorageVolumeReconciler.AddExtentListLiveIo(c.MigrationDestExtents, net, dst, rate);
-                MsrDiskWearService.RecordExtentListWrittenGb(c.MigrationDestExtents, net, dst, rate * dt);
+                MsrDiskWearService.RecordExtentListWrittenGb(c.MigrationDestExtents, net, dst, rate * dt, c.TotalLiveStorageTb * 1024f, dt);
 
                 if (c.MigrationDoneGb >= c.MigrationTotalGb - 0.001f)
                 {
@@ -526,7 +526,7 @@ namespace ModularServerRack.Simulation
                 dstBucket.StorageActiveIoByGroup[dstCluster] = (dstBucket.StorageActiveIoByGroup.TryGetValue(dstCluster, out float curDIo) ? curDIo : 0f) + rateGBps;
                 MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, srcBucket, rateGBps);
                 MsrStorageVolumeReconciler.AddExtentListLiveIo(c.MigrationDestExtents, dstBucket, dstCluster, rateGBps);
-                MsrDiskWearService.RecordExtentListWrittenGb(c.MigrationDestExtents, dstBucket, dstCluster, rateGBps * dt);
+                MsrDiskWearService.RecordExtentListWrittenGb(c.MigrationDestExtents, dstBucket, dstCluster, rateGBps * dt, c.TotalLiveStorageTb * 1024f, dt);
 
                 // Reserve proportional destination SAN footprint during in-flight transfer
                 dstBucket.StorageUsedTbByGroup[dstCluster] = (dstBucket.StorageUsedTbByGroup.TryGetValue(dstCluster, out float dUsed) ? dUsed : 0f) + c.TotalStorageTb;

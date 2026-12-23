@@ -691,7 +691,7 @@ namespace ModularServerRack.Simulation
                                 (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float sIo) ? sIo : 0f) + vm.LiveStorageIoGbps;
                             MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, vm.LiveStorageIoGbps);
                             MsrDiskWearService.RecordContractWrittenGb(
-                                c, net, vm.LiveStorageIoGbps * MsrStorageArrayMath.GetOperationalWriteFraction(c.Path, c.Mode, vmCls) * dt);
+                                c, net, vm.LiveStorageIoGbps * MsrStorageArrayMath.GetOperationalWriteFraction(c.Path, c.Mode, vmCls) * dt, dt);
                             net.ActiveWanTrafficGBps += vm.LiveWanGbps / 8f;
                             net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
 
@@ -1203,7 +1203,8 @@ namespace ModularServerRack.Simulation
                         if (arr == null) continue;
                         float fill01 = arr.UsableTb > 0.01f ? (arr.LiveUsedTb / arr.UsableTb) : 0f;
                         arr.ArraySanIoDelayMs = MsrStorageArrayMath.ComputeArraySanIoDelayMs(arr.LiveIoGbps, arr.EffectiveIoGbps, arr.IsSanFull, fill01);
-                        if (arr.ArraySanIoDelayMs > worstArrDelayMs) worstArrDelayMs = arr.ArraySanIoDelayMs;
+                        float totalArrDelay = arr.ArraySanIoDelayMs + arr.SanReplicationDelayMs;
+                        if (totalArrDelay > worstArrDelayMs) worstArrDelayMs = totalArrDelay;
                         anyArrFound = true;
                     }
                 }
@@ -1794,8 +1795,11 @@ namespace ModularServerRack.Simulation
                         continue;
                     }
 
+                    // Pause Batch interruption debounce during Stage 2 ZFS Replica failover/cutover (~4s RTO / 12s Auto-FO)
+                    // so Strict Batch jobs aren't killed at t=2s before failover completes and RPO rollback isn't overwritten!
+                    bool inStage2ReplicaRecovery = c.AwaitingReplicaFailover || c.ReplicaFailoverCutoverRemainingSec > 0.01f;
                     bool hasBatchDrop = eval.OfflineVms > 0 || !eval.StorageOk || eval.NoLanSwitches || !eval.PinOk || !eval.BlackBoxOk;
-                    if (MsrHypervisorContext.WorldLoadGraceRemainingSec <= 0f)
+                    if (MsrHypervisorContext.WorldLoadGraceRemainingSec <= 0f && !inStage2ReplicaRecovery)
                     {
                         if (hasBatchDrop)
                         {
@@ -1948,8 +1952,9 @@ namespace ModularServerRack.Simulation
                     rec.DrainElapsedSec = Mathf.Clamp01(moveProg01);
                     if (movingCnt == 0)
                     {
-                        // Follow-up evacuation sweep: if any movable extents remain (e.g., previously in-flight DRS moves
-                        // or redirected peer evacuations), drain them cleanly to 0.0 TB before leaving Draining!
+                        // Follow-up evacuation sweep: if any movable extents remain (e.g., previously in-flight DRS moves,
+                        // redirected peer evacuations, or Stage 3 HA replica copies waiting to rebind off this shelf),
+                        // drain/rebind them cleanly to 0.0 TB before completing PendingPoolMove or entering InMaintenance!
                         if (MsrStorageMigrationService.HasMovableHostedExtents(hostRefId))
                         {
                             MsrStorageMigrationService.TryStartMoveVolume(hostRefId, -1, 0L, -1, out _);
@@ -1957,6 +1962,13 @@ namespace ModularServerRack.Simulation
                             if (retryMoving > 0)
                             {
                                 rec.DrainElapsedSec = Mathf.Clamp01(retryProg01);
+                                continue;
+                            }
+                            if (MsrStorageHaHealService.TryRebindDrainingHaReplicasOffShelf(hostRefId) > 0)
+                            {
+                                // Rebound replica copies onto surviving unfenced peers; let next tick's ReconcileAllVolumes
+                                // clear LiveUsedTb/HostedVolumeCount so PendingPoolMove completes cleanly on the next tick.
+                                rec.DrainElapsedSec = 0.95f;
                                 continue;
                             }
                         }
@@ -2345,6 +2357,11 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        private static int[] _fitOrderRemCpuScratch = new int[32];
+        private static int[] _fitOrderRemRamScratch = new int[32];
+        private static int[] _fitOrderRemGpuScratch = new int[32];
+        private static int[] _fitOrderRemVramScratch = new int[32];
+
         private static bool CanNetBucketFitOrder(MsrNetworkBucket net, MsrActiveContract c, MsrChangeOrder ord)
         {
             if (net.LanShortfall || net.TotalLanMaxServers <= 0 || net.TotalWanBandwidthGbps <= 0.01f)
@@ -2360,13 +2377,29 @@ namespace ModularServerRack.Simulation
                 if (!net.ComputeByGroup.TryGetValue(c.GroupName, out var hosts) || hosts == null || hosts.Count == 0)
                     return false;
 
-                var remCpu = new int[hosts.Count];
-                var remRam = new int[hosts.Count];
-                var remGpu = new int[hosts.Count];
-                var remVram = new int[hosts.Count];
-                for (int i = 0; i < hosts.Count; i++)
+                int hostCount = hosts.Count;
+                if (_fitOrderRemCpuScratch.Length < hostCount)
                 {
-                    if (hosts[i].IsDraining) continue;
+                    int nextLen = Math.Max(hostCount, _fitOrderRemCpuScratch.Length * 2);
+                    _fitOrderRemCpuScratch = new int[nextLen];
+                    _fitOrderRemRamScratch = new int[nextLen];
+                    _fitOrderRemGpuScratch = new int[nextLen];
+                    _fitOrderRemVramScratch = new int[nextLen];
+                }
+                int[] remCpu = _fitOrderRemCpuScratch;
+                int[] remRam = _fitOrderRemRamScratch;
+                int[] remGpu = _fitOrderRemGpuScratch;
+                int[] remVram = _fitOrderRemVramScratch;
+                for (int i = 0; i < hostCount; i++)
+                {
+                    if (hosts[i].IsDraining)
+                    {
+                        remCpu[i] = 0;
+                        remRam[i] = 0;
+                        remGpu[i] = 0;
+                        remVram[i] = 0;
+                        continue;
+                    }
                     remCpu[i] = Math.Max(0, hosts[i].FreeCpu);
                     remRam[i] = Math.Max(0, hosts[i].FreeRam);
                     remGpu[i] = Math.Max(0, hosts[i].FreeGpuCores);

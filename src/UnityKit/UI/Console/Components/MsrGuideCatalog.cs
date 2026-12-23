@@ -286,14 +286,14 @@ namespace ModularServerRack.UI
                 MsrGuideCategory.OpenZfsStorage,
                 "OpenZFS: zpools, 2U VDEVs & ZVOLs",
                 "zpools, VDEVs & ZVOLs",
-                "How OpenZFS turns individual 8-bay storage shelves into unified pools",
-                "zfs openzfs zpool vdev zvol dataset shelf storage pool stripe extent",
-                "In MSR-VE Storage, every 2U Storage Server is an 8-bay NVMe VDEV Shelf. One or more VDEV Shelves combine into a ZFS Pool (zpool) such as 'Default zpool' or custom pools. Client contracts and R&D Labs carve virtual block volumes (ZVOL Datasets) striped across the VDEVs inside their assigned zpool.",
-                "Real OpenZFS separates physical redundancy from logical storage allocation. Each VDEV handles its own SSD fault tolerance locally (e.g., RAIDZ1 across 8 drives in one shelf), while the zpool dynamically stripes ZVOL datasets across all member VDEVs for aggregate capacity and bandwidth. That's why you can expand a zpool simply by adding another 2U VDEV Shelf.",
+                "How OpenZFS combines 8-disk 2U VDEVs into unified zpools",
+                "zfs openzfs zpool vdev zvol dataset storage pool stripe extent",
+                "In MSR-VE Storage, every 2U Storage Server is an 8-bay NVMe VDEV. One or more VDEVs combine into a ZFS Pool (zpool) such as 'Default zpool' or custom pools. Client contracts and R&D Labs carve virtual block volumes (ZVOL Datasets) striped across the VDEVs inside their assigned zpool.",
+                "Real OpenZFS separates physical redundancy from logical storage allocation. Each VDEV handles its own SSD fault tolerance locally (e.g., RAIDZ1 across 8 disks in one 2U host), while the zpool dynamically stripes ZVOL datasets across all member VDEVs for aggregate capacity and bandwidth. That's why you can expand a zpool simply by adding another 2U VDEV.",
                 new[]
                 {
-                    new MsrGuideSpecRow("2U VDEV Shelf", "8 front hot-swap SSD bays forming 1 local parity/mirror VDEV"),
-                    new MsrGuideSpecRow("ZFS Pool (zpool)", "Combines 1+ VDEV Shelves; sets one shared VDEV topology for all shelves"),
+                    new MsrGuideSpecRow("2U VDEV", "8 front hot-swap NVMe bays forming 1 local parity/mirror VDEV"),
+                    new MsrGuideSpecRow("ZFS Pool (zpool)", "Combines 1+ VDEVs; enforces one shared VDEV topology across all members"),
                     new MsrGuideSpecRow("ZVOL Dataset", "Per-contract or R&D virtual volume striped across VDEVs in 1 zpool"),
                     new MsrGuideSpecRow("Custom zpools", "Isolate fast T4 Mirrors for VIPs from big T2/T3 RAIDZ2 archival pools")
                 },
@@ -307,8 +307,8 @@ namespace ModularServerRack.UI
                 "VDEV Layouts (RAIDZ)",
                 "Fault tolerance vs usable TB vs write amplification — and why live pools lock",
                 "raidz1 raidz2 raid5 raid6 raid10 mirrors stripe jbod parity topology layout locked format init",
-                "Every zpool enforces one VDEV layout across its enrolled shelves: RAIDZ1 (1-SSD parity), RAIDZ2 (2-SSD parity), Mirrors (striped pairs), or Stripe (0-parity scratch). Changing a pool's layout is only possible when it holds 0 ZVOL data and triggers an offline VDEV format initialization.",
-                "In real OpenZFS, parity stripe width and mirror geometry are baked into every block pointer written on disk — you cannot magically convert a live RAIDZ1 shelf into RAIDZ2 or Mirrors in-place without rewriting every block. Real sysadmins build a second zpool with the new layout, live-migrate ZVOLs over with ZFS send/recv, and then reformat the old pool.",
+                "Every zpool enforces one VDEV topology across its enrolled VDEVs: RAIDZ1 (1-SSD parity), RAIDZ2 (2-SSD parity), Mirrors (striped pairs), or Stripe (0-parity scratch). Changing a pool's topology is only possible when it holds 0 ZVOL datasets and triggers an offline VDEV initialization.",
+                "In real OpenZFS, parity stripe width and mirror geometry are baked into every block pointer written on disk — you cannot magically convert a live RAIDZ1 VDEV into RAIDZ2 or Mirrors in-place without rewriting every block. Real sysadmins build a second zpool with the new topology, live-migrate ZVOLs over with zfs send/recv, and then reinitialize the old pool.",
                 new[]
                 {
                     new MsrGuideSpecRow("RAIDZ1 (Default)", "Min 3 SSDs · 1-SSD fault tol · sum-max1 TB · 1.30x CoW write amp"),
@@ -317,7 +317,7 @@ namespace ModularServerRack.UI
                     new MsrGuideSpecRow("Stripe (Scratch)", "Min 1 SSD · 0 fault tol · 100% raw TB · 1.00x amp (R&D/temp only)"),
                     new MsrGuideSpecRow("VDEV Format Init", "Empty pools reformat offline (~12-29 s) before accepting ZVOLs")
                 },
-                "RAIDZ1 + 1 Standby Hot Spare is the sweet spot for balanced clusters; use RAIDZ2 for huge cold-storage shelves where losing a 2nd drive mid-resilver would be painful, and Mirrors for max IOPS.",
+                "RAIDZ1 + 1 Standby Hot Spare is the sweet spot for balanced clusters; use RAIDZ2 for high-capacity archival VDEVs where losing a 2nd disk mid-resilver would be painful, and Mirrors for max IOPS.",
                 new[] { MsrGuideTopicId.ZfsHierarchy, MsrGuideTopicId.ZfsSparesAndResilver, MsrGuideTopicId.ZfsDrainAndDrs }),
 
             new MsrGuideTopic(
@@ -333,7 +333,7 @@ namespace ModularServerRack.UI
                 {
                     new MsrGuideSpecRow("< 80% Written", "0 ms CoW allocation delay — optimal first-fit free space"),
                     new MsrGuideSpecRow("80% - 92% Written", "Amber CoW warning — rising metaslab allocation delay (ms)"),
-                    new MsrGuideSpecRow("> 92% / SAN FULL", "Critical CoW cliff & out-of-space stalls — add a VDEV shelf ASAP"),
+                    new MsrGuideSpecRow("> 92% / SAN FULL", "Critical CoW cliff & ENOSPC stalls — add a 2U VDEV ASAP"),
                     new MsrGuideSpecRow("75% VDEV I/O Knee", "NVMe queue stays 0 ms below 75% throughput, then queues rapidly"),
                     new MsrGuideSpecRow("Thin Provisioning", "1:1 Thick to 3:1 Thin lets contracts reserve more quota than raw TB")
                 },
@@ -366,19 +366,19 @@ namespace ModularServerRack.UI
                 MsrGuideCategory.OpenZfsStorage,
                 "Storage DRS, Pool Drain & Drain & Move",
                 "Storage DRS & Draining",
-                "Zero-downtime ZFS send/recv migrations, safe shelf evacuation, and automatic balancing",
-                "storage drs drain move data drain and move rebalance evacuate maintenance quiesced send recv",
-                "Always-on Storage DRS automatically widens ZVOLs onto newly added shelves and spreads hot-VDEV load using spare scavenger I/O (0 ms foreground lag). You can also live-migrate all data out of a zpool ('Move data...'), drain shelves into Maintenance Mode, or 'Drain & Move' populated shelves straight into another zpool.",
-                "In real OpenZFS, you never rip a populated VDEV out of one zpool and drop it into another — its stripes hold live chunks of the original pool's ZVOLs. Safe evacuation copies all blocks onto healthy siblings inside the owning zpool first (bringing the shelf cleanly to 0.0 TB) before moving the empty shelf into its new zpool or taking it offline for maintenance.",
+                "Zero-downtime zfs send/recv migrations, safe VDEV evacuation, and automatic balancing",
+                "storage drs drain migrate zvols drain and move rebalance evacuate offline maintenance quiesced send recv",
+                "Always-on Storage DRS automatically widens ZVOLs onto newly added VDEVs and spreads hot-VDEV load using spare scavenger I/O (0 ms foreground lag). You can also live-migrate all ZVOLs out of a zpool ('Migrate ZVOLs...'), offline VDEVs for maintenance, or evacuate & attach populated VDEVs straight into another zpool.",
+                "In real OpenZFS, you never rip a populated VDEV out of one zpool and drop it into another — its stripes hold live chunks of the original pool's ZVOLs. Safe evacuation copies all blocks onto healthy sibling VDEVs inside the owning zpool first (bringing the VDEV cleanly to 0.0 TB) before attaching the empty VDEV to its new zpool or taking it offline for maintenance.",
                 new[]
                 {
-                    new MsrGuideSpecRow("Move Data (zpool)", "Live ZFS send/recv of all ZVOLs from one zpool to another (0 downtime)"),
-                    new MsrGuideSpecRow("Drain (Maint)", "Evacuates shelf to 0.0 TB onto same-pool siblings before entering MAINT"),
-                    new MsrGuideSpecRow("Drain & Move", "Drains shelf inside current zpool first, then auto-moves to target zpool"),
+                    new MsrGuideSpecRow("Migrate ZVOLs", "Live zfs send/recv of all ZVOLs from one zpool to another (0 downtime)"),
+                    new MsrGuideSpecRow("Offline (Maint)", "Drains VDEV to 0.0 TB onto same-pool siblings before entering MAINT"),
+                    new MsrGuideSpecRow("Evacuate & Attach", "Evacuates VDEV inside current zpool first, then auto-attaches to target zpool"),
                     new MsrGuideSpecRow("Storage DRS", "1 serialized background move per zpool; uses spare headroom (0 ms VM lag)"),
-                    new MsrGuideSpecRow("Batch Footer", "Check multiple shelves -> docked bottom bar handles two-pass safe drains")
+                    new MsrGuideSpecRow("Batch Menu", "Select multiple VDEVs -> top toolbar 'Selected (N)...' runs safe two-pass drains")
                 },
-                "Want to change Default zpool from RAIDZ1 to RAIDZ2 without downtime? Create a 2nd zpool, Drain & Move enough shelves into it, click 'Move data...' on Default zpool, reformat Default zpool, and move data back.",
+                "Want to change Default zpool from RAIDZ1 to RAIDZ2 without downtime? Create a 2nd zpool, evacuate & attach enough VDEVs into it, click 'Migrate ZVOLs...' on Default zpool, reinitialize Default zpool, and send ZVOLs back.",
                 new[] { MsrGuideTopicId.ZfsHierarchy, MsrGuideTopicId.ZfsTopologies, MsrGuideTopicId.ZfsReplicationAndFailover }),
 
             new MsrGuideTopic(
@@ -406,19 +406,19 @@ namespace ModularServerRack.UI
                 MsrGuideCategory.OpenZfsStorage,
                 "Multi-Host HA Storage (RF=2 / RF=3) & Fault Domains",
                 "Multi-Host HA (RF=2/3)",
-                "Zero-downtime synchronous mirroring across 2U shelves, racks, and independent power feeds",
+                "Zero-downtime synchronous mirroring across 2U VDEVs, racks, and independent power feeds",
                 "ha distributed san rf=2 rf=3 mirror quorum synchronous fault domain rack power feed pwr-a pwr-b unwired east-west lan",
-                "Unlocked via Firmware T3 (Track 4B), Multi-Host HA elevates a zpool from single-host VDEVs to synchronous cross-host replication: HA Mirror (RF=2, survives 1 shelf/rack) or HA Quorum (RF=3, survives 2 shelves/racks). If a shelf loses power, overheats, or is dismantled, a synchronized peer promotes in 0.0 s with zero downtime and zero breach.",
-                "Enterprise distributed storage (Ceph, vSAN, Longhorn) writes every block synchronously to disjoint failure domains — separate hosts, separate racks, and separate PDU power feeds (A/B). Capacity uses exact disjoint-host water-filling so mismatched shelf sizes never over-promise redundancy, and stale returning shelves are strictly fenced until delta resync finishes.",
+                "Unlocked via Firmware T3 (Track 4B), Multi-Host HA elevates a zpool from single-host VDEVs to synchronous cross-host replication: HA Mirror (RF=2, survives 1 VDEV host/rack) or HA Quorum (RF=3, survives 2 hosts/racks). If a 2U Storage Host loses power, overheats, or is dismantled, a synchronized peer promotes in 0.0 s with zero downtime and zero breach.",
+                "Enterprise distributed storage (Ceph, vSAN, Longhorn) writes every block synchronously to disjoint failure domains — separate hosts, separate racks, and separate PDU power feeds (A/B). Capacity uses exact disjoint-host water-filling so asymmetric VDEV capacities never over-promise redundancy, and stale returning VDEVs are strictly fenced until delta resync finishes.",
                 new[]
                 {
-                    new MsrGuideSpecRow("HA Mirror (RF=2)", "50% disjoint-host usable TB · 2+ shelves · 2x writes · survives 1 fault"),
-                    new MsrGuideSpecRow("HA Quorum (RF=3)", "33.3% disjoint-host usable TB · 3+ shelves · 3x writes · survives 2 faults"),
-                    new MsrGuideSpecRow("0.0s Cutover", "Only SyncHealthy peers promote; stale returning shelves delta-heal first"),
+                    new MsrGuideSpecRow("HA Mirror (RF=2)", "50% disjoint-host usable TB · 2+ VDEVs · 2x writes · survives 1 fault"),
+                    new MsrGuideSpecRow("HA Quorum (RF=3)", "33.3% disjoint-host usable TB · 3+ VDEVs · 3x writes · survives 2 faults"),
+                    new MsrGuideSpecRow("0.0s Cutover", "Only SyncHealthy peers promote; stale returning VDEVs delta-heal first"),
                     new MsrGuideSpecRow("Fault Domains", "Auto-detects Rack + Wire Power Feed (PWR-A / PWR-B); UNWIRED = no diversity"),
                     new MsrGuideSpecRow("East-West LAN", "Cross-rack sync writes share LAN fabric (0 ms <= 90%, delay spikes > 90%)")
                 },
-                "Match shelf capacities inside an HA zpool (e.g. 2x 112 TB instead of 224 + 28 TB) to avoid stranded capacity, and wire your racks to separate Battery/APC feeds (PWR-A & PWR-B).",
+                "Match VDEV capacities inside an HA zpool (e.g. 2x 112 TB instead of 224 + 28 TB) to avoid stranded capacity, and wire your racks to separate Battery/APC feeds (PWR-A & PWR-B).",
                 new[] { MsrGuideTopicId.ZfsReplicationAndFailover, MsrGuideTopicId.ZfsTopologies, MsrGuideTopicId.HaQuorumMaintenance }),
 
             new MsrGuideTopic(
@@ -593,7 +593,7 @@ namespace ModularServerRack.UI
                 "Dedicated R&D clusters, Zero-Rob Lab WAN caps, Seed Grants & permanent Firmware",
                 "research rd lab tech tree firmware seed grant clean certification zero rob wan cap scratch rvol",
                 "Unlock Tier 2-4 hardware and permanent MSR-VE Firmware upgrades (Auto-DRS, SAN Deduplication, Low-Jitter Kernel + 2nd Lab Slot, Optical Tunnel Compression) by running live coupled VM fleets on dedicated R&D Lab clusters through 4 phases: Ingest, Lab Compute, Upload, and Verification.",
-                "Real R&D compute grids scale elastically across idle racks while strict QoS caps guarantee lab datasets never steal bandwidth from customer production traffic. Ephemeral scratch storage (RVOL) trades durability for speed — losing a scratch shelf simply rolls back up to 10% of the active phase instead of corrupting permanent client contracts.",
+                "Real R&D compute grids scale elastically across idle racks while strict QoS caps guarantee lab datasets never steal bandwidth from customer production traffic. Ephemeral scratch storage (RVOL) trades durability for speed — losing a scratch VDEV simply rolls back up to 10% of the active phase instead of corrupting permanent client contracts.",
                 new[]
                 {
                     new MsrGuideSpecRow("4-Phase Pipeline", "1. WAN Ingest -> 2. Coupled Pod Compute -> 3. Upload -> 4. Verify"),

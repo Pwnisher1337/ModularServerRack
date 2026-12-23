@@ -348,46 +348,20 @@ namespace ModularServerRack.Simulation
 
             float legacyFill = c.Mode == MsrWorkloadMode.BatchJob ? 0.70f : 0.55f;
 
-            // 1. Shared contract-level SAN volume
-            if (c.CurrentExtraStorageTb > 0.001f)
-            {
-                if (c.LiveExtraStorageTb <= 0.0001f)
-                    c.LiveExtraStorageTb = c.CurrentExtraStorageTb * legacyFill;
-
-                if (c.Phase != MsrContractPhase.Uploading && c.Phase != MsrContractPhase.Terminating)
-                {
-                    StepVolumeGrowthAndCompaction(
-                        c.CurrentExtraStorageTb,
-                        ref c.LiveExtraStorageTb,
-                        ref c.ExtraCompactionTimerSec,
-                        ref c.ExtraCompactionBurstRemainingSec,
-                        ref c.ExtraCompactionDrainTbPerSec,
-                        ref c.ExtraCompactionCycleCount,
-                        growthRatePerMin: 0.0036f * diskGrowthMult,
-                        dt,
-                        c.ContractId,
-                        salt: 0,
-                        blockDiskGrowth,
-                        emergencyCompaction,
-                        compactionSpeedMult);
-                }
-
-                if (c.ExtraCompactionBurstRemainingSec > 0f)
-                {
-                    extraCompactionIoGBps = Math.Min(2.0f, Math.Max(0.25f, c.CurrentExtraStorageTb * 0.015f));
-                    c.LiveExtraStorageIoGbps = extraCompactionIoGBps;
-                }
-            }
-            else
-            {
-                c.LiveExtraStorageTb = 0f;
-                c.ExtraCompactionBurstRemainingSec = 0f;
-            }
-
-            // 2. Per-VM vDisk usage + steady role-driven background SAN I/O
+            // 1. Per-VM live SAN I/O FIRST, then I/O-coupled vDisk growth & compaction
+            float sumLiveVmIo = 0f;
+            float sumMaxVmIo = 0f;
             for (int i = 0; i < c.Vms.Count; i++)
             {
                 MsrVmInstance vm = c.Vms[i];
+
+                // Evaluate live disk I/O first so disk growth scales directly with live workload writes & TXG bursts
+                vm.LiveStorageIoGbps = EvaluateVmStorageIoGbps(c, vm, simTimeSec, diurnalMult);
+                if (vm.StorageIoGbps > 0.001f)
+                {
+                    sumLiveVmIo += vm.LiveStorageIoGbps;
+                    sumMaxVmIo += vm.StorageIoGbps;
+                }
 
                 if (vm.StorageTb <= 0.001f)
                 {
@@ -406,7 +380,10 @@ namespace ModularServerRack.Simulation
                     if (vm.Status == MsrVmStatus.Running || vm.Status == MsrVmStatus.Degraded || vm.Status == MsrVmStatus.Migrating)
                     {
                         MsrVmClass vmClass = MsrContractGenerator.GetEffectiveVmClass(vm);
-                        float growthRate = GetDiskGrowthRatePerMin(vmClass) * diskGrowthMult;
+                        float vmIoUtil01 = vm.StorageIoGbps > 0.05f ? Clamp01(vm.LiveStorageIoGbps / vm.StorageIoGbps) : 0.35f;
+                        // Quiet troughs grow gently (0.35x); heavy write & TXG commit bursts noticeably climb (up to 2.20x)
+                        float ioGrowthMult = 0.35f + 1.85f * vmIoUtil01;
+                        float growthRate = GetDiskGrowthRatePerMin(vmClass) * diskGrowthMult * ioGrowthMult;
                         StepVolumeGrowthAndCompaction(
                             vm.StorageTb,
                             ref vm.LiveStorageTb,
@@ -423,8 +400,44 @@ namespace ModularServerRack.Simulation
                             compactionSpeedMult);
                     }
                 }
+            }
 
-                vm.LiveStorageIoGbps = EvaluateVmStorageIoGbps(c, vm, simTimeSec, diurnalMult);
+            // 2. Shared contract-level SAN volume (coupled to contract's live aggregate I/O activity)
+            if (c.CurrentExtraStorageTb > 0.001f)
+            {
+                if (c.LiveExtraStorageTb <= 0.0001f)
+                    c.LiveExtraStorageTb = c.CurrentExtraStorageTb * legacyFill;
+
+                if (c.Phase != MsrContractPhase.Uploading && c.Phase != MsrContractPhase.Terminating)
+                {
+                    float contractIoActivity01 = sumMaxVmIo > 0.05f ? Clamp01(sumLiveVmIo / sumMaxVmIo) : 0.40f;
+                    float contractIoGrowthMult = 0.40f + 1.80f * contractIoActivity01;
+                    StepVolumeGrowthAndCompaction(
+                        c.CurrentExtraStorageTb,
+                        ref c.LiveExtraStorageTb,
+                        ref c.ExtraCompactionTimerSec,
+                        ref c.ExtraCompactionBurstRemainingSec,
+                        ref c.ExtraCompactionDrainTbPerSec,
+                        ref c.ExtraCompactionCycleCount,
+                        growthRatePerMin: 0.016f * diskGrowthMult * contractIoGrowthMult,
+                        dt,
+                        c.ContractId,
+                        salt: 0,
+                        blockDiskGrowth,
+                        emergencyCompaction,
+                        compactionSpeedMult);
+                }
+
+                if (c.ExtraCompactionBurstRemainingSec > 0f)
+                {
+                    extraCompactionIoGBps = Math.Min(4.5f, Math.Max(0.45f, c.CurrentExtraStorageTb * 0.025f));
+                    c.LiveExtraStorageIoGbps = extraCompactionIoGBps;
+                }
+            }
+            else
+            {
+                c.LiveExtraStorageTb = 0f;
+                c.ExtraCompactionBurstRemainingSec = 0f;
             }
         }
 
@@ -434,14 +447,14 @@ namespace ModularServerRack.Simulation
             {
                 case MsrVmClass.Storage:
                 case MsrVmClass.Memory:
-                    return 0.0036f;
+                    return 0.016f;
                 case MsrVmClass.Accelerator:
                 case MsrVmClass.Compute:
-                    return 0.0029f;
+                    return 0.013f;
                 case MsrVmClass.Control:
-                    return 0.0015f;
+                    return 0.006f;
                 default: // App, EdgeNet
-                    return 0.0020f;
+                    return 0.009f;
             }
         }
 
@@ -485,7 +498,7 @@ namespace ModularServerRack.Simulation
                 {
                     cycleCount++;
                     const float sweepSec = 12f;
-                    float freeFrac = Lerp(0.12f, 0.25f, DeterministicHash01(contractId ^ cycleCount, salt + 19));
+                    float freeFrac = Lerp(0.14f, 0.24f, DeterministicHash01(contractId ^ cycleCount, salt + 19));
                     float targetFreeTb = Math.Max(0f, Math.Min(liveTb * freeFrac, liveTb - minFloorTb));
                     if (targetFreeTb > 0.0001f)
                     {
@@ -503,8 +516,12 @@ namespace ModularServerRack.Simulation
 
         private static float NextCompactionIntervalSec(bool emergencyCompaction, int contractId, int salt, int cycleCount)
         {
-            float h = DeterministicHash01(contractId + cycleCount * 31, salt + 97);
-            return emergencyCompaction ? Lerp(60f, 90f, h) : Lerp(90f, 150f, h);
+            // Coordinate compaction cadence primarily per contract (like a real log-rotation / DB vacuum cron)
+            // with mild per-VM jitter (±8s) so contract ZVOLs show clean, cohesive compaction sweeps.
+            float contractRoll = DeterministicHash01(contractId + cycleCount * 31, 97);
+            float vmJitter = (DeterministicHash01(contractId + cycleCount * 17, salt + 43) * 2f - 1f) * 8f;
+            float baseSec = emergencyCompaction ? Lerp(35f, 60f, contractRoll) : Lerp(55f, 100f, contractRoll);
+            return Math.Max(20f, baseSec + vmJitter);
         }
 
         private static float EvaluateVmStorageIoGbps(
@@ -525,33 +542,73 @@ namespace ModularServerRack.Simulation
                 return Clamp(vm.StorageIoGbps * 0.25f * (1f - Clamp01(vm.LifecycleProgress)), 0f, vm.StorageIoGbps);
 
             MsrVmClass vmClass = MsrContractGenerator.GetEffectiveVmClass(vm);
-            float minFrac, maxFrac;
+            float minFrac, maxFrac, txgAmp, burstAmp;
             switch (vmClass)
             {
                 case MsrVmClass.Storage:
                 case MsrVmClass.Memory:
-                    minFrac = 0.35f;
-                    maxFrac = 0.70f;
+                    minFrac = 0.16f;
+                    maxFrac = 0.68f;
+                    txgAmp = 0.24f;
+                    burstAmp = 0.28f;
                     break;
                 case MsrVmClass.Accelerator:
                 case MsrVmClass.Compute:
-                    minFrac = 0.20f;
-                    maxFrac = 0.45f;
+                    minFrac = 0.08f;
+                    maxFrac = 0.44f;
+                    txgAmp = 0.18f;
+                    burstAmp = 0.24f;
                     break;
                 case MsrVmClass.Control:
-                    minFrac = 0.05f;
-                    maxFrac = 0.15f;
+                    minFrac = 0.02f;
+                    maxFrac = 0.14f;
+                    txgAmp = 0.08f;
+                    burstAmp = 0.10f;
                     break;
                 default: // App, EdgeNet
-                    minFrac = 0.10f;
-                    maxFrac = 0.30f;
+                    minFrac = 0.05f;
+                    maxFrac = 0.27f;
+                    txgAmp = 0.13f;
+                    burstAmp = 0.18f;
                     break;
             }
 
-            float wave = 0.5f + 0.5f * Sin((float)((simTimeSec / 110.0) * 6.283185f + c.ContractId * 1.13f + vm.VmId * 1.91f));
-            float ioFrac = Lerp(minFrac, maxFrac, wave);
+            // Multi-scale contract-correlated I/O dynamics (preserves long-term mean while eliminating CLT flatness):
+            //  1) Contract workload wave (48..76s) shared across a contract's VM tier (75%) + gentle per-VM ripple (25%)
+            //  2) ZFS TXG commit pulse (7.5..13.5s) producing sharp periodic write-flush crests every few seconds
+            //  3) Contract checkpoint/ingestion burst (75..125s) driving temporary 10-20s surge spikes
+            float cSeedA = DeterministicHash01(c.ContractId, 701);
+            float cSeedB = DeterministicHash01(c.ContractId, 823);
+            float cSeedC = DeterministicHash01(c.ContractId, 947);
+
+            double wavePeriod = 48.0 + cSeedA * 28.0;
+            float contractWave = 0.5f + 0.5f * Sin((float)((simTimeSec / wavePeriod) * TwoPi + cSeedB * TwoPi));
+            float vmRipple = 0.5f + 0.5f * Sin((float)((simTimeSec / 29.0) * TwoPi + c.ContractId * 1.13f + vm.VmId * 1.91f));
+            float blendedWave = contractWave * 0.75f + vmRipple * 0.25f;
+
+            double txgPeriod = 7.5 + cSeedB * 6.0;
+            float txgSin = Sin((float)((simTimeSec / txgPeriod) * TwoPi + cSeedC * TwoPi + vm.VmId * 0.12f));
+            float txgPulse = 0f;
+            if (txgSin > 0.60f)
+            {
+                float txgNorm = (txgSin - 0.60f) / 0.40f;
+                txgPulse = txgNorm * txgNorm * txgAmp;
+            }
+
+            double burstPeriod = 75.0 + cSeedC * 50.0;
+            float burstSin = Sin((float)((simTimeSec / burstPeriod) * TwoPi + cSeedA * TwoPi));
+            float burstPulse = 0f;
+            if (burstSin > 0.62f)
+            {
+                float burstNorm = (burstSin - 0.62f) / 0.38f;
+                burstPulse = burstNorm * burstNorm * burstAmp;
+            }
+
+            float ioFrac = Lerp(minFrac, maxFrac, blendedWave) + txgPulse + burstPulse;
             if (vm.CompactionBurstRemainingSec > 0f)
                 ioFrac += 0.35f;
+            else if (c.ExtraCompactionBurstRemainingSec > 0f)
+                ioFrac += 0.18f;
 
             return Clamp(vm.StorageIoGbps * ioFrac * diurnalMult, 0f, vm.StorageIoGbps);
         }

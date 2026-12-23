@@ -178,7 +178,8 @@ namespace ModularServerRack.Simulation
                 for (int ei = 0; ei < rlist.Count; ei++)
                 {
                     MsrVolumeExtent ext = rlist[ei];
-                    if (ext.StorageRefId == storageRefId && !ext.NeedsResync && !ext.IsMoving)
+                    if ((ext.StorageRefId == storageRefId || ext.Replica1StorageRefId == storageRefId || ext.Replica2StorageRefId == storageRefId) &&
+                        !ext.NeedsResync && !ext.IsMoving)
                         return true;
                 }
             }
@@ -391,7 +392,7 @@ namespace ModularServerRack.Simulation
                 if (!string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(dstArr.PoolName), srcPoolKey, StringComparison.OrdinalIgnoreCase))
                 {
                     string dstPoolDisp = MsrStorageArrayMath.FormatPoolDisplayName(dstArr.PoolName);
-                    feedback = $"Destination '{dstSrv.DisplayName}' belongs to '{dstPoolDisp}' — VDEV evacuation stays within '{srcPoolDisp}'. Use 'Move data...' on '{srcPoolDisp}' to migrate ZVOLs across pools.";
+                    feedback = $"Destination '{dstSrv.DisplayName}' belongs to '{dstPoolDisp}' — VDEV evacuation stays within '{srcPoolDisp}'. Use 'Migrate ZVOLs...' on '{srcPoolDisp}' to send ZVOLs across pools.";
                     return false;
                 }
                 MsrStorageVolumeScheduler.CandidateArraysScratch.Add(dstArr);
@@ -399,18 +400,13 @@ namespace ModularServerRack.Simulation
             else
             {
                 // Auto-select healthy sibling VDEV Shelves strictly within the SAME ZFS Pool (never spills across zpools!)
-                foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
+                MsrNetworkBucket srcBucket = MsrStorageHaHealService.FindBucketByScopeId(scopeId);
+                if (srcBucket != null && srcBucket.StorageByGroup.TryGetValue(groupName, out var grpStorage) && grpStorage != null)
                 {
-                    if (rack == null || rack.IsBeingDestroyed || rack.IsCursor || !rack.IsEffectivelyOnline) continue;
-                    long rScope = MsrHypervisorContext.GetNetworkScopeId(rack.DataCableNetwork, rack);
-                    if (scopeId > 0L && rScope != scopeId) continue;
-                    var structs = rack.RailBoard?.Structures;
-                    if (structs == null) continue;
-                    for (int i = 0; i < structs.Count; i++)
+                    for (int i = 0; i < grpStorage.Count; i++)
                     {
-                        if (!(structs[i] is MsrStorageServer candSrv) || candSrv.IsBeingDestroyed || candSrv.ReferenceId == srcStorageRefId) continue;
+                        if (!(grpStorage[i] is MsrStorageServer candSrv) || candSrv.IsBeingDestroyed || candSrv.ReferenceId == srcStorageRefId) continue;
                         if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(candSrv.ReferenceId)) continue;
-                        if (!string.Equals(MsrServerGroups.SanitizeGroupName(candSrv.GroupName), groupName, StringComparison.OrdinalIgnoreCase)) continue;
                         MsrStorageArrayService.EnsureArrayEvaluatedForCommand(candSrv);
                         MsrStorageArrayState candArr = MsrHypervisorContext.GetStorageArrayState(candSrv.ReferenceId);
                         if (candArr != null &&
@@ -423,11 +419,38 @@ namespace ModularServerRack.Simulation
                         }
                     }
                 }
+                else
+                {
+                    foreach (MsrRack12U rack in MsrRack12U.ActiveRacks)
+                    {
+                        if (rack == null || rack.IsBeingDestroyed || rack.IsCursor || !rack.IsEffectivelyOnline) continue;
+                        long rScope = MsrHypervisorContext.GetNetworkScopeId(rack.DataCableNetwork, rack);
+                        if (scopeId > 0L && rScope != scopeId) continue;
+                        var structs = rack.RailBoard?.Structures;
+                        if (structs == null) continue;
+                        for (int i = 0; i < structs.Count; i++)
+                        {
+                            if (!(structs[i] is MsrStorageServer candSrv) || candSrv.IsBeingDestroyed || candSrv.ReferenceId == srcStorageRefId) continue;
+                            if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(candSrv.ReferenceId)) continue;
+                            if (!string.Equals(MsrServerGroups.SanitizeGroupName(candSrv.GroupName), groupName, StringComparison.OrdinalIgnoreCase)) continue;
+                            MsrStorageArrayService.EnsureArrayEvaluatedForCommand(candSrv);
+                            MsrStorageArrayState candArr = MsrHypervisorContext.GetStorageArrayState(candSrv.ReferenceId);
+                            if (candArr != null &&
+                                candArr.Health != MsrArrayHealth.Offline &&
+                                !candArr.IsVdevFormatInit &&
+                                candArr.UsableTb > 0.01f &&
+                                string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(candArr.PoolName), srcPoolKey, StringComparison.OrdinalIgnoreCase))
+                            {
+                                MsrStorageVolumeScheduler.CandidateArraysScratch.Add(candArr);
+                            }
+                        }
+                    }
+                }
             }
 
             if (MsrStorageVolumeScheduler.CandidateArraysScratch.Count == 0)
             {
-                feedback = $"No healthy sibling VDEV shelf in '{srcPoolDisp}' to receive evacuated blocks (use 'Move data...' on '{srcPoolDisp}' to migrate ZVOLs to another zpool).";
+                feedback = $"No healthy sibling VDEV in '{srcPoolDisp}' to receive evacuated extents (use 'Migrate ZVOLs...' on '{srcPoolDisp}' to send ZVOLs to another zpool).";
                 return false;
             }
 
@@ -497,8 +520,23 @@ namespace ModularServerRack.Simulation
                             }
                         }
                         float extTb = Math.Max(0.5f, rdTb * ext.ShareWeight);
+                        // Exclude shelves already holding this RVOL's HA Replica1/Replica2 so Primary never collides with its own replica
+                        List<MsrStorageArrayState> rdTargets = MsrStorageVolumeScheduler.CandidateArraysScratch;
+                        if (ext.HasAnyReplica)
+                        {
+                            _nonReplicaDstScratch.Clear();
+                            for (int ci = 0; ci < rdTargets.Count; ci++)
+                            {
+                                MsrStorageArrayState cand = rdTargets[ci];
+                                if (cand != null && cand.StorageRefId != ext.Replica1StorageRefId && cand.StorageRefId != ext.Replica2StorageRefId)
+                                    _nonReplicaDstScratch.Add(cand);
+                            }
+                            rdTargets = _nonReplicaDstScratch;
+                        }
+                        if (rdTargets.Count == 0) continue;
+
                         // RVOL is 100% live physical scratch data: always validate 1:1 physical headroom on target(s)
-                        MsrStorageArrayState bestDst = PickBestPhysicalMoveTarget(MsrStorageVolumeScheduler.CandidateArraysScratch, extTb);
+                        MsrStorageArrayState bestDst = PickBestPhysicalMoveTarget(rdTargets, extTb);
                         if (bestDst != null)
                         {
                             byte dstMask = bestDst.Mode == MsrRaidMode.Jbod
@@ -513,13 +551,13 @@ namespace ModularServerRack.Simulation
                             MsrHypervisorContext.RdEvacuatedStorageRefIds.Remove(bestDst.StorageRefId);
                             movedCount++;
                         }
-                        else if (MsrStorageVolumeScheduler.CandidateArraysScratch.Count > 1)
+                        else if (rdTargets.Count > 1)
                         {
                             // Split large RVOL extent proportionally across multiple healthy sibling servers during Evacuate Server
                             float totalFreePhys = 0f;
-                            for (int ci = 0; ci < MsrStorageVolumeScheduler.CandidateArraysScratch.Count; ci++)
+                            for (int ci = 0; ci < rdTargets.Count; ci++)
                             {
-                                MsrStorageArrayState c = MsrStorageVolumeScheduler.CandidateArraysScratch[ci];
+                                MsrStorageArrayState c = rdTargets[ci];
                                 if (c != null && !c.IsSanFull && c.Health != MsrArrayHealth.Offline)
                                     totalFreePhys += Math.Max(0f, c.UsableTb - (c.LiveUsedTb + c.PendingIncomingLiveTb));
                             }
@@ -528,9 +566,9 @@ namespace ModularServerRack.Simulation
                                 float origWeight = ext.ShareWeight;
                                 float origSrcMask = ext.BayMask;
                                 bool usedOrigSlot = false;
-                                for (int ci = 0; ci < MsrStorageVolumeScheduler.CandidateArraysScratch.Count; ci++)
+                                for (int ci = 0; ci < rdTargets.Count; ci++)
                                 {
-                                    MsrStorageArrayState c = MsrStorageVolumeScheduler.CandidateArraysScratch[ci];
+                                    MsrStorageArrayState c = rdTargets[ci];
                                     if (c == null || c.IsSanFull || c.Health == MsrArrayHealth.Offline) continue;
                                     float freePhys = Math.Max(0f, c.UsableTb - (c.LiveUsedTb + c.PendingIncomingLiveTb));
                                     if (freePhys <= 0.05f) continue;
@@ -557,6 +595,7 @@ namespace ModularServerRack.Simulation
                                             BayMask = (byte)origSrcMask,
                                             ShareWeight = subWeight
                                         };
+                                        MsrStorageHaHealService.CopyNonCollidingHaReplicas(ext, targetExt, c.StorageRefId);
                                         rvolList.Add(targetExt);
                                     }
 
@@ -591,6 +630,8 @@ namespace ModularServerRack.Simulation
             return true;
         }
 
+        private static readonly List<MsrStorageArrayState> _nonReplicaDstScratch = new List<MsrStorageArrayState>(16);
+
         internal static int TryQueueContractExtentMoveOrSplit(
             MsrActiveContract c,
             MsrVolumeExtent ext,
@@ -601,18 +642,38 @@ namespace ModularServerRack.Simulation
             if (c == null || ext == null || candidates == null || candidates.Count == 0)
                 return 0;
 
+            // Never move an HA extent's Primary onto its own Replica1/Replica2 shelf (would collapse RF=2/3 onto 1 shelf!)
+            List<MsrStorageArrayState> effectiveCands = candidates;
+            if (ext.HasAnyReplica)
+            {
+                _nonReplicaDstScratch.Clear();
+                for (int i = 0; i < candidates.Count; i++)
+                {
+                    MsrStorageArrayState cand = candidates[i];
+                    if (cand != null &&
+                        cand.StorageRefId != ext.Replica1StorageRefId &&
+                        cand.StorageRefId != ext.Replica2StorageRefId)
+                    {
+                        _nonReplicaDstScratch.Add(cand);
+                    }
+                }
+                if (_nonReplicaDstScratch.Count == 0)
+                    return 0;
+                effectiveCands = _nonReplicaDstScratch;
+            }
+
             float effThin = MsrHypervisorContext.NormalizeSanThinRatio(thinRatio);
             float extAlloc = Math.Max(0.1f, c.TotalStorageTb * ext.ShareWeight);
             float extLive = Math.Max(0.1f, c.TotalLiveStorageTb * ext.ShareWeight);
 
             // 1. Route single-destination directly when not wide-striping, OR when the extent is too small to shatter across many siblings!
-            bool tooSmallToSplit = candidates.Count <= 1 ||
+            bool tooSmallToSplit = effectiveCands.Count <= 1 ||
                                    extLive < 1.5f ||
                                    ext.ShareWeight < 0.08f ||
-                                   (ext.ShareWeight / candidates.Count) < 0.005f;
+                                   (ext.ShareWeight / effectiveCands.Count) < 0.005f;
             if (!preferWidePoolStripe || tooSmallToSplit)
             {
-                MsrStorageArrayState bestDst = PickBestMoveTarget(candidates, extAlloc, extLive, effThin);
+                MsrStorageArrayState bestDst = PickBestMoveTarget(effectiveCands, extAlloc, extLive, effThin);
                 if (bestDst != null)
                 {
                     byte dstMask = bestDst.Mode == MsrRaidMode.Jbod
@@ -622,14 +683,16 @@ namespace ModularServerRack.Simulation
                     ext.MovingToBayMask = dstMask;
                     ext.MoveDoneGb = 0f;
                     ext.MoveTotalGb = MsrStorageArrayMath.ComputeMoveTotalGb(extLive);
-                    ext.IsBackgroundDrsMove = candidates.Count > 1;
+                    ext.IsBackgroundDrsMove = effectiveCands.Count > 1;
                     MsrStorageVolumeScheduler.ReserveExtentCapacity(bestDst, dstMask, extAlloc, extLive, isMoving: true);
                     return 1;
                 }
             }
 
-            if (candidates.Count < 2)
+            if (effectiveCands.Count < 2)
                 return 0;
+
+            candidates = effectiveCands;
 
             // 2. Multi-server proportional splitting across active sibling servers (accounting for PendingIncomingLiveTb!)
             // Pass A: weight by virtual + physical headroom; Pass B (Elastic Maint Fallback): weight by physical headroom (<=95% UsableTb)
@@ -706,6 +769,7 @@ namespace ModularServerRack.Simulation
                         BayMask = origSrcMask,
                         ShareWeight = subWeight
                     };
+                    MsrStorageHaHealService.CopyNonCollidingHaReplicas(ext, targetSlice, cand.StorageRefId);
                     c.VolumeExtents.Add(targetSlice);
                 }
 
@@ -851,14 +915,14 @@ namespace ModularServerRack.Simulation
                     }
                 }
 
-                foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
+                foreach (string grp in net.AllGroupNames)
                 {
-                    if (kv.Value != null && kv.Value.Count > 0 &&
-                        MsrHypervisorContext.TryExtractScopeIdFromKey(kv.Key, out long ks) &&
-                        ks == net.ScopeId &&
-                        MsrHypervisorContext.TryParseScopedGroupKey(kv.Key, out _, out string grp))
+                    string scopedKey = MsrHypervisorContext.MakeScopedGroupKey(net.ScopeId, grp);
+                    if (!string.IsNullOrEmpty(scopedKey) &&
+                        MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(scopedKey, out var rlist) &&
+                        rlist != null && rlist.Count > 0)
                     {
-                        CountExtentListActiveMoves(kv.Value, net, grp, ref interServerMoves);
+                        CountExtentListActiveMoves(rlist, net, grp, ref interServerMoves);
                     }
                 }
 
@@ -876,18 +940,19 @@ namespace ModularServerRack.Simulation
                     {
                         MsrActiveContract c = netContracts[ci];
                         if (c == null || c.VolumeExtents.Count == 0) continue;
-                        TickExtentListMoves(c.VolumeExtents, net, c.GroupName, perMoveLanGBps, dt);
+                        TickExtentListMoves(c.VolumeExtents, net, c.GroupName, perMoveLanGBps, dt, c.TotalLiveStorageTb);
                     }
                 }
 
-                foreach (var kv in MsrHypervisorContext.RdVolumeExtentsByGroup)
+                foreach (string grp in net.AllGroupNames)
                 {
-                    if (kv.Value != null && kv.Value.Count > 0 &&
-                        MsrHypervisorContext.TryExtractScopeIdFromKey(kv.Key, out long ks) &&
-                        ks == net.ScopeId &&
-                        MsrHypervisorContext.TryParseScopedGroupKey(kv.Key, out _, out string grp))
+                    string scopedKey = MsrHypervisorContext.MakeScopedGroupKey(net.ScopeId, grp);
+                    if (!string.IsNullOrEmpty(scopedKey) &&
+                        MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(scopedKey, out var rlist) &&
+                        rlist != null && rlist.Count > 0)
                     {
-                        TickExtentListMoves(kv.Value, net, grp, perMoveLanGBps, dt);
+                        float rdTb = MsrResearchEngine.GetGroupRdStorageUsedTb(net.ScopeId, grp);
+                        TickExtentListMoves(rlist, net, grp, perMoveLanGBps, dt, rdTb);
                     }
                 }
             }
@@ -898,7 +963,8 @@ namespace ModularServerRack.Simulation
             MsrNetworkBucket net,
             string groupName,
             float perMoveLanGBps,
-            float dt)
+            float dt,
+            float totalOwnerLiveTb = 0f)
         {
             bool anyCompleted = false;
             for (int i = 0; i < extents.Count; i++)
@@ -989,6 +1055,8 @@ namespace ModularServerRack.Simulation
                         dstArr.LiveIoGbps += rate;
                         net.ActiveLanTrafficGBps += rate;
                         MsrStorageTopologyMath.AccumulateWriteGb(dstArr, ext.MovingToBayMask, deltaGb, allowWriteAmp: true);
+                        if (!string.Equals(MsrStorageArrayMath.SanitizePoolName(dstArr.PoolName), MsrStorageArrayMath.SanitizePoolName(srcArr.PoolName), StringComparison.OrdinalIgnoreCase))
+                            MsrStorageReplicationService.RecordLogicalPoolWriteGb(net.ScopeId, groupName, dstArr.PoolName, deltaGb);
                     }
                     else
                     {
@@ -1004,6 +1072,8 @@ namespace ModularServerRack.Simulation
                         dstArr.LiveIoGbps += rate;
                         net.ActiveLanTrafficGBps += rate;
                         MsrStorageTopologyMath.AccumulateWriteGb(dstArr, ext.MovingToBayMask, deltaGb, allowWriteAmp: true);
+                        if (!string.Equals(MsrStorageArrayMath.SanitizePoolName(dstArr.PoolName), MsrStorageArrayMath.SanitizePoolName(srcArr.PoolName), StringComparison.OrdinalIgnoreCase))
+                            MsrStorageReplicationService.RecordLogicalPoolWriteGb(net.ScopeId, groupName, dstArr.PoolName, deltaGb);
                     }
                 }
 
@@ -1017,6 +1087,48 @@ namespace ModularServerRack.Simulation
                     ext.MoveTotalGb = 0f;
                     ext.LastMoveRateGBps = 0f;
                     ext.IsBackgroundDrsMove = false;
+
+                    // Guard against Primary == Replica collision or cross-pool stale replicas on move completion
+                    if (completedDstArr != null && ext.HasAnyReplica)
+                    {
+                        bool crossedPools = !string.Equals(
+                            MsrStorageArrayMath.SanitizePoolName(completedDstArr.PoolName),
+                            MsrStorageArrayMath.SanitizePoolName(srcArr.PoolName),
+                            StringComparison.OrdinalIgnoreCase);
+                        if (crossedPools)
+                        {
+                            ext.Replica1StorageRefId = 0L;
+                            ext.Replica2StorageRefId = 0L;
+                            ext.Replica1BayMask = 0xFF;
+                            ext.Replica2BayMask = 0xFF;
+                            ext.ReplicaFlags = 0;
+                            ext.PrimaryDirtyGb = 0f;
+                            ext.Replica1DirtyGb = 0f;
+                            ext.Replica2DirtyGb = 0f;
+                            ext.OutageGraceSec = MsrStorageHaMirrorMath.HaOutageGraceSec;
+                        }
+                        else
+                        {
+                            if (ext.Replica1StorageRefId == ext.StorageRefId)
+                            {
+                                ext.Replica1StorageRefId = ext.Replica2StorageRefId;
+                                ext.Replica1BayMask = ext.Replica2BayMask;
+                                ext.Replica1DirtyGb = ext.Replica2DirtyGb;
+                                ext.Replica2StorageRefId = 0L;
+                                ext.Replica2BayMask = 0xFF;
+                                ext.Replica2DirtyGb = 0f;
+                                ext.OutageGraceSec = MsrStorageHaMirrorMath.HaOutageGraceSec;
+                            }
+                            if (ext.Replica2StorageRefId == ext.StorageRefId)
+                            {
+                                ext.Replica2StorageRefId = 0L;
+                                ext.Replica2BayMask = 0xFF;
+                                ext.Replica2DirtyGb = 0f;
+                                ext.OutageGraceSec = MsrStorageHaMirrorMath.HaOutageGraceSec;
+                            }
+                        }
+                    }
+
                     srcArr.DrsCooldownSec = Math.Max(srcArr.DrsCooldownSec, 15.0f);
                     srcArr.DrsHotSeconds = 0f;
                     srcArr.DrsIdleSeconds = 0f;
@@ -1045,6 +1157,36 @@ namespace ModularServerRack.Simulation
                             if (b.IsMoving || b.NeedsResync) continue;
                             if (a.StorageRefId == b.StorageRefId)
                             {
+                                // Preserve HA replica divergence: if merged slice `a` did not share identical SyncHealthy
+                                // replica shelves with `b`, mark `b`'s replica(s) dirty by the merged slice's live GB!
+                                if (b.HasAnyReplica)
+                                {
+                                    float mergedGb = totalOwnerLiveTb > 0.01f
+                                        ? MsrStorageArrayMath.ComputeMoveTotalGb(totalOwnerLiveTb * a.ShareWeight)
+                                        : 5f;
+                                    if (b.Replica1StorageRefId != 0L)
+                                    {
+                                        bool aHadBRep1 = a.Replica1StorageRefId == b.Replica1StorageRefId || a.Replica2StorageRefId == b.Replica1StorageRefId;
+                                        float aRep1Dirty = a.Replica1StorageRefId == b.Replica1StorageRefId ? a.Replica1DirtyGb : a.Replica2DirtyGb;
+                                        if (!aHadBRep1)
+                                            b.Replica1DirtyGb += mergedGb;
+                                        else if (aRep1Dirty > 0.001f)
+                                            b.Replica1DirtyGb += aRep1Dirty;
+                                        if (b.Replica1DirtyGb > MsrStorageHaMirrorMath.SyncDirtyEpsilonGb)
+                                            b.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
+                                    }
+                                    if (b.Replica2StorageRefId != 0L)
+                                    {
+                                        bool aHadBRep2 = a.Replica1StorageRefId == b.Replica2StorageRefId || a.Replica2StorageRefId == b.Replica2StorageRefId;
+                                        float aRep2Dirty = a.Replica1StorageRefId == b.Replica2StorageRefId ? a.Replica1DirtyGb : a.Replica2DirtyGb;
+                                        if (!aHadBRep2)
+                                            b.Replica2DirtyGb += mergedGb;
+                                        else if (aRep2Dirty > 0.001f)
+                                            b.Replica2DirtyGb += aRep2Dirty;
+                                        if (b.Replica2DirtyGb > MsrStorageHaMirrorMath.SyncDirtyEpsilonGb)
+                                            b.ReplicaFlags |= MsrVolumeExtent.FlagHealing;
+                                    }
+                                }
                                 b.BayMask |= a.BayMask;
                                 b.ShareWeight += a.ShareWeight;
                                 extents.RemoveAt(i);

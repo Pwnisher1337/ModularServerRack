@@ -39,10 +39,37 @@ namespace ModularServerRack.Simulation
     [HarmonyPatch(typeof(XmlSaveLoad), nameof(XmlSaveLoad.GetWorldData))]
     internal static class WorldSimGetWorldDataPatch
     {
+        private static bool ContainsAnyModSaveData(System.Collections.Generic.List<ThingSaveData> things)
+        {
+            if (things == null) return false;
+            for (int i = 0; i < things.Count; i++)
+            {
+                ThingSaveData td = things[i];
+                if (td == null) continue;
+                if (td is MsrRackSaveData ||
+                    td is MsrWorkbenchSaveData ||
+                    td is MsrRackUnitSaveData ||
+                    td is MsrPortableServerSaveData ||
+                    td is MsrComponentSaveData ||
+                    td is MsrFirewallModuleSaveData ||
+                    td is MsrMotherboardSaveData ||
+                    MsrPrefabNames.IsModPrefab(td.PrefabName))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         [HarmonyPostfix]
         private static void Postfix(XmlSaveLoad.WorldData __result)
         {
             if (__result?.OrderedThings == null) return;
+            // Omit MsrWorldSimSaveData when zero Modular Server Rack structures/items exist in the save,
+            // keeping untouched saves and post-uninstall saves 100% vanilla-clean with zero XML load errors.
+            if (!ContainsAnyModSaveData(__result.OrderedThings))
+                return;
+
             __result.OrderedThings.Insert(0, new MsrWorldSimSaveData
             {
                 ReferenceId = 0L,

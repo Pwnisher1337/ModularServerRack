@@ -1190,6 +1190,44 @@ namespace ModularServerRack.Simulation
                 }
             }
 
+            // Consolidate Stage 2 ZFS Replication states (ZREP|) onto resolvedScopeId using renameMap so valid snapshots survive bridge merge!
+            if (MsrHypervisorContext.ZpoolReplicationStates.Count > 0)
+            {
+                var repToMove = new List<(string oldKey, long oldScope, string group, MsrZpoolReplicationState st)>();
+                foreach (var kv in MsrHypervisorContext.ZpoolReplicationStates)
+                {
+                    if (kv.Value != null && kv.Value.ScopeId > 0L && memberIds.Contains(kv.Value.ScopeId))
+                        repToMove.Add((kv.Key, kv.Value.ScopeId, kv.Value.GroupName, kv.Value));
+                }
+                // Match ClusterConfigs precedence: primaryScope entries ALWAYS win over secondary colliding scopes!
+                repToMove.Sort((a, b) => (a.oldScope == primaryScope ? 0 : 1).CompareTo(b.oldScope == primaryScope ? 0 : 1));
+                for (int i = 0; i < repToMove.Count; i++)
+                    MsrHypervisorContext.ZpoolReplicationStates.Remove(repToMove[i].oldKey);
+                for (int i = 0; i < repToMove.Count; i++)
+                {
+                    var item = repToMove[i];
+                    string targetGroup = item.group;
+                    if (item.oldScope != primaryScope &&
+                        renameMap.TryGetValue((item.oldScope, item.group.ToLowerInvariant()), out string mapped))
+                    {
+                        targetGroup = mapped;
+                    }
+                    // Only retain replication states whose target still matches the merged cluster config (drops cycle/chain pruned states)
+                    MsrVeClusterConfig mergedCfg = MsrHypervisorContext.FindClusterConfig(resolvedScopeId, targetGroup);
+                    if (mergedCfg == null) continue;
+                    mergedCfg.GetStoragePoolReplicationConfig(item.st.PrimaryPoolName, out string activeTgtStored, out _, out _);
+                    if (string.IsNullOrEmpty(activeTgtStored) ||
+                        !string.Equals(MsrStorageArrayMath.SanitizePoolName(activeTgtStored), item.st.ReplicaPoolName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    item.st.ScopeId = resolvedScopeId;
+                    item.st.GroupName = targetGroup;
+                    string newKey = MsrHypervisorContext.MakeScopedPoolKey(resolvedScopeId, targetGroup, item.st.PrimaryPoolName);
+                    if (!string.IsNullOrEmpty(newKey) && !MsrHypervisorContext.ZpoolReplicationStates.ContainsKey(newKey))
+                        MsrHypervisorContext.ZpoolReplicationStates[newKey] = item.st;
+                }
+            }
+
             // Replace all old SiteNetworkConfigs on this wire with the unified mergedSite at resolvedScopeId
             var oldSiteKeys = new List<long>();
             foreach (long k in MsrHypervisorContext.SiteNetworkConfigs.Keys)

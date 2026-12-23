@@ -437,6 +437,11 @@ namespace ModularServerRack.Simulation
             if (c == null || c.Phase == MsrContractPhase.Completed || c.Phase == MsrContractPhase.Failed)
                 return;
 
+            // Clear pending Stage 2 failover/restore flags so deferred breach sweeps never double-punish this contract
+            c.AwaitingReplicaFailover = false;
+            c.IsReplicaLanRestore = false;
+            c.ReplicaFailoverCutoverRemainingSec = 0f;
+
             string cleanHost = string.IsNullOrWhiteSpace(hostName) ? "Storage Server" : hostName;
             bool immediateFail = MsrStorageArrayMath.ShouldStorageDataLossFailContractImmediately(
                 cause, c.Mode, c.Archetype, c.StrictZeroThrottle, c.BatchForbidInterruptions, c.RequiresBlackBoxL2);
