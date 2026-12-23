@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+---
+
+## [0.10.0] — 2026-12-23
+
 ### Added
 - **Living Datacenter & OpenZFS Simulation Overhaul — Stages A & B (`MsrWorkloadDirector`, `MsrLivingVmSim`, `MsrContractGenerator`, `MsrWorkloadSlaEvaluator`, `MsrMeteredBilling`, `MsrContractBillingService`, `MsrDiskWearService`, `MsrStorageArrayModel`, `MsrStoragePlacementMath`, `MsrStorageVolumeScheduler`, `MsrStorageVolumeReconciler`, `MsrStorageDrsEngine`, `MsrStoragePoolService`, `MsrStoragePoolMigrationService`, `MsrStorageMigrationService`, `MsrStorageReplicationService`, `MsrStorageHaHealService`, `MsrStorageRebuildService`, `MsrTransferPipeline`, `MsrResearchWorkerScheduler`, `MsrTelemetryWireCodec`, `MsrHypervisorPersistence`, `MsrNetworkSnapshot`, `MsrContractCompatChecklist`, `MsrActiveContractsView`, `MsrVeStorageView`, `MsrTelemetrySampler`, `MsrBottleneckCollector`, `tools/SimBench`):**
   - **Unified Living Workload Director (`MsrWorkloadDirector`):** Replaced independent `Sin(t)` oscillators across CPU, GPU, RAM, Disk I/O, and WAN with a deterministic pure-C# **9-phase semi-Markov state machine** (`Baseline`, `QuietLull`, `TrafficSurge`, `WriteIngest`, `ReadScan`, `ComputeEpoch`, `Checkpoint`, `OltpBurst`, `Housekeeping`) featuring exact 64-step embedded Markov stationary normalization (renewal-reward weighted `π_s ∝ v_s D_s`), 24-hour diurnal & calendar phase-bias (e.g., midday `CloudVms` surges with 2 AM vacuums, nighttime `ColdStorage` ingest/audit windows), tier propagation lag (`Edge -> App -> DB -> SAN`), sticky asymmetric Linux RAM (`4 s` rise, `60 s` page-cache retention, `6 s` `Housekeeping` reclaim), Ornstein-Uhlenbeck `iostat` micro-jitter, per-VM micro-life beats (`CronHeartbeat`, `CacheWarm`, `HotShard`), and zero-GC domain activity labels.

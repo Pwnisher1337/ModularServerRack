@@ -2,7 +2,7 @@
 
 ![Modular Server Rack Hero Preview](docs/images/hero_preview.png)
 
-**Early Alpha (`v0.9.0`)** — A datacenter engineering, cloud-hosting & zero-RNG orbital freight mod for **Stationeers**.
+**Early Alpha (`v0.10.0`)** — A datacenter engineering, cloud-hosting & zero-RNG orbital freight mod for **Stationeers**.
 
 Design, assemble, cool, wire, and operate full-scale off-world datacenters inside Stationeers — then turn your compute uptime into **deterministic, zero-RNG Orbital Freight supply lines** landing directly on your real 3D Landing Pads. Start with a single Server Assembly Workbench and a starter rack, then scale into glowing aisles of 12U cabinets serving all **12 official Stationeers Factions** across 8 hosting specialties, 200 XML-driven contracts, and 36 Story Arc chapters.
 
