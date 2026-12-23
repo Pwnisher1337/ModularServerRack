@@ -194,8 +194,10 @@ namespace ModularServerRack.Simulation
                 net.ActiveWanTrafficGBps += rateGBps;
                 net.ActiveLanTrafficGBps += rateGBps;
                 net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curIo) ? curIo : 0f) + rateGBps;
-                MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, rateGBps);
-                if (expVm != null || c.Phase == MsrContractPhase.Downloading)
+                bool isWriteXfer = expVm != null || c.Phase == MsrContractPhase.Downloading;
+                MsrStorageVolumeReconciler.AddExtentListLiveReadWriteIo(
+                    c.VolumeExtents, net, c.GroupName, isWriteXfer ? 0f : rateGBps, isWriteXfer ? rateGBps : 0f);
+                if (isWriteXfer)
                     MsrDiskWearService.RecordContractWrittenGb(c, net, rateGBps * dt, dt);
 
                 if (expVm != null)
@@ -358,8 +360,8 @@ namespace ModularServerRack.Simulation
                 net.ActiveLanTrafficGBps += rate;
                 net.StorageActiveIoByGroup[src] = (net.StorageActiveIoByGroup.TryGetValue(src, out float curS) ? curS : 0f) + rate;
                 net.StorageActiveIoByGroup[dst] = (net.StorageActiveIoByGroup.TryGetValue(dst, out float curD) ? curD : 0f) + rate;
-                MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, rate);
-                MsrStorageVolumeReconciler.AddExtentListLiveIo(c.MigrationDestExtents, net, dst, rate);
+                MsrStorageVolumeReconciler.AddExtentListLiveReadWriteIo(c.VolumeExtents, net, src, rate, 0f);
+                MsrStorageVolumeReconciler.AddExtentListLiveReadWriteIo(c.MigrationDestExtents, net, dst, 0f, rate);
                 MsrDiskWearService.RecordExtentListWrittenGb(c.MigrationDestExtents, net, dst, rate * dt, c.TotalLiveStorageTb * 1024f, dt);
 
                 if (c.MigrationDoneGb >= c.MigrationTotalGb - 0.001f)
@@ -524,8 +526,8 @@ namespace ModularServerRack.Simulation
                 dstBucket.ActiveWanTrafficGBps += rateGBps;
                 dstBucket.ActiveLanTrafficGBps += rateGBps;
                 dstBucket.StorageActiveIoByGroup[dstCluster] = (dstBucket.StorageActiveIoByGroup.TryGetValue(dstCluster, out float curDIo) ? curDIo : 0f) + rateGBps;
-                MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, srcBucket, rateGBps);
-                MsrStorageVolumeReconciler.AddExtentListLiveIo(c.MigrationDestExtents, dstBucket, dstCluster, rateGBps);
+                MsrStorageVolumeReconciler.AddExtentListLiveReadWriteIo(c.VolumeExtents, srcBucket, srcCluster, rateGBps, 0f);
+                MsrStorageVolumeReconciler.AddExtentListLiveReadWriteIo(c.MigrationDestExtents, dstBucket, dstCluster, 0f, rateGBps);
                 MsrDiskWearService.RecordExtentListWrittenGb(c.MigrationDestExtents, dstBucket, dstCluster, rateGBps * dt, c.TotalLiveStorageTb * 1024f, dt);
 
                 // Reserve proportional destination SAN footprint during in-flight transfer

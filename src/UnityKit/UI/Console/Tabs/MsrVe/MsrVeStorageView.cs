@@ -50,6 +50,8 @@ namespace ModularServerRack.UI
             public bool AwaitingReplicaFailover;
             public bool IsQuiesced;
             public bool IsCompacting;
+            public MsrWorkloadPhase WorkloadPhase;
+            public MsrHostingPathKind HostingPath;
         }
 
         private sealed class PoolBucket
@@ -72,6 +74,9 @@ namespace ModularServerRack.UI
             public float ActiveOnlyUsableTb;
             public float EffectiveIoGbps;
             public float LiveIoGbps;
+            public float LiveReadIoGbps;
+            public float LiveWriteIoGbps;
+            public float ActiveTxgFlushGBps;
             public float WorstDelayMs;
             public int InitVdevCount;
             public float InitProgressSum;
@@ -1791,9 +1796,14 @@ namespace ModularServerRack.UI
                             overReserved: false,
                             projDrainFrac: -1f,
                             projOverflow: false))
+                        {
+                            string txgPart = bucket.ActiveTxgFlushGBps > 0.02f
+                                ? $" · TXG Flush {bucket.ActiveTxgFlushGBps:F1} GB/s"
+                                : string.Empty;
                             MsrImGuiWidgets.SetHoverHint(
-                                $"Live I/O {bucket.LiveIoGbps:F2} of {bucket.EffectiveIoGbps:F2} GB/s ({ioFrac * 100f:F0}%) · Longest wait {waitTxt} · Tick at 75%: above it, I/O starts to wait",
+                                $"Live I/O {bucket.LiveIoGbps:F2} of {bucket.EffectiveIoGbps:F2} GB/s ({ioFrac * 100f:F0}%) (R {bucket.LiveReadIoGbps:F2} · W {bucket.LiveWriteIoGbps:F2} GB/s){txgPart} · Longest wait {waitTxt} · Tick at 75%: above it, I/O starts to wait",
                                 MsrHintTone.Metric, "ZFS");
+                        }
 
                         // Bar 3: Active task / HA Healing / Replication / Backups / HA Fault-Domain / VDEV Protection
                         ResolveThirdPoolBar(
@@ -3118,8 +3128,16 @@ namespace ModularServerRack.UI
                 }
                 else if (zv.IsQuiesced)
                     MsrKit.CellStatusCol("QUIESCED", MsrImGuiStyle.StatusWarn, "Dataset quiesced while its sole backing VDEV is offline for maintenance. No SLA crash penalty.");
-                else if (zv.IsCompacting)
+                else if (zv.IsCompacting || zv.WorkloadPhase == MsrWorkloadPhase.Housekeeping)
                     MsrKit.CellStatusCol("COMPACTING", MsrImGuiStyle.AccentCyan, "Reclaiming fragmented ZVOL space & trimming old logs (temporary I/O burst).");
+                else if (!zv.IsRdDataset)
+                {
+                    string phaseBadge = MsrWorkloadDirector.GetZvolPhaseBadge(zv.WorkloadPhase);
+                    Vector4 phaseCol = zv.WorkloadPhase == MsrWorkloadPhase.ReadScan ? MsrImGuiStyle.GetTierVec(4)
+                                     : (zv.WorkloadPhase == MsrWorkloadPhase.WriteIngest || zv.WorkloadPhase == MsrWorkloadPhase.Checkpoint) ? MsrImGuiStyle.AccentCyan
+                                     : MsrImGuiStyle.StatusOk;
+                    MsrKit.CellStatusCol(phaseBadge, phaseCol, MsrWorkloadDirector.GetLiveActivityLabel(zv.HostingPath, zv.WorkloadPhase));
+                }
                 else
                     MsrKit.CellStatusCol("ONLINE", MsrImGuiStyle.StatusOk);
 
@@ -3707,9 +3725,14 @@ namespace ModularServerRack.UI
                     string ioTxt = (!compact && ioFullW <= ioCellW) ? ioFull : ioShort;
                     float ioWaitMs = u.ArraySanIoDelayMs + u.ArraySanReplicationDelayMs;
                     if (DrawCellDualKneeMeter(ioFrac, 0f, 0.75f, ioTxt, ioFillCol, overReserved: false))
+                    {
+                        string txgPart = u.ArrayTxgFlushGBps > 0.02f
+                            ? $" · TXG Flush {u.ArrayTxgFlushGBps:F1} GB/s"
+                            : string.Empty;
                         MsrImGuiWidgets.SetHoverHint(
-                            $"Live I/O {u.ArrayLiveIoGbps:F2} of {effIo:F2} GB/s ({ioFrac * 100f:F0}%) · Wait {(ioWaitMs > 0.1f ? $"+{ioWaitMs:F0} ms" : "0 ms")} · Tick at 75%: above it, I/O starts to wait",
+                            $"Live I/O {u.ArrayLiveIoGbps:F2} of {effIo:F2} GB/s ({ioFrac * 100f:F0}%) (R {u.ArrayLiveReadIoGbps:F2} · W {u.ArrayLiveWriteIoGbps:F2} GB/s){txgPart} · Wait {(ioWaitMs > 0.1f ? $"+{ioWaitMs:F0} ms" : "0 ms")} · Tick at 75%: above it, I/O starts to wait",
                             MsrHintTone.Metric, "ZFS");
+                    }
                 }
                 else
                 {
@@ -4669,6 +4692,9 @@ namespace ModularServerRack.UI
                 b.LiveTb += u.ArrayLiveUsedTb;
                 b.ReservedTb += u.ArrayAllocatedTb;
                 b.LiveIoGbps += u.ArrayLiveIoGbps;
+                b.LiveReadIoGbps += u.ArrayLiveReadIoGbps;
+                b.LiveWriteIoGbps += u.ArrayLiveWriteIoGbps;
+                b.ActiveTxgFlushGBps += u.ArrayTxgFlushGBps;
                 float shelfDelay = u.ArraySanIoDelayMs + u.ArraySanReplicationDelayMs;
                 if (shelfDelay > b.WorstDelayMs)
                     b.WorstDelayMs = shelfDelay;
@@ -5016,7 +5042,9 @@ namespace ModularServerRack.UI
                             NeedsResync = anyResync,
                             AwaitingReplicaFailover = c.AwaitingReplicaFailover,
                             IsQuiesced = anyQuiesced,
-                            IsCompacting = isCompacting
+                            IsCompacting = isCompacting,
+                            WorkloadPhase = c.WorkloadPhase,
+                            HostingPath = c.Path
                         });
                         hasRow = true;
                     }
@@ -5143,6 +5171,9 @@ namespace ModularServerRack.UI
             b.ActiveOnlyUsableTb = 0f;
             b.EffectiveIoGbps = 0f;
             b.LiveIoGbps = 0f;
+            b.LiveReadIoGbps = 0f;
+            b.LiveWriteIoGbps = 0f;
+            b.ActiveTxgFlushGBps = 0f;
             b.WorstDelayMs = 0f;
             b.InitVdevCount = 0;
             b.InitProgressSum = 0f;

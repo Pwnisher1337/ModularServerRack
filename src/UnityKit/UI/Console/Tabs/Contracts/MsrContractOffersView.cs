@@ -491,7 +491,7 @@ namespace ModularServerRack.UI
                 int estTermBonus = MsrCalendarAndMarketMath.ComputeTermCompletionBonus(
                     o.PayoutPerCycle, o.TermDays, spotMkt, repYield, MsrDifficultyProfile.EffectivePayoutMult, 100f);
                 termVal = $"{o.TermDays} Days · {MsrCalendarAndMarketMath.FormatCadenceLabel(o.BillingCadence)}";
-                termSub = $"+15% maturity ~+{estTermBonus:N0} Cr · Image {o.InitialDownloadGb:F1} GB";
+                termSub = $"+8% maturity ~+{estTermBonus:N0} Cr · Image {o.InitialDownloadGb:F1} GB";
             }
             else
             {
@@ -576,14 +576,14 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             // Market Boom / Slump advisory callout
-            if (spotMkt >= 1.15f || spotMkt <= 0.88f)
+            if (spotMkt >= 1.14f || spotMkt <= 0.88f)
             {
-                bool isBoom = spotMkt >= 1.15f;
+                bool isBoom = spotMkt >= 1.14f;
                 Vector4 calloutCol = isBoom ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn;
                 string calloutBadge = isBoom ? $"SECTOR BOOM {spotMkt:F2}x" : $"MARKET SLUMP {spotMkt:F2}x";
                 string calloutMsg = o.Mode == MsrWorkloadMode.SlaContinuous
                     ? (isBoom
-                        ? $"Signing now permanently locks {spotMkt:F2}x market pricing for the full {o.TermDays}-day fixed term (+15% maturity bonus)."
+                        ? $"Signing now permanently locks {spotMkt:F2}x market pricing for the full {o.TermDays}-day fixed term (+8% maturity bonus)."
                         : o.TermDays <= 10
                             ? $"Spot rate is depressed ({spotMkt:F2}x), making this {o.TermDays}d short bridge useful filler until a boom returns."
                             : $"Note: {o.TermDays}-day term locks in a depressed {spotMkt:F2}x market rate.")
@@ -638,9 +638,9 @@ namespace ModularServerRack.UI
                                 MsrImGuiWidgets.SetHoverHint("Saves 20% checkpoints to Cluster SAN (6s I/O burst); faults roll back to last saved checkpoint.", MsrHintTone.Info, "CKPT");
                         }
                         ImGui.SameLine();
-                        MsrImGuiWidgets.Badge("EXPRESS +20%", MsrImGuiStyle.StatusOk);
+                        MsrImGuiWidgets.Badge("EXPRESS +12%", MsrImGuiStyle.StatusOk);
                         if (ImGui.IsItemHovered())
-                            MsrImGuiWidgets.SetHoverHint("Finish with >= 20% of deadline remaining for +20% Cr and +25% Reputation!", MsrHintTone.Info, "BONUS");
+                            MsrImGuiWidgets.SetHoverHint("Finish with >= 20% of deadline remaining for +12% Cr bonus!", MsrHintTone.Info, "BONUS");
 
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.TextPrimary,

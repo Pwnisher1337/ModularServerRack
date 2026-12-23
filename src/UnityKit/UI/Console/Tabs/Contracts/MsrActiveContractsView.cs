@@ -633,6 +633,15 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             // =================================================================
+            // 6A. HARDWARE FIT SCORECARD & LIVE WORKLOAD ACTIVITY
+            // =================================================================
+            if (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Migrating || c.IsInOffboardNotice)
+            {
+                DrawContractFitScorecard(ctx, contractSnap, c);
+                ImGui.Spacing();
+            }
+
+            // =================================================================
             // 6B. LIVE METERED BILLING BREAKDOWN (SLA & DEDICATED ONLY)
             // =================================================================
             if (c.Mode == MsrWorkloadMode.SlaContinuous &&
@@ -1001,7 +1010,7 @@ namespace ModularServerRack.UI
                         MsrKit.Prop("Standing yield", $"+{yieldPct:F0}% ({repYieldMult:F2}x)");
                         MsrKit.Prop("Total earned", $"{c.TotalEarnedCredits:N0} Cr");
                         if (liveBonusCr > 0)
-                            MsrKit.Prop("Maturity bonus", $"~+{liveBonusCr:N0} Cr", MsrTone.Ok, "+15% bonus paid when the full term completes.");
+                            MsrKit.Prop("Maturity bonus", $"~+{liveBonusCr:N0} Cr", MsrTone.Ok, "+8% bonus paid when the full term completes.");
                         else if (nomBonusCr > 0)
                             MsrKit.Prop("Maturity bonus", $"+{nomBonusCr:N0} Cr paused", MsrTone.Warn, "Bonus is paused while SLA is below 80%.");
                         else
@@ -1009,7 +1018,7 @@ namespace ModularServerRack.UI
                         MsrKit.Prop($"Next {stmtLabel.ToLowerInvariant()}", $"in {MsrConsoleFormatters.FormatTimeShort(stmtLeft)}");
                         MsrKit.Prop("Accrued", $"{c.StatementAccruedCr:N0} Cr");
                         MsrKit.Prop("Clean uptime", $"{stmtUptimePct:F0}%", cleanStmt ? MsrTone.Ok : MsrTone.Warn,
-                            cleanStmt ? $"At or above 95%: statement dividend +5% (~+{estDividendCr:N0} Cr, +{stmtXp} XP)."
+                            cleanStmt ? $"At or above 95%: statement dividend +3% (~+{estDividendCr:N0} Cr, +{stmtXp} XP)."
                                       : "Below the 95% dividend threshold for this statement.");
                         MsrKit.Prop("Dividend", cleanStmt ? $"~+{estDividendCr:N0} Cr · +{stmtXp} XP" : "none (below 95%)",
                             cleanStmt ? MsrTone.Ok : MsrTone.Neutral);
@@ -1023,7 +1032,7 @@ namespace ModularServerRack.UI
             float proposedMkt = c.RenewalProposedMarketMult > 0.01f
                 ? c.RenewalProposedMarketMult
                 : MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
-            float proposedEff = proposedMkt * repYieldMult;
+            float proposedEff = MsrCalendarAndMarketMath.CombineRateMultipliers(proposedMkt, repYieldMult);
             int proposedDays = c.RenewalProposedTermDays > 0 ? c.RenewalProposedTermDays : c.TermDays;
 
             bool isPending = c.RenewalState == MsrRenewalState.OfferPending;
@@ -1047,10 +1056,10 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.Badge(badge, accent);
                     ImGui.SameLine();
                     string detail = isWillRenew
-                        ? $"Matures in {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} (+15% bonus paid), then rolls directly into +{proposedDays}d locked @ {proposedMkt:F2}x ({proposedEff:F2}x eff) with zero transfer downtime."
+                        ? $"Matures in {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} (+8% bonus paid), then rolls directly into +{proposedDays}d locked @ {proposedMkt:F2}x ({proposedEff:F2}x eff) with zero transfer downtime."
                         : isPending
                             ? $"Client invites +{proposedDays}d renewal locked at current Spot {proposedMkt:F2}x ({proposedEff:F2}x eff vs {c.LockedMarketRateMultiplier:F2}x now). Matures in {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)}."
-                            : $"Scheduled to mature cleanly in {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} (+15% bonus paid, 0 early-break penalty) and release cluster resources.";
+                            : $"Scheduled to mature cleanly in {MsrCalendarAndMarketMath.FormatDaysShort(c.TermRemainingSeconds)} (+8% bonus paid, 0 early-break penalty) and release cluster resources.";
                     MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, detail, Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
 
                     if (!ctx.ViewOnly)
@@ -1186,7 +1195,7 @@ namespace ModularServerRack.UI
                 }
                 ImGui.SameLine();
                 MsrImGuiWidgets.Badge(
-                    expElig ? "EXPRESS +20% ELIGIBLE" : "EXPRESS BONUS MISSED",
+                    expElig ? "EXPRESS +12% ELIGIBLE" : "EXPRESS BONUS MISSED",
                     expElig ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted);
                 if (estEtaSec > c.BatchDeadlineRemainingSec)
                 {
@@ -1353,6 +1362,209 @@ namespace ModularServerRack.UI
                 ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterRoot, scopeId);
         }
 
+        private static void DrawContractFitScorecard(
+            MsrConsoleContext ctx,
+            MsrNetworkSnapshot contractSnap,
+            MsrActiveContract c)
+        {
+            if (c == null) return;
+            long scopeId = contractSnap != null ? contractSnap.ScopeId : (ctx?.Snapshot?.ScopeId ?? 0L);
+
+            bool anyClockCap = false;
+            float worstContention = 0f;
+            for (int i = 0; i < c.Vms.Count; i++)
+            {
+                MsrVmInstance vm = c.Vms[i];
+                if (vm.IsCpuClockCapped || vm.IsGpuClockCapped) anyClockCap = true;
+                if (vm.ContentionPct > worstContention) worstContention = vm.ContentionPct;
+            }
+
+            // Inspect backing storage shelf rack temperatures for SSD thermal wear visibility
+            string poolDisp = !string.IsNullOrWhiteSpace(c.PreferredStoragePool)
+                ? MsrStorageArrayMath.FormatPoolDisplayName(c.PreferredStoragePool)
+                : MsrStorageArrayMath.DefaultPoolLabel;
+            float worstStorTempC = 20f;
+            if (contractSnap != null && c.VolumeExtents != null && c.VolumeExtents.Count > 0)
+            {
+                for (int ri = 0; ri < contractSnap.Racks.Count; ri++)
+                {
+                    MsrRackSnapshot rk = contractSnap.Racks[ri];
+                    if (rk == null) continue;
+                    for (int ui = 0; ui < rk.Units.Count; ui++)
+                    {
+                        MsrUnitSnapshot u = rk.Units[ui];
+                        if (u == null || u.Kind != MsrUnitKind.Storage2U) continue;
+                        for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                        {
+                            if (c.VolumeExtents[ei].StorageRefId == u.ReferenceId)
+                            {
+                                if (string.IsNullOrWhiteSpace(c.PreferredStoragePool) && !string.IsNullOrEmpty(u.ArrayPoolName))
+                                    poolDisp = MsrStorageArrayMath.FormatPoolDisplayName(u.ArrayPoolName);
+                                if (rk.ChassisTempC > worstStorTempC)
+                                    worstStorTempC = rk.ChassisTempC;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            float thermalWearMult = MsrDiskWearService.ComputeThermalWearMultiplier(worstStorTempC);
+
+            string activityLabel = MsrWorkloadDirector.GetLiveActivityLabel(c.Path, c.WorkloadPhase);
+            string phaseBadge = MsrWorkloadDirector.GetZvolPhaseBadge(c.WorkloadPhase);
+            Vector4 phaseCol = c.WorkloadPhase == MsrWorkloadPhase.ReadScan ? MsrImGuiStyle.GetTierVec(4)
+                             : c.WorkloadPhase == MsrWorkloadPhase.QuietLull ? MsrImGuiStyle.TextSecondary
+                             : MsrImGuiStyle.AccentCyan;
+
+            MsrImGuiWidgets.BadgedSectionHeader(
+                "CONTRACT FIT & LIVE WORKLOAD",
+                activityLabel,
+                phaseBadge,
+                phaseCol,
+                "Shows what this client's VMs are doing right now, how well your silicon and storage match the workload, and projected renewal standing.",
+                MsrImGuiStyle.TextPrimary);
+            ImGui.Spacing();
+
+            ImGuiTableFlags tblFlags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
+                                       ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
+            if (ImGui.BeginTable($"##ContractFitTbl_{c.ContractId}", 3, tblFlags))
+            {
+                ImGui.TableSetupColumn("Dimension", ImGuiTableColumnFlags.WidthFixed, 138f);
+                ImGui.TableSetupColumn("Live Fit Assessment", ImGuiTableColumnFlags.WidthStretch, 1.0f);
+                ImGui.TableSetupColumn("Action", ImGuiTableColumnFlags.WidthFixed, 96f);
+
+                float rH = Mathf.Ceil(MsrImGuiWidgets.LineHeight + 9f);
+
+                // Row 1: Live Activity & R/W Profile
+                ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+                ImGui.TableSetColumnIndex(0);
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Live Activity");
+                ImGui.TableSetColumnIndex(1);
+                MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary,
+                    $"{activityLabel}  ·  SAN R {c.TotalLiveReadGBps:F1} / W {c.TotalLiveWriteGBps:F1} GB/s");
+                ImGui.TableSetColumnIndex(2);
+                MsrImGuiWidgets.TextColored(phaseCol, phaseBadge);
+
+                // Row 2: Compute Fit
+                string compTxt;
+                Vector4 compCol;
+                bool showCompJump = false;
+                if (anyClockCap)
+                {
+                    compTxt = $"Clock-Capped: host GHz below T{c.Tier} ref (worst +{c.WorstVmDelayMs:F0} ms delay)";
+                    compCol = MsrImGuiStyle.StatusWarn;
+                    showCompJump = true;
+                }
+                else if (worstContention >= 10f)
+                {
+                    compTxt = $"CPU/GPU Overcommit Contention ({worstContention:F0}% ready-wait · +{c.WorstVmDelayMs:F0} ms)";
+                    compCol = worstContention >= 25f ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn;
+                    showCompJump = true;
+                }
+                else if (c.WorstVmDelayMs > 12f)
+                {
+                    compTxt = $"Scheduling Queue Delay (+{c.WorstVmDelayMs:F0} ms)";
+                    compCol = MsrImGuiStyle.StatusWarn;
+                    showCompJump = true;
+                }
+                else
+                {
+                    compTxt = $"T{c.Tier} Silicon Matched · {c.WorstVmDelayMs:F0} ms queue · 0% contention";
+                    compCol = MsrImGuiStyle.StatusOk;
+                }
+
+                ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+                ImGui.TableSetColumnIndex(0);
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Compute Fit");
+                ImGui.TableSetColumnIndex(1);
+                MsrImGuiWidgets.TextEllipsis(compCol, compTxt);
+                ImGui.TableSetColumnIndex(2);
+                if (showCompJump && MsrImGuiWidgets.Button($"Compute ->##FitComp_{c.ContractId}", MsrImGuiStyle.ToneDark))
+                    ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterNodes, scopeId);
+
+                // Row 3: Storage & Thermal Wear Fit
+                string storTxt;
+                Vector4 storCol;
+                bool showStorJump = false;
+                if (c.WorstVmIoWaitFrac >= 0.02f)
+                {
+                    storTxt = $"SAN iowait stalling compute (-{c.WorstVmIoWaitFrac * 100f:F0}% · +{c.GroupSanIoDelayMs:F0} ms on '{poolDisp}')";
+                    storCol = c.WorstVmIoWaitFrac >= 0.25f ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn;
+                    showStorJump = true;
+                }
+                else if (worstStorTempC >= MsrRackThermalState.WarmTempC)
+                {
+                    storTxt = $"Warm Storage Rack ({worstStorTempC:F0}°C · {thermalWearMult:F1}x SSD wear on '{poolDisp}')";
+                    storCol = worstStorTempC >= MsrRackThermalState.ThrottleTempC ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn;
+                    showStorJump = true;
+                }
+                else
+                {
+                    storTxt = $"'{poolDisp}' · 0 ms iowait · {thermalWearMult:F1}x wear · {c.VolumeExtents.Count} VDEV{(c.VolumeExtents.Count == 1 ? "" : "s")}";
+                    storCol = MsrImGuiStyle.StatusOk;
+                }
+
+                ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+                ImGui.TableSetColumnIndex(0);
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Storage & Wear");
+                ImGui.TableSetColumnIndex(1);
+                MsrImGuiWidgets.TextEllipsis(storCol, storTxt);
+                ImGui.TableSetColumnIndex(2);
+                if (showStorJump && MsrImGuiWidgets.Button($"Storage ->##FitStor_{c.ContractId}", MsrImGuiStyle.ToneDark))
+                    ctx.OpenCluster(c.GroupName, MsrVeNodeKind.ClusterStorage, scopeId);
+
+                // Row 4: Term Standing / Renewal Outlook (SLA) or Batch Deadline Fit
+                ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+                ImGui.TableSetColumnIndex(0);
+                MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
+                    c.Mode == MsrWorkloadMode.SlaContinuous ? "Term Standing" : "Batch Pace");
+                ImGui.TableSetColumnIndex(1);
+                if (c.Mode == MsrWorkloadMode.SlaContinuous)
+                {
+                    float cleanRatio = c.TermCleanRatio;
+                    float cleanPct = cleanRatio * 100f;
+                    MsrWorkloadDirector.EvaluateRenewalStanding(cleanRatio, 1.0f, out _, out bool churnRisk, out float bonusPct);
+                    string standTxt;
+                    Vector4 standCol;
+                    if (cleanRatio >= 0.95f)
+                    {
+                        standTxt = $"{cleanPct:F0}% Clean -> Loyalty Renewal (+{bonusPct:F0}% rate) & +20% faster upsells";
+                        standCol = MsrImGuiStyle.StatusOk;
+                    }
+                    else if (cleanRatio >= 0.75f)
+                    {
+                        standTxt = $"{cleanPct:F0}% Clean -> Standard Spot Renewal (reach 95% for Loyalty bonus)";
+                        standCol = MsrImGuiStyle.AccentCyan;
+                    }
+                    else if (!churnRisk)
+                    {
+                        standTxt = $"{cleanPct:F0}% Clean -> -10% Discounted Renewal risk & Scale-Up upsells paused";
+                        standCol = MsrImGuiStyle.StatusWarn;
+                    }
+                    else
+                    {
+                        standTxt = $"{cleanPct:F0}% Clean -> Client Churn risk (client will decline renewal)";
+                        standCol = MsrImGuiStyle.StatusErr;
+                    }
+                    MsrImGuiWidgets.TextEllipsis(standCol, standTxt);
+                    ImGui.TableSetColumnIndex(2);
+                    MsrImGuiWidgets.TextColored(standCol, $"{cleanPct:F0}%");
+                }
+                else
+                {
+                    Vector4 paceCol = c.LiveBatchSpeedRatio >= 0.92f ? MsrImGuiStyle.StatusOk
+                                    : c.LiveBatchSpeedRatio >= 0.70f ? MsrImGuiStyle.StatusWarn
+                                    : MsrImGuiStyle.StatusErr;
+                    MsrImGuiWidgets.TextEllipsis(paceCol,
+                        $"Batch Speed {c.LiveBatchSpeedRatio:F2}x · Deadline {MsrConsoleFormatters.FormatTimeShort(c.BatchDeadlineRemainingSec)} remaining");
+                    ImGui.TableSetColumnIndex(2);
+                    MsrImGuiWidgets.TextColored(paceCol, $"{c.LiveBatchSpeedRatio:F2}x");
+                }
+
+                ImGui.EndTable();
+            }
+        }
+
         private static void DrawLiveMeteredBillingSection(MsrActiveContract c, MsrMeteredBillBreakdown bill)
         {
             string rightBadge;
@@ -1385,15 +1597,20 @@ namespace ModularServerRack.UI
             string billTip =
                 "Hybrid Metered SLA Formula: 20% Fixed Reserved + 80% UsageIndex (clamped 0.25x–1.30x).\n" +
                 $"Nominal Rate: +{bill.DisplayNominalCrHr:F0} Cr/hr · Locked Market {bill.LockedMarketMultiplier:F2}x · Standing Yield +{yieldPct:F0}% ({bill.ReputationYieldMultiplier:F2}x) = {bill.MarketRateMultiplier:F2}x eff\n" +
-                $"SLA Factor {bill.SlaFactor * 100f:F0}% · Live UsageIndex {bill.UsageIndex:F2}x (raw {bill.RawUsageIndex:F2}x)\n" +
+                $"SLA Factor {bill.SlaFactor * 100f:F0}% · Client Demand {bill.DemandUsageIndex:F2}x -> Delivered {bill.UsageIndex:F2}x ({bill.DeliveryEfficiency01 * 100f:F0}% eff)\n" +
+                (bill.LostCrHrToBottlenecks >= 0.5f ? $"Revenue lost to live bottlenecks (iowait / queue / clock / WAN): -{bill.LostCrHrToBottlenecks:F1} Cr/hr\n" : string.Empty) +
                 $"Current 60s Window Avg ({c.CycleTimerSeconds:F0}/60s): {cycleAvgUsage:F2}x usage · {cyclePayPct:F0}% effective SLA\n" +
                 (c.IsDedicatedGroup
                     ? "Dedicated Lease: baselines use your contracted midpoint VM fleet & SAN so auto-scaling lifts pay during bursts."
                     : "Shared SLA: baselines scale with active VMs and diurnal expectation (0.85x mean for DAY/NIGHT).");
 
+            string delivSub = bill.LostCrHrToBottlenecks >= 0.5f
+                ? $"  ·  Demand {bill.DemandUsageIndex:F2}x -> {bill.UsageIndex:F2}x (-{bill.LostCrHrToBottlenecks:F0} Cr/hr lost)"
+                : $"  ·  Demand {bill.DemandUsageIndex:F2}x ({bill.DeliveryEfficiency01 * 100f:F0}% delivered)";
+
             MsrImGuiWidgets.BadgedSectionHeader(
                 "LIVE METERED BILLING (20% RESERVED + 80% USAGE)",
-                $"Nom +{bill.DisplayNominalCrHr:F0} Cr/hr  ·  Lock {bill.LockedMarketMultiplier:F2}x  ·  Yield +{yieldPct:F0}%  ·  Cycle {c.CycleTimerSeconds:F0}/60s",
+                $"Nom +{bill.DisplayNominalCrHr:F0} Cr/hr  ·  Lock {bill.LockedMarketMultiplier:F2}x  ·  Yield +{yieldPct:F0}%{delivSub}",
                 rightBadge,
                 badgeCol,
                 billTip,
@@ -1501,14 +1718,29 @@ namespace ModularServerRack.UI
                     ? $" (clamped from {bill.RawUsageIndex:F2}x)"
                     : string.Empty;
                 string cycleSlaNote = cyclePayPct < 99.5f ? $" ({cyclePayPct:F0}% SLA)" : string.Empty;
+                string lullNote = (bill.DeliveryEfficiency01 >= 0.99f && bill.UsageIndex < 0.85f) ? " · Client lull (100% delivered)" : string.Empty;
                 AddBillRow(
                     "Total Live Rate",
                     MsrImGuiStyle.TextPrimary,
                     $"SLA {bill.SlaFactor * 100f:F0}%",
-                    $"Usage {bill.UsageIndex:F2}x{clampNote} · Cycle avg {cycleAvgUsage:F2}x{cycleSlaNote} · Lock {bill.LockedMarketMultiplier:F2}x + Yield {bill.ReputationYieldMultiplier:F2}x = {bill.MarketRateMultiplier:F2}x eff",
+                    $"Usage {bill.UsageIndex:F2}x{clampNote} · Cycle avg {cycleAvgUsage:F2}x{cycleSlaNote}{lullNote}",
                     null,
                     totalTenths,
                     bill.SlaFactor <= 0f ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusOk);
+
+                if (bill.LostCrHrToBottlenecks >= 0.5f || bill.DeliveryEfficiency01 < 0.985f)
+                {
+                    ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+                    ImGui.TableSetColumnIndex(0);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, "Bottleneck Loss");
+                    ImGui.TableSetColumnIndex(1);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusWarn, $"{bill.DeliveryEfficiency01 * 100f:F0}% eff");
+                    ImGui.TableSetColumnIndex(2);
+                    MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.StatusWarn,
+                        $"Client demanded {bill.DemandUsageIndex:F2}x vs {bill.UsageIndex:F2}x delivered (iowait / queue / clock / WAN)");
+                    ImGui.TableSetColumnIndex(3);
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.StatusErr, $"-{bill.LostCrHrToBottlenecks:F1} Cr/hr");
+                }
 
                 ImGui.EndTable();
             }

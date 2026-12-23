@@ -358,7 +358,8 @@ namespace ModularServerRack.Simulation
             long scopeId = 0L,
             string groupName = null,
             string preferredPoolName = null,
-            float estIoGbps = 0.5f)
+            float estIoGbps = 0.5f,
+            int placementSeed = 0)
         {
             if (dst == null) return false;
             dst.Clear();
@@ -407,7 +408,7 @@ namespace ModularServerRack.Simulation
                 : MsrPlacementPolicy.Balanced;
 
             if (MsrStoragePlacementMath.BindExtentsForPoolPolicy(
-                    dst, PoolArraysScratch, poolPolicy, needTb, liveTb, estIoGbps, effThin, preferredPath, preferJbodForRd))
+                    dst, PoolArraysScratch, poolPolicy, needTb, liveTb, estIoGbps, effThin, preferredPath, preferJbodForRd, placementSeed))
             {
                 for (int i = 0; i < dst.Count; i++)
                 {
@@ -510,7 +511,8 @@ namespace ModularServerRack.Simulation
                     scopeId: scopeId,
                     groupName: groupName,
                     preferredPoolName: isMigrationDest ? c.MigratingToPool : c.PreferredStoragePool,
-                    estIoGbps: Math.Max(0.25f, c.TotalStorageIoGbps));
+                    estIoGbps: Math.Max(0.25f, c.TotalStorageIoGbps),
+                    placementSeed: c.ContractId);
                 if (isMigrationDest)
                 {
                     float curMigLive = c.TotalLiveStorageTb * c.MigrationFraction;

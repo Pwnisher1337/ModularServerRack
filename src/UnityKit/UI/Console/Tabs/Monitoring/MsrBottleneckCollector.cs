@@ -1378,9 +1378,23 @@ namespace ModularServerRack.UI
             MsrUnitSnapshot primStorUnit = null;
             MsrRackSnapshot hotStorRack = null;
             MsrUnitSnapshot hotStorUnit = null;
+            MsrRackSnapshot haSyncLagRack = null;
+            MsrUnitSnapshot haSyncLagUnit = null;
             MsrRackSnapshot fullStorRack = null;
             MsrUnitSnapshot fullStorUnit = null;
             bool anyPerVdevFull = false;
+
+            // Detect highest active VM iowait stall fraction in this cluster for crisp root-cause diagnosis
+            float worstClusterIoWaitFrac = 0f;
+            foreach (var kvC in _vmIdToContract)
+            {
+                MsrActiveContract cc = kvC.Value;
+                if (cc != null && string.Equals(cc.GroupName, grp.GroupName, StringComparison.OrdinalIgnoreCase) &&
+                    cc.WorstVmIoWaitFrac > worstClusterIoWaitFrac)
+                {
+                    worstClusterIoWaitFrac = cc.WorstVmIoWaitFrac;
+                }
+            }
 
             for (int mi = 0; mi < grp.Members.Count; mi++)
             {
@@ -1403,10 +1417,15 @@ namespace ModularServerRack.UI
                 float effTb = u.ArrayUsableTb > 0.01f ? u.ArrayUsableTb : u.Specs.StorageTb;
                 if (effTb <= 0.05f) continue;
 
-                if (u.ArraySanIoDelayMs >= 10f && (hotStorUnit == null || u.ArraySanIoDelayMs > hotStorUnit.ArraySanIoDelayMs))
+                if (u.ArraySanIoDelayMs >= 5f && (hotStorUnit == null || u.ArraySanIoDelayMs > hotStorUnit.ArraySanIoDelayMs))
                 {
                     hotStorUnit = u;
                     hotStorRack = gm.Rack;
+                }
+                if (u.ArraySanReplicationDelayMs >= 5f && (haSyncLagUnit == null || u.ArraySanReplicationDelayMs > haSyncLagUnit.ArraySanReplicationDelayMs))
+                {
+                    haSyncLagUnit = u;
+                    haSyncLagRack = gm.Rack;
                 }
                 if (u.ArrayIsSanFull && fullStorUnit == null)
                 {
@@ -1485,62 +1504,98 @@ namespace ModularServerRack.UI
                     });
                 }
             }
-            else if (sanDelay >= 10f)
+            else if (sanDelay >= 10f || (haSyncLagUnit != null && haSyncLagUnit.ArraySanReplicationDelayMs >= 6f))
             {
-                bool crit = sanDelay > 25f;
-                bool singleHotWithIdleSiblings = hotStorUnit != null &&
-                                                 (hotIdleSiblings > 0 || (hotStorUnit.ArrayIsSanFull && hotFreeSpaceSiblings > 0));
-                MsrRackSnapshot targetRk = singleHotWithIdleSiblings && hotStorRack != null ? hotStorRack : primStorRack;
-                MsrUnitSnapshot targetUn = singleHotWithIdleSiblings ? hotStorUnit : primStorUnit;
-                string targetLocLbl = targetUn != null && targetRk != null
-                    ? $"{targetUn.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(targetUn)} on {targetRk.DisplayName})"
-                    : locLbl;
+                float syncDelay = haSyncLagUnit != null ? haSyncLagUnit.ArraySanReplicationDelayMs : 0f;
+                float localDelay = hotStorUnit != null ? hotStorUnit.ArraySanIoDelayMs : 0f;
+                bool isHaSyncDominated = haSyncLagUnit != null && syncDelay >= 6f && syncDelay >= localDelay;
+                string ioWaitSuffix = worstClusterIoWaitFrac >= 0.03f
+                    ? $" (stalling VM compute -{worstClusterIoWaitFrac * 100f:F0}% iowait)"
+                    : string.Empty;
 
-                string diag;
-                if (singleHotWithIdleSiblings)
+                if (isHaSyncDominated)
                 {
-                    float hotTb = hotStorUnit.ArrayUsableTb > 0.01f ? hotStorUnit.ArrayUsableTb : hotStorUnit.Specs.StorageTb;
-                    float hotIo = hotStorUnit.ArrayEffectiveIoGbps > 0.01f ? hotStorUnit.ArrayEffectiveIoGbps : hotStorUnit.Specs.StorageThroughputGbps;
-                    if (hotStorUnit.ArrayIsSanFull)
+                    bool critSync = syncDelay > 18f || worstClusterIoWaitFrac >= 0.25f;
+                    string syncLocLbl = haSyncLagRack != null
+                        ? $"{haSyncLagUnit.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(haSyncLagUnit)} on {haSyncLagRack.DisplayName})"
+                        : locLbl;
+                    AddItem(new MsrBottleneckItem
                     {
-                        diag = $"'{hotStorUnit.DisplayName}' is 100% full ({MsrHardwareSpecs.FormatStorageTb(hotStorUnit.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(hotTb)}) — click Rebalance in MSR-VE -> Storage to spread ZVOL blocks onto free sibling VDEVs!";
-                    }
-                    else if (hotStorUnit.ArrayHealth == MsrArrayHealth.Rebuilding || hotStorUnit.ArrayRebuildingBayIndex != -1)
-                    {
-                        diag = $"'{hotStorUnit.DisplayName}' I/O queue at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s during ZFS resilver; {hotIdleSiblings} sibling VDEV(s) idle) — rebalance the zpool or Evacuate if latency-sensitive.";
-                    }
-                    else
-                    {
-                        diag = $"'{hotStorUnit.DisplayName}' I/O hot-spot at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s; {hotIdleSiblings} sibling VDEV(s) have headroom) — click Rebalance in MSR-VE -> Storage.";
-                    }
+                        Severity = critSync ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                        Category = MsrBottleneckCategory.SanStorageAndIo,
+                        SortScore = 46f + syncDelay,
+                        SiteNetworkId = siteId,
+                        BadgeText = "HA SYNC LAN",
+                        BadgeColor = critSync ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                        TargetLabel = clusTarget,
+                        Diagnosis = $"Compute stalled on HA Sync LAN iowait (+{syncDelay:F0} ms on '{haSyncLagUnit.DisplayName}'{ioWaitSuffix}) — upgrade LAN switches or add cross-rack LAN capacity.",
+                        LocateRackRefId = haSyncLagRack != null ? haSyncLagRack.ReferenceId : 0L,
+                        LocateUnitRefId = haSyncLagUnit.ReferenceId,
+                        LocateLabel = syncLocLbl,
+                        JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                        JumpSiteScopeId = scopeId,
+                        JumpGroupName = grp.GroupName,
+                        JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                        PrimaryActionLabel = "Storage"
+                    });
                 }
                 else
                 {
-                    float fillFrac = grp.OnlineStorageTb > 0.01f ? (alloc.LiveTotalStorageTb / grp.OnlineStorageTb) : 0f;
-                    diag = fillFrac >= MsrStorageArrayMath.ZfsCowOptimalCeilingFrac
-                        ? $"ZFS CoW low-slack wait at +{sanDelay:F0} ms ({fillFrac * 100f:F0}% written >= 80% CoW ceiling) — add a 2U VDEV or higher-tier NVMe SSDs."
-                        : $"ZFS Pool I/O queue at +{sanDelay:F0} ms ({alloc.LiveStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s) — add a 2U VDEV or NVMe SSDs.";
-                }
+                    bool crit = sanDelay > 25f || worstClusterIoWaitFrac >= 0.30f;
+                    bool singleHotWithIdleSiblings = hotStorUnit != null &&
+                                                     (hotIdleSiblings > 0 || (hotStorUnit.ArrayIsSanFull && hotFreeSpaceSiblings > 0));
+                    MsrRackSnapshot targetRk = singleHotWithIdleSiblings && hotStorRack != null ? hotStorRack : primStorRack;
+                    MsrUnitSnapshot targetUn = singleHotWithIdleSiblings ? hotStorUnit : primStorUnit;
+                    string targetLocLbl = targetUn != null && targetRk != null
+                        ? $"{targetUn.DisplayName} ({MsrConsoleFormatters.FormatUnitURange(targetUn)} on {targetRk.DisplayName})"
+                        : locLbl;
 
-                AddItem(new MsrBottleneckItem
-                {
-                    Severity = crit ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
-                    Category = MsrBottleneckCategory.SanStorageAndIo,
-                    SortScore = 45f + sanDelay,
-                    SiteNetworkId = siteId,
-                    BadgeText = singleHotWithIdleSiblings && hotStorUnit.ArrayIsSanFull ? "VDEV FULL" : "ZFS I/O WAIT",
-                    BadgeColor = crit || (singleHotWithIdleSiblings && hotStorUnit.ArrayIsSanFull) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
-                    TargetLabel = clusTarget,
-                    Diagnosis = diag,
-                    LocateRackRefId = targetRk != null ? targetRk.ReferenceId : 0L,
-                    LocateUnitRefId = targetUn != null ? targetUn.ReferenceId : 0L,
-                    LocateLabel = targetLocLbl,
-                    JumpKind = MsrBottleneckJumpKind.OpenGroup,
-                    JumpSiteScopeId = scopeId,
-                    JumpGroupName = grp.GroupName,
-                    JumpVeKind = MsrVeNodeKind.ClusterStorage,
-                    PrimaryActionLabel = "Storage"
-                });
+                    string diag;
+                    if (singleHotWithIdleSiblings)
+                    {
+                        float hotTb = hotStorUnit.ArrayUsableTb > 0.01f ? hotStorUnit.ArrayUsableTb : hotStorUnit.Specs.StorageTb;
+                        float hotIo = hotStorUnit.ArrayEffectiveIoGbps > 0.01f ? hotStorUnit.ArrayEffectiveIoGbps : hotStorUnit.Specs.StorageThroughputGbps;
+                        if (hotStorUnit.ArrayIsSanFull)
+                        {
+                            diag = $"'{hotStorUnit.DisplayName}' is 100% full ({MsrHardwareSpecs.FormatStorageTb(hotStorUnit.ArrayLiveUsedTb)} / {MsrHardwareSpecs.FormatStorageTb(hotTb)}){ioWaitSuffix} — click Rebalance in MSR-VE -> Storage to spread ZVOL blocks onto free sibling VDEVs!";
+                        }
+                        else if (hotStorUnit.ArrayHealth == MsrArrayHealth.Rebuilding || hotStorUnit.ArrayRebuildingBayIndex != -1)
+                        {
+                            diag = $"'{hotStorUnit.DisplayName}' I/O queue at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s during ZFS resilver{ioWaitSuffix}; {hotIdleSiblings} sibling VDEV(s) idle) — rebalance the zpool or Evacuate if latency-sensitive.";
+                        }
+                        else
+                        {
+                            diag = $"'{hotStorUnit.DisplayName}' I/O hot-spot at +{sanDelay:F0} ms ({hotStorUnit.ArrayLiveIoGbps:F1}/{hotIo:F1} GB/s{ioWaitSuffix}; {hotIdleSiblings} sibling VDEV(s) have headroom) — click Rebalance in MSR-VE -> Storage.";
+                        }
+                    }
+                    else
+                    {
+                        float fillFrac = grp.OnlineStorageTb > 0.01f ? (alloc.LiveTotalStorageTb / grp.OnlineStorageTb) : 0f;
+                        diag = fillFrac >= MsrStorageArrayMath.ZfsCowOptimalCeilingFrac
+                            ? $"ZFS CoW low-slack wait at +{sanDelay:F0} ms ({fillFrac * 100f:F0}% written >= 80% CoW ceiling{ioWaitSuffix}) — add a 2U VDEV or higher-tier NVMe SSDs."
+                            : $"ZFS Pool I/O queue at +{sanDelay:F0} ms ({alloc.LiveStorageIoGbps:F1}/{grp.OnlineStorageThroughputGbps:F1} GB/s{ioWaitSuffix}) — add a 2U VDEV or NVMe SSDs.";
+                    }
+
+                    AddItem(new MsrBottleneckItem
+                    {
+                        Severity = crit ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                        Category = MsrBottleneckCategory.SanStorageAndIo,
+                        SortScore = 45f + sanDelay,
+                        SiteNetworkId = siteId,
+                        BadgeText = singleHotWithIdleSiblings && hotStorUnit.ArrayIsSanFull ? "VDEV FULL" : "ZFS I/O WAIT",
+                        BadgeColor = crit || (singleHotWithIdleSiblings && hotStorUnit.ArrayIsSanFull) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                        TargetLabel = clusTarget,
+                        Diagnosis = diag,
+                        LocateRackRefId = targetRk != null ? targetRk.ReferenceId : 0L,
+                        LocateUnitRefId = targetUn != null ? targetUn.ReferenceId : 0L,
+                        LocateLabel = targetLocLbl,
+                        JumpKind = MsrBottleneckJumpKind.OpenGroup,
+                        JumpSiteScopeId = scopeId,
+                        JumpGroupName = grp.GroupName,
+                        JumpVeKind = MsrVeNodeKind.ClusterStorage,
+                        PrimaryActionLabel = "Storage"
+                    });
+                }
             }
             else if (alloc.IsSanHigh)
             {

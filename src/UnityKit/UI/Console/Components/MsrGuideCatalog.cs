@@ -531,15 +531,15 @@ namespace ModularServerRack.UI
                 "Leases, Tenders & Market",
                 "Strategic market rate lock-in, rolling tender windows, and Dual-Gate T1-T4 access",
                 "fixed term lease tender board rolling market boom slump renewal standing yield dual gate tier",
-                "Commercial offers arrive organically on a Rolling Tender Board (14-18 live tenders with 20-55 min bidding windows) as 3-50 Day fixed-term contracts. Signing locks the current Global Market rate for the entire contract term, paying +5% clean-statement dividends and +15% maturity bonuses.",
-                "Enterprise colocation and cloud providers hedge volatile compute markets with multi-year fixed-rate leases: locking long terms during demand booms secures high margins, while taking short bridge contracts during slumps lets you re-price once rates rebound. Tiered accreditation ensures providers prove both hardware capability and commercial reliability before handling mission-critical tiers.",
+                "Commercial offers arrive organically on a Rolling Tender Board (14-18 live tenders with 20-55 min bidding windows) as 3-50 Day fixed-term contracts priced from committed hardware footprint. Signing locks the current Global Market rate for the entire contract term, paying +3% clean-statement dividends and +8% maturity bonuses.",
+                "Enterprise colocation and cloud providers hedge volatile compute markets with multi-year fixed-rate leases: locking long terms during demand booms secures higher margins, while taking short bridge contracts during slumps lets you re-price once rates rebound. Tiered accreditation ensures providers prove both hardware capability and commercial reliability before handling mission-critical tiers.",
                 new[]
                 {
                     new MsrGuideSpecRow("Contract Day", "1 Contract Day = 20 real minutes (terms span 3-50 Days)"),
-                    new MsrGuideSpecRow("Rate Lock-In", "Sign long 25-50d deals in Market Booms (~1.25x); short 3-7d in Slumps"),
-                    new MsrGuideSpecRow("Standing Yield", "High Reputation boosts payout multiplier up to 1.20x continuously"),
+                    new MsrGuideSpecRow("Rate Lock-In", "Sign long 25-50d deals in Market Booms (~1.22x); short 3-7d in Slumps"),
+                    new MsrGuideSpecRow("Standing Yield", "High Reputation adds up to +12% (+15% w/ T4 FW), capped at 1.50x combined"),
                     new MsrGuideSpecRow("Dual-Gate T2-T4", "Unlocking higher tiers needs BOTH Hardware R&D AND Commercial Standing"),
-                    new MsrGuideSpecRow("Renewals & Buyout", "Renew penalty-free in final 1-2 days; early cancellation incurs fine + Rep hit")
+                    new MsrGuideSpecRow("Renewals & Buyout", "Clean ops earn +4-8% Loyalty Renewals; early cancellation incurs fine + Rep hit")
                 },
                 "Watch the Global Market curves in Contracts -> Market & Factions before signing 30-50 Day Dedicated Leases — locking a Boom rate pays off for hours.",
                 new[] { MsrGuideTopicId.ContractsArchetypes, MsrGuideTopicId.ContractsBatchJobs, MsrGuideTopicId.TradingOrbitalFreight }),
@@ -555,7 +555,7 @@ namespace ModularServerRack.UI
                 "HPC supercomputing and AI training clusters push silicon to continuous 100% thermal TDP for hours. Periodic storage checkpoints protect expensive compute hours against power or cooling faults by rolling back only to the last saved epoch instead of starting over — while strict real-time simulations cannot tolerate any mid-run interruption.",
                 new[]
                 {
-                    new MsrGuideSpecRow("Express Bonus", "Finish with >= 20% deadline time remaining for +15-25% bonus Credits"),
+                    new MsrGuideSpecRow("Express Bonus", "Finish with >= 20% deadline time remaining for +12% bonus Credits"),
                     new MsrGuideSpecRow("SAN Checkpoints", "Saves progress every 20-25% (brief SAN I/O burst; rollback on crash)"),
                     new MsrGuideSpecRow("STRICT NO-INT", "Any power drop, >75 C halt, or live pull instantly corrupts the job"),
                     new MsrGuideSpecRow("Clock Ceiling", "Running a T3/T4 batch on slower T1/T2 silicon stretches time past deadline")

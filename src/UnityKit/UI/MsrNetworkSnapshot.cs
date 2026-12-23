@@ -95,6 +95,9 @@ namespace ModularServerRack.UI
         public float ArrayLiveUsedTb;
         public float ArrayReplicaReservedTb;
         public float ArrayLiveIoGbps;
+        public float ArrayLiveReadIoGbps;
+        public float ArrayLiveWriteIoGbps;
+        public float ArrayTxgFlushGBps;
         public float ArraySanIoDelayMs;
         public float ArraySanReplicationDelayMs;
         public bool ArrayIsSanFull;
@@ -2006,6 +2009,9 @@ namespace ModularServerRack.UI
             us.ArrayLiveUsedTb = arr.LiveUsedTb;
             us.ArrayReplicaReservedTb = arr.ReplicaReservedTb;
             us.ArrayLiveIoGbps = arr.LiveIoGbps;
+            us.ArrayLiveReadIoGbps = arr.LiveReadIoGbps;
+            us.ArrayLiveWriteIoGbps = arr.LiveWriteIoGbps;
+            us.ArrayTxgFlushGBps = arr.ActiveTxgFlushGBps;
             us.ArraySanIoDelayMs = arr.ArraySanIoDelayMs;
             us.ArraySanReplicationDelayMs = arr.SanReplicationDelayMs;
             us.ArrayIsSanFull = arr.IsSanFull;

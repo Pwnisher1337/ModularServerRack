@@ -300,6 +300,11 @@ namespace ModularServerRack.Simulation
         public float PendingIncomingLiveTb; // Uncopied tail of in-flight Storage vMotion / ZVOL moves targeting this server
         public float ReplicaReservedTb;     // Stage 2: 1.08x snapshot reservation held on this shelf as a Replica target
         public float LiveIoGbps;
+        public float LiveReadIoGbps;
+        public float LiveWriteIoGbps;
+        public float PendingTxgDirtyGb;     // Preserved across online ticks: ARC dirty write pool awaiting TXG commit
+        public float TxgAgeSec;             // Preserved across online ticks: seconds since last TXG commit
+        public float ActiveTxgFlushGBps;    // Preserved across online ticks: transient TXG flush rate
         public float ArraySanIoDelayMs;
         public float SanReplicationDelayMs; // Stage 3: East-West synchronous cross-rack LAN saturation penalty (ms, carried across tick for Pass B/C)
         public bool HadCrossRackSyncWriteThisTick;
@@ -317,7 +322,10 @@ namespace ModularServerRack.Simulation
         public float BackgroundMoveIoGbps;
         public float PrevTickLiveIoGbps;
         public float SmoothedLiveIoGbps;
-        public float DrsHotSeconds;
+        public float DrsSlowIoUtil01;       // 30 s EWMA foreground I/O utilization for calm DRS
+        public float DrsHotSeconds;         // Legacy/max mirror of DrsHotIoSeconds & DrsHotCapSeconds
+        public float DrsHotIoSeconds;       // Sustained hot-I/O timer (triggers at 25.0 s)
+        public float DrsHotCapSeconds;      // Sustained hot-capacity timer (triggers at 15.0 s)
         public float DrsIdleSeconds;
         public float DrsCooldownSec;
 
@@ -353,18 +361,28 @@ namespace ModularServerRack.Simulation
             }
         }
 
-        public void ClearTickTelemetry()
+        public void ClearTickTelemetry(float dt = 0.5f)
         {
             float fgIo = LiveIoGbps > MoveIoGbps ? (LiveIoGbps - MoveIoGbps) : 0f;
             PrevTickLiveIoGbps = fgIo;
             SmoothedLiveIoGbps = SmoothedLiveIoGbps <= 0.001f
                 ? fgIo
                 : (SmoothedLiveIoGbps * 0.72f + fgIo * 0.28f);
+
+            // 30 s slow EWMA foreground I/O utilization for calm DRS (updated every tick on all online arrays)
+            float fgUtil01 = EffectiveIoGbps > 0.01f ? MsrStorageArrayMath.Clamp01(fgIo / EffectiveIoGbps) : 0f;
+            float slowAlpha = 1.0f - (float)Math.Exp(-Math.Max(0.05f, dt) / 30.0f);
+            DrsSlowIoUtil01 = DrsSlowIoUtil01 <= 0.0001f && fgUtil01 > 0.001f
+                ? fgUtil01 * slowAlpha
+                : (DrsSlowIoUtil01 + (fgUtil01 - DrsSlowIoUtil01) * slowAlpha);
+
             AllocatedTb = 0f;
             LiveUsedTb = 0f;
             PendingIncomingLiveTb = 0f;
             ReplicaReservedTb = 0f;
             LiveIoGbps = 0f;
+            LiveReadIoGbps = 0f;
+            LiveWriteIoGbps = 0f;
             MoveIoGbps = 0f;
             BackgroundMoveIoGbps = 0f;
             ArraySanIoDelayMs = 0f;
@@ -380,6 +398,18 @@ namespace ModularServerRack.Simulation
                 JbodBayAllocatedTb[i] = 0f;
                 JbodBayLiveUsedTb[i] = 0f;
             }
+        }
+
+        public void ClearOfflineRuntimeState()
+        {
+            PendingTxgDirtyGb = 0f;
+            TxgAgeSec = 0f;
+            ActiveTxgFlushGBps = 0f;
+            DrsSlowIoUtil01 = 0f;
+            DrsHotSeconds = 0f;
+            DrsHotIoSeconds = 0f;
+            DrsHotCapSeconds = 0f;
+            DrsIdleSeconds = 0f;
         }
 
         public MsrStorageUnitArrayMirror BuildMirror()

@@ -998,6 +998,8 @@ namespace ModularServerRack.Simulation
                     ext.LastMoveRateGBps = rate;
                     ext.MoveDoneGb = Math.Min(ext.MoveTotalGb, ext.MoveDoneGb + deltaGb);
                     srcArr.MoveIoGbps += rate;
+                    srcArr.LiveReadIoGbps += rate * 0.5f;
+                    srcArr.LiveWriteIoGbps += rate * 0.5f;
                     srcArr.LiveIoGbps += rate;
                     byte writeOnlyMask = (byte)(ext.MovingToBayMask & ~ext.BayMask);
                     if (writeOnlyMask == 0) writeOnlyMask = ext.MovingToBayMask;
@@ -1049,9 +1051,11 @@ namespace ModularServerRack.Simulation
                         ext.MoveDoneGb = Math.Min(ext.MoveTotalGb, ext.MoveDoneGb + deltaGb);
                         srcArr.MoveIoGbps += rate;
                         srcArr.BackgroundMoveIoGbps += rate;
+                        srcArr.LiveReadIoGbps += rate;
                         srcArr.LiveIoGbps += rate;
                         dstArr.MoveIoGbps += rate;
                         dstArr.BackgroundMoveIoGbps += rate;
+                        dstArr.LiveWriteIoGbps += rate;
                         dstArr.LiveIoGbps += rate;
                         net.ActiveLanTrafficGBps += rate;
                         MsrStorageTopologyMath.AccumulateWriteGb(dstArr, ext.MovingToBayMask, deltaGb, allowWriteAmp: true);
@@ -1067,8 +1071,10 @@ namespace ModularServerRack.Simulation
                         ext.LastMoveRateGBps = rate;
                         ext.MoveDoneGb = Math.Min(ext.MoveTotalGb, ext.MoveDoneGb + deltaGb);
                         srcArr.MoveIoGbps += rate;
+                        srcArr.LiveReadIoGbps += rate;
                         srcArr.LiveIoGbps += rate;
                         dstArr.MoveIoGbps += rate;
+                        dstArr.LiveWriteIoGbps += rate;
                         dstArr.LiveIoGbps += rate;
                         net.ActiveLanTrafficGBps += rate;
                         MsrStorageTopologyMath.AccumulateWriteGb(dstArr, ext.MovingToBayMask, deltaGb, allowWriteAmp: true);
@@ -1129,12 +1135,16 @@ namespace ModularServerRack.Simulation
                         }
                     }
 
-                    srcArr.DrsCooldownSec = Math.Max(srcArr.DrsCooldownSec, 15.0f);
+                    srcArr.DrsCooldownSec = Math.Max(srcArr.DrsCooldownSec, MsrStorageDrsEngine.PostMoveCooldownSec);
+                    srcArr.DrsHotIoSeconds = 0f;
+                    srcArr.DrsHotCapSeconds = 0f;
                     srcArr.DrsHotSeconds = 0f;
                     srcArr.DrsIdleSeconds = 0f;
                     if (completedDstArr != null)
                     {
-                        completedDstArr.DrsCooldownSec = Math.Max(completedDstArr.DrsCooldownSec, 15.0f);
+                        completedDstArr.DrsCooldownSec = Math.Max(completedDstArr.DrsCooldownSec, MsrStorageDrsEngine.PostMoveCooldownSec);
+                        completedDstArr.DrsHotIoSeconds = 0f;
+                        completedDstArr.DrsHotCapSeconds = 0f;
                         completedDstArr.DrsHotSeconds = 0f;
                         completedDstArr.DrsIdleSeconds = 0f;
                     }

@@ -280,7 +280,7 @@ namespace ModularServerRack.Simulation
                 ? MsrCalendarAndMarketMath.EvaluateReputationYieldMultiplier(MsrHypervisorContext.Reputations[idx].Xp)
                 : 1.0f;
             if (MsrResearchEngine.IsUnlocked(MsrResearchNodeId.TunnelCompT4))
-                baseMult += 0.05f;
+                baseMult += 0.03f;
             return baseMult;
         }
 
@@ -293,10 +293,12 @@ namespace ModularServerRack.Simulation
         public static float GetOfferEffectiveRateMultiplier(MsrContractOffer o)
         {
             if (o == null) return 1.0f;
-            return GetPathMarketMultiplier(o.Path) * GetLiveReputationYieldMultiplier(o.Path);
+            return MsrCalendarAndMarketMath.CombineRateMultipliers(
+                GetPathMarketMultiplier(o.Path),
+                GetLiveReputationYieldMultiplier(o.Path));
         }
 
-        public static bool HasAnyBoomSector(float threshold = 1.18f)
+        public static bool HasAnyBoomSector(float threshold = 1.14f)
         {
             for (int p = 0; p < 8; p++)
             {

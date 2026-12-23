@@ -34,6 +34,8 @@ namespace ModularServerRack.UI
         public float LiveGpuMhz;
         public float LiveSanTb;
         public float LiveSanIo;
+        public float LiveSanReadIo;
+        public float LiveSanWriteIo;
         public float LiveWanGbps;
         public float LiveLanGbps;
         public bool AnySanFull;
@@ -67,6 +69,8 @@ namespace ModularServerRack.UI
         public readonly MsrRingSeries WanGbps = new MsrRingSeries(120);
         public readonly MsrRingSeries LanGbps = new MsrRingSeries(120);
         public readonly MsrRingSeries SanIoGBps = new MsrRingSeries(120);
+        public readonly MsrRingSeries SanReadIoGBps = new MsrRingSeries(120);
+        public readonly MsrRingSeries SanWriteIoGBps = new MsrRingSeries(120);
         public readonly MsrRingSeries MarketIndexPct = new MsrRingSeries(120);
         public readonly MsrRingSeries PortfolioLockPct = new MsrRingSeries(120);
 
@@ -86,6 +90,8 @@ namespace ModularServerRack.UI
             WanGbps.Clear();
             LanGbps.Clear();
             SanIoGBps.Clear();
+            SanReadIoGBps.Clear();
+            SanWriteIoGBps.Clear();
             MarketIndexPct.Clear();
             PortfolioLockPct.Clear();
             Latest = default;
@@ -106,7 +112,7 @@ namespace ModularServerRack.UI
             if (snap == null) return s;
 
             float payMult = MsrDifficultyProfile.EffectivePayoutMult;
-            float liveRamGb = 0f, liveGpuMhz = 0f, liveSanTb = 0f, liveSanIo = 0f, liveWanGbps = 0f, liveLanGbps = 0f;
+            float liveRamGb = 0f, liveGpuMhz = 0f, liveSanTb = 0f, liveSanIo = 0f, liveSanReadIo = 0f, liveSanWriteIo = 0f, liveWanGbps = 0f, liveLanGbps = 0f;
             float lockedWeightedSum = 0f, lockedWeightTotal = 0f;
             if (contracts != null)
             {
@@ -128,6 +134,8 @@ namespace ModularServerRack.UI
                     liveGpuMhz += c.TotalLiveGpuMhz;
                     liveSanTb += c.TotalLiveStorageTb;
                     liveSanIo += c.TotalLiveStorageIoGbps;
+                    liveSanReadIo += c.TotalLiveReadGBps;
+                    liveSanWriteIo += c.TotalLiveWriteGBps;
                     liveWanGbps += c.TotalLiveWanGbps;
                     liveLanGbps += c.TotalLiveLanGbps;
                     if (c.Phase == MsrContractPhase.Downloading || c.Phase == MsrContractPhase.Uploading ||
@@ -135,6 +143,8 @@ namespace ModularServerRack.UI
                     {
                         float xfer = Math.Max(0f, c.LastTransferRateGBps);
                         liveSanIo += xfer;
+                        if (c.Phase == MsrContractPhase.Downloading) liveSanWriteIo += xfer;
+                        else liveSanReadIo += xfer;
                         liveWanGbps += xfer * 8f;
                         liveLanGbps += xfer * 8f;
                     }
@@ -142,6 +152,8 @@ namespace ModularServerRack.UI
                     {
                         float mig = Math.Max(0f, c.LastMigrationRateGBps);
                         liveSanIo += mig * 2f;
+                        liveSanReadIo += mig;
+                        liveSanWriteIo += mig;
                         liveLanGbps += mig * 8f;
                     }
                     if (c.PendingOrder != null) s.PendingOrders++;
@@ -181,6 +193,8 @@ namespace ModularServerRack.UI
                         liveRamGb += vm.LiveRamGb;
                         liveGpuMhz += vm.LiveGpuMhz;
                         liveSanIo += vm.LiveStorageIoGbps;
+                        liveSanReadIo += vm.LiveStorageIoGbps * 0.45f;
+                        liveSanWriteIo += vm.LiveStorageIoGbps * 0.55f;
                         liveWanGbps += vm.LiveWanGbps;
                         liveLanGbps += vm.LiveLanGbps;
                     }
@@ -204,6 +218,8 @@ namespace ModularServerRack.UI
             s.LiveGpuMhz = liveGpuMhz;
             s.LiveSanTb = liveSanTb;
             s.LiveSanIo = liveSanIo;
+            s.LiveSanReadIo = liveSanReadIo;
+            s.LiveSanWriteIo = liveSanWriteIo;
             s.LiveWanGbps = liveWanGbps;
             s.LiveLanGbps = liveLanGbps;
 
@@ -237,6 +253,8 @@ namespace ModularServerRack.UI
             WanGbps.Push(summary.LiveWanGbps);
             LanGbps.Push(summary.LiveLanGbps);
             SanIoGBps.Push(summary.LiveSanIo);
+            SanReadIoGBps.Push(summary.LiveSanReadIo);
+            SanWriteIoGBps.Push(summary.LiveSanWriteIo);
             MarketIndexPct.Push(summary.MarketIndexPct);
             PortfolioLockPct.Push(summary.PortfolioLockPct);
         }

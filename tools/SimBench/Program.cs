@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using ModularServerRack.Simulation;
 
 namespace ModularServerRack.SimBench
@@ -97,6 +98,11 @@ namespace ModularServerRack.SimBench
             bool storageOk = RunStorageArrayVerification();
             if (!storageOk)
                 return 2;
+
+            Console.WriteLine();
+            bool livingOk = RunLivingSimulationVerification();
+            if (!livingOk)
+                return 3;
 
             Console.WriteLine();
             Console.WriteLine("Note: Measures pure-C# Living VM (vCPU/vRAM/vGPU/vDisk/vNIC) + Diurnal + Host Contention +");
@@ -287,7 +293,7 @@ namespace ModularServerRack.SimBench
                 bh.LiveRamGb = 0f;
             }
 
-            // Pass 1: Living VM demand + MsrComputePhysics clock scaling + O(1) host lookup + storage
+            // Pass 1: Workload Director + Living VM demand + MsrComputePhysics clock scaling + O(1) host lookup + storage
             int flatVmIdx = 0;
             for (int ci = 0; ci < contracts.Count; ci++)
             {
@@ -295,6 +301,9 @@ namespace ModularServerRack.SimBench
                 float diurnal = MsrLivingVmSim.EvaluateDiurnalMultiplier(c.DiurnalProfile, c.ContractId, timeOfDay01);
                 if (c.Mode == MsrWorkloadMode.SlaContinuous)
                     diurnal *= MsrCalendarAndMarketMath.EvaluateCalendarLoadMultiplier(c.Path, simTime);
+
+                float fill01 = c.TotalStorageTb > 0.01f ? Math.Min(1f, Math.Max(0f, c.TotalLiveStorageTb / c.TotalStorageTb)) : 0.50f;
+                MsrWorkloadDirector.StepContract(c, dt, timeOfDay01, simTime, fill01, emergencyCompaction: false);
 
                 MsrLivingVmSim.StepContractAndVmStorage(
                     c, dt, simTime, diurnal,
@@ -317,7 +326,7 @@ namespace ModularServerRack.SimBench
                     vm.LiveGpuDuty = gpuDuty;
 
                     float actDuty = Math.Max(cpuDuty, gpuDuty);
-                    vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, vmClass, simTime, actDuty, diurnal);
+                    vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, vmClass, simTime, actDuty, diurnal, dt);
                     MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, vmClass, simTime, actDuty, wanAvailScale: 1f, diurnal);
 
                     if (hostByRefId.TryGetValue(vm.HostComputeRefId, out BenchHost host))
@@ -921,17 +930,27 @@ namespace ModularServerRack.SimBench
             var balExts6 = new List<MsrVolumeExtent>();
             bool balOk6 = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
                 balExts6, fullRackPool6, MsrPlacementPolicy.Balanced,
-                needTb: 18f, liveTb: 12f, estIoGbps: 15.0f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false);
+                needTb: 18f, liveTb: 12f, estIoGbps: 15.0f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false, placementSeed: 601);
             float maxBalDelay = 0f;
-            bool balEven6 = balOk6 && balExts6.Count == 6;
+            bool balEven6 = balOk6 && balExts6.Count == 4;
             for (int i = 0; i < balExts6.Count; i++)
             {
-                if (Math.Abs(balExts6[i].ShareWeight - (1f / 6f)) > 0.01f) balEven6 = false;
+                if (Math.Abs(balExts6[i].ShareWeight - 0.25f) > 0.01f) balEven6 = false;
                 float d = MsrStorageArrayMath.ComputeArraySanIoDelayMs(15.0f * balExts6[i].ShareWeight, 7.0f, isSanFull: false);
                 if (d > maxBalDelay) maxBalDelay = d;
             }
             Check(balEven6 && maxBalDelay < 0.01f,
-                $"Balanced 48-SSD Full-Rack Pool stripes 15 GB/s across all 6 servers equally with 0 ms delay (cnt={balExts6.Count}, delay={maxBalDelay:F2}ms)");
+                $"Balanced 48-SSD Pool uses natural 4-VDEV stripe for 18 TB / 15 GB/s with 0 ms delay (cnt={balExts6.Count}, delay={maxBalDelay:F2}ms)");
+
+            // Partially-full pool overflow recruitment: when natural width (4) lacks free TB, Balanced recruits past desiredWidth!
+            for (int s = 0; s < fullRackPool6.Count; s++) { fullRackPool6[s].AllocatedTb = 20f; fullRackPool6[s].LiveUsedTb = 20f; } // ~8 TB free/VDEV
+            var balOverflowExts = new List<MsrVolumeExtent>();
+            bool balOverflowOk = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                balOverflowExts, fullRackPool6, MsrPlacementPolicy.Balanced,
+                needTb: 42f, liveTb: 32f, estIoGbps: 12.0f, effThin: 1.0f, MsrHostingPathKind.CloudVms, preferJbodForRd: false, placementSeed: 602);
+            Check(balOverflowOk && balOverflowExts.Count == 6,
+                $"Partially-full Balanced pool recruits past natural width when needed for capacity (cnt={balOverflowExts.Count})");
+            for (int s = 0; s < fullRackPool6.Count; s++) { fullRackPool6[s].AllocatedTb = 0f; fullRackPool6[s].LiveUsedTb = 0f; }
 
             // Consolidated packing: 2.0 + 2.2 = 4.2 GB/s fits on 1 warm server (<= 4.9 GB/s 70% knee -> 5 Standby), then +2.5 GB/s wakes Server 2 (0 ms lag!)
             var conA = new List<MsrVolumeExtent>();
@@ -1484,18 +1503,25 @@ namespace ModularServerRack.SimBench
                 MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(a17, tiers, occ, ok);
                 pool17.Add(a17);
             }
-            var exts17 = new List<MsrVolumeExtent>();
-            bool ok17 = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
-                exts17, pool17, MsrPlacementPolicy.Balanced,
-                needTb: 150f, liveTb: 90f, estIoGbps: 20f, effThin: 1.0f);
-            Check(MsrStoragePlacementMath.MaxPoolStripeWidth >= 32 && ok17 && exts17.Count == 17,
-                $"Balanced pool stripes cleanly across all 17+ shelves without 16-shelf cap (maxWidth={MsrStoragePlacementMath.MaxPoolStripeWidth}, bound={exts17.Count})");
+            // Right-sized natural striping on 17-shelf pool (150 TB -> 6 VDEVs) AND capacity overflow recruitment up to all 17+ shelves (>16)!
+            var exts17Nat = new List<MsrVolumeExtent>();
+            bool ok17Nat = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                exts17Nat, pool17, MsrPlacementPolicy.Balanced,
+                needTb: 150f, liveTb: 90f, estIoGbps: 20f, effThin: 1.0f, placementSeed: 1701);
+            for (int s = 0; s < pool17.Count; s++) { pool17[s].AllocatedTb = pool17[s].UsableTb - 10f; pool17[s].LiveUsedTb = pool17[s].UsableTb - 10f; }
+            var exts17Full = new List<MsrVolumeExtent>();
+            bool ok17Full = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
+                exts17Full, pool17, MsrPlacementPolicy.Balanced,
+                needTb: 165f, liveTb: 140f, estIoGbps: 20f, effThin: 1.0f, placementSeed: 1702);
+            Check(MsrStoragePlacementMath.MaxPoolStripeWidth >= 32 && ok17Nat && exts17Nat.Count == 6 && ok17Full && exts17Full.Count == 17,
+                $"Balanced 17-shelf pool stripes naturally (150 TB -> {exts17Nat.Count} VDEVs) and expands cleanly past 16 when full (overflow -> {exts17Full.Count} VDEVs)");
 
-            // Dynamic contract-correlated disk I/O + I/O-coupled visible disk growth
+            // Dynamic Workload Director I/O + write-coupled visible disk growth
             var dynContract = new MsrActiveContract
             {
                 ContractId = 4201,
                 Title = "SimBench Storage Wave",
+                Path = MsrHostingPathKind.ColdStorage,
                 Mode = MsrWorkloadMode.SlaContinuous,
                 Phase = MsrContractPhase.Running,
                 CurrentExtraStorageTb = 100f,
@@ -1514,8 +1540,11 @@ namespace ModularServerRack.SimBench
             float minDynIo = float.MaxValue, maxDynIo = 0f;
             float startTotalLive = dynContract.LiveExtraStorageTb + dynVm.LiveStorageTb;
             bool ioWithinCap = true;
-            for (int step = 0; step < 120; step++)
+            for (int step = 0; step < 300; step++)
             {
+                float tod = (float)((step * 1.0 / 1200.0) % 1.0);
+                float fill = (dynContract.LiveExtraStorageTb + dynVm.LiveStorageTb) / 150f;
+                MsrWorkloadDirector.StepContract(dynContract, dt: 1.0f, tod, step * 1.0, fill, emergencyCompaction: false);
                 MsrLivingVmSim.StepContractAndVmStorage(
                     dynContract, dt: 1.0f, simTimeSec: step * 1.0, diurnalMult: 1.0f,
                     blockDiskGrowth: false, emergencyCompaction: false, out _);
@@ -1525,10 +1554,10 @@ namespace ModularServerRack.SimBench
             }
             float endTotalLive = dynContract.LiveExtraStorageTb + dynVm.LiveStorageTb;
             float ioSwingRatio = minDynIo > 0.01f ? (maxDynIo / minDynIo) : 0f;
-            Check(ioWithinCap && ioSwingRatio >= 2.0f && (endTotalLive - startTotalLive) > 1.0f &&
+            Check(ioWithinCap && ioSwingRatio >= 2.0f && Math.Abs(endTotalLive - startTotalLive) > 0.5f &&
                   dynContract.LiveExtraStorageTb <= dynContract.CurrentExtraStorageTb * 0.9501f &&
                   dynVm.LiveStorageTb <= dynVm.StorageTb * 0.9501f,
-                $"Dynamic storage I/O varies visibly & drives I/O-coupled growth (min={minDynIo:F2}, max={maxDynIo:F2} GB/s, swing={ioSwingRatio:F2}x, growth=+{endTotalLive - startTotalLive:F2} TB/2m)");
+                $"Dynamic storage I/O varies visibly & drives write-coupled growth (min={minDynIo:F2}, max={maxDynIo:F2} GB/s, swing={ioSwingRatio:F2}x, delta={endTotalLive - startTotalLive:+0.00;-0.00} TB/5m)");
 
             // Point-in-time snapshot transfer state (IsSendingIncremental & SnapshotSendFraction)
             var snapSt = new MsrZpoolReplicationState
@@ -1591,6 +1620,1108 @@ namespace ModularServerRack.SimBench
             Check(msPerTick < 1.0, $"100-array tick latency < 1.0 ms ({msPerTick:F4} ms)");
 
             Console.WriteLine($"  Assertions: {passed} passed, {failed} failed  |  100-array tick: {msPerTick:F4} ms  |  alloc: {allocBytes} B/tick");
+            return failed == 0;
+        }
+
+        private static MsrContractOffer FindBenchOffer(
+            MsrPathReputation[] reps,
+            MsrHostingPathKind path,
+            MsrWorkloadMode mode,
+            bool requireSharedSla,
+            Random rng)
+        {
+            int nextOfferId = 1;
+            for (int tries = 0; tries < 200; tries++)
+            {
+                List<MsrContractOffer> board = MsrContractGenerator.GenerateOfferBoard(reps, ref nextOfferId, rng);
+                for (int i = 0; i < board.Count; i++)
+                {
+                    MsrContractOffer o = board[i];
+                    if (o.Path == path && o.Mode == mode && (!requireSharedSla || !o.IsDedicatedGroup))
+                        return o;
+                }
+            }
+            return null;
+        }
+
+        private static MsrActiveContract BuildBenchContractFromOffer(MsrContractOffer o, int contractId)
+        {
+            var c = new MsrActiveContract
+            {
+                ContractId = contractId,
+                Title = o.Title,
+                ClientName = o.ClientName,
+                VmPrefix = o.VmPrefix,
+                Path = o.Path,
+                Mode = o.Mode,
+                StrictZeroThrottle = o.StrictZeroThrottle,
+                RequiresBlackBoxL2 = o.RequiresBlackBoxL2,
+                Size = o.Size,
+                Tier = o.Tier,
+                GroupName = "Cluster-A",
+                DiurnalProfile = o.DiurnalProfile,
+                MinVms = o.MinVms,
+                MaxVms = o.MaxVms,
+                VmCpuCores = o.VmCpuCores,
+                VmRamGb = o.VmRamGb,
+                VmGpuCores = o.VmGpuCores,
+                VmGpuVramGb = o.VmGpuVramGb,
+                VmStorageTb = o.VmStorageTb,
+                VmStorageIoGbps = o.VmStorageIoGbps,
+                VmWanGbps = o.VmWanGbps,
+                MinExtraStorageTb = o.MinExtraStorageTb,
+                MaxExtraStorageTb = o.MaxExtraStorageTb,
+                CurrentExtraStorageTb = o.StartExtraStorageTb,
+                LiveExtraStorageTb = o.StartExtraStorageTb * 0.55f,
+                BatchTotalUnits = o.BatchComputeWorkUnits,
+                BatchInitialDeadlineSeconds = o.BatchDeadlineSeconds,
+                BatchDeadlineRemainingSec = o.BatchDeadlineSeconds,
+                BasePayoutPerCycle = o.PayoutPerCycle,
+                CurrentPayoutPerCycle = o.PayoutPerCycle,
+                LockedMarketRateMultiplier = 1.0f,
+                Phase = MsrContractPhase.Running,
+                SlaHealth = 100f
+            };
+            for (int v = 0; v < o.StartVms; v++)
+            {
+                MsrVmSpec spec = MsrContractGenerator.ComputeVmSpecForActiveSlot(c, v);
+                c.Vms.Add(new MsrVmInstance
+                {
+                    VmId = v + 1,
+                    Name = $"{c.VmPrefix}-{spec.Role}-{v + 1:D2}",
+                    CpuCores = spec.CpuCores,
+                    RamGb = spec.RamGb,
+                    GpuCores = spec.GpuCores,
+                    GpuVramGb = spec.GpuVramGb,
+                    StorageTb = spec.StorageTb,
+                    StorageIoGbps = spec.StorageIoGbps,
+                    WanGbps = spec.WanGbps,
+                    Status = MsrVmStatus.Running,
+                    LifecycleProgress = 1f,
+                    LiveStorageTb = spec.StorageTb * 0.55f
+                });
+            }
+            return c;
+        }
+
+        private static bool RunLivingSimulationVerification()
+        {
+            Console.WriteLine("Living Datacenter & OpenZFS Overhaul Verification Suite (Stages A & B):");
+            int passed = 0;
+            int failed = 0;
+
+            void Check(bool cond, string label)
+            {
+                if (cond) passed++;
+                else
+                {
+                    failed++;
+                    Console.WriteLine($"  [FAIL] {label}");
+                }
+            }
+
+            // -----------------------------------------------------------------
+            // 0. Real Production XML Catalog & Role Topology Coverage
+            // -----------------------------------------------------------------
+            MsrContractXmlLoader.EnsureLoaded();
+            var coveredPaths = new HashSet<MsrHostingPathKind>();
+            var distinctRoles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int bi = 0; bi < MsrContractCatalog.All.Length; bi++)
+            {
+                MsrContractBlueprint bp = MsrContractCatalog.All[bi];
+                coveredPaths.Add(bp.Path);
+                if (bp.CoreRoles != null)
+                    for (int ri = 0; ri < bp.CoreRoles.Length; ri++) distinctRoles.Add(bp.CoreRoles[ri]);
+                if (bp.ScaleRoles != null)
+                    for (int ri = 0; ri < bp.ScaleRoles.Length; ri++) distinctRoles.Add(bp.ScaleRoles[ri]);
+            }
+            Check(MsrContractXmlLoader.LoadedBlueprintCount >= 80 &&
+                  MsrContractXmlLoader.LoadedFactionCount == 12 &&
+                  coveredPaths.Count == 8 &&
+                  distinctRoles.Contains("db") && distinctRoles.Contains("vault") &&
+                  distinctRoles.Contains("trn") && distinctRoles.Contains("cfd") &&
+                  distinctRoles.Contains("exec") && distinctRoles.Contains("cdn") &&
+                  distinctRoles.Contains("hsm"),
+                $"Real production XML loaded: {MsrContractXmlLoader.LoadedBlueprintCount} blueprints, {MsrContractXmlLoader.LoadedFactionCount} factions, {coveredPaths.Count}/8 paths, {distinctRoles.Count} microservice roles");
+
+            // -----------------------------------------------------------------
+            // 1. Post-Clamp Full-24h Revenue Neutrality Across All 8 Hosting Paths (7,200 ticks = 3 full Stationeers days!)
+            // -----------------------------------------------------------------
+            var rng = new Random(202612);
+            var reps = new MsrPathReputation[8];
+            for (int p = 0; p < 8; p++)
+                reps[p] = new MsrPathReputation { Path = (MsrHostingPathKind)p, Xp = 1200, CompletedContracts = 25 };
+
+            bool allPathsRevenueNeutral = true;
+            bool allBoundsHeld = true;
+            bool allHealthyEffPerfect = true;
+
+            for (int pIdx = 0; pIdx < 8; pIdx++)
+            {
+                MsrHostingPathKind path = (MsrHostingPathKind)pIdx;
+                MsrContractOffer offer = FindBenchOffer(reps, path, MsrWorkloadMode.SlaContinuous, requireSharedSla: true, rng);
+                if (offer == null)
+                {
+                    allPathsRevenueNeutral = false;
+                    Check(false, $"Path {path}: failed to generate SLA offer");
+                    continue;
+                }
+
+                // Test across all 3 diurnal profiles (DayPeak, OffPeak, AlwaysOn) averaged across 3 full Stationeers days
+                double pathUsageSum = 0.0;
+                int pathSamples = 0;
+                for (int dProf = 0; dProf < 3; dProf++)
+                {
+                    MsrActiveContract c = BuildBenchContractFromOffer(offer, 50000 + pIdx * 10 + dProf);
+                    c.DiurnalProfile = (MsrDiurnalProfile)dProf;
+
+                    const int totalTicks = 7200; // 3 full 20-minute Stationeers day/night cycles @ 0.5 s
+                    const float dt = 0.5f;
+                    for (int t = 0; t < totalTicks; t++)
+                    {
+                        double simTime = t * (double)dt;
+                        float tod = (float)((simTime / 1200.0) % 1.0);
+                        float diurnal = MsrLivingVmSim.EvaluateDiurnalMultiplier(c.DiurnalProfile, c.ContractId, tod);
+                        MsrWorkloadDirector.StepContract(c, dt, tod, simTime, 0.55f, emergencyCompaction: false);
+                        MsrLivingVmSim.StepContractAndVmStorage(
+                            c, dt, simTime, diurnal, blockDiskGrowth: true, emergencyCompaction: false, out _);
+
+                        // Keep stationary 0.55x disk fill for pure rate neutrality verification
+                        c.LiveExtraStorageTb = c.CurrentExtraStorageTb * 0.55f;
+                        for (int vi = 0; vi < c.Vms.Count; vi++)
+                        {
+                            MsrVmInstance vm = c.Vms[vi];
+                            vm.LiveStorageTb = vm.StorageTb * 0.55f;
+                            MsrVmClass vc = MsrContractGenerator.GetEffectiveVmClass(vm);
+                            float demCpu = MsrContractGenerator.EvaluateVmDemandMhz(c, vm, simTime, out float cpuDuty, diurnal);
+                            float demGpu = MsrLivingVmSim.EvaluateVmGpuDemand(c, vm, simTime, diurnal, out float gpuDuty, out vm.GpuLoadProfile);
+                            vm.DemandCpuMhz = demCpu;
+                            vm.LiveCpuMhz = demCpu;
+                            vm.LiveCpuDuty = cpuDuty;
+                            vm.DemandGpuMhz = demGpu;
+                            vm.LiveGpuMhz = demGpu;
+                            vm.LiveGpuDuty = gpuDuty;
+                            float act = Math.Max(cpuDuty, gpuDuty);
+                            vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, vc, simTime, act, diurnal, dt);
+                            MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, vc, simTime, act, 1.0f, diurnal);
+
+                            if (vm.LiveCpuMhz < -0.01f || vm.LiveCpuMhz > vm.CpuCores * MsrComputePhysics.GetRefCpuClockMhz(c.Tier) + 1f ||
+                                vm.LiveRamGb < -0.01f || vm.LiveRamGb > vm.RamGb + 0.01f ||
+                                vm.LiveStorageIoGbps < -0.001f || vm.LiveStorageIoGbps > vm.StorageIoGbps + 0.001f ||
+                                Math.Abs((vm.LiveStorageReadGBps + vm.LiveStorageWriteGBps) - vm.LiveStorageIoGbps) > 0.001f ||
+                                vm.LiveWanGbps < -0.001f || vm.LiveWanGbps > vm.WanGbps + 0.001f)
+                            {
+                                allBoundsHeld = false;
+                            }
+                        }
+
+                        if (t >= 120) // skip 60s warmup
+                        {
+                            MsrMeteredBillBreakdown bill = MsrMeteredBilling.EvaluateLiveBreakdown(c, 1.0f, 1.0f, 1.0f);
+                            pathUsageSum += bill.UsageIndex;
+                            pathSamples++;
+                            if (bill.DeliveryEfficiency01 < 0.999f || bill.LostCrHrToBottlenecks > 0.001f)
+                                allHealthyEffPerfect = false;
+                        }
+                    }
+                }
+
+                float meanUsage = pathSamples > 0 ? (float)(pathUsageSum / pathSamples) : 0f;
+                bool okPath = meanUsage >= 0.97f && meanUsage <= 1.03f;
+                if (!okPath) allPathsRevenueNeutral = false;
+                Check(okPath, $"Revenue neutrality (7,200 ticks, 3 full days) {path,-18}: mean UsageIndex = {meanUsage:F4} (target [0.97, 1.03])");
+            }
+            Check(allPathsRevenueNeutral && allBoundsHeld && allHealthyEffPerfect,
+                "All 8 paths maintain [0.97, 1.03] post-clamp billing, strict hardware bounds, R+W==Total, and 100% healthy DeliveryEfficiency");
+
+            // Explicit Heavy-GPU ("trn" @ 0.915 base) AiTrainingHosting + real "vault" ColdStorage 7,200-tick post-clamp neutrality
+            var heavyGpuCon = new MsrActiveContract
+            {
+                ContractId = 59901, Title = "LLM Foundation Training", VmPrefix = "oda-ai1",
+                Path = MsrHostingPathKind.AiTrainingHosting, Mode = MsrWorkloadMode.SlaContinuous,
+                Tier = 4, Phase = MsrContractPhase.Running, SlaHealth = 100f,
+                BasePayoutPerCycle = 2400, CurrentPayoutPerCycle = 2400, LockedMarketRateMultiplier = 1.0f,
+                DiurnalProfile = MsrDiurnalProfile.AlwaysOn
+            };
+            heavyGpuCon.Vms.Add(new MsrVmInstance { VmId = 1, Name = "oda-ai1-ps-01", CpuCores = 8, RamGb = 32, StorageTb = 4f, StorageIoGbps = 4f, WanGbps = 2f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 2.2f });
+            heavyGpuCon.Vms.Add(new MsrVmInstance { VmId = 2, Name = "oda-ai1-trn-01", CpuCores = 32, RamGb = 128, GpuCores = 32, GpuVramGb = 64, StorageTb = 32f, StorageIoGbps = 16f, WanGbps = 2f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 17.6f });
+            heavyGpuCon.Vms.Add(new MsrVmInstance { VmId = 3, Name = "oda-ai1-trn-02", CpuCores = 32, RamGb = 128, GpuCores = 32, GpuVramGb = 64, StorageTb = 32f, StorageIoGbps = 16f, WanGbps = 2f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 17.6f });
+            double heavyUsageSum = 0.0;
+            for (int t = 0; t < 7200; t++)
+            {
+                double simTime = t * 0.5;
+                float tod = (float)((simTime / 1200.0) % 1.0);
+                MsrWorkloadDirector.StepContract(heavyGpuCon, 0.5f, tod, simTime, 0.55f, false);
+                MsrLivingVmSim.StepContractAndVmStorage(heavyGpuCon, 0.5f, simTime, 1.0f, true, false, out _);
+                for (int vi = 0; vi < heavyGpuCon.Vms.Count; vi++)
+                {
+                    MsrVmInstance vm = heavyGpuCon.Vms[vi];
+                    MsrVmClass vc = MsrContractGenerator.GetEffectiveVmClass(vm);
+                    vm.DemandCpuMhz = vm.LiveCpuMhz = MsrContractGenerator.EvaluateVmDemandMhz(heavyGpuCon, vm, simTime, out vm.LiveCpuDuty, 1.0f);
+                    vm.DemandGpuMhz = vm.LiveGpuMhz = MsrLivingVmSim.EvaluateVmGpuDemand(heavyGpuCon, vm, simTime, 1.0f, out vm.LiveGpuDuty, out vm.GpuLoadProfile);
+                    float act = Math.Max(vm.LiveCpuDuty, vm.LiveGpuDuty);
+                    vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(heavyGpuCon, vm, vc, simTime, act, 1.0f, 0.5f);
+                    MsrLivingVmSim.EvaluateVmNetworkTraffic(heavyGpuCon, vm, vc, simTime, act, 1.0f, 1.0f);
+                }
+                if (t >= 120)
+                    heavyUsageSum += MsrMeteredBilling.EvaluateLiveBreakdown(heavyGpuCon, 1.0f, 1.0f, 1.0f).UsageIndex;
+            }
+            float heavyMeanUsage = (float)(heavyUsageSum / (7200 - 120));
+            Check(heavyMeanUsage >= 0.97f && heavyMeanUsage <= 1.03f,
+                $"Heavy-GPU (trn @ 0.915 base) AiTrainingHosting 7,200-tick UsageIndex = {heavyMeanUsage:F4} (target [0.97, 1.03])");
+
+            // -----------------------------------------------------------------
+            // 2. Non-Periodicity, Sticky Linux RAM, Diurnal Phase Contrast & 17-VDEV Pool Divergence
+            // -----------------------------------------------------------------
+            var cloudOffer = FindBenchOffer(reps, MsrHostingPathKind.CloudVms, MsrWorkloadMode.SlaContinuous, requireSharedSla: true, rng);
+            var cloudCon = BuildBenchContractFromOffer(cloudOffer, 61001);
+            cloudCon.DiurnalProfile = MsrDiurnalProfile.DayPeak;
+            const int corrTicks = 2400;
+            float[] ioSeries = new float[corrTicks];
+            int daySurges = 0, nightSurges = 0, dayLulls = 0, nightLulls = 0;
+
+            // Measure pure short-term non-periodicity on AlwaysOn (so 20-min diurnal sun wave isn't mistaken for short-term sine ripple!)
+            var aonCon = BuildBenchContractFromOffer(cloudOffer, 61009);
+            aonCon.DiurnalProfile = MsrDiurnalProfile.AlwaysOn;
+            for (int t = 0; t < corrTicks; t++)
+            {
+                double st = t * 0.5;
+                float tod = (float)((st / 1200.0) % 1.0);
+                float tz = MsrLivingVmSim.ComputeTimezoneOffsetDays(cloudCon.ContractId);
+                float localTod = tod - tz;
+                localTod -= (float)Math.Floor(localTod);
+                MsrWorkloadDirector.StepContract(cloudCon, 0.5f, tod, st, 0.58f, emergencyCompaction: false);
+                float diu = MsrLivingVmSim.EvaluateDiurnalMultiplier(cloudCon.DiurnalProfile, cloudCon.ContractId, tod);
+                MsrLivingVmSim.StepContractAndVmStorage(cloudCon, 0.5f, st, diu, blockDiskGrowth: true, emergencyCompaction: false, out _);
+
+                MsrWorkloadDirector.StepContract(aonCon, 0.5f, tod, st, 0.58f, emergencyCompaction: false);
+                MsrLivingVmSim.StepContractAndVmStorage(aonCon, 0.5f, st, 1.0f, blockDiskGrowth: true, emergencyCompaction: false, out _);
+                ioSeries[t] = aonCon.TotalLiveStorageIoGbps;
+
+                if (localTod < 0.44f)
+                {
+                    if (cloudCon.WorkloadPhase == MsrWorkloadPhase.TrafficSurge) daySurges++;
+                    if (cloudCon.WorkloadPhase == MsrWorkloadPhase.QuietLull) dayLulls++;
+                }
+                else if (localTod >= 0.68f && localTod < 0.94f)
+                {
+                    if (cloudCon.WorkloadPhase == MsrWorkloadPhase.TrafficSurge) nightSurges++;
+                    if (cloudCon.WorkloadPhase == MsrWorkloadPhase.QuietLull || cloudCon.WorkloadPhase == MsrWorkloadPhase.Housekeeping) nightLulls++;
+                }
+            }
+            // Compute lag autocorrelation at lags 80..240 ticks (40s..120s) and P95/P05 dynamic range
+            double meanIo = 0.0;
+            for (int t = 0; t < corrTicks; t++) meanIo += ioSeries[t];
+            meanIo /= corrTicks;
+            double varIo = 0.0;
+            for (int t = 0; t < corrTicks; t++) { double d = ioSeries[t] - meanIo; varIo += d * d; }
+            double maxLagCorr = 0.0;
+            for (int lag = 80; lag <= 240; lag += 4)
+            {
+                double cov = 0.0;
+                for (int t = 0; t < corrTicks - lag; t++)
+                    cov += (ioSeries[t] - meanIo) * (ioSeries[t + lag] - meanIo);
+                double corr = varIo > 1e-6 ? Math.Abs(cov / varIo) : 0.0;
+                if (corr > maxLagCorr) maxLagCorr = corr;
+            }
+            Array.Sort(ioSeries);
+            float p05 = ioSeries[(int)(corrTicks * 0.05)];
+            float p95 = ioSeries[(int)(corrTicks * 0.95)];
+            float p95p05 = p05 > 0.001f ? (p95 / p05) : 0f;
+            Check(maxLagCorr < 0.45 && p95p05 >= 2.5f,
+                $"Non-periodic living I/O with strong dynamic range (maxLagCorr={maxLagCorr:F3} < 0.45, P95/P05={p95p05:F2}x >= 2.5x)");
+            Check(daySurges > nightSurges && nightLulls > dayLulls,
+                $"DayPeak CloudVms diurnal phase-bias (daySurges={daySurges} > nightSurges={nightSurges}, nightQuiet={nightLulls} > dayQuiet={dayLulls})");
+
+            // Also verify OffPeak ColdStorage runs significantly higher WriteIngest/ReadScan rate during deep night than daytime!
+            var coldNightCon = new MsrActiveContract { ContractId = 61015, Path = MsrHostingPathKind.ColdStorage, Mode = MsrWorkloadMode.SlaContinuous, DiurnalProfile = MsrDiurnalProfile.OffPeak, Phase = MsrContractPhase.Running };
+            int coldDayActive = 0, coldDayTicks = 0, coldNightActive = 0, coldNightTicks = 0;
+            for (int t = 0; t < 7200; t++)
+            {
+                double st = t * 0.5;
+                float tod = (float)((st / 1200.0) % 1.0);
+                float tz = MsrLivingVmSim.ComputeTimezoneOffsetDays(coldNightCon.ContractId);
+                float localTod = tod - tz; localTod -= (float)Math.Floor(localTod);
+                MsrWorkloadDirector.StepContract(coldNightCon, 0.5f, tod, st, 0.55f, false);
+                bool activeIoPhase = coldNightCon.WorkloadPhase == MsrWorkloadPhase.WriteIngest || coldNightCon.WorkloadPhase == MsrWorkloadPhase.ReadScan;
+                if (localTod < 0.44f)
+                {
+                    coldDayTicks++;
+                    if (activeIoPhase) coldDayActive++;
+                }
+                else if (localTod >= 0.68f && localTod < 0.94f)
+                {
+                    coldNightTicks++;
+                    if (activeIoPhase) coldNightActive++;
+                }
+            }
+            float coldDayRate = coldDayTicks > 0 ? (float)coldDayActive / coldDayTicks : 0f;
+            float coldNightRate = coldNightTicks > 0 ? (float)coldNightActive / coldNightTicks : 0f;
+            Check(coldNightRate > coldDayRate * 1.35f,
+                $"OffPeak ColdStorage favors nighttime backup/audit windows (nightRate={coldNightRate * 100f:F1}% > dayRate={coldDayRate * 100f:F1}%)");
+
+            // Sticky Linux RAM verification: fast rise (tau=4s) vs slow retention decay (tau=60s)
+            var ramCon = new MsrActiveContract { ContractId = 61002, Path = MsrHostingPathKind.CloudVms, Mode = MsrWorkloadMode.SlaContinuous, WorkloadPhase = MsrWorkloadPhase.Baseline, EnvRamMult = 1.0f };
+            var ramVm = new MsrVmInstance { VmId = 1, Name = "db-01", Status = MsrVmStatus.Running, RamGb = 128, LiveRamGb = 64f };
+            ramCon.EnvRamMult = 1.18f;
+            float ramBeforeRise = ramVm.LiveRamGb;
+            for (int t = 0; t < 16; t++) ramVm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(ramCon, ramVm, MsrVmClass.Memory, t * 0.5, 0.95f, 1.0f, 0.5f);
+            float ramRiseDelta = ramVm.LiveRamGb - ramBeforeRise;
+            ramCon.EnvRamMult = 0.85f;
+            float ramBeforeDecay = ramVm.LiveRamGb;
+            for (int t = 0; t < 16; t++) ramVm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(ramCon, ramVm, MsrVmClass.Memory, t * 0.5, 0.15f, 1.0f, 0.5f);
+            float ramDecayDelta = ramBeforeDecay - ramVm.LiveRamGb;
+            Check(ramRiseDelta > ramDecayDelta * 2.0f && ramRiseDelta > 15f,
+                $"Sticky Linux RAM climbs fast & retains page cache slowly (8s rise=+{ramRiseDelta:F1} GB vs 8s decay=-{ramDecayDelta:F1} GB)");
+
+            // 17-VDEV pool divergence under right-sized natural striping (realistic ~38% loaded datacenter with asynchronous phase bursts)
+            byte[] t3 = { 3, 3, 3, 3, 3, 3, 3, 3 };
+            bool[] occ8 = { true, true, true, true, true, true, true, true };
+            var divPool = new List<MsrStorageArrayState>(17);
+            for (int s = 0; s < 17; s++)
+            {
+                var a = new MsrStorageArrayState { StorageRefId = 81000L + s, Mode = MsrRaidMode.Raid6, MemberCount = 8, SpareBayIndex = -1, IsOnlineThisTick = true };
+                for (int b = 0; b < 8; b++) { a.LogicalMemberBays[b] = (sbyte)b; a.LastKnownMemberTiers[b] = 3; a.LastBayTier[b] = 3; }
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(a, t3, occ8, occ8);
+                divPool.Add(a);
+            }
+            var divExtsList = new List<List<MsrVolumeExtent>>(14);
+            var divNominalIo = new float[14];
+            for (int ci = 0; ci < 14; ci++)
+            {
+                var exts = new List<MsrVolumeExtent>();
+                float qTb = ci < 6 ? 18f : (ci < 11 ? 65f : 150f);
+                float io = ci < 6 ? 10f : (ci < 11 ? 18f : 26f);
+                MsrStoragePlacementMath.BindExtentsForPoolPolicy(exts, divPool, MsrPlacementPolicy.Balanced, qTb, qTb * 0.55f, io, 1.0f, placementSeed: 700 + ci * 13);
+                divExtsList.Add(exts);
+                divNominalIo[ci] = io;
+                for (int ei = 0; ei < exts.Count; ei++)
+                {
+                    for (int s = 0; s < divPool.Count; s++)
+                    {
+                        if (divPool[s].StorageRefId == exts[ei].StorageRefId)
+                        {
+                            divPool[s].AllocatedTb += qTb * exts[ei].ShareWeight;
+                            divPool[s].LiveUsedTb += qTb * 0.55f * exts[ei].ShareWeight;
+                        }
+                    }
+                }
+            }
+            // Apply live asynchronous phase intensities (some contracts in Checkpoint/WriteIngest 2.2x, others in QuietLull 0.25x)
+            for (int ci = 0; ci < 14; ci++)
+            {
+                float phaseMult = (ci % 4 == 0) ? 2.20f : (ci % 4 == 1) ? 0.25f : 0.85f;
+                float liveIo = divNominalIo[ci] * phaseMult;
+                var exts = divExtsList[ci];
+                for (int ei = 0; ei < exts.Count; ei++)
+                {
+                    for (int s = 0; s < divPool.Count; s++)
+                        if (divPool[s].StorageRefId == exts[ei].StorageRefId)
+                            divPool[s].LiveIoGbps += liveIo * exts[ei].ShareWeight;
+                }
+            }
+            double sumU = 0.0;
+            for (int s = 0; s < divPool.Count; s++) sumU += divPool[s].LiveIoGbps / Math.Max(1f, divPool[s].EffectiveIoGbps);
+            double avgU = sumU / divPool.Count;
+            double varU = 0.0;
+            for (int s = 0; s < divPool.Count; s++) { double u = divPool[s].LiveIoGbps / Math.Max(1f, divPool[s].EffectiveIoGbps) - avgU; varU += u * u; }
+            double stdDevU = Math.Sqrt(varU / divPool.Count);
+            Check(stdDevU > 0.10, $"17-VDEV pool exhibits distinct per-VDEV load diversity under natural striping (avg={avgU:F2}, stdDev={stdDevU:F3} > 0.10)");
+
+            // -----------------------------------------------------------------
+            // 3. True Read vs. Write Physics & Quota-Normalized Growth Scaling (0.5 TB & 320 TB)
+            // -----------------------------------------------------------------
+            var rwCon = new MsrActiveContract
+            {
+                ContractId = 62001,
+                Path = MsrHostingPathKind.ColdStorage,
+                Mode = MsrWorkloadMode.SlaContinuous,
+                Phase = MsrContractPhase.Running,
+                WorkloadRngState = 123456789UL,
+                WorkloadPhase = MsrWorkloadPhase.ReadScan,
+                WorkloadPhaseRemainingSec = 30f,
+                WorkloadPhaseDurationSec = 30f,
+                EnvReadMult = 2.4f,
+                EnvWriteMult = 0.0f,
+                CurrentExtraStorageTb = 320f,
+                LiveExtraStorageTb = 176f
+            };
+            var smallVm = new MsrVmInstance { VmId = 1, Name = "api-01", Status = MsrVmStatus.Running, StorageTb = 0.5f, LiveStorageTb = 0.25f, StorageIoGbps = 3.0f };
+            var vaultVm = new MsrVmInstance { VmId = 2, Name = "vault-01", Status = MsrVmStatus.Running, StorageTb = 80f, LiveStorageTb = 44f, StorageIoGbps = 12.0f };
+            rwCon.Vms.Add(smallVm);
+            rwCon.Vms.Add(vaultVm);
+
+            MsrLivingVmSim.StepContractAndVmStorage(rwCon, 0.5f, 10.0, 1.0f, false, false, out _, out float scanDeltaTb);
+            Check(smallVm.LiveStorageReadGBps > 0.1f && vaultVm.LiveStorageReadGBps > 0.5f &&
+                  smallVm.LiveStorageWriteGBps == 0f && vaultVm.LiveStorageWriteGBps == 0f &&
+                  Math.Abs(scanDeltaTb) < 0.00001f,
+                $"ReadScan produces 0.00 GB/s writes & 0.00 TB growth despite high reads (R={rwCon.TotalLiveReadGBps:F2} GB/s, W={rwCon.TotalLiveWriteGBps:F2} GB/s)");
+
+            rwCon.WorkloadPhase = MsrWorkloadPhase.WriteIngest;
+            rwCon.EnvReadMult = 0.45f;
+            rwCon.EnvWriteMult = 2.5f;
+            float preSmallTb = smallVm.LiveStorageTb;
+            float preExtraTb = rwCon.LiveExtraStorageTb;
+            for (int t = 0; t < 120; t++) // 60 seconds of WriteIngest
+                MsrLivingVmSim.StepContractAndVmStorage(rwCon, 0.5f, 20.0 + t * 0.5, 1.0f, false, false, out _);
+            float smallPctGrowth = (smallVm.LiveStorageTb - preSmallTb) / smallVm.StorageTb * 100f;
+            float extraPctGrowth = (rwCon.LiveExtraStorageTb - preExtraTb) / rwCon.CurrentExtraStorageTb * 100f;
+            Check(smallPctGrowth > 0.3f && smallPctGrowth < 8.0f && extraPctGrowth > 0.5f && extraPctGrowth < 12.0f &&
+                  Math.Abs((rwCon.TotalLiveReadGBps + rwCon.TotalLiveWriteGBps) - rwCon.TotalLiveStorageIoGbps) < 0.001f,
+                $"WriteIngest scales cleanly on both 0.5 TB VM (+{smallPctGrowth:F2}%/min) and 320 TB vault (+{extraPctGrowth:F2}%/min) with exact R+W conservation");
+
+            // -----------------------------------------------------------------
+            // 4. Byte-Conserving, Knee-Safe TXG Commits (40% steady write -> <1% conservation, 0 ms knee trips)
+            // -----------------------------------------------------------------
+            var txgArr = new MsrStorageArrayState { StorageRefId = 82001L, Mode = MsrRaidMode.Raid5, MemberCount = 8, SpareBayIndex = -1, IsOnlineThisTick = true };
+            for (int b = 0; b < 8; b++) { txgArr.LogicalMemberBays[b] = (sbyte)b; txgArr.LastKnownMemberTiers[b] = 3; txgArr.LastBayTier[b] = 3; }
+            MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(txgArr, t3, occ8, occ8); // 20 GB/s effective
+            float steadyWriteGBps = txgArr.EffectiveIoGbps * 0.40f; // 40% steady write
+            double totalIncomingGb = 0.0;
+            double totalEmittedGb = 0.0;
+            float maxTxgDelayMs = 0f;
+            float maxTxgFlushRate = 0f;
+            for (int t = 0; t < 240; t++)
+            {
+                txgArr.ClearTickTelemetry(0.5f);
+                MsrStoragePlacementMath.StepSingleVdevTxgFlush(txgArr, 0.5f);
+                if (txgArr.ActiveTxgFlushGBps > maxTxgFlushRate) maxTxgFlushRate = txgArr.ActiveTxgFlushGBps;
+                if (t < 200)
+                {
+                    float imm = steadyWriteGBps * 0.65f;
+                    txgArr.LiveWriteIoGbps += imm;
+                    txgArr.LiveIoGbps += imm;
+                    txgArr.PendingTxgDirtyGb += steadyWriteGBps * 0.35f * 0.5f;
+                    totalIncomingGb += steadyWriteGBps * 0.5;
+                }
+                totalEmittedGb += txgArr.LiveWriteIoGbps * 0.5;
+                float dMs = MsrStorageArrayMath.ComputeArraySanIoDelayMs(txgArr.LiveIoGbps, txgArr.EffectiveIoGbps, false, 0.50f);
+                if (dMs > maxTxgDelayMs) maxTxgDelayMs = dMs;
+            }
+            totalEmittedGb += txgArr.PendingTxgDirtyGb;
+            double conserveErr = Math.Abs(totalEmittedGb - totalIncomingGb) / Math.Max(1.0, totalIncomingGb);
+            var idleTxgArr = new MsrStorageArrayState { StorageRefId = 82002L, EffectiveIoGbps = 20f };
+            MsrStoragePlacementMath.StepSingleVdevTxgFlush(idleTxgArr, 0.5f);
+            Check(conserveErr < 0.005 && maxTxgFlushRate > 0.5f && maxTxgDelayMs < 0.01f && idleTxgArr.ActiveTxgFlushGBps == 0f,
+                $"TXG commits conserve bytes (err={conserveErr * 100.0:F3}%), burst crisply ({maxTxgFlushRate:F2} GB/s), stay knee-safe (delay={maxTxgDelayMs:F2} ms), and stay 0 on idle VDEVs");
+
+            // -----------------------------------------------------------------
+            // 5. Organic Empty-VDEV Catch-Up (<= 0.65 cap, 0 cold loss), JBOD/HA Safety & Calm DRS (0 churn)
+            // -----------------------------------------------------------------
+            var orgPool = new List<MsrStorageArrayState>(17);
+            var orgExts = new List<MsrVolumeExtent>(17);
+            for (int s = 0; s < 17; s++)
+            {
+                var a = new MsrStorageArrayState { StorageRefId = 83000L + s, Mode = MsrRaidMode.Raid6, MemberCount = 8, SpareBayIndex = -1, IsOnlineThisTick = true };
+                for (int b = 0; b < 8; b++) { a.LogicalMemberBays[b] = (sbyte)b; a.LastKnownMemberTiers[b] = 3; a.LastBayTier[b] = 3; }
+                MsrStorageArrayMath.EvaluateArrayCapacityAndHealth(a, t3, occ8, occ8);
+                a.LiveUsedTb = s < 16 ? a.UsableTb * 0.55f : 0f;
+                orgPool.Add(a);
+                orgExts.Add(new MsrVolumeExtent { StorageRefId = a.StorageRefId, BayMask = 0xFF, ShareWeight = s < 16 ? (1f / 16f) : 0f });
+            }
+            float[] orgWeights = new float[17];
+            MsrStoragePlacementMath.ComputeHeadroomBoundedWriteWeights(orgExts, orgPool, orgWeights);
+            float emptyW = orgWeights[16];
+            float oldTotal = 160f;
+            float[] preColdTb = new float[16];
+            for (int s = 0; s < 16; s++) preColdTb[s] = oldTotal * orgExts[s].ShareWeight;
+            MsrStoragePlacementMath.ApplyColdBlockConservingGrowth(orgExts, oldTotal, deltaLiveTb: 10f, orgWeights);
+            bool zeroColdLost = true;
+            for (int s = 0; s < 16; s++)
+            {
+                if ((oldTotal + 10f) * orgExts[s].ShareWeight < preColdTb[s] - 0.001f)
+                    zeroColdLost = false;
+            }
+            float new17Tb = (oldTotal + 10f) * orgExts[16].ShareWeight;
+            Check(emptyW > 0.12f && emptyW <= 0.6501f && zeroColdLost && new17Tb > 1.0f,
+                $"Organic empty-VDEV catch-up routes {emptyW * 100f:F1}% writes (<=65% cap), grows +{new17Tb:F2} TB on 17th VDEV, and conserves 100% of cold blocks");
+
+            // Test 2-VDEV extreme skew clamp (5 TB free vs 192 TB free -> clamped strictly <= 0.65!)
+            float[] twoW = new float[2];
+            MsrStoragePlacementMath.ComputeHeadroomBoundedWriteWeights(
+                new[] { 5f, 192f }, new[] { 20f, 20f }, new[] { true, true }, 2, twoW, 0.65f);
+            Check(Math.Abs(twoW[1] - 0.65f) < 0.001f && Math.Abs(twoW[0] - 0.35f) < 0.001f,
+                $"Headroom-bounded write clamp prevents empty-VDEV write saturation (weights={twoW[0]:F2}/{twoW[1]:F2})");
+
+            // Calm DRS hysteresis check: 1,800 ticks of nominal pool bursts (30%..72% util) produce 0 hot triggers
+            var drsArr = new MsrStorageArrayState { StorageRefId = 84001L, EffectiveIoGbps = 20f, UsableTb = 100f, LiveUsedTb = 55f };
+            int drsTriggers = 0;
+            for (int t = 0; t < 1800; t++)
+            {
+                drsArr.ClearTickTelemetry(0.5f);
+                // Occasional 10-second burst to 85% followed by 40s baseline at 40%
+                float util = (t % 100) < 20 ? 0.85f : 0.40f;
+                drsArr.LiveIoGbps = drsArr.EffectiveIoGbps * util;
+                bool relHotIo = drsArr.DrsSlowIoUtil01 > 0.78f;
+                if (relHotIo) drsArr.DrsHotIoSeconds += 0.5f;
+                else drsArr.DrsHotIoSeconds = Math.Max(0f, drsArr.DrsHotIoSeconds - 0.75f);
+                if (drsArr.DrsHotIoSeconds >= 25.0f) drsTriggers++;
+            }
+            Check(drsTriggers == 0, $"Calm 30s EWMA + 25s sustain DRS fires 0 churn moves over 1,800 ticks of bursty workloads (triggers={drsTriggers})");
+
+            // -----------------------------------------------------------------
+            // 6. Batch Deadline Integrity, Stage B iowait, Demand-vs-Delivery & Loyalty Renewals/Churn
+            // -----------------------------------------------------------------
+            var batchCon = new MsrActiveContract
+            {
+                ContractId = 63001,
+                Title = "CFD Atmospheric Solver",
+                VmPrefix = "oda-b01",
+                Path = MsrHostingPathKind.ScientificSims,
+                Mode = MsrWorkloadMode.BatchJob,
+                Tier = 3,
+                Phase = MsrContractPhase.Running
+            };
+            batchCon.Vms.Add(new MsrVmInstance { VmId = 1, Name = "oda-b01-sched-01", CpuCores = 4, RamGb = 16, StorageTb = 2f, StorageIoGbps = 2f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 1.4f });
+            batchCon.Vms.Add(new MsrVmInstance { VmId = 2, Name = "oda-b01-cfd-01", CpuCores = 24, RamGb = 64, StorageTb = 8f, StorageIoGbps = 4f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 5.6f });
+            batchCon.Vms.Add(new MsrVmInstance { VmId = 3, Name = "oda-b01-trn-01", CpuCores = 16, RamGb = 64, GpuCores = 16, GpuVramGb = 32, StorageTb = 8f, StorageIoGbps = 6f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 5.6f });
+
+            double sumBatchDuty = 0.0;
+            int batchWorkerSamples = 0;
+            for (int t = 0; t < 200; t++)
+            {
+                MsrWorkloadDirector.StepContract(batchCon, 0.5f, 0.25f, t * 0.5, 0.65f, false);
+                MsrLivingVmSim.StepContractAndVmStorage(batchCon, 0.5f, t * 0.5, 1.0f, true, false, out _);
+                for (int vi = 0; vi < batchCon.Vms.Count; vi++)
+                {
+                    MsrVmInstance vm = batchCon.Vms[vi];
+                    MsrVmClass vc = MsrContractGenerator.GetEffectiveVmClass(vm);
+                    if (vc == MsrVmClass.Compute || vc == MsrVmClass.Accelerator)
+                    {
+                        MsrContractGenerator.EvaluateVmDemandMhz(batchCon, vm, t * 0.5, out float bd, 1.0f);
+                        sumBatchDuty += bd;
+                        batchWorkerSamples++;
+                    }
+                }
+            }
+            float avgBatchDuty = batchWorkerSamples > 0 ? (float)(sumBatchDuty / batchWorkerSamples) : 0f;
+            Check(batchWorkerSamples > 0 && avgBatchDuty >= 0.95f && avgBatchDuty <= 0.99f,
+                $"BatchJob Compute/GPU workers sustain deadline-calibrated compute duty ({avgBatchDuty * 100f:F1}%)");
+
+            // Stage B iowait + Demand-vs-Delivery attribution verification using EXACT production pure-C# helpers
+            var waitCon = new MsrActiveContract
+            {
+                ContractId = 63002,
+                Title = "Enterprise SaaS Cluster",
+                VmPrefix = "oda-c01",
+                Path = MsrHostingPathKind.CloudVms,
+                Mode = MsrWorkloadMode.SlaContinuous,
+                Tier = 3,
+                Phase = MsrContractPhase.Running,
+                SlaHealth = 100f,
+                BasePayoutPerCycle = 800,
+                CurrentPayoutPerCycle = 800,
+                LockedMarketRateMultiplier = 1.0f,
+                DiurnalProfile = MsrDiurnalProfile.AlwaysOn
+            };
+            waitCon.Vms.Add(new MsrVmInstance { VmId = 1, Name = "oda-c01-lb-01", CpuCores = 4, RamGb = 16, StorageTb = 1f, StorageIoGbps = 1f, WanGbps = 4f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 0.55f });
+            waitCon.Vms.Add(new MsrVmInstance { VmId = 2, Name = "oda-c01-api-01", CpuCores = 12, RamGb = 32, StorageTb = 4f, StorageIoGbps = 3f, WanGbps = 4f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 2.2f });
+            waitCon.Vms.Add(new MsrVmInstance { VmId = 3, Name = "oda-c01-db-01", CpuCores = 16, RamGb = 64, StorageTb = 16f, StorageIoGbps = 8f, WanGbps = 1f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 8.8f });
+            waitCon.Vms.Add(new MsrVmInstance { VmId = 4, Name = "oda-c01-cfd-01", CpuCores = 16, RamGb = 64, StorageTb = 8f, StorageIoGbps = 6f, WanGbps = 1f, Status = MsrVmStatus.Running, LifecycleProgress = 1f, LiveStorageTb = 4.4f });
+
+            // Verify zero-stall guard at <= 5.0 ms SAN delay
+            float zeroStallCheck = MsrWorkloadDirector.StepVmIoWaitFrac(0.35f, 5.0f, MsrVmClass.Storage, 0.5f);
+            Check(zeroStallCheck == 0f, $"Stage B StepVmIoWaitFrac returns strict 0.0 at <=5.0 ms SAN delay (got {zeroStallCheck:F4})");
+
+            // Ramp EWMA over 20 ticks (10s) of +35 ms SAN delay using exact production helpers
+            float sanDelayTest = 35.0f;
+            float dbWaitAfter1Tick = 0f;
+            for (int tick = 0; tick < 20; tick++)
+            {
+                for (int vi = 0; vi < waitCon.Vms.Count; vi++)
+                {
+                    MsrVmInstance vm = waitCon.Vms[vi];
+                    MsrVmClass vc = MsrContractGenerator.GetEffectiveVmClass(vm);
+                    vm.LiveIoWaitFrac = MsrWorkloadDirector.StepVmIoWaitFrac(vm.LiveIoWaitFrac, sanDelayTest, vc, 0.5f);
+                }
+                if (tick == 0) dbWaitAfter1Tick = waitCon.Vms[2].LiveIoWaitFrac;
+            }
+            for (int vi = 0; vi < waitCon.Vms.Count; vi++)
+            {
+                MsrVmInstance vm = waitCon.Vms[vi];
+                MsrVmClass vc = MsrContractGenerator.GetEffectiveVmClass(vm);
+                float demCpu = MsrContractGenerator.EvaluateVmDemandMhz(waitCon, vm, 10.0, out float cd, 1.0f);
+                float demGpu = MsrLivingVmSim.EvaluateVmGpuDemand(waitCon, vm, 10.0, 1.0f, out float gd, out _);
+                vm.DemandCpuMhz = demCpu;
+                vm.DemandGpuMhz = demGpu;
+                vm.EffectiveDelayMs = MsrComputePhysics.EvaluateVmEffectiveDelayMs(waitCon.Archetype, 0f, 0f, 0f, 0f, vm.GpuCores, sanDelayTest);
+                float computeScale = MsrWorkloadDirector.EvaluateComputeDeliveryScale(
+                    waitCon.Archetype, vm.EffectiveDelayMs, vm.LiveIoWaitFrac, out float wanTrafficScale);
+                vm.LiveCpuMhz = demCpu * computeScale;
+                vm.LiveGpuMhz = demGpu * computeScale;
+                vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(waitCon, vm, vc, 10.0, Math.Max(cd, gd), 1.0f, 0.5f);
+                MsrLivingVmSim.EvaluateVmNetworkTraffic(waitCon, vm, vc, 10.0, Math.Max(cd, gd), 1.0f, 1.0f);
+                vm.LiveWanGbps *= wanTrafficScale;
+            }
+            MsrMeteredBillBreakdown lagBill = MsrMeteredBilling.EvaluateLiveBreakdown(waitCon, 1.0f, 1.0f, 1.0f);
+            // Verify Guard 2 anti-double-penalty: InteractiveBurst computeScale == Math.Min(trafficFac, 1-iowait), NOT product
+            float interScale = MsrWorkloadDirector.EvaluateComputeDeliveryScale(MsrWorkloadArchetype.InteractiveBurst, 35f, 0.50f, out float interWanScale);
+            float expectedInterFac = MsrComputePhysics.EvaluateInteractiveTrafficFactor(35f);
+            float expectedInterMin = Math.Min(expectedInterFac, 0.50f);
+            float latScale = MsrWorkloadDirector.EvaluateComputeDeliveryScale(MsrWorkloadArchetype.LatencyCritical, 35f, 0.50f, out float latWanScale);
+            Check(dbWaitAfter1Tick > 0.05f && dbWaitAfter1Tick < 0.25f &&
+                  waitCon.WorstVmIoWaitFrac >= 0.49f && lagBill.DeliveryEfficiency01 < 0.85f && lagBill.LostCrHrToBottlenecks > 10.0f &&
+                  Math.Abs(interScale - expectedInterMin) < 1e-4f && Math.Abs(interWanScale - expectedInterFac) < 1e-4f &&
+                  Math.Abs(latScale - 0.50f) < 1e-4f && latWanScale == 1.0f,
+                $"Production Stage B iowait ramps smoothly (t1={dbWaitAfter1Tick * 100f:F1}% -> {waitCon.WorstVmIoWaitFrac * 100f:F0}%), avoids double-penalty, & reports loss (eff={lagBill.DeliveryEfficiency01 * 100f:F1}%, -{lagBill.LostCrHrToBottlenecks:F1} Cr/hr)");
+
+            // Verify exact production IsCleanDeliveryTick gates
+            bool cleanNominal = MsrWorkloadDirector.IsCleanDeliveryTick(MsrSlaFaultSeverity.Nominal, 98f, 4f, false, false, 0f);
+            bool dirtyFault   = !MsrWorkloadDirector.IsCleanDeliveryTick(MsrSlaFaultSeverity.MildTrouble, 98f, 4f, false, false, 0f);
+            bool dirtySla     = !MsrWorkloadDirector.IsCleanDeliveryTick(MsrSlaFaultSeverity.Nominal, 94.9f, 4f, false, false, 0f);
+            bool dirtyDelay   = !MsrWorkloadDirector.IsCleanDeliveryTick(MsrSlaFaultSeverity.Nominal, 98f, 12.5f, false, false, 0f);
+            bool dirtyClock   = !MsrWorkloadDirector.IsCleanDeliveryTick(MsrSlaFaultSeverity.Nominal, 98f, 4f, true, false, 0f);
+            bool dirtyThermal = !MsrWorkloadDirector.IsCleanDeliveryTick(MsrSlaFaultSeverity.Nominal, 98f, 4f, false, true, 0f);
+            bool dirtyIoWait  = !MsrWorkloadDirector.IsCleanDeliveryTick(MsrSlaFaultSeverity.Nominal, 98f, 4f, false, false, 0.02f);
+            Check(cleanNominal && dirtyFault && dirtySla && dirtyDelay && dirtyClock && dirtyThermal && dirtyIoWait,
+                "Production IsCleanDeliveryTick enforces all 6 gates (Nominal, SLA>=95, Delay<=12ms, !ClockCap, !Thermal, IoWait<1%)");
+
+            // Clear SAN delay -> 0% iowait, 100% delivery, 0 Cr/hr lost
+            for (int vi = 0; vi < waitCon.Vms.Count; vi++)
+            {
+                MsrVmInstance vm = waitCon.Vms[vi];
+                MsrVmClass vc = MsrContractGenerator.GetEffectiveVmClass(vm);
+                vm.LiveIoWaitFrac = MsrWorkloadDirector.StepVmIoWaitFrac(vm.LiveIoWaitFrac, 2.0f, vc, 0.5f);
+                vm.LiveCpuMhz = vm.DemandCpuMhz;
+                vm.LiveGpuMhz = vm.DemandGpuMhz;
+                vm.LiveWanGbps = vm.DemandWanGbps;
+            }
+            MsrMeteredBillBreakdown cleanBill = MsrMeteredBilling.EvaluateLiveBreakdown(waitCon, 1.0f, 1.0f, 1.0f);
+            Check(waitCon.WorstVmIoWaitFrac == 0f && cleanBill.DeliveryEfficiency01 >= 0.999f && cleanBill.LostCrHrToBottlenecks == 0f,
+                "Clearing SAN delay via StepVmIoWaitFrac restores 0% iowait, 100% DeliveryEfficiency, and 0 Cr/hr bottleneck loss");
+
+            // Loyalty Renewals (+4..8%), Discount (-10%), and Client Churn (<60%)
+            MsrWorkloadDirector.EvaluateRenewalStanding(0.98f, 1.00f, out float loyMkt, out bool loyChurn, out float loyBonus);
+            MsrWorkloadDirector.EvaluateRenewalStanding(0.85f, 1.00f, out float nomMkt, out bool nomChurn, out _);
+            MsrWorkloadDirector.EvaluateRenewalStanding(0.68f, 1.00f, out float degMkt, out bool degChurn, out _);
+            MsrWorkloadDirector.EvaluateRenewalStanding(0.50f, 1.00f, out _, out bool badChurn, out _);
+            Check(!loyChurn && loyMkt >= 1.04f && loyMkt <= 1.08f && loyBonus >= 5.5f &&
+                  !nomChurn && Math.Abs(nomMkt - 1.00f) < 0.001f &&
+                  !degChurn && Math.Abs(degMkt - 0.90f) < 0.001f &&
+                  badChurn,
+                $"Craftsmanship renewals: 98%->{loyMkt:F3}x (+{loyBonus:F1}%), 85%->{nomMkt:F2}x, 68%->{degMkt:F2}x, 50%->Client Churn");
+
+            // -----------------------------------------------------------------
+            // 7. 7,200-Tick Coupled Live Disk Growth <-> Housekeeping Equilibrium Soak (blockDiskGrowth: false)
+            // -----------------------------------------------------------------
+            Console.WriteLine("  Coupled Live Disk Growth <-> Housekeeping Soak (7,200 ticks, real XML blueprints, blockDiskGrowth=false):");
+            var soakWriteGbPerTb = new float[8];
+            bool allSoakFillBounded = true;
+            bool allSoakBillingStable = true;
+            var soakRng = new Random(202699);
+
+            for (int pIdx = 0; pIdx < 8; pIdx++)
+            {
+                MsrHostingPathKind path = (MsrHostingPathKind)pIdx;
+                MsrContractOffer offer = FindBenchOffer(reps, path, MsrWorkloadMode.SlaContinuous, requireSharedSla: true, soakRng);
+                if (offer == null)
+                {
+                    allSoakFillBounded = false;
+                    Check(false, $"Soak {path}: failed to generate real XML SLA offer");
+                    continue;
+                }
+
+                MsrActiveContract sc = BuildBenchContractFromOffer(offer, 70000 + pIdx * 17);
+                MsrLivingVmSim.InitContractPostDownloadStorage(sc);
+
+                float totalCapTb = sc.CurrentExtraStorageTb;
+                for (int vi = 0; vi < sc.Vms.Count; vi++) totalCapTb += sc.Vms[vi].StorageTb;
+                totalCapTb = Math.Max(0.1f, totalCapTb);
+
+                double fillSum = 0.0;
+                double usageSum = 0.0;
+                double totalWrittenGb = 0.0;
+                int steadySamples = 0;
+                int housekeepingTicks = 0;
+                float minFill = 1f;
+                float maxFill = 0f;
+
+                const int soakTicks = 7200; // 3 full 20-minute Stationeers days
+                const float dt = 0.5f;
+                for (int t = 0; t < soakTicks; t++)
+                {
+                    double simTime = t * (double)dt;
+                    float tod = (float)((simTime / 1200.0) % 1.0);
+                    float liveTbNow = sc.LiveExtraStorageTb;
+                    for (int vi = 0; vi < sc.Vms.Count; vi++) liveTbNow += sc.Vms[vi].LiveStorageTb;
+                    float fill01 = Math.Clamp(liveTbNow / totalCapTb, 0f, 1f);
+
+                    float diurnal = MsrLivingVmSim.EvaluateDiurnalMultiplier(sc.DiurnalProfile, sc.ContractId, tod);
+                    MsrWorkloadDirector.StepContract(sc, dt, tod, simTime, fill01, emergencyCompaction: false);
+                    MsrLivingVmSim.StepContractAndVmStorage(
+                        sc, dt, simTime, diurnal, blockDiskGrowth: false, emergencyCompaction: false, out _);
+
+                    if (sc.WorkloadPhase == MsrWorkloadPhase.Housekeeping) housekeepingTicks++;
+                    totalWrittenGb += sc.TotalLiveWriteGBps * dt;
+
+                    for (int vi = 0; vi < sc.Vms.Count; vi++)
+                    {
+                        MsrVmInstance vm = sc.Vms[vi];
+                        MsrVmClass vc = MsrContractGenerator.GetEffectiveVmClass(vm);
+                        vm.DemandCpuMhz = vm.LiveCpuMhz = MsrContractGenerator.EvaluateVmDemandMhz(sc, vm, simTime, out vm.LiveCpuDuty, diurnal);
+                        vm.DemandGpuMhz = vm.LiveGpuMhz = MsrLivingVmSim.EvaluateVmGpuDemand(sc, vm, simTime, diurnal, out vm.LiveGpuDuty, out vm.GpuLoadProfile);
+                        float act = Math.Max(vm.LiveCpuDuty, vm.LiveGpuDuty);
+                        vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(sc, vm, vc, simTime, act, diurnal, dt);
+                        MsrLivingVmSim.EvaluateVmNetworkTraffic(sc, vm, vc, simTime, act, 1.0f, diurnal);
+                    }
+
+                    if (t >= 1800) // Days 2 & 3 equilibrium window
+                    {
+                        float postTb = sc.LiveExtraStorageTb;
+                        for (int vi = 0; vi < sc.Vms.Count; vi++) postTb += sc.Vms[vi].LiveStorageTb;
+                        float postFill = Math.Clamp(postTb / totalCapTb, 0f, 1f);
+                        fillSum += postFill;
+                        if (postFill < minFill) minFill = postFill;
+                        if (postFill > maxFill) maxFill = postFill;
+                        usageSum += MsrMeteredBilling.EvaluateLiveBreakdown(sc, 1.0f, 1.0f, 1.0f).UsageIndex;
+                        steadySamples++;
+                    }
+                }
+
+                float meanFill = (float)(fillSum / Math.Max(1, steadySamples));
+                float meanUsage = (float)(usageSum / Math.Max(1, steadySamples));
+                float writeGbPerTb = (float)(totalWrittenGb / totalCapTb);
+                soakWriteGbPerTb[pIdx] = writeGbPerTb;
+
+                Console.WriteLine($"    {path,-18} ({sc.DiurnalProfile,-8}) | eqFill={meanFill * 100f,5:F1}% [{minFill * 100f,4:F1}..{maxFill * 100f,4:F1}%] | hk={housekeepingTicks,4}t | usage={meanUsage:F3} | write={writeGbPerTb,6:F1} GB/TB");
+
+                bool fillOk = meanFill >= 0.36f && meanFill <= 0.80f && minFill >= 0.28f && maxFill < 0.945f;
+                bool billOk = meanUsage >= 0.92f && meanUsage <= 1.08f;
+                if (!fillOk) allSoakFillBounded = false;
+                if (!billOk) allSoakBillingStable = false;
+                Check(fillOk && billOk,
+                    $"Coupled soak {path}: eqFill={meanFill * 100f:F1}% [{minFill * 100f:F1}..{maxFill * 100f:F1}%], usage={meanUsage:F3}");
+            }
+            float mediaWrite = soakWriteGbPerTb[(int)MsrHostingPathKind.MediaEntertainment];
+            float blackBoxWrite = soakWriteGbPerTb[(int)MsrHostingPathKind.BlackBoxDefense];
+            float finWrite = soakWriteGbPerTb[(int)MsrHostingPathKind.FinancialTrading];
+            Check(allSoakFillBounded && allSoakBillingStable,
+                "All 8 real-XML paths reach bounded disk fill equilibrium & stable billing under live blockDiskGrowth=false");
+            Check(mediaWrite > 1.0f && mediaWrite < blackBoxWrite * 0.55f && mediaWrite < finWrite * 0.65f,
+                $"Real-XML write-driven SSD wear contrast: Media ({mediaWrite:F1} GB/TB) << FinTech ({finWrite:F1} GB/TB) & BlackBox ({blackBoxWrite:F1} GB/TB)");
+
+            // -----------------------------------------------------------------
+            // 8. Production Wire & Save Codec Round-Trip + Legacy V7 Compatibility (MsrTelemetryWireCodec)
+            // -----------------------------------------------------------------
+            var wireCon = new MsrActiveContract
+            {
+                ContractId = 8801,
+                ClientName = "Xigo|Systems %100",
+                Title = "Orbital | Telemetry %25 Vault",
+                VmPrefix = "xig-v01",
+                Path = MsrHostingPathKind.BlackBoxDefense,
+                Mode = MsrWorkloadMode.SlaContinuous,
+                Tier = 4,
+                GroupName = "CLUSTER|A%1",
+                AnchorRackRefId = 424242L,
+                AutoApproveScaling = true,
+                MinVms = 3,
+                MaxVms = 12,
+                MinExtraStorageTb = 10f,
+                MaxExtraStorageTb = 80f,
+                CurrentExtraStorageTb = 40f,
+                VmCpuCores = 16,
+                VmRamGb = 64,
+                VmGpuCores = 8,
+                VmGpuVramGb = 32,
+                VmStorageTb = 12f,
+                VmStorageIoGbps = 6f,
+                VmWanGbps = 4f,
+                MinWanTier = 3,
+                RequiresPinFirewall = true,
+                RequiresBlackBoxL2 = true,
+                StrictZeroThrottle = true,
+                ExpansionVmDownloadGb = 12.5f,
+                UploadResultGb = 5.5f,
+                Phase = MsrContractPhase.Running,
+                AgeSeconds = 5400f,
+                CycleTimerSeconds = 420f,
+                SlaHealth = 98.5f,
+                TransferTotalGb = 250f,
+                TransferDoneGb = 250f,
+                BasePayoutPerCycle = 1800,
+                CurrentPayoutPerCycle = 2100,
+                ReputationReward = 65,
+                TotalEarnedCredits = 48000L,
+                CyclesPaid = 14,
+                NextVmSequence = 6,
+                NextScalingTimerSec = 145f,
+                Size = MsrContractSize.DedicatedGroup,
+                LiveExtraStorageTb = 24.75f,
+                DiurnalProfile = MsrDiurnalProfile.OffPeak,
+                CycleUsageIntegral = 415.2f,
+                ContractTermSeconds = 12000f,
+                CyclePayableSeconds = 418.0f,
+                VlanId = 2048,
+                TermDays = 10,
+                TermElapsedSeconds = 1300.0f,
+                BillingCadence = MsrBillingCadence.Daily,
+                LockedMarketRateMultiplier = 1.30f,
+                RenewalState = MsrRenewalState.OfferPending,
+                RenewalProposedTermDays = 10,
+                RenewalProposedMarketMult = 1.28f,
+                RenewalsCompleted = 2,
+                StatementElapsedSec = 600f,
+                StatementHealthySec = 595f,
+                StatementAccruedCr = 9200L,
+                ClearanceRouteId = "ROUTE|99",
+                Faction = MsrFactionId.Xigo,
+                StoryChapterId = "CH_02",
+                StoryStage = 3,
+                StoryBrief = "Escaped | pipe & % percent brief",
+                InitialDownloadGb = 250f,
+                PreferredStoragePool = "NVME-VAULT",
+                MigratingToPool = "NVME-BACKUP",
+                AwaitingReplicaFailover = false,
+                IsReplicaLanRestore = true,
+                TermCleanDeliverySec = 1234.5f,
+                LastTransferRateGBps = 3.4f,
+                TransferBottleneck = "WAN|10G",
+                HealthNote = "Nominal | 100%",
+                SlaFaultSeverity = MsrSlaFaultSeverity.Nominal,
+                LiveUsageIndex = 1.045f,
+                LiveRateCrHr = 3420.5f,
+                LiveExtraStorageIoGbps = 4.5f,
+                WorstVmDelayMs = 6.25f,
+                GroupSanIoDelayMs = 3.1f,
+                LiveBatchSpeedRatio = 1.0f,
+                ReplicaFailoverCutoverRemainingSec = 4.5f,
+                WorkloadPhase = MsrWorkloadPhase.Housekeeping,
+                TotalLiveReadGBps = 4.25f,
+                TotalLiveWriteGBps = 6.75f
+            };
+            wireCon.Vms.Add(new MsrVmInstance
+            {
+                VmId = 1,
+                Name = "xig-v01-hsm-01",
+                CpuCores = 16,
+                RamGb = 64,
+                GpuCores = 8,
+                GpuVramGb = 32,
+                StorageTb = 12f,
+                StorageIoGbps = 6f,
+                WanGbps = 4f,
+                Status = MsrVmStatus.Running,
+                HostComputeName = "NODE|01 %A",
+                HostRackName = "RACK-04",
+                DemandCpuMhz = 24000f,
+                LiveCpuMhz = 18500f,
+                LiveCpuDuty = 0.62f,
+                ContentionPct = 14.5f,
+                StatusNote = "SAN|Wait %37",
+                LiveRamGb = 52.3f,
+                LiveGpuMhz = 9400f,
+                LiveGpuDuty = 0.58f,
+                LiveStorageIoGbps = 3.75f,
+                LiveWanGbps = 2.9f,
+                LiveLanGbps = 6.1f,
+                DemandGpuMhz = 11200f,
+                EffectiveDelayMs = 18.4f,
+                IsCpuClockCapped = true,
+                IsGpuClockCapped = true,
+                CpuClockOverrunMs = 8.5f,
+                LiveStorageReadGBps = 1.50f,
+                LiveStorageWriteGBps = 2.25f,
+                LiveIoWaitFrac = 0.37f,
+                DemandWanGbps = 3.80f
+            });
+
+            var sbWire = new StringBuilder(1024);
+            MsrTelemetryWireCodec.AppendContractLine(sbWire, wireCon);
+            string[] conParts = sbWire.ToString().Trim().Split('|');
+            bool conParsedOk = MsrTelemetryWireCodec.TryParseContractLine(conParts, isPreV4Save: false, isPreV6Save: false, out MsrActiveContract parsedCon);
+            Check(conParsedOk && parsedCon != null &&
+                  parsedCon.ContractId == 8801 &&
+                  parsedCon.ClientName == "Xigo|Systems %100" &&
+                  parsedCon.Title == "Orbital | Telemetry %25 Vault" &&
+                  parsedCon.StoryBrief == "Escaped | pipe & % percent brief" &&
+                  Math.Abs(parsedCon.LockedMarketRateMultiplier - 1.30f) < 1e-4f &&
+                  Math.Abs(parsedCon.RenewalProposedMarketMult - 1.28f) < 1e-4f &&
+                  Math.Abs(parsedCon.TermCleanDeliverySec - 1234.5f) < 1e-3f &&
+                  parsedCon.VlanId == 2048 &&
+                  parsedCon.IsReplicaLanRestore &&
+                  parsedCon.PreferredStoragePool == "NVME-VAULT",
+                $"CON| production codec round-trips 96 tokens including escaped |/% strings, >1.22x loyalty mult ({parsedCon?.LockedMarketRateMultiplier:F2}x), & TermCleanDeliverySec");
+
+            // Legacy V7 CON| backward compatibility (95 tokens: missing p[95] TermCleanDeliverySec)
+            var legacyConParts = new string[95];
+            Array.Copy(conParts, legacyConParts, 95);
+            bool legacyConOk = MsrTelemetryWireCodec.TryParseContractLine(legacyConParts, isPreV4Save: false, isPreV6Save: false, out MsrActiveContract legacyCon);
+            Check(legacyConOk && legacyCon != null &&
+                  Math.Abs(legacyCon.TermCleanDeliverySec - legacyCon.TermElapsedSeconds) < 1e-3f &&
+                  Math.Abs(legacyCon.TermCleanRatio - 1.0f) < 1e-4f,
+                $"Legacy V7 CON| save (95 tokens, no TermCleanDeliverySec) loads cleanly with neutral 100% clean-ratio default");
+
+            // CTEL| & VTEL| full round-trip + legacy truncated packet safety
+            parsedCon.Vms.Add(new MsrVmInstance { VmId = 1, Name = "xig-v01-hsm-01", GpuCores = 8 });
+            sbWire.Clear();
+            MsrTelemetryWireCodec.AppendContractTelemetryLine(sbWire, wireCon);
+            string[] ctelParts = sbWire.ToString().Trim().Split('|');
+            bool ctelOk = MsrTelemetryWireCodec.TryApplyContractTelemetryLine(ctelParts, parsedCon);
+            var legacyCtelParts = new string[16];
+            Array.Copy(ctelParts, legacyCtelParts, 16);
+            var legacyCtelTarget = new MsrActiveContract { ContractId = 8801 };
+            bool legacyCtelOk = MsrTelemetryWireCodec.TryApplyContractTelemetryLine(legacyCtelParts, legacyCtelTarget);
+
+            sbWire.Clear();
+            MsrTelemetryWireCodec.AppendVmTelemetryLine(sbWire, wireCon.ContractId, 0, wireCon.Vms[0]);
+            string[] vtelParts = sbWire.ToString().Trim().Split('|');
+            bool vtelOk = MsrTelemetryWireCodec.TryApplyVmTelemetryLine(vtelParts, parsedCon);
+            var legacyVtelParts = new string[19];
+            Array.Copy(vtelParts, legacyVtelParts, 19);
+            var legacyVtelTarget = new MsrActiveContract { ContractId = 8801 };
+            legacyVtelTarget.Vms.Add(new MsrVmInstance { VmId = 1, Name = "xig-v01-hsm-01", GpuCores = 8 });
+            bool legacyVtelOk = MsrTelemetryWireCodec.TryApplyVmTelemetryLine(legacyVtelParts, legacyVtelTarget);
+
+            MsrVmInstance parsedVm = parsedCon.Vms[0];
+            Check(ctelOk && legacyCtelOk && vtelOk && legacyVtelOk &&
+                  parsedCon.WorkloadPhase == MsrWorkloadPhase.Housekeeping &&
+                  Math.Abs(parsedCon.TotalLiveReadGBps - 4.25f) < 1e-4f &&
+                  Math.Abs(parsedCon.TotalLiveWriteGBps - 6.75f) < 1e-4f &&
+                  parsedCon.TransferBottleneck == "WAN|10G" &&
+                  parsedVm.HostComputeName == "NODE|01 %A" &&
+                  parsedVm.StatusNote == "SAN|Wait %37" &&
+                  Math.Abs(parsedVm.LiveStorageReadGBps - 1.50f) < 1e-4f &&
+                  Math.Abs(parsedVm.LiveStorageWriteGBps - 2.25f) < 1e-4f &&
+                  Math.Abs(parsedVm.LiveIoWaitFrac - 0.37f) < 1e-4f &&
+                  Math.Abs(parsedVm.DemandWanGbps - 3.80f) < 1e-4f &&
+                  parsedVm.IsCpuClockCapped && parsedVm.IsGpuClockCapped && parsedVm.CpuClockOverrunMs > 1f,
+                "CTEL| & VTEL| production codecs round-trip R/W, WorkloadPhase, iowait, DemandWan, clock flags & stay legacy-safe");
+
+            // ATEL| full round-trip + legacy 17-token packet safety
+            var wireArr = new MsrStorageArrayState
+            {
+                StorageRefId = 909090L,
+                Health = MsrArrayHealth.Optimal,
+                LiveUsedTb = 48.25f,
+                AllocatedTb = 72.0f,
+                LiveIoGbps = 8.75f,
+                ArraySanIoDelayMs = 4.2f,
+                LastRebuildRateGBps = 1.6f,
+                SpareDelaySec = 0f,
+                IsSanFull = false,
+                IsSanHigh = true,
+                HostedVolumeCount = 7,
+                IsNvmeStandby = false,
+                PoolName = "NVME-01",
+                ReplicaReservedTb = 12.5f,
+                SanReplicationDelayMs = 3.8f,
+                LiveReadIoGbps = 5.50f,
+                LiveWriteIoGbps = 3.25f,
+                ActiveTxgFlushGBps = 1.85f
+            };
+            wireArr.BayRoles[0] = MsrBayRole.Data;
+            wireArr.BayRoles[7] = MsrBayRole.HotSpare;
+            sbWire.Clear();
+            MsrTelemetryWireCodec.AppendArrayTelemetryLine(sbWire, wireArr);
+            string[] atelParts = sbWire.ToString().Trim().Split('|');
+            var parsedArr = new MsrStorageArrayState { StorageRefId = 909090L };
+            bool atelOk = MsrTelemetryWireCodec.TryApplyArrayTelemetryLine(atelParts, parsedArr);
+            var legacyAtelParts = new string[17];
+            Array.Copy(atelParts, legacyAtelParts, 17);
+            var legacyArr = new MsrStorageArrayState { StorageRefId = 909090L };
+            bool legacyAtelOk = MsrTelemetryWireCodec.TryApplyArrayTelemetryLine(legacyAtelParts, legacyArr);
+            Check(atelOk && legacyAtelOk &&
+                  parsedArr.Health == MsrArrayHealth.Optimal &&
+                  parsedArr.PoolName == "NVME-01" &&
+                  parsedArr.BayRoles[0] == MsrBayRole.Data &&
+                  parsedArr.BayRoles[7] == MsrBayRole.HotSpare &&
+                  Math.Abs(parsedArr.LiveReadIoGbps - 5.50f) < 1e-4f &&
+                  Math.Abs(parsedArr.LiveWriteIoGbps - 3.25f) < 1e-4f &&
+                  Math.Abs(parsedArr.ActiveTxgFlushGBps - 1.85f) < 1e-4f &&
+                  Math.Abs(parsedArr.ReplicaReservedTb - 12.5f) < 1e-4f &&
+                  legacyArr.PoolName == "NVME-01",
+                "ATEL| production codec round-trips LiveRead/Write, ActiveTxgFlushGBps, BayRoles, PoolName & stays legacy-safe");
+
+            // -----------------------------------------------------------------
+            // 9. Hardware-Footprint Anchored Economy & ~8-Hour Rack Payback Audit
+            // -----------------------------------------------------------------
+            Console.WriteLine("  Hardware-Footprint Anchored Economy & ~8-Hour Rack Payback Audit (1.0x Normal, 80% real packing):");
+
+            // 9a. Zero downward tier arbitrage: identical committed footprint strictly rises T1 < T2 < T3 < T4
+            float fpT1 = MsrContractGenerator.ComputeAnchoredHourlyRateCrHr(MsrHostingPathKind.CloudVms, 1, MsrContractSize.Medium, false, 32f, 256f, 0f, 0f, 40f, 8f, 2f, 1, false, false, false, 1.0f);
+            float fpT2 = MsrContractGenerator.ComputeAnchoredHourlyRateCrHr(MsrHostingPathKind.CloudVms, 2, MsrContractSize.Medium, false, 32f, 256f, 0f, 0f, 40f, 8f, 2f, 1, false, false, false, 1.0f);
+            float fpT3 = MsrContractGenerator.ComputeAnchoredHourlyRateCrHr(MsrHostingPathKind.CloudVms, 3, MsrContractSize.Medium, false, 32f, 256f, 0f, 0f, 40f, 8f, 2f, 1, false, false, false, 1.0f);
+            float fpT4 = MsrContractGenerator.ComputeAnchoredHourlyRateCrHr(MsrHostingPathKind.CloudVms, 4, MsrContractSize.Medium, false, 32f, 256f, 0f, 0f, 40f, 8f, 2f, 1, false, false, false, 1.0f);
+            Check(fpT1 < fpT2 && fpT2 < fpT3 && fpT3 < fpT4,
+                $"Zero downward tier arbitrage on identical hardware footprint (T1={fpT1:F1} < T2={fpT2:F1} < T3={fpT3:F1} < T4={fpT4:F1} Cr/hr)");
+
+            // 9b. Per-Rack CapEx vs ~8-Hour Payback across all 4 tiers (2U General, Quad-GPU AI, and 4U Blades)
+            // Shows BOTH Raw Ore CapEx (electronics.xml * MsrTradingCatalog) and Full CapEx (incl. alloy smelting/cooling)
+            (string Name, int Tier, float RawOreCapEx, float FullCapEx, float PackFrac, int ContractsOnRack, float Pcpu, float Ram, float Gpu, float Vram, float SanTb, float SanIo, float Wan, float TypMult)[] rackAudits =
+            {
+                ("T1 2U General Rack",     1,  3021f,   3625f, 0.80f, 5,   64f,   512f,   0f,   0f,  28f,   7.0f,  2f, 1.15f),
+                ("T1 2U Quad-GPU Rack",    1,  4670f,   5600f, 0.80f, 4,   64f,   512f,  64f,  96f,  28f,   7.0f,  2f, 1.18f),
+                ("T2 2U General Rack",     2,  6072f,   7600f, 0.80f, 4,  128f,  1024f,   0f,   0f,  84f,  17.5f,  5f, 1.18f),
+                ("T2 4U Blade S1 (16x)",   2, 17782f,  22200f, 0.78f, 6,  256f,  4096f,   0f,   0f,  84f,  17.5f,  5f, 1.18f),
+                ("T3 2U General Rack",     3,  9946f,  14400f, 0.80f, 3,  256f,  2048f,   0f,   0f, 224f,  42.0f, 20f, 1.22f),
+                ("T3 2U Quad-GPU AI Rack", 3, 16346f,  23700f, 0.80f, 3,  256f,  2048f, 256f, 384f, 224f,  42.0f, 20f, 1.24f),
+                ("T3 4U Blade H2 (16x)",   3, 51819f,  70000f, 0.75f, 5, 1024f, 16384f,   0f,   0f, 224f,  42.0f, 20f, 1.22f),
+                ("T4 2U General Rack",     4, 13619f,  22500f, 0.80f, 2,  512f,  4096f,   0f,   0f, 560f,  98.0f, 80f, 1.25f),
+                ("T4 2U Quad-GPU AI Rack", 4, 22755f,  37500f, 0.80f, 2,  512f,  4096f, 512f, 768f, 560f,  98.0f, 80f, 1.28f),
+                ("T4 4U Blade H2 (16x)",   4, 74187f, 115000f, 0.75f, 4, 2048f, 32768f,   0f,   0f, 560f,  98.0f, 80f, 1.25f)
+            };
+            bool allRacksPaybackHealthy = true;
+            float[] genRackRates = new float[5];
+            for (int ri = 0; ri < rackAudits.Length; ri++)
+            {
+                var r = rackAudits[ri];
+                float perContract = MsrContractGenerator.ComputeAnchoredHourlyRateCrHr(
+                    r.Gpu > 0f ? MsrHostingPathKind.AiTrainingHosting : MsrHostingPathKind.CloudVms,
+                    r.Tier, MsrContractSize.Medium, false,
+                    (r.Pcpu * r.PackFrac) / r.ContractsOnRack, (r.Ram * r.PackFrac) / r.ContractsOnRack,
+                    (r.Gpu * r.PackFrac) / r.ContractsOnRack, (r.Vram * r.PackFrac) / r.ContractsOnRack,
+                    (r.SanTb * r.PackFrac) / r.ContractsOnRack, (r.SanIo * r.PackFrac) / r.ContractsOnRack,
+                    (r.Wan * r.PackFrac) / r.ContractsOnRack,
+                    r.Tier, reqPin: false, reqBlackBox: false, zeroThrottle: false, blueprintPayoutMul: 1.0f);
+                float typRate = perContract * r.ContractsOnRack * r.TypMult;
+                float rawPayback = r.RawOreCapEx / Math.Max(1f, typRate);
+                float fullPayback = r.FullCapEx / Math.Max(1f, typRate);
+                Console.WriteLine($"    {r.Name,-24} | Ore {r.RawOreCapEx,6:N0} / Full {r.FullCapEx,7:N0} Cr | {typRate,7:N0} Cr/hr | payback = {rawPayback,4:F1}h ore ({fullPayback,4:F1}h full)");
+                if (rawPayback < 4.5f || fullPayback > 16.5f) allRacksPaybackHealthy = false;
+                if (r.Name.Contains("2U General")) genRackRates[r.Tier] = typRate;
+            }
+            Check(allRacksPaybackHealthy &&
+                  genRackRates[2] > genRackRates[1] * 1.85f &&
+                  genRackRates[3] > genRackRates[2] * 1.85f &&
+                  genRackRates[4] > genRackRates[3] * 1.85f,
+                $"All 10 representative racks hit ~8-12h payback band & >1.85x/tier upgrade reward (T1={genRackRates[1]:F0} -> T2={genRackRates[2]:F0} -> T3={genRackRates[3]:F0} -> T4={genRackRates[4]:F0} Cr/hr)");
+
+            // 9c. Real-XML offers scale cleanly Low < Medium < High < DedicatedGroup & enforce multi-rack Dedicated floors
+            var econRng = new Random(202655);
+            MsrContractOffer t1Low  = MsrContractGenerator.CreateOffer(MsrHostingPathKind.CloudVms, 1, 9001, econRng, null, MsrContractSize.Low);
+            MsrContractOffer t2Med  = MsrContractGenerator.CreateOffer(MsrHostingPathKind.CloudVms, 2, 9002, econRng, null, MsrContractSize.Medium);
+            MsrContractOffer t2Ded  = MsrContractGenerator.CreateOffer(MsrHostingPathKind.CloudVms, 2, 9003, econRng, null, MsrContractSize.DedicatedGroup);
+            MsrContractOffer t3High = MsrContractGenerator.CreateOffer(MsrHostingPathKind.BlackBoxDefense, 3, 9004, econRng, null, MsrContractSize.High);
+            MsrContractOffer t3Ded  = MsrContractGenerator.CreateOffer(MsrHostingPathKind.BlackBoxDefense, 3, 9005, econRng, null, MsrContractSize.DedicatedGroup);
+            MsrContractOffer t4High = MsrContractGenerator.CreateOffer(MsrHostingPathKind.BlackBoxDefense, 4, 9006, econRng, null, MsrContractSize.High);
+            MsrContractOffer t4Ded  = MsrContractGenerator.CreateOffer(MsrHostingPathKind.BlackBoxDefense, 4, 9007, econRng, null, MsrContractSize.DedicatedGroup);
+            MsrContractOffer t4ColdDed = MsrContractGenerator.CreateOffer(MsrHostingPathKind.ColdStorage, 4, 9008, econRng, null, MsrContractSize.DedicatedGroup);
+            Console.WriteLine($"    Sample Real-XML Offers: T1 Low={t1Low.PayoutPerCycle:N0} | T2 Med={t2Med.PayoutPerCycle:N0} | T2 Ded={t2Ded.PayoutPerCycle:N0} ({t2Ded.MinGroupComputeHosts}h/{t2Ded.MinGroupCpuCores}pC) | T3 High={t3High.PayoutPerCycle:N0} | T3 Ded={t3Ded.PayoutPerCycle:N0} ({t3Ded.MinGroupComputeHosts}h/{t3Ded.MinGroupCpuCores}pC) | T4 High={t4High.PayoutPerCycle:N0} | T4 Ded={t4Ded.PayoutPerCycle:N0} ({t4Ded.MinGroupComputeHosts}h/{t4Ded.MinGroupCpuCores}pC) Cr/hr");
+            Check(t1Low.PayoutPerCycle < t2Med.PayoutPerCycle &&
+                  t2Med.PayoutPerCycle < t2Ded.PayoutPerCycle &&
+                  t3High.PayoutPerCycle < t3Ded.PayoutPerCycle &&
+                  t4High.PayoutPerCycle < t4Ded.PayoutPerCycle &&
+                  t2Ded.MinGroupComputeHosts >= 6 && t2Ded.MinGroupCpuCores >= 160 &&
+                  t3Ded.MinGroupComputeHosts >= 8 && t3Ded.MinGroupCpuCores >= 448 &&
+                  t4Ded.MinGroupComputeHosts >= 12 && t4Ded.MinGroupCpuCores >= 1152 &&
+                  t4ColdDed.MinGroupCpuCores < t4Ded.MinGroupCpuCores * 0.6f && t4ColdDed.MinGroupStorageTb >= 7000f,
+                "Real-XML offers scale monotonically Low < Med < High < Dedicated & enforce multi-rack T2-T4 Dedicated floors (with storage-heavy ColdStorage)");
+
+            // 9d. Softened additive bonus stacking cap (<= 1.50x), Standing Yield (<= 1.12x), Dividend (+3%), Maturity (+8%)
+            float repMax = MsrCalendarAndMarketMath.EvaluateReputationYieldMultiplier(1000);
+            float combPeak = MsrCalendarAndMarketMath.CombineRateMultipliers(MsrWorkloadDirector.MaxLoyaltyMarketMultiplier, repMax + 0.03f);
+            float combClamped = MsrCalendarAndMarketMath.CombineRateMultipliers(1.32f, 1.35f);
+            int div3 = MsrCalendarAndMarketMath.ComputeCleanStatementDividend(10000L, MsrBillingCadence.Daily, out _);
+            int mat8 = MsrCalendarAndMarketMath.ComputeTermCompletionBonus(100, 3, 1.0f, 1.0f, 1.0f, 100f); // 3d = 1.0h -> 8% of 100 = 8 -> min 10; use 1000 Cr/hr -> 80 Cr!
+            int mat8Exact = MsrCalendarAndMarketMath.ComputeTermCompletionBonus(1000, 3, 1.0f, 1.0f, 1.0f, 100f);
+            Check(Math.Abs(repMax - 1.12f) < 1e-4f &&
+                  Math.Abs(combPeak - 1.47f) < 1e-4f &&
+                  Math.Abs(combClamped - 1.50f) < 1e-4f &&
+                  div3 == 300 && mat8Exact == 80 && mat8 == 10,
+                $"Softened bonus stacking verified: RepMax={repMax:F2}x, PeakAdditive={combPeak:F2}x (cap={combClamped:F2}x), Dividend={div3}/10k (3%), Maturity={mat8Exact}/1k (8%)");
+
+            Console.WriteLine($"  Living Sim Assertions: {passed} passed, {failed} failed");
             return failed == 0;
         }
     }

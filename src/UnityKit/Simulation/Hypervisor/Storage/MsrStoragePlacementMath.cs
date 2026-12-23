@@ -747,9 +747,249 @@ namespace ModularServerRack.Simulation
         public const int MaxPoolStripeWidth = 64;
 
         /// <summary>
+        /// Computes a ZVOL's natural OpenZFS stripe width (2..12 VDEVs, clamped by pool size &amp; MaxPoolStripeWidth)
+        /// based on its capacity quota and peak I/O budget so individual VDEVs in large pools show distinct workloads.
+        /// </summary>
+        public static int ComputeNaturalStripeWidth(
+            float quotaTb, float peakIoGbps, int poolVdevCount, float avgVdevIoGbps)
+        {
+            if (poolVdevCount <= 1) return poolVdevCount;
+
+            // Bandwidth floor: enough VDEVs so peak contract I/O stays <= 45% of each VDEV's bandwidth
+            float safeVdevIo = Math.Max(4.0f, avgVdevIoGbps * 0.45f);
+            int byIo = (int)Math.Ceiling(Math.Max(0.5f, peakIoGbps) / safeVdevIo);
+
+            // Capacity tier: small ZVOLs stay localized (2-4 VDEVs); massive ZVOLs stripe wider (8-12 VDEVs)
+            int bySize = quotaTb < 25f  ? 2
+                       : quotaTb < 75f  ? 4
+                       : quotaTb < 160f ? 6
+                       : quotaTb < 300f ? 8
+                       : 12;
+
+            int desired = Math.Max(2, Math.Max(byIo, bySize));
+            return Math.Min(Math.Min(poolVdevCount, MaxPoolStripeWidth), desired);
+        }
+
+        /// <summary>
+        /// Computes OpenZFS headroom-bounded free-space write weights across active extents:
+        ///   rawW_i = max(0.05, freePhysTb_i) * max(0.5, EffectiveIoGbps_i)
+        /// Normalized to sum == 1.0, and clamped &lt;= <paramref name="maxSingleWeight"/> (0.65) when activeCount &gt;= 2
+        /// so a newly added empty VDEV absorbs a strong write share (~35-65%) without absorbing 96% and self-saturating.
+        /// Zero-GC steady state.
+        /// </summary>
+        public static int ComputeHeadroomBoundedWriteWeights(
+            float[] freePhysTb,
+            float[] effIoGbps,
+            bool[] activeFlags,
+            int count,
+            float[] dstWeights,
+            float maxSingleWeight = 0.65f)
+        {
+            if (dstWeights == null || count <= 0) return 0;
+            int n = Math.Min(count, dstWeights.Length);
+            int activeCount = 0;
+            int lastActive = -1;
+            float sumRaw = 0f;
+
+            for (int i = 0; i < n; i++)
+            {
+                if (activeFlags != null && !activeFlags[i])
+                {
+                    dstWeights[i] = 0f;
+                    continue;
+                }
+                float fp = freePhysTb != null ? Math.Max(0.05f, freePhysTb[i]) : 1f;
+                float io = effIoGbps != null ? Math.Max(0.5f, effIoGbps[i]) : 1f;
+                float raw = fp * io;
+                dstWeights[i] = raw;
+                sumRaw += raw;
+                activeCount++;
+                lastActive = i;
+            }
+
+            if (activeCount == 0)
+                return 0;
+
+            if (activeCount == 1)
+            {
+                dstWeights[lastActive] = 1.0f;
+                return 1;
+            }
+
+            if (sumRaw <= 0.0001f)
+            {
+                float eq = 1.0f / activeCount;
+                for (int i = 0; i < n; i++)
+                    dstWeights[i] = (activeFlags == null || activeFlags[i]) ? eq : 0f;
+                return activeCount;
+            }
+
+            float invRaw = 1.0f / sumRaw;
+            for (int i = 0; i < n; i++)
+                if (activeFlags == null || activeFlags[i]) dstWeights[i] *= invRaw;
+
+            float cap = Math.Max(maxSingleWeight, 1.0f / activeCount);
+            if (cap < 0.9999f)
+            {
+                for (int iter = 0; iter < 4; iter++)
+                {
+                    float excess = 0f;
+                    float uncappedSum = 0f;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (activeFlags != null && !activeFlags[i]) continue;
+                        if (dstWeights[i] > cap + 0.00001f)
+                        {
+                            excess += dstWeights[i] - cap;
+                            dstWeights[i] = cap;
+                        }
+                        else if (dstWeights[i] < cap - 0.00001f)
+                        {
+                            uncappedSum += dstWeights[i];
+                        }
+                    }
+                    if (excess <= 0.00001f || uncappedSum <= 0.00001f) break;
+                    float scale = excess / uncappedSum;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if ((activeFlags == null || activeFlags[i]) && dstWeights[i] < cap - 0.00001f)
+                            dstWeights[i] += dstWeights[i] * scale;
+                    }
+                }
+            }
+
+            float finalSum = 0f;
+            for (int i = 0; i < n; i++)
+                if (activeFlags == null || activeFlags[i]) finalSum += dstWeights[i];
+            if (finalSum > 0.0001f)
+            {
+                float invFinal = 1.0f / finalSum;
+                for (int i = 0; i < n; i++)
+                    if (activeFlags == null || activeFlags[i]) dstWeights[i] *= invFinal;
+            }
+            return activeCount;
+        }
+
+        private static readonly float[] _helperFreePhys = new float[MaxPoolStripeWidth];
+        private static readonly float[] _helperEffIo    = new float[MaxPoolStripeWidth];
+        private static readonly bool[]  _helperActive   = new bool[MaxPoolStripeWidth];
+
+        /// <summary>
+        /// Pure-C# convenience overload resolving <paramref name="extents"/> against <paramref name="arrays"/>.
+        /// </summary>
+        public static int ComputeHeadroomBoundedWriteWeights(
+            List<MsrVolumeExtent> extents,
+            List<MsrStorageArrayState> arrays,
+            float[] dstWeights,
+            float maxSingleWeight = 0.65f)
+        {
+            if (extents == null || dstWeights == null || extents.Count == 0) return 0;
+            int count = Math.Min(extents.Count, Math.Min(dstWeights.Length, MaxPoolStripeWidth));
+            for (int i = 0; i < count; i++)
+            {
+                MsrVolumeExtent ext = extents[i];
+                MsrStorageArrayState arr = ext != null && !ext.NeedsResync ? FindArrayByRefId(arrays, ext.StorageRefId) : null;
+                if (arr != null && arr.Health != MsrArrayHealth.Offline && arr.Health != MsrArrayHealth.Empty && arr.UsableTb > 0.01f)
+                {
+                    _helperActive[i] = true;
+                    _helperFreePhys[i] = Math.Max(0.05f, arr.UsableTb - (arr.LiveUsedTb + arr.PendingIncomingLiveTb));
+                    _helperEffIo[i] = Math.Max(0.5f, arr.EffectiveIoGbps);
+                }
+                else
+                {
+                    _helperActive[i] = false;
+                    _helperFreePhys[i] = 0f;
+                    _helperEffIo[i] = 0f;
+                }
+            }
+            return ComputeHeadroomBoundedWriteWeights(_helperFreePhys, _helperEffIo, _helperActive, count, dstWeights, maxSingleWeight);
+        }
+
+        /// <summary>
+        /// Updates extent ShareWeights for newly written <paramref name="deltaLiveTb"/> while strictly conserving
+        /// existing cold blocks on every extent: newTb_i = oldTb_i + deltaLiveTb * writeWeight_i. Zero-GC.
+        /// </summary>
+        public static void ApplyColdBlockConservingGrowth(
+            List<MsrVolumeExtent> extents,
+            float oldTotalLiveTb,
+            float deltaLiveTb,
+            float[] writeWeights)
+        {
+            if (extents == null || extents.Count == 0 || writeWeights == null || deltaLiveTb <= 0.00001f)
+                return;
+            float safeOld = Math.Max(0f, oldTotalLiveTb);
+            float newTotal = safeOld + deltaLiveTb;
+            if (newTotal <= 0.00001f) return;
+
+            float invNewTotal = 1.0f / newTotal;
+            float sumW = 0f;
+            for (int i = 0; i < extents.Count; i++)
+            {
+                float oldTb = safeOld * Math.Max(0f, extents[i].ShareWeight);
+                float w = i < writeWeights.Length ? Math.Max(0f, writeWeights[i]) : 0f;
+                float newW = (oldTb + deltaLiveTb * w) * invNewTotal;
+                extents[i].ShareWeight = newW;
+                sumW += newW;
+            }
+            if (sumW > 0.0001f)
+            {
+                float invSum = 1.0f / sumW;
+                for (int i = 0; i < extents.Count; i++)
+                    extents[i].ShareWeight *= invSum;
+            }
+        }
+
+        /// <summary>
+        /// Pure-C# per-VDEV byte-conserving, knee-safe OpenZFS TXG commit flush step (shared between runtime
+        /// Step 2b and SimBench). Leaves headroom for foreground streaming writes so healthy 40% VDEVs never
+        /// falsely cross the 75% SAN delay knee while conserving 100% of buffered dirty bytes. Zero-GC.
+        /// </summary>
+        public static void StepSingleVdevTxgFlush(MsrStorageArrayState arr, float dt)
+        {
+            if (arr == null || dt <= 0f || arr.EffectiveIoGbps <= 0.01f) return;
+
+            if (arr.PendingTxgDirtyGb <= 0.0001f && arr.ActiveTxgFlushGBps <= 0.0001f)
+            {
+                arr.PendingTxgDirtyGb = 0f;
+                arr.TxgAgeSec = 0f;
+                arr.ActiveTxgFlushGBps = 0f;
+                return;
+            }
+
+            arr.TxgAgeSec += dt;
+            int idHash = unchecked((int)(arr.StorageRefId ^ (arr.StorageRefId >> 32)));
+            float staggerSec = 6.5f + (MsrLivingVmSim.DeterministicHash01(idHash, 419) * 2f - 1f) * 2.0f;
+
+            bool shouldFlush = arr.ActiveTxgFlushGBps > 0.0001f
+                            || arr.TxgAgeSec >= staggerSec
+                            || arr.PendingTxgDirtyGb >= arr.EffectiveIoGbps * 0.90f;
+            if (!shouldFlush)
+                return;
+
+            float maxSafeFlush = Math.Max(0.25f, arr.EffectiveIoGbps * 0.72f - arr.SmoothedLiveIoGbps * 0.65f);
+            if (arr.ActiveTxgFlushGBps <= 0.0001f)
+            {
+                float targetWindowSec = 2.8f + MsrLivingVmSim.DeterministicHash01(idHash, 733) * 0.7f;
+                arr.ActiveTxgFlushGBps = Math.Min(maxSafeFlush, Math.Max(0.05f, arr.PendingTxgDirtyGb / targetWindowSec));
+                arr.TxgAgeSec = 0f;
+            }
+
+            float rate = Math.Min(arr.ActiveTxgFlushGBps, maxSafeFlush);
+            float flushedGb = Math.Min(arr.PendingTxgDirtyGb, rate * dt);
+            arr.PendingTxgDirtyGb = Math.Max(0f, arr.PendingTxgDirtyGb - flushedGb);
+            if (arr.PendingTxgDirtyGb <= 0.0001f)
+                arr.PendingTxgDirtyGb = 0f;
+
+            float actualRate = flushedGb / dt;
+            arr.ActiveTxgFlushGBps = arr.PendingTxgDirtyGb > 0f ? actualRate : 0f;
+            arr.LiveWriteIoGbps += actualRate;
+            arr.LiveIoGbps += actualRate;
+        }
+
+        /// <summary>
         /// Multi-Server SAN Pool allocator supporting both:
-        ///   - <see cref="MsrPlacementPolicy.Balanced"/>: wide parallel striping across up to <see cref="MaxPoolStripeWidth"/> VDEV servers in the pool
-        ///     weighted by EffectiveIoGbps &amp; free TB for maximum aggregate bandwidth, 0 ms queue delay, and even SSD wear.
+        ///   - <see cref="MsrPlacementPolicy.Balanced"/>: right-sized parallel striping across <see cref="ComputeNaturalStripeWidth"/> VDEVs
+        ///     (recruiting wider up to <see cref="MaxPoolStripeWidth"/> whenever capacity demands it) weighted by EffectiveIoGbps &amp; free TB.
         ///   - <see cref="MsrPlacementPolicy.Consolidated"/>: Best-Fit packing onto already-active warm servers within the
         ///     70% zero-lag I/O envelope &amp; 85% physical TB ceiling (waking standby servers or striping across minimum K
         ///     servers only when needed so workload never lags neighboring VMs and idle servers stay in -50% W NVMe Standby).
@@ -764,7 +1004,8 @@ namespace ModularServerRack.Simulation
             float estIoGbps,
             float effThin,
             MsrHostingPathKind preferredPath = MsrHostingPathKind.CloudVms,
-            bool preferJbodForRd = false)
+            bool preferJbodForRd = false,
+            int placementSeed = 0)
         {
             if (dst == null) return false;
             dst.Clear();
@@ -776,11 +1017,33 @@ namespace ModularServerRack.Simulation
 
             if (policy == MsrPlacementPolicy.Balanced && poolArrays.Count > 1)
             {
-                // Wide parallel stripe across all healthy non-full servers in the Pool (up to MaxPoolStripeWidth VDEVs)
+                // Right-sized OpenZFS striping: target natural stripe width (2..12), recruiting wider if needed for capacity!
+                float sumPoolIo = 0f;
+                int healthyVdevCount = 0;
+                for (int i = 0; i < poolArrays.Count; i++)
+                {
+                    MsrStorageArrayState a = poolArrays[i];
+                    if (a != null && a.Health != MsrArrayHealth.Offline && a.Health != MsrArrayHealth.Empty && a.UsableTb > 0.01f)
+                    {
+                        sumPoolIo += a.EffectiveIoGbps;
+                        healthyVdevCount++;
+                    }
+                }
+                float avgVdevIo = healthyVdevCount > 0 ? (sumPoolIo / healthyVdevCount) : 8.0f;
+                int desiredWidth = ComputeNaturalStripeWidth(reqVirt, reqSafeIo, Math.Max(1, healthyVdevCount), avgVdevIo);
+
                 float sumFreeVirt = 0f;
                 float sumFreePhys = 0f;
                 for (int pass = 0; pass < poolArrays.Count && dst.Count < MaxPoolStripeWidth; pass++)
                 {
+                    // Stop once natural stripe width is met AND capacity fits with headroom (else keep recruiting!)
+                    if (dst.Count >= desiredWidth &&
+                        sumFreeVirt >= reqVirt - 0.05f &&
+                        (reqLive <= 0.01f || sumFreePhys >= reqLive / 0.85f))
+                    {
+                        break;
+                    }
+
                     MsrStorageArrayState best = null;
                     float bestScore = float.MinValue;
                     for (int i = 0; i < poolArrays.Count; i++)
@@ -798,9 +1061,13 @@ namespace ModularServerRack.Simulation
 
                         float obsIo = GetObservedArrayLiveIoGbps(cand);
                         float freeIo = Math.Max(0f, cand.EffectiveIoGbps - obsIo);
+                        float tieBreaker = placementSeed != 0
+                            ? MsrLivingVmSim.DeterministicHash01(placementSeed, unchecked((int)(cand.StorageRefId ^ (cand.StorageRefId >> 32)))) * 0.05f
+                            : 0f;
                         float score = ScoreArrayPathAffinity(cand, preferredPath, preferJbodForRd)
                                     + freeIo * 4.0f
-                                    + Math.Min(30f, freePhys * 0.25f);
+                                    + Math.Min(30f, freePhys * 0.25f)
+                                    + tieBreaker;
                         if (score > bestScore)
                         {
                             bestScore = score;

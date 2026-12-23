@@ -187,6 +187,7 @@ namespace ModularServerRack.Simulation
                 c.TermDays = nextDays;
                 c.ContractTermSeconds = nextDays * MsrCalendarAndMarketMath.ContractDaySeconds;
                 c.TermElapsedSeconds = 0f;
+                c.TermCleanDeliverySec = 0f;
                 c.LockedMarketRateMultiplier = nextMkt;
                 c.BillingCadence = MsrCalendarAndMarketMath.ResolveBillingCadence(nextDays);
                 c.RenewalState = MsrRenewalState.None;
@@ -288,7 +289,7 @@ namespace ModularServerRack.Simulation
             int basePayout = Math.Max(1, Mathf.RoundToInt(c.CurrentPayoutPerCycle * effMarket * MsrDifficultyProfile.EffectivePayoutMult));
             bool expressBonus = c.BatchInitialDeadlineSeconds > 1f &&
                                 c.BatchDeadlineRemainingSec >= c.BatchInitialDeadlineSeconds * 0.20f;
-            int bonusCr = expressBonus ? Math.Max(1, Mathf.RoundToInt(basePayout * 0.20f)) : 0;
+            int bonusCr = expressBonus ? Math.Max(1, Mathf.RoundToInt(basePayout * 0.12f)) : 0;
             int totalPayout = basePayout + bonusCr;
             MsrHypervisorContext.AccountCredits += totalPayout;
             c.TotalEarnedCredits += totalPayout;

@@ -583,6 +583,15 @@ namespace ModularServerRack.Simulation
 
             arr.LastRebuildRateGBps = rate;
             arr.RebuildDoneGb = Math.Min(arr.RebuildTotalGb, arr.RebuildDoneGb + deltaGb);
+            if (isVdevFormat)
+            {
+                arr.LiveWriteIoGbps += rate;
+            }
+            else
+            {
+                arr.LiveReadIoGbps += rate * 0.5f;
+                arr.LiveWriteIoGbps += rate * 0.5f;
+            }
             arr.LiveIoGbps += rate;
 
             if (isVdevFormat)

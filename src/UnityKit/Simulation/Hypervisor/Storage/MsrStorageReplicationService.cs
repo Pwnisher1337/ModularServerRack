@@ -226,13 +226,15 @@ namespace ModularServerRack.Simulation
         // into unique changed blocks (~12% of raw sequential write volume, matching ComputeMoveTotalGb sim transfer scale).
         private const float ZfsIncrementalCoalesceFactor = 0.12f;
 
-        public static void RecordLogicalPoolWriteGb(long scopeId, string groupName, string poolKey, float logicalWrittenGb)
+        public static void RecordLogicalPoolWriteGb(long scopeId, string groupName, string poolKey, float logicalWrittenGb, float appendRatio = 0.50f)
         {
             if (logicalWrittenGb <= 0.0001f || string.IsNullOrEmpty(groupName)) return;
             MsrZpoolReplicationState st = MsrHypervisorContext.FindReplicationState(scopeId, groupName, poolKey);
             if (st == null) return;
             float dedupMult = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.SanDedupT2) ? 0.88f : 1.0f;
-            st.DirtyDeltaGb += logicalWrittenGb * ZfsIncrementalCoalesceFactor * dedupMult;
+            // Modulate ZFS incremental coalesce factor by workload AppendRatio: overwrite-heavy OLTP (0.15) coalesces tightly; append-heavy backups (0.85) produce chunkier deltas
+            float coalesce = 0.06f + 0.14f * Mathf.Clamp01(appendRatio);
+            st.DirtyDeltaGb += logicalWrittenGb * coalesce * dedupMult;
         }
 
         // =====================================================================
@@ -1056,6 +1058,7 @@ namespace ModularServerRack.Simulation
                 float extRate = rateGBps * ext.ShareWeight;
                 float extStepGb = stepGb * ext.ShareWeight;
                 pArr.MoveIoGbps += extRate;
+                pArr.LiveWriteIoGbps += extRate;
                 pArr.LiveIoGbps += extRate;
                 if (extStepGb > 0.0001f)
                     MsrStorageTopologyMath.AccumulateWriteGb(pArr, ext.BayMask, extStepGb, allowWriteAmp: true);
@@ -1533,13 +1536,14 @@ namespace ModularServerRack.Simulation
                 if (a.LiveUsedTb <= 0.01f) continue;
                 float share = totalRateGBps * (a.LiveUsedTb * invLive);
                 a.MoveIoGbps += share;
+                a.LiveReadIoGbps += share;
                 a.LiveIoGbps += share;
                 if (isBackground)
                     a.BackgroundMoveIoGbps += share;
             }
         }
 
-        private static void DistributePoolIo(List<MsrStorageArrayState> arrays, float totalRateGBps, bool isBackground)
+        private static void DistributePoolIo(List<MsrStorageArrayState> arrays, float totalRateGBps, bool isBackground, bool isWrite = false)
         {
             if (arrays.Count == 0 || totalRateGBps <= 0.0001f) return;
             float sumUsable = 0f;
@@ -1550,6 +1554,8 @@ namespace ModularServerRack.Simulation
                 float weight = sumUsable > 0.01f ? (Math.Max(0f, arrays[i].UsableTb) * inv) : inv;
                 float per = totalRateGBps * weight;
                 arrays[i].MoveIoGbps += per;
+                if (isWrite) arrays[i].LiveWriteIoGbps += per;
+                else         arrays[i].LiveReadIoGbps  += per;
                 arrays[i].LiveIoGbps += per;
                 if (isBackground)
                     arrays[i].BackgroundMoveIoGbps += per;
@@ -1569,6 +1575,7 @@ namespace ModularServerRack.Simulation
                 float perRate = totalRateGBps * weight;
                 float perGb = totalWrittenGb * weight;
                 a.MoveIoGbps += perRate;
+                a.LiveWriteIoGbps += perRate;
                 a.LiveIoGbps += perRate;
                 if (isBackground)
                     a.BackgroundMoveIoGbps += perRate;

@@ -190,8 +190,18 @@ namespace ModularServerRack.Simulation
         public float LiveGpuMhz;
         public float LiveGpuDuty;
         public float LiveStorageIoGbps;
+        public float LiveStorageReadGBps;
+        public float LiveStorageWriteGBps;
+        public float DemandWanGbps;
         public float LiveWanGbps;
         public float LiveLanGbps;
+
+        // Transient Living VM micro-jitter, micro-life beats & Stage B iowait (0 B/tick)
+        public float VmIoJitter;
+        public float VmComputeJitter;
+        public byte VmMicroEvent;
+        public float VmMicroTimerSec;
+        public float LiveIoWaitFrac;
 
         // Compute physics & per-VM latency telemetry (transient per tick)
         public float HostRunnableCpuMhz;
@@ -403,10 +413,32 @@ namespace ModularServerRack.Simulation
         public float CurrentExtraStorageTb;
         public float LiveExtraStorageTb;
         public float LiveExtraStorageIoGbps;
+        public float LiveExtraStorageReadGBps;
+        public float LiveExtraStorageWriteGBps;
         public float ExtraCompactionTimerSec;
         public float ExtraCompactionBurstRemainingSec;
         public float ExtraCompactionDrainTbPerSec;
         public int ExtraCompactionCycleCount;
+
+        // Transient Workload Director state (0 B/tick; seeded deterministically from ContractId + Calendar/Age)
+        public MsrWorkloadPhase WorkloadPhase;
+        public float WorkloadPhaseRemainingSec;
+        public float WorkloadPhaseDurationSec;
+        public ulong WorkloadRngState;
+        public float EnvCpuMult = 1.0f;
+        public float EnvGpuMult = 1.0f;
+        public float EnvRamMult = 1.0f;
+        public float EnvReadMult = 1.0f;
+        public float EnvWriteMult = 1.0f;
+        public float EnvWanMult = 1.0f;
+        public float EnvDownstreamMult = 1.0f;
+        public float JitterCompute;
+        public float JitterStorage;
+        public float JitterNetwork;
+
+        // Live contract-level split storage telemetry (synced via CTEL|; recomputed after Pass 1C on host)
+        public float TotalLiveReadGBps;
+        public float TotalLiveWriteGBps;
 
         // Per-VM template (used when approving +VM scale-up Change Orders)
         public int VmCpuCores = 4;
@@ -484,6 +516,11 @@ namespace ModularServerRack.Simulation
         public float StatementElapsedSec;
         public float StatementHealthySec;
         public long StatementAccruedCr;
+        public float TermCleanDeliverySec; // Persisted (CON| p[95]): clean 0-bottleneck seconds in current term
+
+        public float TermCleanRatio => TermElapsedSeconds > 1f
+            ? Math.Min(1f, Math.Max(0f, TermCleanDeliverySec / TermElapsedSeconds))
+            : 1.0f;
 
         // Route Commissioning Qualification Trial link (empty for regular commercial contracts)
         public string ClearanceRouteId = string.Empty;
@@ -501,9 +538,7 @@ namespace ModularServerRack.Simulation
 
         public float GetEffectiveRateMultiplier(float liveRepYieldMult)
         {
-            float mkt = LockedMarketRateMultiplier > 0.01f ? LockedMarketRateMultiplier : 1.0f;
-            float rep = liveRepYieldMult >= 1.0f ? liveRepYieldMult : 1.0f;
-            return Math.Max(0.50f, mkt) * rep;
+            return MsrCalendarAndMarketMath.CombineRateMultipliers(LockedMarketRateMultiplier, liveRepYieldMult);
         }
 
         // Live Status Summary & Metered Billing Telemetry
@@ -736,6 +771,27 @@ namespace ModularServerRack.Simulation
                 float sum = 0f;
                 for (int i = 0; i < Vms.Count; i++) sum += Vms[i].LiveWanGbps;
                 return sum;
+            }
+        }
+
+        public float TotalDemandWanGbps
+        {
+            get
+            {
+                float sum = 0f;
+                for (int i = 0; i < Vms.Count; i++) sum += Vms[i].DemandWanGbps;
+                return sum;
+            }
+        }
+
+        public float WorstVmIoWaitFrac
+        {
+            get
+            {
+                float maxW = 0f;
+                for (int i = 0; i < Vms.Count; i++)
+                    if (Vms[i].LiveIoWaitFrac > maxW) maxW = Vms[i].LiveIoWaitFrac;
+                return maxW;
             }
         }
 

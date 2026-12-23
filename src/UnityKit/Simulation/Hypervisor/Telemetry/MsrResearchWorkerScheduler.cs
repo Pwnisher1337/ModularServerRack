@@ -610,7 +610,8 @@ namespace ModularServerRack.Simulation
                     MsrHypervisorContext.RdVolumeExtentsByGroup.TryGetValue(skey, out rvolExt);
 
                 if (cs.PendingLiveSanIoGBps > 0f && rvolExt != null && rvolExt.Count > 0)
-                    MsrStorageVolumeReconciler.AddExtentListLiveIo(rvolExt, cs.Bucket, cs.GroupName, cs.PendingLiveSanIoGBps);
+                    MsrStorageVolumeReconciler.AddExtentListLiveReadWriteIo(
+                        rvolExt, cs.Bucket, cs.GroupName, cs.PendingLiveSanIoGBps * 0.45f, cs.PendingLiveSanIoGBps * 0.55f);
                 if (cs.PendingWrittenSanGb > 0f && rvolExt != null && rvolExt.Count > 0)
                 {
                     float rdLiveGb = MsrResearchEngine.GetGroupRdStorageUsedTb(cs.ScopeId, cs.GroupName) * 1024f;

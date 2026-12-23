@@ -19,6 +19,9 @@ namespace ModularServerRack.Simulation
 
         public float RawUsageIndex;
         public float UsageIndex;
+        public float DemandUsageIndex;
+        public float DeliveryEfficiency01;
+        public float LostCrHrToBottlenecks;
         public float LiveRateCrHr;
 
         // 5-line metered bill (exact continuous floats; sum == LiveRateCrHr)
@@ -195,11 +198,14 @@ namespace ModularServerRack.Simulation
         {
             float effLocked = lockedMarketMult > 0.01f ? lockedMarketMult : DefaultMarketRateMultiplier;
             float effRep = repYieldMult >= 1.0f ? repYieldMult : 1.0f;
-            float combinedMarket = effLocked * effRep;
+            float combinedMarket = MsrCalendarAndMarketMath.CombineRateMultipliers(effLocked, effRep);
             var b = new MsrMeteredBillBreakdown
             {
                 UsageIndex = 1f,
                 RawUsageIndex = 1f,
+                DemandUsageIndex = 1f,
+                DeliveryEfficiency01 = 1f,
+                LostCrHrToBottlenecks = 0f,
                 LockedMarketMultiplier = effLocked,
                 ReputationYieldMultiplier = effRep,
                 MarketRateMultiplier = combinedMarket,
@@ -272,9 +278,35 @@ namespace ModularServerRack.Simulation
             b.RawUsageIndex = cpuTerm + ramTerm + gpuTerm + sanTerm + wanTerm;
             b.UsageIndex = ClampUsageIndex(b.RawUsageIndex);
 
+            // 5b. Unconstrained client demand attribution (separates quiet client lulls from hardware bottlenecks)
+            float demandCpuMhz = c.TotalDemandCpuMhz > b.ActualCpuMhz ? c.TotalDemandCpuMhz : b.ActualCpuMhz;
+            float demandGpuMhz = c.TotalDemandGpuMhz > b.ActualGpuMhz ? c.TotalDemandGpuMhz : b.ActualGpuMhz;
+            float demandWanGbps = c.TotalDemandWanGbps;
+            if (demandWanGbps <= 0.001f && c.Vms != null)
+            {
+                for (int vi = 0; vi < c.Vms.Count; vi++)
+                    demandWanGbps += Math.Max(0f, c.Vms[vi].DemandWanGbps);
+            }
+            if (demandWanGbps < b.ActualWanGbps)
+                demandWanGbps = b.ActualWanGbps;
+
+            float demCpuRatio = b.ExpectedCpuMhz > 0.01f ? Clamp(demandCpuMhz / b.ExpectedCpuMhz, 0f, 3f) : 0f;
+            float demGpuRatio = b.ExpectedGpuMhz > 0.01f ? Clamp(demandGpuMhz / b.ExpectedGpuMhz, 0f, 3f) : 0f;
+            float demWanRatio = b.ExpectedWanGbps > 0.001f ? Clamp(demandWanGbps / b.ExpectedWanGbps, 0f, 3f) : 0f;
+            float rawDemandUsage = b.NormCpuWeight * demCpuRatio
+                                 + b.NormRamWeight * b.RamRatio
+                                 + b.NormGpuWeight * demGpuRatio
+                                 + b.NormSanWeight * b.SanRatio
+                                 + b.NormWanWeight * demWanRatio;
+            b.DemandUsageIndex = ClampUsageIndex(Math.Max(b.RawUsageIndex, rawDemandUsage));
+            b.DeliveryEfficiency01 = b.DemandUsageIndex > 0.001f
+                ? Clamp(b.UsageIndex / b.DemandUsageIndex, 0f, 1f)
+                : 1f;
+
             if (b.CommonMultiplier <= 0.00001f)
             {
                 b.LiveRateCrHr = 0f;
+                b.LostCrHrToBottlenecks = 0f;
                 b.ReservedLineCrHr = 0f;
                 b.ComputeLineCrHr = 0f;
                 b.GpuLineCrHr = 0f;
@@ -285,6 +317,8 @@ namespace ModularServerRack.Simulation
 
             b.ReservedLineCrHr = b.CommonMultiplier * ReservedShare;
             b.LiveRateCrHr = b.CommonMultiplier * (ReservedShare + UsageShare * b.UsageIndex);
+            float demandRateCrHr = b.CommonMultiplier * (ReservedShare + UsageShare * b.DemandUsageIndex);
+            b.LostCrHrToBottlenecks = Math.Max(0f, demandRateCrHr - b.LiveRateCrHr);
 
             float usagePool = b.CommonMultiplier * UsageShare;
             if (b.RawUsageIndex > 0.0001f)

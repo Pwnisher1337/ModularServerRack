@@ -338,7 +338,7 @@ namespace ModularServerRack.Simulation
             // so all slices move in ONE parallel pass with zero sequential re-splitting cascade afterward!
             float needAlloc = Math.Max(0.1f, target.TotalStorageTb * movingWeight);
             float needLive = Math.Max(0.05f, target.TotalLiveStorageTb * movingWeight);
-            float estIo = Math.Max(0.25f, Math.Max(target.TotalLiveStorageIoGbps + target.LiveExtraStorageIoGbps, target.TotalStorageIoGbps * 0.65f) * movingWeight);
+            float estIo = Math.Max(0.25f, Math.Max(target.TotalLiveStorageIoGbps, target.TotalStorageIoGbps * 0.65f) * movingWeight);
 
             _plannedDestExtentsScratch.Clear();
             bool plannedOk = MsrStoragePlacementMath.BindExtentsForPoolPolicy(
@@ -350,7 +350,8 @@ namespace ModularServerRack.Simulation
                 estIo,
                 thinRatio,
                 target.Path,
-                preferJbodForRd: false);
+                preferJbodForRd: false,
+                placementSeed: target.ContractId);
 
             // Elastic Physical-Safe Maintenance Fallback: if 1:1 Thick virtual reservation is tight while sibling pools
             // are in Maintenance Mode, still allow moving/striping into wantPoolKey whenever real physical SSD room fits!
@@ -376,7 +377,8 @@ namespace ModularServerRack.Simulation
                         estIo,
                         Math.Max(thinRatio, 8.0f),
                         target.Path,
-                        preferJbodForRd: false);
+                        preferJbodForRd: false,
+                        placementSeed: target.ContractId);
 
                     if (!plannedOk || _plannedDestExtentsScratch.Count == 0)
                     {
@@ -451,11 +453,11 @@ namespace ModularServerRack.Simulation
                         if (dstArr != null)
                         {
                             MsrStorageVolumeScheduler.ReserveExtentCapacity(dstArr, dstMask, sliceAlloc, sliceLive, isMoving: true);
-                            dstArr.DrsCooldownSec = 15.0f;
+                            dstArr.DrsCooldownSec = MsrStorageDrsEngine.PostMoveCooldownSec;
                         }
                         MsrStorageArrayState srcArr = MsrHypervisorContext.GetStorageArrayState(srcE.StorageRefId);
                         if (srcArr != null)
-                            srcArr.DrsCooldownSec = 15.0f;
+                            srcArr.DrsCooldownSec = MsrStorageDrsEngine.PostMoveCooldownSec;
                         queued++;
                     }
 
@@ -665,7 +667,7 @@ namespace ModularServerRack.Simulation
                     if (dstArr != null)
                     {
                         MsrStorageVolumeScheduler.ReserveIncomingMoveCapacity(dstArr, dstMask, sliceLive, sliceLive, 0f);
-                        dstArr.DrsCooldownSec = 15.0f;
+                        dstArr.DrsCooldownSec = MsrStorageDrsEngine.PostMoveCooldownSec;
                     }
                     MsrHypervisorContext.RdEvacuatedStorageRefIds.Remove(dstPlan.StorageRefId);
                     queued++;

@@ -587,7 +587,7 @@ namespace ModularServerRack.Simulation
         /// Pass 1 (before ReconcileAllVolumes): clears tick telemetry, reads physical SSD bays,
         /// evaluates RAID geometry/health/usable TB/IO, and pushes mirror changes to MsrStorageServer.
         /// </summary>
-        public static void EvaluateArrayGeometryAndHealth(List<MsrNetworkBucket> buckets)
+        public static void EvaluateArrayGeometryAndHealth(List<MsrNetworkBucket> buckets, float dt = 0.5f)
         {
             if (buckets == null) return;
 
@@ -611,8 +611,10 @@ namespace ModularServerRack.Simulation
                             continue;
 
                         MsrStorageArrayState arr = MsrHypervisorContext.GetOrCreateStorageArray(srv.ReferenceId);
-                        arr.ClearTickTelemetry();
+                        arr.ClearTickTelemetry(dt);
                         arr.IsOnlineThisTick = rackOnline;
+                        if (!rackOnline)
+                            arr.ClearOfflineRuntimeState();
                         arr.ActiveScopeId = rackOnline ? net.ScopeId : 0L;
                         arr.ActiveGroupName = rackOnline ? MsrServerGroups.SanitizeGroupName(srv.HostGroupName) : string.Empty;
                         arr.HasActiveBucketStamp = true;

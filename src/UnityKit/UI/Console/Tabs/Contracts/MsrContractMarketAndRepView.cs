@@ -323,7 +323,7 @@ namespace ModularServerRack.UI
         {
             MsrImGuiWidgets.SectionHeader(
                 "8 HOSTING PATHS — LIVE MARKET, WAVE, STANDING YIELD & REPUTATION",
-                "Standing Yield lifts all contracts in sector up to +20% (1.20x at 800 XP)",
+                "Standing Yield adds up to +12% (1.12x at 1,000 XP, additive with Market up to 1.50x)",
                 MsrImGuiStyle.AccentOrange);
             ImGui.Spacing();
 
@@ -393,12 +393,12 @@ namespace ModularServerRack.UI
 
                     // Col 3: Standing Yield
                     ImGui.TableSetColumnIndex(3);
-                    Vector4 yieldCol = yieldPct >= 14.5f ? MsrImGuiStyle.StatusOk
+                    Vector4 yieldCol = yieldPct >= 9.0f ? MsrImGuiStyle.StatusOk
                                      : yieldPct > 0.5f ? MsrImGuiStyle.AccentCyan
                                      : MsrImGuiStyle.TextMuted;
                     MsrImGuiWidgets.TextColored(yieldCol, $"+{yieldPct:F0}% ({repYield:F2}x)");
                     if (ImGui.IsItemHovered())
-                        MsrImGuiWidgets.SetHoverHint($"Sector Standing Yield bonus: {repYield:F2}x applied dynamically to all contracts in this path (ranks 1->4 scale 1.00x -> 1.20x at 800 XP).", MsrHintTone.Metric, "YIELD");
+                        MsrImGuiWidgets.SetHoverHint($"Sector Standing Yield bonus: +{yieldPct:F1}% ({repYield:F2}x) added to Market Rate on all contracts in this path (scales 1.00x -> 1.12x at 1,000 XP, combined cap 1.50x).", MsrHintTone.Metric, "YIELD");
 
                     // Col 4: Sector Rank
                     ImGui.TableSetColumnIndex(4);

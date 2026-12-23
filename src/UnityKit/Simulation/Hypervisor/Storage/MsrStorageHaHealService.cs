@@ -360,6 +360,7 @@ namespace ModularServerRack.Simulation
             {
                 // Synchronous mirror write: authentic SSD TBW wear + live I/O + East-West cross-rack LAN draw
                 MsrStorageTopologyMath.AccumulateWriteGb(rArr, repBayMask, shareWrittenGb, allowWriteAmp: true);
+                rArr.LiveWriteIoGbps += writeRateGBps;
                 rArr.LiveIoGbps += writeRateGBps;
 
                 long repRack = net.StorageFaultDomains.TryGetValue(repRefId, out var rDom) ? rDom.RackRefId : 0L;
@@ -599,9 +600,11 @@ namespace ModularServerRack.Simulation
 
             float actualRate = dt > 0.0001f ? (movedGb / dt) : 0f;
             srcArr.MoveIoGbps += actualRate;
+            srcArr.LiveReadIoGbps += actualRate;
             srcArr.LiveIoGbps += actualRate;
             srcArr.BackgroundMoveIoGbps += actualRate;
             dstArr.MoveIoGbps += actualRate;
+            dstArr.LiveWriteIoGbps += actualRate;
             dstArr.LiveIoGbps += actualRate;
             dstArr.BackgroundMoveIoGbps += actualRate;
             MsrStorageTopologyMath.AccumulateWriteGb(dstArr, dstBayMask, movedGb, allowWriteAmp: true);

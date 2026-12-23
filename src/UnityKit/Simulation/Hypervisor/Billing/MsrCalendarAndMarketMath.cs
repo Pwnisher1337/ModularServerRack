@@ -67,8 +67,20 @@ namespace ModularServerRack.Simulation
         public const float HistorySampleIntervalSec = 600f; // 0.5 Contract Days
         public const int HistorySampleCount = 56;           // 28 Contract Days rolling window
 
-        public const float MinMarketMultiplier = 0.75f;
-        public const float MaxMarketMultiplier = 1.30f;
+        public const float MinMarketMultiplier = 0.80f;
+        public const float MaxMarketMultiplier = 1.22f;
+        public const float MaxCombinedRateMultiplier = 1.50f;
+
+        /// <summary>
+        /// Combines Locked Market (or Loyalty) rate and Reputation Standing Yield ADDITIVELY
+        /// with a strict 1.50x ceiling so layered bonuses reward strong ops without runaway inflation.
+        /// </summary>
+        public static float CombineRateMultipliers(float lockedMarketMult, float repYieldMult)
+        {
+            float mkt = lockedMarketMult > 0.01f ? lockedMarketMult : 1.0f;
+            float repBonus = repYieldMult > 1.0f ? (repYieldMult - 1.0f) : 0f;
+            return Clamp(Math.Max(0.50f, mkt) + repBonus, 0.50f, MaxCombinedRateMultiplier);
+        }
 
         private const double TwoPi = Math.PI * 2.0;
 
@@ -201,19 +213,19 @@ namespace ModularServerRack.Simulation
         }
 
         /// <summary>
-        /// Continuous piecewise-linear Reputation XP -> Standing Yield multiplier (1.00x .. 1.20x).
+        /// Continuous piecewise-linear Reputation XP -> Standing Yield multiplier (1.00x .. 1.12x).
         /// </summary>
         public static float EvaluateReputationYieldMultiplier(int xp)
         {
             int c = xp < 0 ? 0 : (xp > 1000 ? 1000 : xp);
-            if (c <= 100) return 1.000f + (c / 100f) * 0.040f;
-            if (c <= 350) return 1.040f + ((c - 100) / 250f) * 0.055f;
-            if (c <= 800) return 1.095f + ((c - 350) / 450f) * 0.065f;
-            return 1.160f + ((c - 800) / 200f) * 0.040f;
+            if (c <= 100) return 1.000f + (c / 100f) * 0.025f;
+            if (c <= 350) return 1.025f + ((c - 100) / 250f) * 0.035f;
+            if (c <= 800) return 1.060f + ((c - 350) / 450f) * 0.035f;
+            return 1.095f + ((c - 800) / 200f) * 0.025f;
         }
 
         /// <summary>
-        /// Deterministic multi-harmonic Solar-System macro wave per Hosting Path (~0.76x .. ~1.24x base).
+        /// Deterministic multi-harmonic Solar-System macro wave per Hosting Path (~0.81x .. ~1.19x base).
         /// </summary>
         public static float EvaluateBaseMarketWave(MsrHostingPathKind path, double calendarSeconds, int worldSeed)
         {
@@ -224,9 +236,9 @@ namespace ModularServerRack.Simulation
             double seedPhase1 = Hash01(worldSeed, 101 + pIdx * 13) * TwoPi;
             double seedPhase2 = Hash01(worldSeed, 311 + pIdx * 29) * TwoPi;
 
-            double solar = 0.07 * Math.Sin(TwoPi * days / 22.0 + seedPhase0);
-            double sectorPrimary = 0.12 * Math.Sin(TwoPi * days / (9.5 + 1.4 * pIdx) + seedPhase1);
-            double sectorHarmonic = 0.05 * Math.Sin(TwoPi * days / (4.3 + 0.6 * pIdx) + seedPhase2);
+            double solar = 0.055 * Math.Sin(TwoPi * days / 22.0 + seedPhase0);
+            double sectorPrimary = 0.095 * Math.Sin(TwoPi * days / (9.5 + 1.4 * pIdx) + seedPhase1);
+            double sectorHarmonic = 0.040 * Math.Sin(TwoPi * days / (4.3 + 0.6 * pIdx) + seedPhase2);
 
             return Clamp((float)(1.0 + solar + sectorPrimary + sectorHarmonic), MinMarketMultiplier, MaxMarketMultiplier);
         }
@@ -294,7 +306,7 @@ namespace ModularServerRack.Simulation
         }
 
         /// <summary>
-        /// Computes the +15% Term Completion Bonus awarded upon maturing with SlaHealth >= 80%.
+        /// Computes the +8% Term Completion Bonus awarded upon maturing with SlaHealth >= 80%.
         /// </summary>
         public static int ComputeTermCompletionBonus(
             int payoutPerCycle,
@@ -308,13 +320,14 @@ namespace ModularServerRack.Simulation
                 return 0;
 
             double hours = ClampTermDays(termDays) * (ContractDaySeconds / 3600.0);
-            double effHourly = payoutPerCycle * Math.Max(0.50f, lockedMarketMult) * Math.Max(1.00f, repYieldMult) * Math.Max(0f, payoutMult);
-            double bonus = effHourly * hours * 0.15;
+            double combinedRate = CombineRateMultipliers(lockedMarketMult, repYieldMult);
+            double effHourly = payoutPerCycle * combinedRate * Math.Max(0f, payoutMult);
+            double bonus = effHourly * hours * 0.08;
             return Math.Max(10, (int)Math.Round(bonus, MidpointRounding.AwayFromZero));
         }
 
         /// <summary>
-        /// Computes the +5% Clean Statement SLA Dividend &amp; Standing XP for >= 95% statement uptime.
+        /// Computes the +3% Clean Statement SLA Dividend &amp; Standing XP for >= 95% statement uptime.
         /// </summary>
         public static int ComputeCleanStatementDividend(long accruedCr, MsrBillingCadence cadence, out int bonusXp)
         {
@@ -329,7 +342,7 @@ namespace ModularServerRack.Simulation
             if (accruedCr <= 0L)
                 return 0;
 
-            return Math.Max(5, (int)Math.Round(accruedCr * 0.05, MidpointRounding.AwayFromZero));
+            return Math.Max(5, (int)Math.Round(accruedCr * 0.03, MidpointRounding.AwayFromZero));
         }
 
         /// <summary>

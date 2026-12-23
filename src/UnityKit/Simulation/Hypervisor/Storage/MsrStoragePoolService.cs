@@ -88,10 +88,7 @@ namespace ModularServerRack.Simulation
             {
                 case MsrStoragePoolOp.SetPoolTopology:
                 {
-                    bool ok = MsrStorageRebuildService.TrySetPoolVdevTopology(scopeId, cleanGroup, cleanPool, vdevMode, out feedback);
-                    if (ok)
-                        MsrStorageDrsEngine.NudgeSweep(2.5f);
-                    return ok;
+                    return MsrStorageRebuildService.TrySetPoolVdevTopology(scopeId, cleanGroup, cleanPool, vdevMode, out feedback);
                 }
 
                 case MsrStoragePoolOp.UpsertPoolPolicy:
@@ -156,7 +153,6 @@ namespace ModularServerRack.Simulation
                                 MsrStorageCommandService.TryReinitializeFaultedVdev(srv, out _);
                         }
                     }
-                    MsrStorageDrsEngine.NudgeSweep(2.5f);
                     MsrHypervisorContext.StateRevision++;
                     MsrHypervisorContext.RequestImmediateNetworkSync();
                     string topoLbl = MsrStorageArrayMath.FormatRaidModeShort(vdevMode);
@@ -227,7 +223,6 @@ namespace ModularServerRack.Simulation
                             : $"Cannot move {blockedByData} VDEV(s) to '{dispPool}': they hold data — Drain / Evacuate them to their current zpool first.";
                         return false;
                     }
-                    MsrStorageDrsEngine.NudgeSweep(2.5f);
                     MsrHypervisorContext.StateRevision++;
                     MsrHypervisorContext.RequestImmediateNetworkSync();
                     string skipPart = blockedByData > 0 ? $" ({blockedByData} skipped — hold data, Drain/Evacuate first)" : string.Empty;
@@ -274,7 +269,6 @@ namespace ModularServerRack.Simulation
                     bool ok = MsrHypervisorContext.DeleteStoragePool(scopeId, cleanGroup, cleanPool);
                     if (ok)
                     {
-                        MsrStorageDrsEngine.NudgeSweep(2.5f);
                         MsrHypervisorContext.RequestImmediateNetworkSync();
                         feedback = $"Dissolved zpool '{cleanPool}' — empty VDEVs returned to Default zpool.";
                     }
@@ -316,8 +310,6 @@ namespace ModularServerRack.Simulation
                         if (!string.IsNullOrEmpty(msg))
                             lastMsg = msg;
                     }
-                    if (okCnt > 0)
-                        MsrStorageDrsEngine.NudgeSweep(2.5f);
                     feedback = okCnt > 1
                         ? $"Reinitialized {okCnt} faulted VDEV(s)."
                         : (!string.IsNullOrEmpty(lastMsg) ? lastMsg : "No faulted VDEV could be reinitialized.");
@@ -326,10 +318,7 @@ namespace ModularServerRack.Simulation
 
                 case MsrStoragePoolOp.DrainPoolToPool:
                 {
-                    bool ok = MsrStoragePoolMigrationService.TryDrainStoragePoolToPool(scopeId, cleanGroup, poolName, destPoolName, out feedback);
-                    if (ok)
-                        MsrStorageDrsEngine.NudgeSweep(3.5f);
-                    return ok;
+                    return MsrStoragePoolMigrationService.TryDrainStoragePoolToPool(scopeId, cleanGroup, poolName, destPoolName, out feedback);
                 }
 
                 case MsrStoragePoolOp.ConfigureReplication:
@@ -464,7 +453,6 @@ namespace ModularServerRack.Simulation
                         return false;
                     }
 
-                    MsrStorageDrsEngine.NudgeSweep(2.5f);
                     MsrHypervisorContext.StateRevision++;
                     MsrHypervisorContext.RequestImmediateNetworkSync();
 

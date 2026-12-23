@@ -195,10 +195,11 @@ namespace ModularServerRack.Simulation
 
             long sanTicks = 0L, xferTicks = 0L, vmSlaTicks = 0L, rdTicks = 0L;
 
-            // 2b. Evaluate hardware RAID geometry -> reconcile LUNs & LiveUsedTb -> step Hot Spares/rebuilds
+            // 2b. Evaluate hardware RAID geometry -> reconcile LUNs & LiveUsedTb -> flush OpenZFS TXGs -> step Hot Spares/rebuilds
             long tSanArr = profOn ? Stopwatch.GetTimestamp() : 0L;
-            MsrStorageArrayService.EvaluateArrayGeometryAndHealth(buckets);
+            MsrStorageArrayService.EvaluateArrayGeometryAndHealth(buckets, dt);
             MsrStorageVolumeReconciler.ReconcileAllVolumes(buckets, _contractsByBucket, dt);
+            MsrStorageVolumeReconciler.StepAllVdevTxgFlushes(buckets, dt);
             MsrStorageArrayService.StepArraySparesAndRebuilds(buckets, dt);
             if (profOn) sanTicks += Stopwatch.GetTimestamp() - tSanArr;
 

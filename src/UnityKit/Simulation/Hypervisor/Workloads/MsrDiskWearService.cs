@@ -93,19 +93,28 @@ namespace ModularServerRack.Simulation
             return false;
         }
 
+        private static readonly float[] _wearWriteWeightsScratch = new float[MsrStoragePlacementMath.MaxPoolStripeWidth];
+
         /// <summary>
-        /// Zero-GC write wear routing for a contract's hosted LUN extents.
-        /// Validates every extent against net.StorageByGroup[c.GroupName] so disconnected servers never leak writes.
+        /// Zero-GC write wear routing for a contract's hosted LUN extents using OpenZFS headroom-bounded free-space
+        /// write weights (matching live write routing so wear, HA sync writes, and ZFS replication deltas land on
+        /// the exact shelves absorbing new writes!).
         /// </summary>
         public static void RecordContractWrittenGb(MsrActiveContract c, MsrNetworkBucket net, float writtenGb, float dt = 0.5f)
         {
-            if (c == null || net == null || writtenGb <= 0f) return;
-            RecordExtentListWrittenGb(c.VolumeExtents, net, c.GroupName, writtenGb, c.TotalLiveStorageTb * 1024f, dt);
+            if (c == null || net == null || writtenGb <= 0f || c.VolumeExtents == null || c.VolumeExtents.Count == 0)
+                return;
+            int active = MsrStorageVolumeReconciler.ComputeContractWriteWeightsForExtents(c, net, _wearWriteWeightsScratch);
+            float appendRatio = MsrWorkloadDirector.GetPathAppendRatio(c.Path, c.WorkloadPhase);
+            RecordExtentListWrittenGb(
+                c.VolumeExtents, net, c.GroupName, writtenGb, c.TotalLiveStorageTb * 1024f, dt,
+                appendRatio: appendRatio,
+                overrideWeights: active > 0 ? _wearWriteWeightsScratch : null);
         }
 
         public static void RecordExtentListWrittenGb(
             List<MsrVolumeExtent> extents, MsrNetworkBucket net, string expectedGroup, float writtenGb,
-            float totalLiveGb = 0f, float dt = 0.5f)
+            float totalLiveGb = 0f, float dt = 0.5f, float appendRatio = 0.50f, float[] overrideWeights = null)
         {
             if (extents == null || net == null || writtenGb <= 0f || extents.Count == 0) return;
             bool wearEnabled = GetEffectiveWearMultiplier() > 0f;
@@ -118,11 +127,14 @@ namespace ModularServerRack.Simulation
                     continue;
                 if (srcArr.Health == MsrArrayHealth.Offline) continue;
 
-                float shareGb = writtenGb * ext.ShareWeight;
+                float writeWeight = overrideWeights != null && i < overrideWeights.Length
+                    ? overrideWeights[i]
+                    : ext.ShareWeight;
+                float shareGb = writtenGb * writeWeight;
                 if (shareGb <= 0f) continue;
 
-                // Stage 2 ZFS Replication: accumulate pre-RAID logical dirty delta for Primary -> Replica snapshot stream
-                MsrStorageReplicationService.RecordLogicalPoolWriteGb(net.ScopeId, expectedGroup, srcArr.PoolName, shareGb);
+                // Stage 2 ZFS Replication: accumulate pre-RAID logical dirty delta scaled by workload AppendRatio
+                MsrStorageReplicationService.RecordLogicalPoolWriteGb(net.ScopeId, expectedGroup, srcArr.PoolName, shareGb, appendRatio);
 
                 // Stage 3 Multi-Host HA: synchronous 2x/3x replica writes + dirty tracking + East-West cross-rack LAN
                 if (ext.HasAnyReplica)

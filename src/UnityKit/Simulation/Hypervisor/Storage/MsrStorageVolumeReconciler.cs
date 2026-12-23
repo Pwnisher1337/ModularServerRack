@@ -9,6 +9,12 @@ namespace ModularServerRack.Simulation
     /// </summary>
     internal static class MsrStorageVolumeReconciler
     {
+        private static readonly float[] _rwFreePhysScratch = new float[MsrStoragePlacementMath.MaxPoolStripeWidth];
+        private static readonly float[] _rwEffIoScratch    = new float[MsrStoragePlacementMath.MaxPoolStripeWidth];
+        private static readonly bool[]  _rwActiveScratch   = new bool[MsrStoragePlacementMath.MaxPoolStripeWidth];
+        private static readonly float[] _rwWeightsScratch  = new float[MsrStoragePlacementMath.MaxPoolStripeWidth];
+        private static readonly MsrStorageArrayState[] _rwArraysScratch = new MsrStorageArrayState[MsrStoragePlacementMath.MaxPoolStripeWidth];
+        private static readonly Func<long, bool> _isFencedPredicate = MsrStorageVolumeScheduler.IsStorageFencedForMaintenance;
         /// <summary>
         /// Reconciles every contract LUN, MigrationDestExtent, and R&amp;D Lab RVOL across all network buckets,
         /// updates per-server AllocatedTb/LiveUsedTb/IsSanFull/IsSanHigh, and handles v0.9.0 auto-binding &amp;
@@ -134,7 +140,8 @@ namespace ModularServerRack.Simulation
                         scopeId: net.ScopeId,
                         groupName: c.GroupName,
                         preferredPoolName: c.PreferredStoragePool,
-                        estIoGbps: Math.Max(0.25f, c.TotalStorageIoGbps));
+                        estIoGbps: Math.Max(0.25f, c.TotalStorageIoGbps),
+                        placementSeed: c.ContractId);
                 }
                 return;
             }
@@ -417,7 +424,8 @@ namespace ModularServerRack.Simulation
                         scopeId: dstNet.ScopeId,
                         groupName: c.MigratingToGroup,
                         preferredPoolName: c.MigratingToPool,
-                        estIoGbps: Math.Max(0.25f, c.TotalStorageIoGbps));
+                        estIoGbps: Math.Max(0.25f, c.TotalStorageIoGbps),
+                        placementSeed: c.ContractId);
                 }
                 if (c.MigrationDestExtents.Count == 0)
                     return;
@@ -755,28 +763,345 @@ namespace ModularServerRack.Simulation
                 effectiveSanIoCapGBps = minWeightedCap;
         }
 
-        public static void AddContractLiveIoToExtents(MsrActiveContract c, MsrNetworkBucket net, float ioGbps)
+        /// <summary>
+        /// Step 2b (right after ReconcileAllVolumes): advances byte-conserving, knee-safe OpenZFS TXG commit flushes
+        /// on every online VDEV so ActiveTxgFlushGBps is already accounted inside LiveWriteIoGbps &amp; LiveIoGbps
+        /// for Pass 1D (ArraySanIoDelayMs), Pass C (R&amp;D), Pass D scavengers, and Step D power/UI. Zero-GC.
+        /// </summary>
+        public static void StepAllVdevTxgFlushes(List<MsrNetworkBucket> buckets, float dt)
         {
-            if (c == null || net == null || ioGbps <= 0.0001f) return;
+            if (buckets == null || dt <= 0f) return;
+
+            for (int b = 0; b < buckets.Count; b++)
+            {
+                MsrNetworkBucket net = buckets[b];
+                if (net == null) continue;
+                foreach (var kv in net.StorageByGroup)
+                {
+                    var slist = kv.Value;
+                    if (slist == null) continue;
+                    for (int i = 0; i < slist.Count; i++)
+                    {
+                        if (!(slist[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                        MsrStorageArrayState arr = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                        if (arr == null || !arr.IsOnlineThisTick || arr.Health == MsrArrayHealth.Offline || arr.EffectiveIoGbps <= 0.01f)
+                            continue;
+
+                        MsrStoragePlacementMath.StepSingleVdevTxgFlush(arr, dt);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Computes OpenZFS headroom-bounded free-space write weights across a contract's reachable extents. Zero-GC.
+        /// </summary>
+        internal static int ComputeContractWriteWeightsForExtents(
+            MsrActiveContract c,
+            MsrNetworkBucket net,
+            float[] dstWeights,
+            MsrStorageArrayState[] dstArrays = null)
+        {
+            if (c == null || net == null || c.VolumeExtents == null || c.VolumeExtents.Count == 0 || dstWeights == null)
+                return 0;
+
+            int count = Math.Min(c.VolumeExtents.Count, Math.Min(dstWeights.Length, MsrStoragePlacementMath.MaxPoolStripeWidth));
+            for (int i = 0; i < count; i++)
+            {
+                MsrVolumeExtent ext = c.VolumeExtents[i];
+                if (!ext.NeedsResync &&
+                    MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr) &&
+                    arr.Health != MsrArrayHealth.Offline && arr.Health != MsrArrayHealth.Empty && arr.UsableTb > 0.01f)
+                {
+                    _rwActiveScratch[i] = true;
+                    _rwFreePhysScratch[i] = Math.Max(0.05f, arr.UsableTb - (arr.LiveUsedTb + arr.PendingIncomingLiveTb));
+                    _rwEffIoScratch[i] = Math.Max(0.5f, arr.EffectiveIoGbps);
+                    if (dstArrays != null && i < dstArrays.Length) dstArrays[i] = arr;
+                }
+                else
+                {
+                    _rwActiveScratch[i] = false;
+                    _rwFreePhysScratch[i] = 0f;
+                    _rwEffIoScratch[i] = 0f;
+                    if (dstArrays != null && i < dstArrays.Length) dstArrays[i] = null;
+                }
+            }
+
+            return MsrStoragePlacementMath.ComputeHeadroomBoundedWriteWeights(
+                _rwFreePhysScratch, _rwEffIoScratch, _rwActiveScratch, count, dstWeights, maxSingleWeight: 0.65f);
+        }
+
+        /// <summary>
+        /// Routes split Read (by cold ShareWeight) and Write (by headroom-bounded free-space weight, 65% streaming + 35% TXG buffer)
+        /// across a contract's extents so reads hit where blocks live while new writes flow onto free VDEVs. Zero-GC.
+        /// </summary>
+        public static void AddContractLiveReadWriteIoToExtents(
+            MsrActiveContract c,
+            MsrNetworkBucket net,
+            float readGBps,
+            float writeGBps,
+            float dt)
+        {
+            if (c == null || net == null || c.VolumeExtents == null || c.VolumeExtents.Count == 0) return;
+            if (readGBps <= 0.0001f && writeGBps <= 0.0001f) return;
+
+            int count = Math.Min(c.VolumeExtents.Count, MsrStoragePlacementMath.MaxPoolStripeWidth);
+
+            // 1. Reads follow historical block residency (ext.ShareWeight)
+            if (readGBps > 0.0001f)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    MsrVolumeExtent ext = c.VolumeExtents[i];
+                    if (ext.NeedsResync) continue;
+                    if (MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr))
+                    {
+                        float r = readGBps * ext.ShareWeight;
+                        arr.LiveReadIoGbps += r;
+                        arr.LiveIoGbps += r;
+                    }
+                }
+            }
+
+            // 2. Writes follow OpenZFS headroom-bounded free-space weights (65% immediate stream + 35% TXG dirty buffer)
+            if (writeGBps > 0.0001f)
+            {
+                int active = ComputeContractWriteWeightsForExtents(c, net, _rwWeightsScratch, _rwArraysScratch);
+                if (active > 0)
+                {
+                    float safeDt = dt > 0f ? dt : 0.5f;
+                    for (int i = 0; i < count; i++)
+                    {
+                        MsrStorageArrayState arr = _rwArraysScratch[i];
+                        float wWeight = _rwWeightsScratch[i];
+                        if (arr == null || wWeight <= 0.00001f) continue;
+
+                        float wShare = writeGBps * wWeight;
+                        float immediateStream = wShare * 0.65f;
+                        float txgDirtyGb = wShare * 0.35f * safeDt;
+                        arr.LiveWriteIoGbps += immediateStream;
+                        arr.LiveIoGbps += immediateStream;
+                        arr.PendingTxgDirtyGb += txgDirtyGb;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Organic zero-churn OpenZFS empty-VDEV catch-up on newly written contract blocks (<paramref name="deltaLiveTb"/> &gt; 0):
+        /// optionally appends an empty (&lt;10% full) unfenced healthy VDEV in the same zpool up to natural stripe width
+        /// (with full JBOD BayMask &amp; Stage 3 HA RF=2/RF=3 safety and 0 fake heal storms), then updates ShareWeights
+        /// strictly conserving cold blocks on existing VDEVs. Zero-GC in steady state.
+        /// </summary>
+        public static void TryApplyOrganicEmptyVdevGrowth(
+            MsrActiveContract c,
+            MsrNetworkBucket net,
+            float oldTotalLiveTb,
+            float deltaLiveTb,
+            float effThin)
+        {
+            if (c == null || net == null || deltaLiveTb <= 0.0005f || c.VolumeExtents == null || c.VolumeExtents.Count == 0)
+                return;
+
+            // Skip while any extent is migrating or awaiting resync
+            float sumBoundFill = 0f;
+            int boundCount = 0;
+            string poolKey = null;
             for (int i = 0; i < c.VolumeExtents.Count; i++)
             {
                 MsrVolumeExtent ext = c.VolumeExtents[i];
+                if (ext.IsMoving || ext.NeedsResync) return;
+                if (!MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr))
+                    return;
+                if (poolKey == null)
+                    poolKey = MsrStorageVolumeScheduler.NormalizePoolKey(arr.PoolName);
+                if (arr.UsableTb > 0.01f)
+                {
+                    sumBoundFill += arr.LiveUsedTb / arr.UsableTb;
+                    boundCount++;
+                }
+            }
+            if (boundCount == 0 || poolKey == null) return;
+
+            float avgBoundFill = sumBoundFill / boundCount;
+
+            // Check if an empty (<10% full) healthy unfenced VDEV exists in the same zpool while current extents exceed 25% fill
+            if (avgBoundFill > 0.25f &&
+                c.VolumeExtents.Count < MsrStoragePlacementMath.MaxPoolStripeWidth &&
+                net.StorageByGroup.TryGetValue(c.GroupName, out var grpStorage) && grpStorage != null && grpStorage.Count > c.VolumeExtents.Count)
+            {
+                MsrStorageVolumeScheduler.PoolArraysScratch.Clear();
+                float sumPoolIo = 0f;
+                for (int i = 0; i < grpStorage.Count; i++)
+                {
+                    if (!(grpStorage[i] is MsrStorageServer srv) || srv.IsBeingDestroyed) continue;
+                    if (MsrStorageVolumeScheduler.IsStorageFencedForMaintenance(srv.ReferenceId)) continue;
+                    MsrStorageArrayState a = MsrHypervisorContext.GetStorageArrayState(srv.ReferenceId);
+                    if (a == null || !a.IsOnlineThisTick || a.Health == MsrArrayHealth.Offline || a.Health == MsrArrayHealth.Empty || a.UsableTb <= 0.01f || a.IsSanFull)
+                        continue;
+                    if (!string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(a.PoolName), poolKey, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    MsrStorageVolumeScheduler.PoolArraysScratch.Add(a);
+                    sumPoolIo += a.EffectiveIoGbps;
+                }
+
+                int poolCount = MsrStorageVolumeScheduler.PoolArraysScratch.Count;
+                float avgPoolIo = poolCount > 0 ? (sumPoolIo / poolCount) : 8.0f;
+                int naturalWidth = MsrStoragePlacementMath.ComputeNaturalStripeWidth(
+                    c.TotalStorageTb, Math.Max(0.25f, c.TotalStorageIoGbps), poolCount, avgPoolIo);
+
+                if (c.VolumeExtents.Count < naturalWidth)
+                {
+                    MsrStorageArrayState emptiest = null;
+                    float lowestFill = 0.10f; // Must be < 10% full to qualify as a fresh/empty VDEV
+                    for (int i = 0; i < poolCount; i++)
+                    {
+                        MsrStorageArrayState cand = MsrStorageVolumeScheduler.PoolArraysScratch[i];
+                        if (cand.HasMovingVolume) continue;
+                        float fill = (cand.LiveUsedTb + cand.PendingIncomingLiveTb) / Math.Max(0.01f, cand.UsableTb);
+                        if (fill >= lowestFill) continue;
+
+                        bool alreadyUsed = false;
+                        for (int ei = 0; ei < c.VolumeExtents.Count; ei++)
+                        {
+                            MsrVolumeExtent ex = c.VolumeExtents[ei];
+                            if (ex.StorageRefId == cand.StorageRefId ||
+                                ex.Replica1StorageRefId == cand.StorageRefId ||
+                                ex.Replica2StorageRefId == cand.StorageRefId)
+                            {
+                                alreadyUsed = true;
+                                break;
+                            }
+                        }
+                        if (alreadyUsed) continue;
+
+                        lowestFill = fill;
+                        emptiest = cand;
+                    }
+
+                    if (emptiest != null)
+                    {
+                        // JBOD safety: ensure valid active BayMask before appending
+                        byte newBayMask = emptiest.Mode == MsrRaidMode.Jbod
+                            ? MsrStorageVolumeScheduler.SelectJbodBayMask(emptiest, Math.Max(0.25f, deltaLiveTb), effThin)
+                            : (byte)0xFF;
+
+                        if (newBayMask != 0)
+                        {
+                            // Stage 3 Multi-Host HA safety: bind RF-1 distinct replica peers with DirtyGb = 0f (0 fake 20 GB heal storms!)
+                            MsrStoragePoolRedundancyMode redMode = MsrHypervisorContext.GetStoragePoolRedundancyMode(net.ScopeId, c.GroupName, poolKey);
+                            int rf = MsrStorageHaMirrorMath.GetReplicationFactor(redMode);
+                            MsrStorageArrayState peer1 = null;
+                            MsrStorageArrayState peer2 = null;
+                            byte peer1Mask = 0xFF;
+                            byte peer2Mask = 0xFF;
+                            bool haReady = true;
+
+                            if (rf >= 2)
+                            {
+                                peer1 = MsrStorageHaMirrorMath.PickBestReplicaPeer(
+                                    MsrStorageVolumeScheduler.PoolArraysScratch, net.StorageFaultDomains,
+                                    emptiest.StorageRefId, 0L, Math.Max(0.05f, deltaLiveTb), _isFencedPredicate, 0L);
+                                if (peer1 == null) haReady = false;
+                                else if (peer1.Mode == MsrRaidMode.Jbod)
+                                {
+                                    peer1Mask = MsrStorageVolumeScheduler.SelectJbodBayMask(peer1, Math.Max(0.25f, deltaLiveTb), effThin);
+                                    if (peer1Mask == 0) haReady = false;
+                                }
+                            }
+                            if (haReady && rf >= 3)
+                            {
+                                peer2 = MsrStorageHaMirrorMath.PickBestReplicaPeer(
+                                    MsrStorageVolumeScheduler.PoolArraysScratch, net.StorageFaultDomains,
+                                    emptiest.StorageRefId, peer1.StorageRefId, Math.Max(0.05f, deltaLiveTb), _isFencedPredicate, 0L);
+                                if (peer2 == null) haReady = false;
+                                else if (peer2.Mode == MsrRaidMode.Jbod)
+                                {
+                                    peer2Mask = MsrStorageVolumeScheduler.SelectJbodBayMask(peer2, Math.Max(0.25f, deltaLiveTb), effThin);
+                                    if (peer2Mask == 0) haReady = false;
+                                }
+                            }
+
+                            if (haReady)
+                            {
+                                c.VolumeExtents.Add(new MsrVolumeExtent
+                                {
+                                    StorageRefId = emptiest.StorageRefId,
+                                    BayMask = newBayMask,
+                                    ShareWeight = 0f,
+                                    Replica1StorageRefId = peer1 != null ? peer1.StorageRefId : 0L,
+                                    Replica1BayMask = peer1Mask,
+                                    Replica1DirtyGb = 0f,
+                                    Replica2StorageRefId = peer2 != null ? peer2.StorageRefId : 0L,
+                                    Replica2BayMask = peer2Mask,
+                                    Replica2DirtyGb = 0f,
+                                    ReplicaFlags = 0
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Apply cold-block-conserving growth across all extents using headroom-bounded write weights
+            int active = ComputeContractWriteWeightsForExtents(c, net, _rwWeightsScratch, _rwArraysScratch);
+            if (active <= 0) return;
+
+            MsrStoragePlacementMath.ApplyColdBlockConservingGrowth(c.VolumeExtents, oldTotalLiveTb, deltaLiveTb, _rwWeightsScratch);
+
+            // Immediately account deltaLiveTb on each absorbing array (and its HA peers) so subsequent contracts in the same tick see fresh headroom
+            int count = Math.Min(c.VolumeExtents.Count, MsrStoragePlacementMath.MaxPoolStripeWidth);
+            for (int i = 0; i < count; i++)
+            {
+                MsrStorageArrayState arr = _rwArraysScratch[i];
+                float w = _rwWeightsScratch[i];
+                if (arr == null || w <= 0.00001f) continue;
+                float addTb = deltaLiveTb * w;
+                arr.LiveUsedTb += addTb;
+
+                MsrVolumeExtent ext = c.VolumeExtents[i];
+                if (ext.Replica1StorageRefId != 0L && ext.Replica1DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                    MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.Replica1StorageRefId, out MsrStorageArrayState r1Arr))
+                    r1Arr.LiveUsedTb += addTb;
+                if (ext.Replica2StorageRefId != 0L && ext.Replica2DirtyGb <= MsrStorageHaMirrorMath.SyncDirtyEpsilonGb &&
+                    MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.Replica2StorageRefId, out MsrStorageArrayState r2Arr))
+                    r2Arr.LiveUsedTb += addTb;
+            }
+        }
+
+        public static void AddContractLiveIoToExtents(MsrActiveContract c, MsrNetworkBucket net, float ioGbps)
+        {
+            if (c == null || net == null || ioGbps <= 0.0001f) return;
+            AddContractLiveReadWriteIoToExtents(c, net, ioGbps * 0.55f, ioGbps * 0.45f, 0.5f);
+        }
+
+        public static void AddExtentListLiveReadWriteIo(
+            List<MsrVolumeExtent> extents,
+            MsrNetworkBucket net,
+            string expectedGroup,
+            float readGBps,
+            float writeGBps)
+        {
+            if (extents == null || net == null || (readGBps <= 0.0001f && writeGBps <= 0.0001f)) return;
+            for (int i = 0; i < extents.Count; i++)
+            {
+                MsrVolumeExtent ext = extents[i];
                 if (ext.NeedsResync) continue;
-                if (MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, c.GroupName, ext.StorageRefId, out MsrStorageArrayState arr))
-                    arr.LiveIoGbps += ioGbps * ext.ShareWeight;
+                if (MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, expectedGroup, ext.StorageRefId, out MsrStorageArrayState arr))
+                {
+                    float r = readGBps * ext.ShareWeight;
+                    float w = writeGBps * ext.ShareWeight;
+                    arr.LiveReadIoGbps += r;
+                    arr.LiveWriteIoGbps += w;
+                    arr.LiveIoGbps += (r + w);
+                }
             }
         }
 
         public static void AddExtentListLiveIo(List<MsrVolumeExtent> extents, MsrNetworkBucket net, string expectedGroup, float ioGbps)
         {
             if (extents == null || net == null || ioGbps <= 0.0001f) return;
-            for (int i = 0; i < extents.Count; i++)
-            {
-                MsrVolumeExtent ext = extents[i];
-                if (ext.NeedsResync) continue;
-                if (MsrStorageVolumeScheduler.IsStorageReachableInGroup(net, expectedGroup, ext.StorageRefId, out MsrStorageArrayState arr))
-                    arr.LiveIoGbps += ioGbps * ext.ShareWeight;
-            }
+            AddExtentListLiveReadWriteIo(extents, net, expectedGroup, ioGbps * 0.50f, ioGbps * 0.50f);
         }
     }
 }

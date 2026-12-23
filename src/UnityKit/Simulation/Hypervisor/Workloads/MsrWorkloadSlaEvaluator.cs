@@ -442,13 +442,34 @@ namespace ModularServerRack.Simulation
                     extSanFull = net.SanFullGroups.Contains(c.GroupName);
                 }
                 bool groupSanFull = hasBoundExtents ? extSanFull : net.SanFullGroups.Contains(c.GroupName);
+                float grpPhysTb = net.StorageTbByGroup.TryGetValue(c.GroupName, out float gpt) ? gpt : 0f;
+                bool storageQuiescedMaint = hasBoundExtents && MsrStorageVolumeScheduler.IsContractQuiescedOnMaintenanceStorage(c);
+                bool awaitingFailoverOrCutover = c.AwaitingReplicaFailover || c.ReplicaFailoverCutoverRemainingSec > 0.01f;
+                bool storageOk = !awaitingFailoverOrCutover && (c.TotalStorageTb <= 0.01f || storageQuiescedMaint ||
+                    (hasBoundExtents ? (!extNeedsResync && !extOfflineUnreachable && extIoCapGBps > 0.001f) : grpPhysTb > 0.01f));
+
+                float contractFill01 = c.TotalStorageTb > 0.01f ? Mathf.Clamp01(c.TotalLiveStorageTb / c.TotalStorageTb) : 0.50f;
+                MsrWorkloadDirector.StepContract(
+                    c, dt, timeOfDay01, MsrGlobalMarketEngine.WorldCalendarSeconds, contractFill01,
+                    emergencyCompaction: groupSanFull);
+
                 bool sanDedupUnlocked = MsrResearchEngine.IsUnlocked(MsrResearchNodeId.SanDedupT2);
+                bool blockDiskGrowth = groupSanFull || !storageOk || storageQuiescedMaint;
                 MsrLivingVmSim.StepContractAndVmStorage(
                     c, dt, MsrHypervisorContext.SimClockSeconds,
-                    diurnalMult: effectiveWaveMult, blockDiskGrowth: groupSanFull, emergencyCompaction: groupSanFull,
+                    diurnalMult: effectiveWaveMult, blockDiskGrowth: blockDiskGrowth, emergencyCompaction: groupSanFull,
                     out float extraCompactionIo,
+                    out float contractDeltaLiveTb,
                     diskGrowthMult: sanDedupUnlocked ? 0.88f : 1.0f,
                     compactionSpeedMult: sanDedupUnlocked ? 1.25f : 1.0f);
+
+                if (hasBoundExtents && !blockDiskGrowth && contractDeltaLiveTb > 0.0005f &&
+                    c.Phase != MsrContractPhase.Downloading && c.Phase != MsrContractPhase.Uploading && c.Phase != MsrContractPhase.Terminating)
+                {
+                    float effThin = MsrHypervisorContext.NormalizeSanThinRatio(MsrHypervisorContext.GetGroupSanThinRatio(net.ScopeId, c.GroupName));
+                    MsrStorageVolumeReconciler.TryApplyOrganicEmptyVdevGrowth(
+                        c, net, Math.Max(0f, c.TotalLiveStorageTb - contractDeltaLiveTb), contractDeltaLiveTb, effThin);
+                }
 
                 if (c.BatchCheckpointBurstRemainingSec > 0f)
                     c.BatchCheckpointBurstRemainingSec = Math.Max(0f, c.BatchCheckpointBurstRemainingSec - dt);
@@ -460,6 +481,10 @@ namespace ModularServerRack.Simulation
                     c.LiveUsageIndex = 1f;
                     c.LiveRateCrHr = 0f;
                     c.LiveExtraStorageIoGbps = 0f;
+                    c.LiveExtraStorageReadGBps = 0f;
+                    c.LiveExtraStorageWriteGBps = 0f;
+                    c.TotalLiveReadGBps = 0f;
+                    c.TotalLiveWriteGBps = 0f;
                     c.WorstVmDelayMs = 0f;
                     c.GroupSanIoDelayMs = 0f;
                     for (int vi = 0; vi < c.Vms.Count; vi++)
@@ -517,26 +542,23 @@ namespace ModularServerRack.Simulation
                 if (effectiveContractWanDraw > 0.01f)
                     remainingWanGbps = Math.Max(0f, remainingWanGbps - effectiveContractWanDraw);
 
-                float grpPhysTb = net.StorageTbByGroup.TryGetValue(c.GroupName, out float gpt) ? gpt : 0f;
-                bool storageQuiescedMaint = hasBoundExtents && MsrStorageVolumeScheduler.IsContractQuiescedOnMaintenanceStorage(c);
-                bool awaitingFailoverOrCutover = c.AwaitingReplicaFailover || c.ReplicaFailoverCutoverRemainingSec > 0.01f;
-                bool storageOk = !awaitingFailoverOrCutover && (c.TotalStorageTb <= 0.01f || storageQuiescedMaint ||
-                    (hasBoundExtents ? (!extNeedsResync && !extOfflineUnreachable && extIoCapGBps > 0.001f) : grpPhysTb > 0.01f));
                 RecordContractSanUsage(c);
                 if (!storageOk || storageQuiescedMaint)
                 {
                     c.LiveExtraStorageIoGbps = 0f;
+                    c.LiveExtraStorageReadGBps = 0f;
+                    c.LiveExtraStorageWriteGBps = 0f;
                 }
                 else
                 {
-                    float totExtraIo = extraCompactionIo + (c.BatchCheckpointBurstRemainingSec > 0f ? Mathf.Clamp(c.TotalStorageTb * 0.025f, 0.8f, 3.5f) : 0f);
-                    if (totExtraIo > 0f)
+                    if (extraCompactionIo > 0f)
                     {
-                        net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float usedIo) ? usedIo : 0f) + totExtraIo;
-                        net.ActiveLanTrafficGBps += totExtraIo * (2.5f / 8f);
-                        MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, totExtraIo);
-                        if (!groupSanFull)
-                            MsrDiskWearService.RecordContractWrittenGb(c, net, totExtraIo * dt, dt);
+                        net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float usedIo) ? usedIo : 0f) + extraCompactionIo;
+                        net.ActiveLanTrafficGBps += extraCompactionIo * (2.5f / 8f);
+                        MsrStorageVolumeReconciler.AddContractLiveReadWriteIoToExtents(
+                            c, net, c.LiveExtraStorageReadGBps, c.LiveExtraStorageWriteGBps, dt);
+                        if (!groupSanFull && c.LiveExtraStorageWriteGBps > 0.0001f)
+                            MsrDiskWearService.RecordContractWrittenGb(c, net, c.LiveExtraStorageWriteGBps * dt, dt);
                     }
                 }
 
@@ -667,7 +689,7 @@ namespace ModularServerRack.Simulation
                             vm.IsCpuClockCapped = false;
                             vm.IsGpuClockCapped = false;
                             float drainAct = Mathf.Max(dDuty, vm.LiveGpuDuty);
-                            vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, vmCls, MsrHypervisorContext.SimClockSeconds, drainAct, diurnalMult);
+                            vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, vmCls, MsrHypervisorContext.SimClockSeconds, drainAct, diurnalMult, dt);
                             MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, vmCls, MsrHypervisorContext.SimClockSeconds, drainAct, wanAvailScale, diurnalMult);
 
                             if (vm.IsHoldingPoolResources)
@@ -689,9 +711,10 @@ namespace ModularServerRack.Simulation
                             }
                             net.StorageActiveIoByGroup[c.GroupName] =
                                 (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float sIo) ? sIo : 0f) + vm.LiveStorageIoGbps;
-                            MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, vm.LiveStorageIoGbps);
-                            MsrDiskWearService.RecordContractWrittenGb(
-                                c, net, vm.LiveStorageIoGbps * MsrStorageArrayMath.GetOperationalWriteFraction(c.Path, c.Mode, vmCls) * dt, dt);
+                            MsrStorageVolumeReconciler.AddContractLiveReadWriteIoToExtents(
+                                c, net, vm.LiveStorageReadGBps, vm.LiveStorageWriteGBps, dt);
+                            if (vm.LiveStorageWriteGBps > 0.0001f)
+                                MsrDiskWearService.RecordContractWrittenGb(c, net, vm.LiveStorageWriteGBps * dt, dt);
                             net.ActiveWanTrafficGBps += vm.LiveWanGbps / 8f;
                             net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
 
@@ -938,7 +961,8 @@ namespace ModularServerRack.Simulation
                 eval.BlackBoxOk = prep.BlackBoxOk;
                 eval.StorageOk = prep.StorageOk;
                 var hosts = prep.Hosts;
-                float contractTickIo = 0f;
+                float contractTickReadIo = 0f;
+                float contractTickWriteIo = 0f;
                 float contractTickWrittenGb = 0f;
 
                 for (int vi = 0; vi < prep.EligibleVms.Count; vi++)
@@ -1037,13 +1061,34 @@ namespace ModularServerRack.Simulation
                                 vm.IsCpuClockCapped = false;
                                 vm.IsGpuClockCapped = false;
                                 MsrVmClass pCls = MsrContractGenerator.GetEffectiveVmClass(vm);
-                                vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, pCls, simTimeSec, pDuty, eval.DiurnalMult);
-                                vm.LiveStorageIoGbps = Mathf.Max(vm.LiveStorageIoGbps, 0.65f);
+                                vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, pCls, simTimeSec, pDuty, eval.DiurnalMult, dt);
+                                if (!isFsck && !isHaBoot)
+                                {
+                                    // Template cloning writes new VM disk image onto SAN
+                                    if (vm.LiveStorageIoGbps < 0.65f)
+                                    {
+                                        vm.LiveStorageReadGBps = Math.Max(vm.LiveStorageReadGBps, 0.10f);
+                                        vm.LiveStorageWriteGBps = Math.Max(vm.LiveStorageWriteGBps, 0.55f);
+                                        vm.LiveStorageIoGbps = vm.LiveStorageReadGBps + vm.LiveStorageWriteGBps;
+                                    }
+                                    else
+                                    {
+                                        float totClone = vm.LiveStorageIoGbps;
+                                        vm.LiveStorageReadGBps = totClone * 0.15f;
+                                        vm.LiveStorageWriteGBps = totClone * 0.85f;
+                                    }
+                                }
+                                else if (vm.LiveStorageIoGbps < 0.65f)
+                                {
+                                    vm.LiveStorageReadGBps = Math.Max(vm.LiveStorageReadGBps, 0.45f);
+                                    vm.LiveStorageWriteGBps = Math.Max(vm.LiveStorageWriteGBps, 0.20f);
+                                    vm.LiveStorageIoGbps = vm.LiveStorageReadGBps + vm.LiveStorageWriteGBps;
+                                }
                                 MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, pCls, simTimeSec, pDuty, prep.WanScale, eval.DiurnalMult);
                                 vm.LiveLanGbps = Mathf.Max(vm.LiveLanGbps, 0.65f * 8f);
-                                contractTickIo += vm.LiveStorageIoGbps;
-                                float provWriteFrac = (!isFsck && !isHaBoot) ? 1.0f : MsrDiskWearService.OperationalWriteFraction;
-                                contractTickWrittenGb += vm.LiveStorageIoGbps * provWriteFrac * dt;
+                                contractTickReadIo += vm.LiveStorageReadGBps;
+                                contractTickWriteIo += vm.LiveStorageWriteGBps;
+                                contractTickWrittenGb += vm.LiveStorageWriteGBps * dt;
                                 net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
                                 chosen.AllocatedCustomerVcpu += vm.CpuCores;
                                 chosen.AllocatedCustomerVgpu += vm.GpuCores;
@@ -1130,11 +1175,12 @@ namespace ModularServerRack.Simulation
                     // Precompute active SAN I/O before Pass 1D Group SAN I/O Wait evaluation
                     MsrVmClass ioCls = MsrContractGenerator.GetEffectiveVmClass(vm);
                     float actIoDuty = Mathf.Max(vm.LiveCpuDuty, vm.LiveGpuDuty);
-                    vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, ioCls, simTimeSec, actIoDuty, eval.DiurnalMult);
+                    vm.LiveRamGb = MsrLivingVmSim.EvaluateLiveRamGb(c, vm, ioCls, simTimeSec, actIoDuty, eval.DiurnalMult, dt);
                     MsrLivingVmSim.EvaluateVmNetworkTraffic(c, vm, ioCls, simTimeSec, actIoDuty, prep.WanScale, eval.DiurnalMult);
-                    contractTickIo += vm.LiveStorageIoGbps;
-                    if (!eval.SanFull)
-                        contractTickWrittenGb += vm.LiveStorageIoGbps * MsrStorageArrayMath.GetOperationalWriteFraction(c.Path, c.Mode, ioCls) * dt;
+                    contractTickReadIo += vm.LiveStorageReadGBps;
+                    contractTickWriteIo += vm.LiveStorageWriteGBps;
+                    if (!eval.SanFull && vm.LiveStorageWriteGBps > 0.0001f)
+                        contractTickWrittenGb += vm.LiveStorageWriteGBps * dt;
 
                     PlacedVmEval ve = _vmEvalPool.Count > 0 ? _vmEvalPool.Pop() : new PlacedVmEval();
                     ve.Vm = vm;
@@ -1145,11 +1191,12 @@ namespace ModularServerRack.Simulation
                     eval.OperationalVms.Add(ve);
                 }
 
+                float contractTickIo = contractTickReadIo + contractTickWriteIo;
                 if (contractTickIo > 0f)
                 {
                     net.StorageActiveIoByGroup[c.GroupName] =
                         (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curOpIo) ? curOpIo : 0f) + contractTickIo;
-                    MsrStorageVolumeReconciler.AddContractLiveIoToExtents(c, net, contractTickIo);
+                    MsrStorageVolumeReconciler.AddContractLiveReadWriteIoToExtents(c, net, contractTickReadIo, contractTickWriteIo, dt);
                 }
                 if (contractTickWrittenGb > 0f)
                     MsrDiskWearService.RecordContractWrittenGb(c, net, contractTickWrittenGb, dt);
@@ -1159,6 +1206,18 @@ namespace ModularServerRack.Simulation
                     for (int fi = 0; fi < prep.FinishedShutdowns.Count; fi++)
                         c.Vms.Remove(prep.FinishedShutdowns[fi]);
                 }
+
+                // Recompute exact contract-level R/W aggregates after ZeroVmLiveTelemetry ran on offline/parked/queued VMs
+                float exactReadSum = c.LiveExtraStorageReadGBps;
+                float exactWriteSum = c.LiveExtraStorageWriteGBps;
+                for (int vi = 0; vi < c.Vms.Count; vi++)
+                {
+                    MsrVmInstance v = c.Vms[vi];
+                    exactReadSum += v.LiveStorageReadGBps;
+                    exactWriteSum += v.LiveStorageWriteGBps;
+                }
+                c.TotalLiveReadGBps = exactReadSum;
+                c.TotalLiveWriteGBps = exactWriteSum;
 
                 placedContracts.Add(eval);
             }
@@ -1245,7 +1304,18 @@ namespace ModularServerRack.Simulation
                 float demandMhz = groupDemandCpuMhz.TryGetValue(c.GroupName, out float dm) ? dm : 0f;
                 float demandPct = availMhz > 1f ? (demandMhz / availMhz) * 100f : 0f;
 
-                // Batch speed numerator evaluated from delivered MHz after Fair-Share & thermal scaling
+                // Stage B: Compute EWMA-smoothed SAN/HA-LAN iowait stall fraction BEFORE Batch speed & VM delivery!
+                float worstVmIoWaitFrac = 0f;
+                for (int vi = 0; vi < eval.OperationalVms.Count; vi++)
+                {
+                    MsrVmInstance vmW = eval.OperationalVms[vi].Vm;
+                    MsrVmClass wCls = MsrContractGenerator.GetEffectiveVmClass(vmW);
+                    vmW.LiveIoWaitFrac = MsrWorkloadDirector.StepVmIoWaitFrac(vmW.LiveIoWaitFrac, sanDelayMs, wCls, dt);
+                    if (vmW.LiveIoWaitFrac > worstVmIoWaitFrac)
+                        worstVmIoWaitFrac = vmW.LiveIoWaitFrac;
+                }
+
+                // Batch speed numerator evaluated from delivered MHz after Fair-Share, thermal scaling & SAN iowait stall
                 float batchDeliveredWorkerMhz = 0f;
                 if (c.Mode == MsrWorkloadMode.BatchJob)
                 {
@@ -1258,7 +1328,8 @@ namespace ModularServerRack.Simulation
                         {
                             float cShare = ve.Host != null ? ve.Host.CpuFairShare : 1f;
                             float gShare = ve.Host != null ? ve.Host.GpuFairShare : 1f;
-                            batchDeliveredWorkerMhz += vm.HostRunnableCpuMhz * cShare + vm.HostRunnableGpuMhz * gShare;
+                            float activeComputeScale = 1.0f - vm.LiveIoWaitFrac;
+                            batchDeliveredWorkerMhz += (vm.HostRunnableCpuMhz * cShare + vm.HostRunnableGpuMhz * gShare) * activeComputeScale;
                         }
                     }
                 }
@@ -1284,8 +1355,6 @@ namespace ModularServerRack.Simulation
                     // Single-Application Thermal Invariant: HostRunnable*Mhz & effCap both already include PerformanceScale
                     float hostCpuShare = h != null ? h.CpuFairShare : 1f;
                     float hostGpuShare = h != null ? h.GpuFairShare : 1f;
-                    vm.LiveCpuMhz = vm.HostRunnableCpuMhz * hostCpuShare;
-                    vm.LiveGpuMhz = vm.HostRunnableGpuMhz * hostGpuShare;
                     vm.ContentionPct = (1f - Math.Min(hostCpuShare, vm.GpuCores > 0 ? hostGpuShare : 1f)) * 100f;
 
                     float hCpuDelay = h != null ? h.HostCpuDelayMs : 0f;
@@ -1295,16 +1364,14 @@ namespace ModularServerRack.Simulation
                     if (vm.EffectiveDelayMs > c.WorstVmDelayMs)
                         c.WorstVmDelayMs = vm.EffectiveDelayMs;
 
-                    if (archetype == MsrWorkloadArchetype.InteractiveBurst)
-                    {
-                        float trafficFactor = MsrComputePhysics.EvaluateInteractiveTrafficFactor(vm.EffectiveDelayMs);
-                        if (trafficFactor < 0.999f)
-                        {
-                            vm.LiveCpuMhz *= trafficFactor;
-                            vm.LiveGpuMhz *= trafficFactor;
-                            vm.LiveWanGbps *= trafficFactor;
-                        }
-                    }
+                    // Guard 2: coordinate SAN iowait with InteractiveBurst traffic drop via shared pure-C# helper (no double penalty!)
+                    float computeScale = MsrWorkloadDirector.EvaluateComputeDeliveryScale(
+                        archetype, vm.EffectiveDelayMs, vm.LiveIoWaitFrac, out float wanTrafficScale);
+                    if (wanTrafficScale < 0.999f)
+                        vm.LiveWanGbps *= wanTrafficScale;
+
+                    vm.LiveCpuMhz = vm.HostRunnableCpuMhz * hostCpuShare * computeScale;
+                    vm.LiveGpuMhz = vm.HostRunnableGpuMhz * hostGpuShare * computeScale;
 
                     if (h != null)
                     {
@@ -1743,7 +1810,7 @@ namespace ModularServerRack.Simulation
                             c, dt, bill.UsageIndex, slaPayoutOk: !c.IsSlaPayoutSuspended, inNotice);
                     }
 
-                    // Advance Fixed-Term timeline, trigger final 1-2 Day Renewal quote, or mature cleanly at 0.0 s
+                    // Advance Fixed-Term timeline, Service Quality standing, final 1-2 Day Renewal/Churn, or mature cleanly at 0.0 s
                     // Pause term progression while VMs are parked in Maintenance Mode (prevents 0 W / 0 wear term completion)
                     if (!inNotice &&
                         eval.MaintenanceParkedVms == 0 &&
@@ -1751,14 +1818,33 @@ namespace ModularServerRack.Simulation
                         c.ContractTermSeconds > 1f)
                     {
                         c.TermElapsedSeconds += dt;
+                        if (MsrWorkloadDirector.IsCleanDeliveryTick(
+                            c.SlaFaultSeverity, c.SlaHealth, c.WorstVmDelayMs,
+                            anyClockCappedVm, eval.AnyThrottling, worstVmIoWaitFrac))
+                        {
+                            c.TermCleanDeliverySec += dt;
+                        }
+
                         if (!c.IsClearanceTrial)
                         {
                             float renWindowSec = MsrCalendarAndMarketMath.GetRenewalWindowSeconds(c.TermDays);
                             if (c.TermRemainingSeconds <= renWindowSec && c.RenewalState == MsrRenewalState.None)
                             {
-                                c.RenewalState = MsrRenewalState.OfferPending;
+                                float spotMarket = MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
+                                MsrWorkloadDirector.EvaluateRenewalStanding(
+                                    c.TermCleanRatio, spotMarket,
+                                    out float proposedMarket, out bool clientDeclines, out _);
                                 c.RenewalProposedTermDays = MsrCalendarAndMarketMath.ClampTermDays(c.TermDays);
-                                c.RenewalProposedMarketMult = MsrGlobalMarketEngine.GetPathMarketMultiplier(c.Path);
+                                c.RenewalProposedMarketMult = proposedMarket;
+                                if (clientDeclines)
+                                {
+                                    c.RenewalState = MsrRenewalState.WillExpire;
+                                    c.HealthNote = "Client declining renewal — chronic bottlenecks";
+                                }
+                                else
+                                {
+                                    c.RenewalState = MsrRenewalState.OfferPending;
+                                }
                                 MsrHypervisorContext.StateRevision++;
                             }
                         }
@@ -2338,11 +2424,16 @@ namespace ModularServerRack.Simulation
                 return;
             }
 
-            c.NextScalingTimerSec -= dt;
+            float cleanRatio = c.TermCleanRatio;
+            // Exemplary ops (>=95% clean) earn 20% faster profitable Scale-Up upsells (0.80x cooldown); degraded (<75%) pause Scale-Up!
+            float timerStepMult = cleanRatio >= 0.95f ? 1.25f : 1.0f;
+            c.NextScalingTimerSec -= dt * timerStepMult;
             if (c.NextScalingTimerSec <= 0f)
             {
                 c.NextScalingTimerSec = MsrContractCommandService.NextScalingCooldownSec();
                 MsrChangeOrder ord = MsrContractGenerator.TryGenerateChangeOrder(c, MsrHypervisorContext.NextOrderId++, MsrHypervisorContext.Rng);
+                if (ord != null && !ord.IsScaleDown && cleanRatio < 0.75f)
+                    ord = null;
                 if (ord != null)
                 {
                     c.PendingOrder = ord;

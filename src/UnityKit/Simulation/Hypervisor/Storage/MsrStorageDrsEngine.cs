@@ -5,25 +5,18 @@ using UnityEngine;
 namespace ModularServerRack.Simulation
 {
     /// <summary>
-    /// Always-on Storage DRS: hot-VDEV load spreading, balanced pool widening, stripe equalization, and standby reconsolidation.
+    /// Calm, hysteresis-driven Storage DRS: sustained 30s EWMA hot-VDEV load spreading, plus manual-only pool rebalancing.
     /// </summary>
     internal static class MsrStorageDrsEngine
     {
-        private static float _drsBalanceSweepTimer;
+        public const float PostMoveCooldownSec = 90.0f;
 
         internal static void ResetScratchState()
         {
-            _drsBalanceSweepTimer = 0f;
-        }
-
-        internal static void NudgeSweep(float minTimerSec = 2.5f)
-        {
-            if (_drsBalanceSweepTimer < minTimerSec)
-                _drsBalanceSweepTimer = minTimerSec;
         }
 
         // =====================================================================
-        // ALWAYS-ON STORAGE DRS (Anti-Lag Spread + Balanced Widen + Consolidated Standby)
+        // CALM HYSTERESIS-DRIVEN STORAGE DRS (30s Slow EWMA, 25s I/O / 15s Cap Sustain, 90s Cooldown)
         // =====================================================================
         public static void TickStorageDrs(
             List<MsrNetworkBucket> buckets,
@@ -32,11 +25,6 @@ namespace ModularServerRack.Simulation
         {
             if (buckets == null || dt <= 0f || MsrHypervisorContext.WorldLoadGraceRemainingSec > 0f)
                 return;
-
-            _drsBalanceSweepTimer += dt;
-            bool runPeriodicSweep = _drsBalanceSweepTimer >= 2.5f;
-            if (runPeriodicSweep)
-                _drsBalanceSweepTimer = 0f;
 
             for (int b = 0; b < buckets.Count; b++)
             {
@@ -70,7 +58,6 @@ namespace ModularServerRack.Simulation
                     if (MsrStorageVolumeScheduler.CandidateArraysScratch.Count < 2) continue;
 
                     // Partition online active arrays by zpool first so DRS evaluates relative skew within each zpool
-                    // (preventing endless ping-pong moves when an entire zpool is uniformly at 78%-90% physical fill!)
                     MsrStorageVolumeScheduler.DistinctPoolsScratch.Clear();
                     for (int i = 0; i < MsrStorageVolumeScheduler.CandidateArraysScratch.Count; i++)
                     {
@@ -94,7 +81,7 @@ namespace ModularServerRack.Simulation
                         float poolUsableTb = 0f;
                         float poolLiveTb = 0f;
                         float poolEffIo = 0f;
-                        float poolFgIo = 0f;
+                        float poolSlowWeightedIo = 0f;
                         bool anyPoolMoveInFlight = false;
 
                         for (int i = 0; i < MsrStorageVolumeScheduler.CandidateArraysScratch.Count; i++)
@@ -106,8 +93,7 @@ namespace ModularServerRack.Simulation
                             poolUsableTb += cand.UsableTb;
                             poolLiveTb += cand.LiveUsedTb;
                             poolEffIo += cand.EffectiveIoGbps;
-                            float cFg = cand.LiveIoGbps > cand.MoveIoGbps ? (cand.LiveIoGbps - cand.MoveIoGbps) : 0f;
-                            poolFgIo += cFg;
+                            poolSlowWeightedIo += cand.DrsSlowIoUtil01 * cand.EffectiveIoGbps;
                             if (cand.HasMovingVolume || cand.MoveIoGbps > 0.01f)
                                 anyPoolMoveInFlight = true;
                         }
@@ -118,60 +104,66 @@ namespace ModularServerRack.Simulation
                         {
                             for (int i = 0; i < MsrStorageVolumeScheduler.PoolArraysScratch.Count; i++)
                             {
-                                MsrStorageVolumeScheduler.PoolArraysScratch[i].DrsHotSeconds = 0f;
-                                MsrStorageVolumeScheduler.PoolArraysScratch[i].DrsIdleSeconds = 0f;
+                                MsrStorageArrayState a = MsrStorageVolumeScheduler.PoolArraysScratch[i];
+                                a.DrsHotIoSeconds = 0f;
+                                a.DrsHotCapSeconds = 0f;
+                                a.DrsHotSeconds = 0f;
+                                a.DrsIdleSeconds = 0f;
                             }
                             continue;
                         }
 
-                        if (runPeriodicSweep)
-                        {
-                            if (TryWidenBalancedPoolContracts(grpName, poolKey, MsrStorageVolumeScheduler.PoolArraysScratch, netContracts, thinRatio) ||
-                                TryEqualizeZpoolStripeWeights(grpName, poolKey, MsrStorageVolumeScheduler.PoolArraysScratch, netContracts, thinRatio))
-                            {
-                                continue;
-                            }
-                        }
-
                         float poolAvgPhys = poolUsableTb > 0.01f ? (poolLiveTb / poolUsableTb) : 0f;
-                        float poolAvgIo = poolEffIo > 0.01f ? (poolFgIo / poolEffIo) : 0f;
+                        float poolAvgSlowIo = poolEffIo > 0.01f ? (poolSlowWeightedIo / poolEffIo) : 0f;
 
                         for (int i = 0; i < MsrStorageVolumeScheduler.PoolArraysScratch.Count; i++)
                         {
                             MsrStorageArrayState arr = MsrStorageVolumeScheduler.PoolArraysScratch[i];
                             if (arr.DrsCooldownSec > 0.01f)
                             {
+                                arr.DrsHotIoSeconds = 0f;
+                                arr.DrsHotCapSeconds = 0f;
                                 arr.DrsHotSeconds = 0f;
                                 arr.DrsIdleSeconds = 0f;
                                 continue;
                             }
 
-                            float fgIo = arr.LiveIoGbps > arr.MoveIoGbps ? (arr.LiveIoGbps - arr.MoveIoGbps) : 0f;
-                            float ioUtil = arr.EffectiveIoGbps > 0.01f ? (fgIo / arr.EffectiveIoGbps) : 0f;
+                            float slowIoUtil = arr.DrsSlowIoUtil01;
                             float physUtil = arr.UsableTb > 0.01f ? (arr.LiveUsedTb / arr.UsableTb) : 0f;
 
-                            // Only trigger hot-array offload when THIS VDEV is meaningfully hotter/fuller than its own zpool average!
-                            bool relHotIo = ioUtil > MsrStorageArrayMath.DrsSpreadIoTriggerFrac && ioUtil > poolAvgIo + 0.14f;
-                            bool relHotPhys = physUtil > 0.84f && physUtil > poolAvgPhys + 0.08f;
+                            // Calm OpenZFS hysteresis: ignore transient surges; only intervene on sustained hot-spot skew!
+                            bool relHotIo  = slowIoUtil > 0.78f && slowIoUtil > poolAvgSlowIo + 0.18f;
+                            bool relHotCap = physUtil   > 0.85f && physUtil   > poolAvgPhys   + 0.15f;
 
-                            if (relHotIo || relHotPhys)
+                            if (relHotIo)  arr.DrsHotIoSeconds  += dt;
+                            else           arr.DrsHotIoSeconds   = Math.Max(0f, arr.DrsHotIoSeconds  - dt * 1.5f);
+
+                            if (relHotCap) arr.DrsHotCapSeconds += dt;
+                            else           arr.DrsHotCapSeconds  = Math.Max(0f, arr.DrsHotCapSeconds - dt * 1.5f);
+
+                            arr.DrsHotSeconds = Math.Max(arr.DrsHotIoSeconds, arr.DrsHotCapSeconds);
+
+                            bool fireIo  = arr.DrsHotIoSeconds  >= 25.0f;
+                            bool fireCap = arr.DrsHotCapSeconds >= 15.0f;
+
+                            if (fireIo || fireCap)
                             {
-                                arr.DrsHotSeconds += dt;
                                 arr.DrsIdleSeconds = 0f;
-                                if (arr.DrsHotSeconds >= 2.0f)
+                                bool triggeredByCap = fireCap && !fireIo;
+                                if (TrySpreadHotArrayLoad(net, grpName, arr, MsrStorageVolumeScheduler.PoolArraysScratch, netContracts, thinRatio, triggeredByCap))
                                 {
-                                    if (TrySpreadHotArrayLoad(net, grpName, arr, MsrStorageVolumeScheduler.PoolArraysScratch, netContracts, thinRatio))
-                                    {
-                                        arr.DrsHotSeconds = 0f;
-                                        break;
-                                    }
+                                    arr.DrsHotIoSeconds = 0f;
+                                    arr.DrsHotCapSeconds = 0f;
                                     arr.DrsHotSeconds = 0f;
+                                    break;
                                 }
+                                arr.DrsHotIoSeconds = 0f;
+                                arr.DrsHotCapSeconds = 0f;
+                                arr.DrsHotSeconds = 0f;
                             }
-                            else
+                            else if (!relHotIo && !relHotCap)
                             {
-                                arr.DrsHotSeconds = Math.Max(0f, arr.DrsHotSeconds - dt * 1.5f);
-                                if (arr.HostedVolumeCount > 0 && ioUtil <= 0.48f && physUtil <= 0.75f)
+                                if (arr.HostedVolumeCount > 0 && slowIoUtil <= 0.48f && physUtil <= 0.75f)
                                     arr.DrsIdleSeconds += dt;
                                 else
                                     arr.DrsIdleSeconds = 0f;
@@ -188,13 +180,14 @@ namespace ModularServerRack.Simulation
             MsrStorageArrayState hotArr,
             List<MsrStorageArrayState> clusterArrays,
             List<MsrActiveContract> contracts,
-            float effThin)
+            float effThin,
+            bool triggeredByCap = false)
         {
             string hotPool = MsrStorageVolumeScheduler.NormalizePoolKey(hotArr.PoolName);
-            float hotFgIo = hotArr.LiveIoGbps > hotArr.MoveIoGbps ? (hotArr.LiveIoGbps - hotArr.MoveIoGbps) : 0f;
-            if (hotArr.PrevTickLiveIoGbps > hotFgIo) hotFgIo = hotArr.PrevTickLiveIoGbps;
+            float hotSlowIo = Math.Max(hotArr.DrsSlowIoUtil01 * hotArr.EffectiveIoGbps,
+                hotArr.LiveIoGbps > hotArr.MoveIoGbps ? (hotArr.LiveIoGbps - hotArr.MoveIoGbps) : 0f);
 
-            // Pick coolest healthy sibling strictly within the SAME SAN Pool (never cross named SAN Pool boundaries!)
+            // Pick coolest healthy sibling strictly within the SAME SAN Pool using 30s slow EWMA (never chase transient dips!)
             MsrStorageArrayState bestDst = null;
             float bestDstScore = float.MinValue;
             for (int i = 0; i < clusterArrays.Count; i++)
@@ -205,13 +198,16 @@ namespace ModularServerRack.Simulation
                 if (!string.Equals(MsrStorageVolumeScheduler.NormalizePoolKey(cand.PoolName), hotPool, StringComparison.OrdinalIgnoreCase))
                     continue;
 
-                float candFgIo = MsrStoragePlacementMath.GetObservedArrayLiveIoGbps(cand);
-                float ioUtil = cand.EffectiveIoGbps > 0.01f ? (candFgIo / cand.EffectiveIoGbps) : 1f;
-                float freePhys = Math.Max(0f, cand.UsableTb * MsrStorageArrayMath.SafeConsolidatePhysFrac - cand.LiveUsedTb);
-                if (ioUtil >= 0.56f || freePhys <= 0.4f) continue;
+                float candSlowIoUtil = cand.DrsSlowIoUtil01;
+                float candPhysFill = cand.UsableTb > 0.01f ? (cand.LiveUsedTb / cand.UsableTb) : 1f;
+                if (triggeredByCap && candPhysFill >= 0.70f) continue;
 
-                float freeSafeIo = Math.Max(0f, cand.EffectiveIoGbps * MsrStorageArrayMath.SafeConsolidateIoFrac - candFgIo);
-                float score = freeSafeIo * 10f + freePhys * 0.5f + (cand.IsNvmeStandby ? -5f : 15f); // prefer already-warm quiet peers before waking standby
+                float freePhys = Math.Max(0f, cand.UsableTb * MsrStorageArrayMath.SafeConsolidatePhysFrac - cand.LiveUsedTb);
+                if (candSlowIoUtil >= 0.56f || freePhys <= 0.4f) continue;
+
+                float candSlowIo = candSlowIoUtil * cand.EffectiveIoGbps;
+                float freeSafeIo = Math.Max(0f, cand.EffectiveIoGbps * MsrStorageArrayMath.SafeConsolidateIoFrac - candSlowIo);
+                float score = freeSafeIo * 10f + freePhys * 0.5f + (cand.IsNvmeStandby ? -5f : 15f);
                 if (score > bestDstScore)
                 {
                     bestDstScore = score;
@@ -260,7 +256,7 @@ namespace ModularServerRack.Simulation
                     continue; // Already equally or more heavily weighted on bestDst — do not unbalance!
 
                 float excessShare = ext.ShareWeight - dstDensity * hotArr.UsableTb;
-                float estIo = Math.Max(0.25f, (c.TotalLiveStorageIoGbps + c.LiveExtraStorageIoGbps + c.TotalStorageIoGbps * 0.35f) * excessShare);
+                float estIo = Math.Max(0.25f, (c.TotalLiveStorageIoGbps + c.TotalStorageIoGbps * 0.35f) * excessShare);
                 float estLiveTb = Math.Max(0.1f, c.TotalLiveStorageTb * excessShare);
                 float candScore = estIo * 4f + estLiveTb;
                 if (candScore > bestExtScore)
@@ -277,10 +273,10 @@ namespace ModularServerRack.Simulation
             MsrVolumeExtent targetExt = chosenContract.VolumeExtents[chosenExtIdx];
             float extAlloc = Math.Max(0.1f, chosenContract.TotalStorageTb * targetExt.ShareWeight);
             float extLive = Math.Max(0.1f, chosenContract.TotalLiveStorageTb * targetExt.ShareWeight);
-            float extLiveIo = Math.Max(0.2f, (chosenContract.TotalLiveStorageIoGbps + chosenContract.LiveExtraStorageIoGbps) * targetExt.ShareWeight);
+            float extLiveIo = Math.Max(0.2f, chosenContract.TotalLiveStorageIoGbps * targetExt.ShareWeight);
 
-            float dstFgIo = MsrStoragePlacementMath.GetObservedArrayLiveIoGbps(bestDst);
-            float dstFreeSafeIo = Math.Max(0f, bestDst.EffectiveIoGbps * 0.66f - dstFgIo);
+            float dstSlowIo = bestDst.DrsSlowIoUtil01 * bestDst.EffectiveIoGbps;
+            float dstFreeSafeIo = Math.Max(0f, bestDst.EffectiveIoGbps * 0.66f - dstSlowIo);
             float dstFreePhys = Math.Max(0f, bestDst.UsableTb * MsrStorageArrayMath.SafeConsolidatePhysFrac - bestDst.LiveUsedTb);
             float dstFreeVirt = MsrStorageVolumeScheduler.GetArrayFreeVirtualTb(bestDst, effThin);
 
@@ -303,20 +299,20 @@ namespace ModularServerRack.Simulation
                 targetExt.MoveTotalGb = MsrStorageArrayMath.ComputeMoveTotalGb(extLive);
                 targetExt.IsBackgroundDrsMove = true;
                 bestDst.HasMovingVolume = true;
-                bestDst.DrsCooldownSec = 15.0f;
+                bestDst.DrsCooldownSec = PostMoveCooldownSec;
                 hotArr.HasMovingVolume = true;
-                hotArr.DrsCooldownSec = 15.0f;
+                hotArr.DrsCooldownSec = PostMoveCooldownSec;
                 MsrHypervisorContext.StateRevision++;
                 return true;
             }
 
             // Otherwise split only up to the equalizing pair weight so hotArr and bestDst converge without overshooting!
-            if (chosenContract.VolumeExtents.Count < 16 && dstFreePhys > 0.25f && dstFreeSafeIo > 0.25f && dstPhysFill < hotPhysFill - 0.03f)
+            if (chosenContract.VolumeExtents.Count < MsrStoragePlacementMath.MaxPoolStripeWidth && dstFreePhys > 0.25f && dstFreeSafeIo > 0.25f && dstPhysFill < hotPhysFill - 0.03f)
             {
                 float pairCap = Math.Max(1f, hotArr.UsableTb + bestDst.UsableTb);
                 float idealHotWeight = (targetExt.ShareWeight + chosenDstExistingWeight) * (hotArr.UsableTb / pairCap);
                 float maxEqualizeFrac = Mathf.Clamp((targetExt.ShareWeight - idealHotWeight) / Math.Max(0.01f, targetExt.ShareWeight), 0f, 0.50f);
-                float splitFrac = Mathf.Min(maxEqualizeFrac, Mathf.Clamp(dstFreeSafeIo / Math.Max(0.5f, hotFgIo + dstFreeSafeIo), 0.12f, 0.50f));
+                float splitFrac = Mathf.Min(maxEqualizeFrac, Mathf.Clamp(dstFreeSafeIo / Math.Max(0.5f, hotSlowIo + dstFreeSafeIo), 0.12f, 0.50f));
                 if (extLive * splitFrac > dstFreePhys * 0.92f)
                     splitFrac = Mathf.Min(splitFrac, Mathf.Clamp((dstFreePhys * 0.90f) / Math.Max(0.2f, extLive), 0f, 0.50f));
 
@@ -348,9 +344,9 @@ namespace ModularServerRack.Simulation
                     MsrStorageHaHealService.CopyNonCollidingHaReplicas(targetExt, splitExt, bestDst.StorageRefId);
                     chosenContract.VolumeExtents.Add(splitExt);
                     bestDst.HasMovingVolume = true;
-                    bestDst.DrsCooldownSec = 15.0f;
+                    bestDst.DrsCooldownSec = PostMoveCooldownSec;
                     hotArr.HasMovingVolume = true;
-                    hotArr.DrsCooldownSec = 15.0f;
+                    hotArr.DrsCooldownSec = PostMoveCooldownSec;
                     MsrHypervisorContext.StateRevision++;
                     return true;
                 }
@@ -366,12 +362,16 @@ namespace ModularServerRack.Simulation
             List<MsrActiveContract> contracts,
             float effThin)
         {
-            int targetWidth = Math.Min(MsrStoragePlacementMath.MaxPoolStripeWidth, poolArrays.Count);
-            if (targetWidth < 2) return false;
+            if (poolArrays == null || poolArrays.Count < 2) return false;
 
             float totalPoolUsableTb = 0f;
+            float totalPoolEffIo = 0f;
             for (int pi = 0; pi < poolArrays.Count; pi++)
+            {
                 totalPoolUsableTb += Math.Max(0f, poolArrays[pi].UsableTb);
+                totalPoolEffIo += Math.Max(0f, poolArrays[pi].EffectiveIoGbps);
+            }
+            float avgVdevIoGbps = poolArrays.Count > 0 ? (totalPoolEffIo / poolArrays.Count) : 8.0f;
 
             for (int ci = 0; ci < contracts.Count; ci++)
             {
@@ -379,6 +379,8 @@ namespace ModularServerRack.Simulation
                 if (c == null || c.TotalStorageTb < 0.35f) continue;
                 if (c.Phase != MsrContractPhase.Running) continue;
                 if (!string.Equals(c.GroupName, grpName, StringComparison.OrdinalIgnoreCase)) continue;
+                int targetWidth = MsrStoragePlacementMath.ComputeNaturalStripeWidth(
+                    c.TotalStorageTb, Math.Max(0.25f, c.TotalStorageIoGbps), poolArrays.Count, avgVdevIoGbps);
                 if (c.VolumeExtents.Count == 0 || c.VolumeExtents.Count >= targetWidth) continue;
 
                 // Verify contract belongs to this pool and has no active move/resync; break equal-weight ties by fullest VDEV!
@@ -586,9 +588,9 @@ namespace ModularServerRack.Simulation
                 MsrStorageHaHealService.CopyNonCollidingHaReplicas(heavyExt, eqExt, lightArr.StorageRefId);
                 c.VolumeExtents.Add(eqExt);
                 heavyArr.HasMovingVolume = true;
-                heavyArr.DrsCooldownSec = 15.0f;
+                heavyArr.DrsCooldownSec = PostMoveCooldownSec;
                 lightArr.HasMovingVolume = true;
-                lightArr.DrsCooldownSec = 15.0f;
+                lightArr.DrsCooldownSec = PostMoveCooldownSec;
                 MsrHypervisorContext.StateRevision++;
                 return true;
             }
@@ -645,7 +647,7 @@ namespace ModularServerRack.Simulation
                     extCount++;
                     needVirt += c.TotalStorageTb * ext.ShareWeight;
                     needLive += c.TotalLiveStorageTb * ext.ShareWeight;
-                    float liveExtIo = (c.TotalLiveStorageIoGbps + c.LiveExtraStorageIoGbps) * ext.ShareWeight;
+                    float liveExtIo = c.TotalLiveStorageIoGbps * ext.ShareWeight;
                     float nomExtIo = c.TotalStorageIoGbps * ext.ShareWeight * 0.85f;
                     needIo += Math.Max(0.15f, Math.Max(liveExtIo, nomExtIo));
                 }
@@ -727,9 +729,9 @@ namespace ModularServerRack.Simulation
             if (moved > 0)
             {
                 drainSrc.DrsIdleSeconds = 0f;
-                drainSrc.DrsCooldownSec = 20.0f;
+                drainSrc.DrsCooldownSec = PostMoveCooldownSec;
                 drainSrc.HasMovingVolume = true;
-                bestWarmPeer.DrsCooldownSec = 20.0f;
+                bestWarmPeer.DrsCooldownSec = PostMoveCooldownSec;
                 bestWarmPeer.HasMovingVolume = true;
                 MsrHypervisorContext.StateRevision++;
                 return true;

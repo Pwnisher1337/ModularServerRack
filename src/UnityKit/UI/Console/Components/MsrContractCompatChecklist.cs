@@ -101,6 +101,9 @@ namespace ModularServerRack.UI
                     $"{startAgg.WanGbps:F1} Gbps sustained{wanTierPart} · Initial Image {o.InitialDownloadGb:F1} GB{upPart}",
                     MsrImGuiStyle.TextPrimary, rH);
 
+                string workSig = MsrWorkloadDirector.GetOfferWorkloadSignature(o.Path, o.Mode, o.DiurnalProfile);
+                AddTwoColRow("Workload Behavior", workSig, MsrImGuiStyle.AccentCyan, rH);
+
                 string vlanSpec = (o.IsDedicatedGroup || o.RequiresBlackBoxL2)
                     ? "Single-Client Isolated VLAN (Dedicated tenancy)"
                     : "Shared or Isolated Site VLAN";
