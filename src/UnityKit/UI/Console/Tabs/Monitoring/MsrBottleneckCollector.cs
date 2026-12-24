@@ -32,7 +32,8 @@ namespace ModularServerRack.UI
         FilterVms = 4,
         OpenContract = 5,
         OpenGroup = 6,
-        OpenSecurity = 7
+        OpenSecurity = 7,
+        OpenSatellite = 8
     }
 
     internal struct MsrBottleneckItem
@@ -653,6 +654,83 @@ namespace ModularServerRack.UI
                         JumpUnitRefId = primaryLanNet != null ? primaryLanNet.ReferenceId : 0L,
                         PrimaryActionLabel = primaryLanNet != null ? "Inspect" : "Configure"
                     });
+                }
+
+                // Rule 7b: Vanilla Satellite Dish Uplink Health & RF Signal Triage
+                if (MsrConfig.SatelliteDishMode == MsrSatelliteDishMode.Enforced && snap.RawWanCardBandwidthGbps > 0.01f)
+                {
+                    MsrSiteSatelliteSummary sat = snap.SatelliteSummary;
+                    if (sat.ObstructedDishes > 0)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Critical,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = 89f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "DISH BLOCKED",
+                            BadgeColor = MsrImGuiStyle.StatusErr,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = $"{sat.ObstructedDishes} Satellite Dish(es) obstructed (indoor room or solid block in aim beam) — place dishes outdoors with clear sky.",
+                            JumpKind = MsrBottleneckJumpKind.OpenSatellite,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Satellites"
+                        });
+                    }
+                    else if (sat.ClaimedDishes == 0 && !sat.IsLegacyNoDishGrace)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Critical,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = 87f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "NO SAT DISH",
+                            BadgeColor = MsrImGuiStyle.StatusErr,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = "No Stationeers Satellite Dish wired onto this Data Cable — build a Small/Medium/Large Dish outdoors to bring WAN uplinks online.",
+                            JumpKind = MsrBottleneckJumpKind.OpenSatellite,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Satellites"
+                        });
+                    }
+                    else if (sat.ClaimedDishes > 0 && sat.LockedDishes == 0)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Critical,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = 88f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "NO SAT LOCK",
+                            BadgeColor = MsrImGuiStyle.StatusErr,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = $"{sat.ClaimedDishes} Satellite Dish(es) wired, 0 locked onto an orbital relay — check power and aim at a public anchor (GEO / Lagrange L1–L5) to sync the TLE Almanac, or track IGSO / Walker LEO.",
+                            JumpKind = MsrBottleneckJumpKind.OpenSatellite,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Sky Radar"
+                        });
+                    }
+                    else if (sat.DegradedOrWeakDishes > 0 || (sat.TotalEffectiveDishGbps + 0.05f < snap.RawWanCardBandwidthGbps && !sat.IsLegacyNoDishGrace))
+                    {
+                        string satMsg = sat.IsStormActive
+                            ? $"Storm attenuating Satellite RF ({sat.WeightedSignal01 * 100f:F0}% signal, +{sat.AverageRfJitterMs:F0} ms jitter, {sat.TotalEffectiveDishGbps:F1}/{snap.RawWanCardBandwidthGbps:F1} Gbps) — boost Dish Setting watts or add a backup Dish."
+                            : $"Satellite Dish link capped at {sat.TotalEffectiveDishGbps:F1}/{snap.RawWanCardBandwidthGbps:F1} Gbps ({sat.WeightedSignal01 * 100f:F0}% signal, +{sat.AverageRfJitterMs:F0} ms jitter) — check dish aim, Setting watts, or upgrade dish size.";
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Warning,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = 64f + sat.AverageRfJitterMs * 0.5f,
+                            SiteNetworkId = siteId,
+                            BadgeText = sat.IsStormActive ? "STORM RF FADE" : "SAT RF CAP",
+                            BadgeColor = MsrImGuiStyle.StatusWarn,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = satMsg,
+                            JumpKind = MsrBottleneckJumpKind.OpenSatellite,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Satellites"
+                        });
+                    }
                 }
 
                 MsrSdnDiagnostics sdn = snap.SdnDiagnostics;
@@ -1867,6 +1945,9 @@ namespace ModularServerRack.UI
                     break;
                 case MsrBottleneckJumpKind.OpenSecurity:
                     ctx.OpenSiteSecurity(item.JumpSiteScopeId, item.JumpFocusTunnels);
+                    break;
+                case MsrBottleneckJumpKind.OpenSatellite:
+                    ctx.OpenSiteNetwork(item.JumpSiteScopeId, MsrSiteNetworkSubTab.SatelliteUplinks);
                     break;
             }
         }

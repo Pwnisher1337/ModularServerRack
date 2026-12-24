@@ -307,6 +307,7 @@ namespace ModularServerRack.Simulation
             ResetStateInternal(preservePrevLedsAndBeacon: false);
             MsrHypervisorNetworkTopology.ResetCache();
             MsrStorageVolumeScheduler.ResetScratchState();
+            MsrSatelliteDishService.ResetAll();
             UI.MsrNetworkSnapshot.ClearWallboardCache();
             MsrResearchEngine.ResetAll();
             MsrTradingEngine.ResetAll();
@@ -1475,6 +1476,18 @@ namespace ModularServerRack.Simulation
                 : GetOrCreateSiteNetworkConfig(0L);
             if (cfg == null) return false;
             if (!cfg.SetRackOrder(orderedRackIds)) return false;
+            StateRevision++;
+            return true;
+        }
+
+        internal static bool SetSatelliteDishIgnored(long scopeId, long dishRefId, bool ignored)
+        {
+            if (dishRefId == 0L) return false;
+            MsrSiteNetworkConfig cfg = scopeId > 0L
+                ? EnsureSiteIdentity(scopeId)
+                : GetOrCreateSiteNetworkConfig(0L);
+            if (cfg == null) return false;
+            if (!cfg.SetSatelliteDishIgnored(dishRefId, ignored)) return false;
             StateRevision++;
             return true;
         }

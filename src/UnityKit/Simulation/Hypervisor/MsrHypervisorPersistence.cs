@@ -306,6 +306,22 @@ namespace ModularServerRack.Simulation
                     }
                     sb.AppendLine();
                 }
+                if (kv.Key > 0L && siteCfg.IgnoredSatelliteDishRefIds.Count > 0)
+                {
+                    sb.Append("SATG|");
+                    sb.Append(kv.Key.ToString(inv));
+                    sb.Append('|');
+                    for (int di = 0; di < siteCfg.IgnoredSatelliteDishRefIds.Count; di++)
+                    {
+                        if (di > 0) sb.Append(',');
+                        sb.Append(siteCfg.IgnoredSatelliteDishRefIds[di].ToString(inv));
+                    }
+                    sb.AppendLine();
+                }
+                if (kv.Key > 0L && siteCfg.AlmanacExpiresAtCalendarSec > 0.0)
+                {
+                    sb.AppendLine(string.Format(inv, "SATL|{0}|{1:R}", kv.Key, siteCfg.AlmanacExpiresAtCalendarSec));
+                }
             }
 
             for (int ti = 0; ti < MsrHypervisorContext.SiteTunnels.Count; ti++)
@@ -962,6 +978,37 @@ namespace ModularServerRack.Simulation
                                     }
                                 }
                                 siteCfg.SetRackOrder(parsedIds);
+                            }
+                        }
+                        break;
+
+                    case "SATG":
+                        if (p.Length >= 3)
+                        {
+                            long satScope = ParseLong(p[1]);
+                            MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(satScope);
+                            if (siteCfg != null && !string.IsNullOrWhiteSpace(p[2]))
+                            {
+                                string[] tokens = p[2].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                                for (int ti = 0; ti < tokens.Length; ti++)
+                                {
+                                    long did = ParseLong(tokens[ti]);
+                                    if (did != 0L) siteCfg.SetSatelliteDishIgnored(did, true);
+                                }
+                            }
+                        }
+                        break;
+
+                    case "SATL":
+                        if (p.Length >= 3)
+                        {
+                            long satScope = ParseLong(p[1]);
+                            MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(satScope);
+                            if (siteCfg != null)
+                            {
+                                double exp = ParseDouble(p[2], 0.0);
+                                if (exp > siteCfg.AlmanacExpiresAtCalendarSec)
+                                    siteCfg.AlmanacExpiresAtCalendarSec = exp;
                             }
                         }
                         break;

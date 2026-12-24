@@ -104,6 +104,7 @@ namespace ModularServerRack.UI
         private const int CmdResyncFailedVolume      = 1057;
         private const int CmdBatchStorageAction      = 1058;
         private const int CmdStoragePoolAction       = 1059;
+        private const int CmdSetSatelliteDishIgnored = 1060;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -751,6 +752,14 @@ namespace ModularServerRack.UI
                 payload = sb.ToString();
             }
             UseComputer(CmdSetSiteRackOrder, ReferenceId, anchorId, 0, sendToAll: true, text: payload);
+        }
+
+        internal void SendSetSatelliteDishIgnored(MsrRack12U anchorRack, long dishRefId, bool ignored)
+        {
+            if (dishRefId == 0L || !CanControl(out _)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            UseComputer(CmdSetSatelliteDishIgnored, ReferenceId, anchorId, ignored ? 1 : 0, sendToAll: true,
+                text: dishRefId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         internal void SendSetStorageArrayMode(MsrStorageServer srv, MsrRaidMode mode)
@@ -2214,6 +2223,21 @@ namespace ModularServerRack.UI
                         padRefId != 0L)
                     {
                         MsrTradingEngine.SetPadHangarControl(padRefId, referenceInt != 0);
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdSetSatelliteDishIgnored:
+                {
+                    if (reference is MsrRack12U anchor && !IsAuthorizedTargetRack(anchor)) return;
+                    if (GameManager.RunSimulation && !string.IsNullOrEmpty(text) &&
+                        long.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long dishRefId) &&
+                        dishRefId != 0L)
+                    {
+                        ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
+                        if (MsrHypervisorEngine.SetSatelliteDishIgnored(scopeId, dishRefId, referenceInt != 0))
+                            MsrHypervisorEngine.RequestImmediateNetworkSync();
                     }
                     RefreshMonitorNow(force: true);
                     return;

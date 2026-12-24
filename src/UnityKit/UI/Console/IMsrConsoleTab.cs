@@ -29,8 +29,9 @@ namespace ModularServerRack.UI
     internal enum MsrSiteNetworkSubTab
     {
         VlansAndTraffic = 0,
-        FirewallAndSecurity = 1,
-        MultiSiteTunnels = 2
+        SatelliteUplinks = 1,
+        FirewallAndSecurity = 2,
+        MultiSiteTunnels = 3
     }
 
     internal enum MsrMonitoringSubTab

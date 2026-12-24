@@ -58,6 +58,7 @@ namespace ModularServerRack.UI
 
         private readonly List<MsrChecklistRow> _complianceRows = new List<MsrChecklistRow>(4);
         private readonly MsrVeVlansView _vlansView = new MsrVeVlansView();
+        private readonly MsrVeSatelliteView _satelliteView = new MsrVeSatelliteView();
         private MsrInlineConfirmState _confirm;
 
         public void Reset(MsrConsoleContext ctx)
@@ -175,6 +176,20 @@ namespace ModularServerRack.UI
                 activeSub = MsrSiteNetworkSubTab.VlansAndTraffic;
             }
             ImGui.SameLine();
+            MsrSiteSatelliteSummary satSum = snap.SatelliteSummary;
+            bool satAlert = MsrConfig.SatelliteDishMode == MsrSatelliteDishMode.Enforced &&
+                            snap.RawWanCardBandwidthGbps > 0.01f &&
+                            (satSum.ObstructedDishes > 0 || satSum.LockedDishes == 0 || satSum.DegradedOrWeakDishes > 0 || satSum.IsLegacyNoDishGrace);
+            string satLbl = satAlert
+                ? $"Satellite Uplinks (!{satSum.LockedDishes}/{satSum.ClaimedDishes})##VeNetSubSat"
+                : $"Satellite Uplinks ({satSum.LockedDishes}/{satSum.ClaimedDishes})##VeNetSubSat";
+            if (MsrNav.SubTab(satLbl, activeSub == MsrSiteNetworkSubTab.SatelliteUplinks))
+            {
+                ctx.SiteNetworkSubTab = MsrSiteNetworkSubTab.SatelliteUplinks;
+                ctx.FocusSiteTunnels = false;
+                activeSub = MsrSiteNetworkSubTab.SatelliteUplinks;
+            }
+            ImGui.SameLine();
             string fwLbl = snap.IsBridgedAirGapBroken
                 ? "Firewall & Security (!FAULT)##VeNetSubFw"
                 : "Firewall & Security##VeNetSubFw";
@@ -265,6 +280,12 @@ namespace ModularServerRack.UI
             if (activeSub == MsrSiteNetworkSubTab.VlansAndTraffic)
             {
                 _vlansView.Draw(ctx, snap, anchorRack, ref feedback);
+                return;
+            }
+
+            if (activeSub == MsrSiteNetworkSubTab.SatelliteUplinks)
+            {
+                _satelliteView.Draw(ctx, snap, anchorRack, ref feedback);
                 return;
             }
 

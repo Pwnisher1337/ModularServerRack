@@ -344,10 +344,14 @@ namespace ModularServerRack.UI
         public float TotalStorageThroughputGbps;
         public int TotalLanMaxServers;
         public float TotalLanFabricGbps;
+        public float RawWanCardBandwidthGbps;
         public float TotalWanBandwidthGbps;
         public int TotalWanUplinks;
         public int BestWanTier;
         public int BestWanLatencyMs;
+        public float WanRfJitterMs;
+        public MsrSiteSatelliteSummary SatelliteSummary;
+        public readonly List<MsrSatelliteDishLiveInfo> SatelliteDishes = new List<MsrSatelliteDishLiveInfo>();
         public MsrSecurityLevel SecurityLevel;
         public bool IsBridgedAirGapBroken;
 
@@ -668,7 +672,39 @@ namespace ModularServerRack.UI
             snap.UnassignedGroup.Members.Clear();
             BuildServerGroupSnapshots(snap, extraDefinedGroups);
             if (!MsrUiRuntime.IsPreviewMode)
+            {
                 MsrLandingPadScanner.CapturePadsForCableNetwork(snap.SourceCableNetwork, snap.LandingPads);
+                snap.RawWanCardBandwidthGbps = snap.TotalWanBandwidthGbps;
+                if (snap.ScopeId > 0L && MsrSatelliteDishService.TryGetSiteSummary(snap.ScopeId, out var satSum))
+                {
+                    snap.SatelliteSummary = satSum;
+                    snap.WanRfJitterMs = satSum.AverageRfJitterMs;
+                    if (MsrConfig.SatelliteDishMode == MsrSatelliteDishMode.Enforced)
+                    {
+                        snap.TotalWanBandwidthGbps = satSum.EffectiveWanBandwidthGbps;
+                        snap.BestWanTier = satSum.EffectiveWanTier;
+                        snap.BestWanLatencyMs = satSum.EffectiveWanLatencyMs;
+                    }
+                    var dishes = MsrSatelliteDishService.GetSiteDishes(snap.ScopeId);
+                    snap.SatelliteDishes.Clear();
+                    if (dishes != null)
+                    {
+                        for (int di = 0; di < dishes.Count; di++)
+                            if (dishes[di] != null)
+                                snap.SatelliteDishes.Add(dishes[di].Clone());
+                    }
+                }
+                else
+                {
+                    snap.SatelliteSummary = default;
+                    snap.SatelliteDishes.Clear();
+                    snap.WanRfJitterMs = 0f;
+                }
+            }
+            else
+            {
+                snap.RawWanCardBandwidthGbps = snap.TotalWanBandwidthGbps;
+            }
             snap.ComputeFingerprint();
         }
 
@@ -1118,7 +1154,39 @@ namespace ModularServerRack.UI
 
             BuildServerGroupSnapshots(snap, extraDefinedGroups);
             if (!MsrUiRuntime.IsPreviewMode)
+            {
                 MsrLandingPadScanner.CapturePadsForCableNetwork(snap.SourceCableNetwork, snap.LandingPads);
+                snap.RawWanCardBandwidthGbps = snap.TotalWanBandwidthGbps;
+                if (snap.ScopeId > 0L && MsrSatelliteDishService.TryGetSiteSummary(snap.ScopeId, out var satSum))
+                {
+                    snap.SatelliteSummary = satSum;
+                    snap.WanRfJitterMs = satSum.AverageRfJitterMs;
+                    if (MsrConfig.SatelliteDishMode == MsrSatelliteDishMode.Enforced)
+                    {
+                        snap.TotalWanBandwidthGbps = satSum.EffectiveWanBandwidthGbps;
+                        snap.BestWanTier = satSum.EffectiveWanTier;
+                        snap.BestWanLatencyMs = satSum.EffectiveWanLatencyMs;
+                    }
+                    var dishes = MsrSatelliteDishService.GetSiteDishes(snap.ScopeId);
+                    snap.SatelliteDishes.Clear();
+                    if (dishes != null)
+                    {
+                        for (int di = 0; di < dishes.Count; di++)
+                            if (dishes[di] != null)
+                                snap.SatelliteDishes.Add(dishes[di].Clone());
+                    }
+                }
+                else
+                {
+                    snap.SatelliteSummary = default;
+                    snap.SatelliteDishes.Clear();
+                    snap.WanRfJitterMs = 0f;
+                }
+            }
+            else
+            {
+                snap.RawWanCardBandwidthGbps = snap.TotalWanBandwidthGbps;
+            }
             snap.ComputeFingerprint();
         }
 
@@ -1510,6 +1578,17 @@ namespace ModularServerRack.UI
                 h = h * 31 + (PrimaryFirewallRackOnline ? 1 : 0);
                 h = h * 31 + (int)SecurityLevel * 16;
                 h = h * 31 + (IsBridgedAirGapBroken ? 8 : 0);
+                h = h * 31 + (SatelliteSummary.ClaimedDishes * 64 + SatelliteSummary.LockedDishes * 16 + SatelliteSummary.ObstructedDishes * 4 + SatelliteSummary.DegradedOrWeakDishes);
+                h = h * 31 + ((SatelliteSummary.IsAlmanacSynced ? 8 : 0) | (SatelliteSummary.IsStormActive ? 4 : 0) | (SatelliteSummary.IsLegacyNoDishGrace ? 2 : 0));
+                h = h * 31 + Mathf.RoundToInt(SatelliteSummary.TotalEffectiveDishGbps * 10f) + Mathf.RoundToInt(SatelliteSummary.AlmanacSyncProgress01 * 20f) * 4096;
+                for (int i = 0; i < SatelliteDishes.Count; i++)
+                {
+                    MsrSatelliteDishLiveInfo sd = SatelliteDishes[i];
+                    if (sd == null) continue;
+                    h = h * 31 + sd.ReferenceId.GetHashCode();
+                    h = h * 31 + ((int)sd.Eval.LinkState * 256 + (int)sd.Eval.LockedRelay * 16 + (sd.IsIgnoredTrading ? 8 : 0) + (sd.IsOnline ? 4 : 0) + (sd.IsObstructed ? 2 : 0));
+                    h = h * 31 + sd.Eval.SignalPct;
+                }
                 for (int i = 0; i < Racks.Count; i++)
                 {
                     MsrRackSnapshot r = Racks[i];

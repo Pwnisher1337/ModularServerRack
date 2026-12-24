@@ -126,7 +126,19 @@ All tiered hardware follows one unified non-emissive industrial color code paire
 | **T3** | Copper | 4× Optical | **20 Gbps** | **16 Uplinks** | Ultra-Low (`8 ms`) | `14 W / 40 W` |
 | **T4** | Gold | 8-ch OSFP | **80 Gbps** | **40 Uplinks** | Quantum-Sync (`2 ms`) | `22 W / 65 W` |
 
-*External client bandwidth and uplink slot count sum across all powered WAN modules on the network; Network Latency Class equals the best (lowest-latency) active WAN tier installed.*
+*External client bandwidth and uplink slot count sum across all powered WAN modules on the network; Network Latency Class equals the best (lowest-latency) active WAN tier installed. When `SatelliteDishMode = Enforced` (default), effective site WAN bandwidth and tier are capped by your wired outdoor Stationeers Satellite Dishes.*
+
+### 3.6a Exterior Satellite Dish RF Uplinks, Multi-Planet Orbits & TLE Almanac (`MsrSatelliteOrbitalMath` / `MsrSatelliteDishService`)
+- **Native Vanilla Dish Roles (Continuous Datacenter TX Ceilings):** Wire outdoor Stationeers `Small`, `Medium`, or `Large` Satellite Dishes onto your datacenter Data Cable (mark trading dishes **`Ignore`** via `SATG|` to coexist cleanly with vanilla NPC trading). Any dish can lock any visible orbit — physical aperture (`±14°` / `±8°` / `±4°`) and motor slew speed (`1.80°/s` agile vs. heavy slow) define their roles:
+  - **Small Dish:** `5 Gbps` Deep / `10 Gbps` LEO (`2×` close-range bonus), `50–200 W` continuous TX draw, wide `±14°` forgiving beam (ideal GEO/Lagrange bootstrap anchor).
+  - **Medium Dish:** `25 Gbps` Deep / `50 Gbps` LEO, `500–1,500 W` continuous TX draw, `±8°` beam, agile Walker LEO workhorse.
+  - **Large Dish:** `100 Gbps` Deep / `200 Gbps` LEO, `2,000–4,000 W` continuous TX draw, narrow `±4°` beam, heavy slow-slewing deep-space bulk trunk.
+- **Multi-Planet Astrodynamics & Option A Transponder Lock:**
+  - **Mars (`GeoPlanet`, 10 relays):** Fixed `GEO-ALPHA` (T2, `20 ms`) + 20-minute figure-8 `IGSO-OPTIC` (T3, `8 ms`) + `42°` 2-plane `Walker(8/2/1)` `LEO-A1..B4` (T4, `2 ms`, `2×` BW).
+  - **Moon / Europa / Mimas (`TidallyLockedMoon`, 11 relays):** Fixed near-side `L1` (auto far-side `L2`) + `L4`/`L5` (`±60°`) around parent planet + keyhole-safe `Walker(8/2/1)` low-orbit constellation.
+  - **Vulcan & Venus (`MovingLagrangePlanet`, 12 relays):** No fixed GEO — 4 moving day/night star-planet Lagrange relays (`L1/L2/L4/L5`) above Vulcan's `8°` volcanic mask or Venus's `18°` sulfuric cloud cutoff + keyhole-safe `Walker(8/2/1)` constellation.
+  - **Option A Lock Hysteresis & Storm Fade:** Locked dishes remain on their transponder until signal falls below `25%` or below mask (passing satellites never hijack lock). Storms attenuate RF propagation; higher `Setting` watts provide up to `+14%` storm fade margin.
+- **Cold-Start TLE Almanac Sync & 7-Day Rolling Cache (`SATL|`):** Public celestial anchors (`GEO-ALPHA` on Mars; `Lagrange L1–L5` on Moons/Vulcan/Venus) are always known. Locking any claimed dish onto any relay for `4.0 s` downloads the **7-day (`8,400 s`) Orbital Almanac**, unlocking live `IGSO` and `Walker LEO` telemetry across the resizable **Polar Sky Radar**, Almanac table, and IC10 racks (continuously refreshed by any active lock so storms and outages never deadlock tracking).
 
 ### 3.7 Hot-Swap Firewall & Mgmt Module (`ItemMsrFirewallModule` — Universal 1U Network Bay)
 - **Power Draw:** `8 W` idle / `18 W` load (scales live with active network fabric traffic).
@@ -170,9 +182,13 @@ All 3 motherboards are Tier-1 Electronics Printer blueprints (`Slot.Class.Mother
 | **`60–75 °C`** | **Thermal Throttling** | Single-application `PerformanceScale` (`100% -> 40%`) scales delivered CPU/GPU clocks and component heat | **Amber (Thermal)** lit · Console thermal alert |
 | **`> 75 °C`** | **Thermal Shutdown** | Workloads halted to prevent meltdown until cooled below `60 °C` | **Red (Error)** lit + Amber lit |
 
-### Rack IC10 Logic Pins (`StructureMsrRack12U`)
-- **Writable:** `On` (rack cabinet power)
-- **Read-Only:** `Power`, `PowerActual`, `RequiredPower`, `Temperature` (chassis K), `Ratio` (watt-derived `0–1` load), `Error` (`1` on thermal/env/power/hosted-SLA fault), `Setting` (worst hosted contract SLA % `0–100`), and `Mode` (`0` OK, `1` Off/Unpowered, `2` No Room/Low Air, `3` Throttling, `4` Overheat, `5` SLA Fault).
+### Rack IC10 Logic Pins & `LogicStack` Internal Memory (`StructureMsrRack12U`)
+- **Writable:** `On` (rack cabinet power), `SignalID` (`1..ActiveRelayCount`, defaults to `#1` public anchor).
+- **Read-Only:** `Power`, `PowerActual`, `RequiredPower`, `Temperature` (chassis K), `Ratio` (watt-derived `0–1` load), `Error` (`1` on thermal/env/power/hosted-SLA fault), `Setting` (worst hosted contract SLA % `0–100`), `Mode` (`0` OK, `1` Off/Unpowered, `2` No Room/Low Air, `3` Throttling, `4` Overheat, `5` SLA Fault), `Horizontal` (`0–360°` world azimuth for selected `SignalID`), `Vertical` (`0–180°` world zenith; `<90°` above horizon; returns `180°` for unsynced IGSO/LEO before TLE sync), `SignalStrength` (`0–100%` site Dish RF signal), and `StackSize` (`16` = `128 B` Read-only).
+- **Internal Memory (`16` packed `LogicStack` words via `get` + `ext`, documented natively in F1 Stationpedia via `LogicStack.FormatInstruction`):**
+  - **Addresses `0..11`** (`OrbitalMemory.DeepRelay OP 1`, `LeoPlaneA OP 2`, `LeoPlaneB OP 3`; empty or unsynced IGSO/LEO slots = `0`): `0-7 OP_CODE (BYTE_8)` · `8-15 LOCKABLE (BOOL_8)` · `16-31 HORIZONTAL_X10 (USHORT_16)` · `32-47 VERTICAL_X10 (USHORT_16)`.
+  - **Address `12`** (`OrbitalMemory.SiteUplink OP 4`): `0-7 OP_CODE` · `8-15 SIGNAL_PCT (BYTE_8)` · `16-23 SKY_RF_PCT (BYTE_8)` · `24-31 STORM_ACTIVE (BOOL_8)` · `32-47 DISH_GBPS_X10 (USHORT_16)`.
+  - **Address `13`** (`OrbitalMemory.PlanetProfile OP 5`): `0-7 OP_CODE` · `8-15 RELAY_COUNT (BYTE_8)` · `16-23 HORIZON_MASK (BYTE_8)` · `24-31 MAX_VERTICAL (BYTE_8 = 90 - Mask)`.
 
 *No random RNG hardware failures yet: every alert traces back to real Stationeers power, atmosphere pressure, cooling, SAN space, security, or hardware capacity engineering.*
 

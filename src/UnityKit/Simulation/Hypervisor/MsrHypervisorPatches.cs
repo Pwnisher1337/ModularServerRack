@@ -1,7 +1,9 @@
 using System;
 using System.Reflection;
 using Assets.Scripts;
+using Assets.Scripts.Networks;
 using Assets.Scripts.Objects;
+using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Serialization;
 using HarmonyLib;
 using UnityEngine;
@@ -22,7 +24,106 @@ namespace ModularServerRack.Simulation
             float dt = Time.deltaTime;
             MsrRack12U.TickAllRacksFrame(dt);
             MsrHypervisorEngine.UpdateFrame(dt);
+            MsrSatelliteDishService.UpdateSkyBeaconsFrame();
             MsrRackAudioSystem.UpdateFrame(dt);
+        }
+    }
+
+    /// <summary>
+    /// Ensures claimed online Datacenter Satellite Dishes draw continuous real Stationeers watts
+    /// proportional to their <c>Setting</c> transmit wattage knob instead of dropping to 50 W idle.
+    /// Ignored vanilla trading dishes are left completely untouched.
+    /// </summary>
+    [HarmonyPatch(typeof(SatelliteDish), nameof(SatelliteDish.GetUsedPower))]
+    internal static class SatelliteDishUsedPowerPatch
+    {
+        [HarmonyPostfix]
+        [HarmonyWrapSafe]
+        private static void Postfix(SatelliteDish __instance, CableNetwork cableNetwork, ref float __result)
+        {
+            if (__instance == null || __result < 0f || !__instance.OnOff)
+                return;
+            if (MsrSatelliteDishService.TryGetClaimedDishTransmitWatts(__instance, out float txWatts) && txWatts > __result)
+                __result = txWatts;
+        }
+    }
+
+    /// <summary>
+    /// Smooths audio for continuously IC10-tracked Datacenter Satellite Dishes:
+    /// vanilla <see cref="RotatableBehaviour"/> fires a loud Start+Loop+Finish clank every 0.5 s IC10 nudge
+    /// because small ~0.4 deg tracking steps complete in ~0.2 s. This suppresses audio strictly on micro-tracking
+    /// adjustments (&lt; 5 deg) for claimed Datacenter dishes, while preserving the full authentic hydraulic slew
+    /// sound on real sweeps (&gt;= 5 deg, e.g. manual aiming or LEO handoff slew-backs) and leaving vanilla trading dishes untouched.
+    /// </summary>
+    internal static class SatelliteDishMicroTrackAudioPatches
+    {
+        private static readonly FieldInfo FiParentRotatable =
+            typeof(RotatableBehaviour).GetField("_parentRotatable", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        internal static bool TryGetDish(RotatableBehaviour rb, out SatelliteDish dish)
+        {
+            dish = null;
+            if (rb == null || FiParentRotatable == null) return false;
+            if (FiParentRotatable.GetValue(rb) is SatelliteDish sd && !sd.IsBeingDestroyed)
+            {
+                dish = sd;
+                return true;
+            }
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(RotatableBehaviour), nameof(RotatableBehaviour.SyncTargetHorizontal))]
+    internal static class SatelliteDishSyncHorizPatch
+    {
+        [HarmonyPrefix]
+        [HarmonyWrapSafe]
+        private static void Prefix(RotatableBehaviour __instance, double f)
+        {
+            if (!SatelliteDishMicroTrackAudioPatches.TryGetDish(__instance, out SatelliteDish dish)) return;
+            double diff = Math.Abs(f - dish.Horizontal) % 1.0;
+            if (diff > 0.5) diff = 1.0 - diff;
+            float deg = (float)(diff * dish.MaximumHorizontal);
+            MsrSatelliteDishService.NotifyDishTargetStep(dish.ReferenceId, isHorizontal: true, deg);
+        }
+    }
+
+    [HarmonyPatch(typeof(RotatableBehaviour), nameof(RotatableBehaviour.SyncTargetVertical))]
+    internal static class SatelliteDishSyncVertPatch
+    {
+        [HarmonyPrefix]
+        [HarmonyWrapSafe]
+        private static void Prefix(RotatableBehaviour __instance, double f)
+        {
+            if (!SatelliteDishMicroTrackAudioPatches.TryGetDish(__instance, out SatelliteDish dish)) return;
+            float deg = (float)(Math.Abs(f - dish.Vertical) * dish.MaximumVertical);
+            MsrSatelliteDishService.NotifyDishTargetStep(dish.ReferenceId, isHorizontal: false, deg);
+        }
+    }
+
+    [HarmonyPatch(typeof(RotatableBehaviour), nameof(RotatableBehaviour.PlayMovingHorizontalSound), MethodType.Setter)]
+    internal static class SatelliteDishPlayHorizSoundPatch
+    {
+        [HarmonyPrefix]
+        [HarmonyWrapSafe]
+        private static bool Prefix(RotatableBehaviour __instance, bool value)
+        {
+            if (!value) return true; // Always allow stopping any already-playing slew sound
+            if (!SatelliteDishMicroTrackAudioPatches.TryGetDish(__instance, out SatelliteDish dish)) return true;
+            return !MsrSatelliteDishService.ShouldSuppressMoveAudio(dish.ReferenceId, isHorizontal: true);
+        }
+    }
+
+    [HarmonyPatch(typeof(RotatableBehaviour), nameof(RotatableBehaviour.PlayMovingVerticalSound), MethodType.Setter)]
+    internal static class SatelliteDishPlayVertSoundPatch
+    {
+        [HarmonyPrefix]
+        [HarmonyWrapSafe]
+        private static bool Prefix(RotatableBehaviour __instance, bool value)
+        {
+            if (!value) return true; // Always allow stopping any already-playing slew sound
+            if (!SatelliteDishMicroTrackAudioPatches.TryGetDish(__instance, out SatelliteDish dish)) return true;
+            return !MsrSatelliteDishService.ShouldSuppressMoveAudio(dish.ReferenceId, isHorizontal: false);
         }
     }
 

@@ -52,10 +52,13 @@ namespace ModularServerRack.Simulation
     {
         public float RawBandwidthGbps;
         public float EffectiveBandwidthGbps;
+        public float DishBandwidthCapGbps;
         public int BestTier;
         public int LatencyMs;
+        public float RfJitterMs;
         public float SignalQuality01;
         public bool IsLinkUp;
+        public bool IsLegacyNoDishGrace;
         public string StatusNote;
     }
 
@@ -281,6 +284,7 @@ namespace ModularServerRack.Simulation
             }
             _allBuckets.Clear();
             _byCable.Clear();
+            MsrSatelliteDishService.BeginTopologyPass();
             _bladeScratch.Clear();
             _orderedRacksScratch.Clear();
             _powerFeedByNetScratch.Clear();
@@ -312,6 +316,7 @@ namespace ModularServerRack.Simulation
             }
             _allBuckets.Clear();
             _byCable.Clear();
+            MsrSatelliteDishService.BeginTopologyPass();
 
             var byCable = _byCable;
             var all = _allBuckets;
@@ -597,17 +602,7 @@ namespace ModularServerRack.Simulation
                     }
                 }
 
-                bool linkUp = rawWanGbps > 0.01f;
-                bucket.WanFabric = new MsrWanFabricState
-                {
-                    RawBandwidthGbps = rawWanGbps,
-                    EffectiveBandwidthGbps = rawWanGbps,
-                    BestTier = bestWanTier,
-                    LatencyMs = bestWanTier > 0 ? MsrHardwareSpecs.GetWan(bestWanTier).LatencyMs : 0,
-                    SignalQuality01 = linkUp ? 1f : 0f,
-                    IsLinkUp = linkUp,
-                    StatusNote = linkUp ? string.Empty : "No online WAN Uplink"
-                };
+                MsrSatelliteDishService.EvaluateBucketDishes(bucket, rawWanGbps, bestWanTier);
 
                 bucket.SecurityLevel = MsrHardwareSpecs.EvaluateNetworkSecurityLevel(
                     bucket.PrimaryFirewall,

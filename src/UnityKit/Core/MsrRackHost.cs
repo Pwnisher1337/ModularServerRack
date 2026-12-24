@@ -7,6 +7,7 @@ using Assets.Scripts.Localization2;
 using Assets.Scripts.Networking;
 using Assets.Scripts.Networks;
 using Assets.Scripts.Objects;
+using Assets.Scripts.Objects.Electrical;
 using Assets.Scripts.Objects.Motherboards;
 using Assets.Scripts.Objects.Pipes;
 using Assets.Scripts.Util;
@@ -21,7 +22,7 @@ namespace ModularServerRack
     // =========================================================================
     // 1. 12U FULL SERVER RACK (Device + LibConstruct IPlacementBoardHost + Station-Battery SmartRotate)
     // =========================================================================
-    public class MsrRack12U : Device, IPlacementBoardHost, ISmartRotatable
+    public class MsrRack12U : Device, IPlacementBoardHost, ISmartRotatable, IMemoryReadable, IInstructable
     {
         public Transform RailOrigin;
         public BoxCollider RailSurfaceCollider;
@@ -967,22 +968,126 @@ namespace ModularServerRack
             _ledsDirty = true;
         }
 
+        private sealed class MsrOrbitalMemoryInstructionCollection : IEnumCollection
+        {
+            public static readonly MsrOrbitalMemoryInstructionCollection Instance = new MsrOrbitalMemoryInstructionCollection();
+
+            // Index 0 is intentionally skipped by vanilla Stationpedia.AddInstructionInfo (loops i = 1 .. Length - 1)
+            private static readonly string[] EntryNames =
+            {
+                "None",
+                "DeepRelay",
+                "LeoPlaneA",
+                "LeoPlaneB",
+                "SiteUplink",
+                "PlanetProfile"
+            };
+
+            private static readonly int[] EntryOpCodes =
+            {
+                MsrSatelliteOrbitalMath.OrbitalMemOpNone,
+                MsrSatelliteOrbitalMath.OrbitalMemOpDeepRelay,
+                MsrSatelliteOrbitalMath.OrbitalMemOpLeoPlaneA,
+                MsrSatelliteOrbitalMath.OrbitalMemOpLeoPlaneB,
+                MsrSatelliteOrbitalMath.OrbitalMemOpSiteUplink,
+                MsrSatelliteOrbitalMath.OrbitalMemOpPlanetProfile
+            };
+
+            private static string _relayFormat;
+            private static string _siteUplinkFormat;
+            private static string _planetProfileFormat;
+
+            private static void EnsureFormatted()
+            {
+                if (_relayFormat != null) return;
+                _relayFormat = LogicStack.FormatInstruction(
+                    0, MsrSatelliteOrbitalMath.MaxRelayCount - 1,
+                    LogicStack.OpCode,
+                    new LogicStack.InstructionFormat("Lockable", typeof(bool)),
+                    new LogicStack.InstructionFormat("Horizontal_x10", typeof(ushort)),
+                    new LogicStack.InstructionFormat("Vertical_x10", typeof(ushort)));
+                _siteUplinkFormat = LogicStack.FormatInstruction(
+                    MsrSatelliteOrbitalMath.OrbitalMemAddrSiteUplink,
+                    LogicStack.OpCode,
+                    new LogicStack.InstructionFormat("Signal_Pct", typeof(byte)),
+                    new LogicStack.InstructionFormat("Sky_RF_Pct", typeof(byte)),
+                    new LogicStack.InstructionFormat("Storm_Active", typeof(bool)),
+                    new LogicStack.InstructionFormat("Dish_Gbps_x10", typeof(ushort)));
+                _planetProfileFormat = LogicStack.FormatInstruction(
+                    MsrSatelliteOrbitalMath.OrbitalMemAddrPlanetProfile,
+                    LogicStack.OpCode,
+                    new LogicStack.InstructionFormat("Relay_Count", typeof(byte)),
+                    new LogicStack.InstructionFormat("Horizon_Mask", typeof(byte)),
+                    new LogicStack.InstructionFormat("Max_Vertical", typeof(byte)));
+            }
+
+            public int Length => EntryNames.Length;
+            public string GetEnumTypeName() => "OrbitalMemory";
+
+            public string GetNameFromIndex(int index, bool padded = false) =>
+                (index >= 0 && index < EntryNames.Length) ? EntryNames[index] : string.Empty;
+
+            public string GetNameFromValue(int value, bool padded = false)
+            {
+                for (int i = 1; i < EntryOpCodes.Length; i++)
+                    if (EntryOpCodes[i] == value) return EntryNames[i];
+                return string.Empty;
+            }
+
+            public int GetIntFromIndex(int i) =>
+                (i >= 0 && i < EntryOpCodes.Length) ? EntryOpCodes[i] : 0;
+
+            public string GetDescriptionFromIndex(int i)
+            {
+                EnsureFormatted();
+                switch (i)
+                {
+                    case 1:
+                    case 2:
+                    case 3:
+                        return _relayFormat;
+                    case 4:
+                        return _siteUplinkFormat;
+                    case 5:
+                        return _planetProfileFormat;
+                    default:
+                        return string.Empty;
+                }
+            }
+        }
+
+        private int _ic10RelaySignalId = 1; // Default SignalID 1 (Public anchor: Mars GEO-ALPHA, Moons/Vulcan/Venus L1)
+
+        public int GetStackSize() => MsrSatelliteOrbitalMath.OrbitalMemStackSize;
+
+        public double ReadMemory(int address) => MsrSatelliteDishService.ReadRackIc10StackMemory(ReferenceId, address);
+
+        public IEnumCollection GetInstructions() => MsrOrbitalMemoryInstructionCollection.Instance;
+
+        public string GetInstructionDescription(int i) => MsrOrbitalMemoryInstructionCollection.Instance.GetDescriptionFromIndex(i);
+
         // IC10 Logic: On (r/w), Power, PowerActual, RequiredPower, Temperature (K), Ratio (0..1 load),
         //             Setting (0..100 worst hosted contract SLA %), Mode (0 OK, 1 Off/Unpowered, 2 No Room/Low Air, 3 Throttle, 4 Overheat, 5 SLA Fault),
-        //             Error (1 on hardware fault OR hosted SLA fault)
+        //             Error (1 on hardware fault OR hosted SLA fault),
+        //             SignalID (r/w 1..ActiveRelayCount: GEO/IGSO or Lagrange L1/L2/L4/L5 + 8-sat Walker LEO),
+        //             Horizontal [0..360) / Vertical [0..180] (raw Keplerian ephemeris for selected SignalID; <90 above horizon),
+        //             SignalStrength (0..100 site Dish RF signal %), StackSize (16 read-only packed LogicStack words via `get` + `ext`)
         public override bool CanLogicRead(LogicType logicType)
         {
             if (logicType == LogicType.On || logicType == LogicType.PowerActual || logicType == LogicType.Power ||
                 logicType == LogicType.RequiredPower || logicType == LogicType.Temperature ||
                 logicType == LogicType.Ratio || logicType == LogicType.Setting ||
-                logicType == LogicType.Mode || logicType == LogicType.Error)
+                logicType == LogicType.Mode || logicType == LogicType.Error ||
+                logicType == LogicType.SignalID || logicType == LogicType.Horizontal ||
+                logicType == LogicType.Vertical || logicType == LogicType.SignalStrength ||
+                logicType == LogicType.StackSize)
                 return true;
             return base.CanLogicRead(logicType);
         }
 
         public override bool CanLogicWrite(LogicType logicType)
         {
-            if (logicType == LogicType.On) return true;
+            if (logicType == LogicType.On || logicType == LogicType.SignalID) return true;
             return base.CanLogicWrite(logicType);
         }
 
@@ -1016,6 +1121,16 @@ namespace ModularServerRack
                              MsrHypervisorEngine.HasRackSlaFault(ReferenceId);
                 return fault ? 1.0 : 0.0;
             }
+            if (logicType == LogicType.SignalID)
+                return _ic10RelaySignalId;
+            if (logicType == LogicType.Horizontal)
+                return MsrSatelliteDishService.GetRackIc10RelayHorizontalDeg(ReferenceId, _ic10RelaySignalId);
+            if (logicType == LogicType.Vertical)
+                return MsrSatelliteDishService.GetRackIc10RelayVerticalDeg(ReferenceId, _ic10RelaySignalId);
+            if (logicType == LogicType.SignalStrength)
+                return MsrSatelliteDishService.GetRackIc10SiteSignalPct(ReferenceId);
+            if (logicType == LogicType.StackSize)
+                return GetStackSize();
             return base.GetLogicValue(logicType);
         }
 
@@ -1024,6 +1139,13 @@ namespace ModularServerRack
             if (logicType == LogicType.On)
             {
                 OnServer.Interact(InteractOnOff, value > 0.5 ? 1 : 0, false);
+                return;
+            }
+            if (logicType == LogicType.SignalID)
+            {
+                int id = Mathf.RoundToInt((float)value);
+                int maxId = Math.Max(1, MsrSatelliteDishService.ActiveRelayCount);
+                _ic10RelaySignalId = (id >= 1 && id <= maxId) ? id : Math.Min(2, maxId);
                 return;
             }
             base.SetLogicValue(logicType, value);

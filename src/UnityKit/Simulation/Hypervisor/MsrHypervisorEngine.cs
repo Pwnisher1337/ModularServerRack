@@ -121,8 +121,12 @@ namespace ModularServerRack.Simulation
                 MsrContractCommandService.EnsureOffersPopulated();
             }
 
-            // Only advance simulation state on host/singleplayer (clients still read synced state)
-            if (!GameManager.RunSimulation) return;
+            // Only advance simulation state on host/singleplayer (clients refresh read-only satellite view & read synced state)
+            if (!GameManager.RunSimulation)
+            {
+                MsrSatelliteDishService.UpdateClientSatelliteView(unscaledDt);
+                return;
+            }
 
             float clampedDt = Mathf.Clamp(unscaledDt, 0f, 0.25f);
             MsrHypervisorContext.TickAccumulator += clampedDt;
@@ -469,6 +473,9 @@ namespace ModularServerRack.Simulation
 
         internal static bool SetSiteRackOrder(long scopeId, IReadOnlyList<long> orderedRackIds) =>
             MsrHypervisorContext.SetSiteRackOrder(scopeId, orderedRackIds);
+
+        internal static bool SetSatelliteDishIgnored(long scopeId, long dishRefId, bool ignored) =>
+            MsrHypervisorContext.SetSatelliteDishIgnored(scopeId, dishRefId, ignored);
 
         internal static int CompareRacks(long scopeId, long refIdA, string nameA, long refIdB, string nameB) =>
             MsrHypervisorContext.CompareRacks(scopeId, refIdA, nameA, refIdB, nameB);

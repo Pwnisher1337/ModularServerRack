@@ -39,6 +39,7 @@ namespace ModularServerRack.UI
 
         // Networking, VLANs & Security (SDN)
         NetLanWanBridge,
+        NetSatelliteDishes,
         NetVlansAndQos,
         NetFirewallsTunnels,
 
@@ -481,6 +482,28 @@ namespace ModularServerRack.UI
                 },
                 "Put heavy Batch and Archival contracts on a dedicated 'Bulk' VLAN capped at 40-50% WAN QoS so their huge transfers never choke your Financial or Real-Time SLA contracts.",
                 new[] { MsrGuideTopicId.NetFirewallsTunnels, MsrGuideTopicId.NetLanWanBridge, MsrGuideTopicId.ContractsArchetypes }),
+
+            new MsrGuideTopic(
+                MsrGuideTopicId.NetSatelliteDishes,
+                MsrGuideCategory.NetworkingAndSdn,
+                "Satellite Dishes, Multi-Planet Orbits & IC10 Tracking",
+                "Satellite Dishes & RF",
+                "Vanilla Dishes (Aperture vs. Agility), Planet-Specific GEO/Lagrange Relays, Inclined Walker(8/2/1) LEO & Raw IC10 Ephemeris",
+                "satellite dish small medium large geo alpha igso optic figure 8 lagrange l1 l2 l4 l5 mars vulcan moon europa mimas venus walker leo handoff transponder signal storm watt ic10 signalid stack get horizontal vertical radar sky",
+                "Wire native Stationeers Satellite Dishes outdoors onto your datacenter Data Cable. Any dish size can lock any visible orbit — real dish motor speed & aperture separate their roles: Small/Medium slew 5x faster than Large for agile T4 Walker LEO handoffs (earning a 2x close-range LEO bandwidth bonus), while Large Dishes act as heavy 100 Gbps deep-space bulk trunks. Transponder lock hysteresis keeps locked dishes from being hijacked when passing satellites cross their line of sight.",
+                "Orbital mechanics adapt physically to each world! Mars supports fixed GEO-ALPHA + 20m IGSO figure-8. Tidally locked moons (Moon, Europa, Mimas) cannot hold a GEO inside their parent's Hill sphere, so they use fixed L1/L4/L5 Lagrange anchors around Earth/Jupiter/Saturn. Vulcan (cramped Janus Hill sphere) and Venus (retrograde spin + 18° sulfuric cloud cutoff) have no fixed GEO at all — using 4 moving day/night Lagrange relays (L1/L2/L4/L5). Every world pairs its deep network with an inclined 2-plane Walker(8/2/1) T4 LEO constellation tuned below high-latitude zenith keyholes for zero-gap 2-dish handoffs.",
+                new[]
+                {
+                    new MsrGuideSpecRow("Dish Roles (RF Physics)", "Small: 5G deep / 10G LEO (±14°, fast) · Medium: 25G deep / 50G LEO (±8°, agile LEO king) · Large: 100G deep trunk (±4°, slow)"),
+                    new MsrGuideSpecRow("Mars (Beginner)", "#1 GEO-ALPHA (T2 fixed) · #2 IGSO-OPTIC (T3 20m fig-8) · #3..#10 LEO-A1..B4 (T4 2ms, 2x BW, 42° tilt)"),
+                    new MsrGuideSpecRow("Moons (Moon/Europa/Mimas)", "Fixed L1(or L2) (T2) + L4/L5 ±60° (T3) around parent planet · #4..#11 Walker(8/2/1) LLO/LEO/LMO (T4)"),
+                    new MsrGuideSpecRow("Vulcan & Venus (Hard/HC)", "No GEO! Moving L1/L2/L4/L5 day/night relays (T1–T3, 8° Vulcan / 18° Venus mask) · #5..#12 Walker(8/2/1) (T4)"),
+                    new MsrGuideSpecRow("RF Signal & TX Power", ">=85% LOCKED · 55-85% DEGRADED · 25-55% WEAK · Ceilings: Small 200 W · Medium 1.5 kW · Large 4 kW (+14% storm margin)"),
+                    new MsrGuideSpecRow("Cold-Start TLE Sync", "Public anchors (GEO / Lagrange L1–L5) are always known; lock any dish for 4 s to cache the 7-day TLE Almanac (IGSO & LEO)"),
+                    new MsrGuideSpecRow("IC10 Raw Ephemeris", "12U Rack: write SignalID (1..N) -> H/V/SignalStrength; or 16-slot LogicStack Internal Memory (`get` 0..13 + `ext`, see F1 Stationpedia)")
+                },
+                "Start by aiming a Small Dish at a public anchor (GEO-ALPHA on Mars or Lagrange L1–L5 on Moons/Vulcan/Venus) for 4 seconds to download the 7-day TLE Almanac — any active dish continuously tops up the 7-day cache so storms or brief outages never interrupt IC10. Check each dish's 'IC10 Yaw' column (0°/90°/180°/270°) and subtract it from World H in IC10!",
+                new[] { MsrGuideTopicId.NetLanWanBridge, MsrGuideTopicId.NetVlansAndQos, MsrGuideTopicId.WallboardsAndIc10 }),
 
             new MsrGuideTopic(
                 MsrGuideTopicId.NetFirewallsTunnels,

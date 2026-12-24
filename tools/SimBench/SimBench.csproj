@@ -25,6 +25,7 @@
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStorageTopologyMath.cs" Link="Sim\MsrStorageTopologyMath.cs" />
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStoragePlacementMath.cs" Link="Sim\MsrStoragePlacementMath.cs" />
     <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Storage\MsrStorageHaMirrorMath.cs" Link="Sim\MsrStorageHaMirrorMath.cs" />
+    <Compile Include="..\..\src\UnityKit\Simulation\Hypervisor\Networking\MsrSatelliteOrbitalMath.cs" Link="Sim\MsrSatelliteOrbitalMath.cs" />
   </ItemGroup>
 
   <!-- Embed the exact production XML contract & faction catalogs so SimBench exercises real roles & shapes -->

@@ -1,6 +1,7 @@
 using Assets.Scripts.Util;
 using BepInEx.Configuration;
 using HarmonyLib;
+using ModularServerRack.Simulation;
 
 namespace ModularServerRack
 {
@@ -32,6 +33,7 @@ namespace ModularServerRack
         private static ConfigEntry<float> _contractPayoutMultiplier;
         private static ConfigEntry<MsrDiskWearMode> _diskWearMode;
         private static ConfigEntry<bool> _allowDiskWearInCreative;
+        private static ConfigEntry<MsrSatelliteDishMode> _satelliteDishMode;
         private static ConfigEntry<float> _rackAudioVolume;
         private static ConfigEntry<bool> _locateBeaconPing;
         private static ConfigEntry<bool> _enablePerfDiagnostics;
@@ -40,6 +42,7 @@ namespace ModularServerRack
 
         internal static MsrDiskWearMode? DiskWearModeOverride;
         internal static bool? AllowDiskWearInCreativeOverride;
+        internal static MsrSatelliteDishMode? SatelliteDishModeOverride;
 
         public static bool EnableDatacenterServers => _enableDatacenterServers == null || _enableDatacenterServers.Value;
         public static float ResearchSpeedMultiplier => _researchSpeedMultiplier == null
@@ -54,6 +57,9 @@ namespace ModularServerRack
         public static bool AllowDiskWearInCreative => AllowDiskWearInCreativeOverride.HasValue
             ? AllowDiskWearInCreativeOverride.Value
             : (_allowDiskWearInCreative != null && _allowDiskWearInCreative.Value);
+        public static MsrSatelliteDishMode SatelliteDishMode => SatelliteDishModeOverride.HasValue
+            ? SatelliteDishModeOverride.Value
+            : (_satelliteDishMode == null ? MsrSatelliteDishMode.Enforced : _satelliteDishMode.Value);
         public static float RackAudioVolume => _rackAudioVolume == null
             ? 0.75f
             : UnityEngine.Mathf.Clamp(_rackAudioVolume.Value, 0.0f, 2.0f);
@@ -98,6 +104,12 @@ namespace ModularServerRack
                 "AllowDiskWearInCreative",
                 false,
                 "Allow Enterprise SSD SMART write wear in Creative difficulty worlds using Normal (1.0x) base scaling (for playtesting and sandbox builds). Live adjustable without restart.");
+
+            _satelliteDishMode = config.Bind(
+                "Simulation",
+                "SatelliteDishMode",
+                MsrSatelliteDishMode.Enforced,
+                "Vanilla Stationeers Satellite Dish WAN uplink mode (Off = ignore dishes, MonitorOnly = show RF signal & sky beacons without capping WAN, Enforced = dishes cap WAN Gbps/tier & storms attenuate signal; existing pre-dish saves preserve active contracts gracefully). Live adjustable without restart.");
 
             _rackAudioVolume = config.Bind(
                 "Audio",

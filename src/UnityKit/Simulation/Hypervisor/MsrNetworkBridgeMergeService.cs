@@ -947,6 +947,9 @@ namespace ModularServerRack.Simulation
                     usedVlans.Add(v.VlanId);
                 }
                 mergedSite.AppendRackOrder(primaryCfg.RackOrder);
+              mergedSite.AppendIgnoredSatelliteDishes(primaryCfg.IgnoredSatelliteDishRefIds);
+                if (primaryCfg.AlmanacExpiresAtCalendarSec > mergedSite.AlmanacExpiresAtCalendarSec)
+                    mergedSite.AlmanacExpiresAtCalendarSec = primaryCfg.AlmanacExpiresAtCalendarSec;
             }
             // Reserve all non-colliding secondary VLAN IDs first so remaps never stomp on another side's VLAN
             for (int si = 1; si < scopes.Count; si++)
@@ -968,6 +971,9 @@ namespace ModularServerRack.Simulation
                 MsrSiteNetworkConfig secCfg = MsrHypervisorContext.FindSiteNetworkConfig(secScope);
                 if (secCfg == null) continue;
                 mergedSite.AppendRackOrder(secCfg.RackOrder);
+              mergedSite.AppendIgnoredSatelliteDishes(secCfg.IgnoredSatelliteDishRefIds);
+                if (secCfg.AlmanacExpiresAtCalendarSec > mergedSite.AlmanacExpiresAtCalendarSec)
+                    mergedSite.AlmanacExpiresAtCalendarSec = secCfg.AlmanacExpiresAtCalendarSec;
 
                 for (int vi = 0; vi < secCfg.Vlans.Count; vi++)
                 {

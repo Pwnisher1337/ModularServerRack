@@ -198,6 +198,59 @@ namespace ModularServerRack.Simulation
         /// </summary>
         public readonly List<long> RackOrder = new List<long>();
 
+        /// <summary>
+        /// Vanilla Stationeers <c>SatelliteDish</c> ReferenceIds explicitly marked <c>Ignore (Vanilla Trading)</c>
+        /// on this site so trading dish slews never trigger false datacenter uplink alarms. Persisted via <c>SATG|</c>.
+        /// </summary>
+        public readonly List<long> IgnoredSatelliteDishRefIds = new List<long>();
+
+        /// <summary>
+        /// World calendar timestamp (<c>MsrGlobalMarketEngine.WorldCalendarSeconds</c>) when this site's cached
+        /// 7-day TLE Orbital Almanac expires (<c>&lt;= 0</c> = cold start / unsynced). Refreshed whenever any
+        /// claimed dish holds a carrier lock; persisted via <c>SATL|</c>.
+        /// </summary>
+        public double AlmanacExpiresAtCalendarSec;
+
+        public bool IsSatelliteDishIgnored(long dishRefId)
+        {
+            if (dishRefId == 0L || IgnoredSatelliteDishRefIds.Count == 0) return false;
+            for (int i = 0; i < IgnoredSatelliteDishRefIds.Count; i++)
+            {
+                if (IgnoredSatelliteDishRefIds[i] == dishRefId) return true;
+            }
+            return false;
+        }
+
+        public bool SetSatelliteDishIgnored(long dishRefId, bool ignored)
+        {
+            if (dishRefId == 0L) return false;
+            int idx = -1;
+            for (int i = 0; i < IgnoredSatelliteDishRefIds.Count; i++)
+            {
+                if (IgnoredSatelliteDishRefIds[i] == dishRefId) { idx = i; break; }
+            }
+            if (ignored)
+            {
+                if (idx >= 0) return false;
+                IgnoredSatelliteDishRefIds.Add(dishRefId);
+                return true;
+            }
+            if (idx < 0) return false;
+            IgnoredSatelliteDishRefIds.RemoveAt(idx);
+            return true;
+        }
+
+        public void AppendIgnoredSatelliteDishes(IReadOnlyList<long> dishIds)
+        {
+            if (dishIds == null || dishIds.Count == 0) return;
+            for (int i = 0; i < dishIds.Count; i++)
+            {
+                long id = dishIds[i];
+                if (id != 0L && !IsSatelliteDishIgnored(id))
+                    IgnoredSatelliteDishRefIds.Add(id);
+            }
+        }
+
         public int GetRackOrderIndex(long rackRefId)
         {
             if (rackRefId == 0L || RackOrder.Count == 0) return -1;

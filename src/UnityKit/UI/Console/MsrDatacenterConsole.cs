@@ -307,6 +307,7 @@ namespace ModularServerRack.UI
 
             _popupWindows.Add(_perfPopup);
             _popupWindows.Add(_ctx.TelemetryPopup);
+            _popupWindows.Add(_ctx.SatelliteRadarPopup);
             _popupWindows.Add(_ctx.HardwareAssignPopup);
             _popupWindows.Add(_ctx.ContractDeployPopup);
             _popupWindows.Add(_ctx.HostMigratePopup);
@@ -476,6 +477,7 @@ namespace ModularServerRack.UI
             _activeMotherboard = null;
             _ctx.Motherboard = null;
             _ctx.TelemetryPopup?.Close();
+            _ctx.SatelliteRadarPopup?.Close();
             _ctx.HardwareAssignPopup?.Close();
             _ctx.ContractDeployPopup?.Close();
             _ctx.HostMigratePopup?.Close();

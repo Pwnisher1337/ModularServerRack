@@ -1359,8 +1359,12 @@ namespace ModularServerRack.Simulation
 
                     float hCpuDelay = h != null ? h.HostCpuDelayMs : 0f;
                     float hGpuDelay = h != null ? h.HostGpuDelayMs : 0f;
+                    float rfJitterMs = (net.WanFabric.RfJitterMs > 0.1f && c.TotalWanGbps > 0.01f &&
+                        (archetype == MsrWorkloadArchetype.LatencyCritical || archetype == MsrWorkloadArchetype.InteractiveBurst))
+                        ? net.WanFabric.RfJitterMs
+                        : 0f;
                     vm.EffectiveDelayMs = MsrComputePhysics.EvaluateVmEffectiveDelayMs(
-                        archetype, hCpuDelay, hGpuDelay, vm.CpuClockOverrunMs, vm.GpuClockOverrunMs, vm.GpuCores, sanDelayMs);
+                        archetype, hCpuDelay, hGpuDelay, vm.CpuClockOverrunMs, vm.GpuClockOverrunMs, vm.GpuCores, sanDelayMs) + rfJitterMs;
                     if (vm.EffectiveDelayMs > c.WorstVmDelayMs)
                         c.WorstVmDelayMs = vm.EffectiveDelayMs;
 

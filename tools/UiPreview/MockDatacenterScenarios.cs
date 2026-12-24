@@ -16,14 +16,50 @@ namespace ModularServerRack.UiPreview
         Storage_HA_And_Replication = 4
     }
 
+    internal enum PreviewDishTargetMode : byte
+    {
+        TrackGeoAlpha = 0,
+        TrackIgso     = 1,
+        TrackLeoOdd   = 2,
+        TrackLeoEven  = 3,
+        TrackLeoBest  = 4,
+        VanillaTrading = 5
+    }
+
+    internal sealed class PreviewMockDishSpec
+    {
+        public long RefId;
+        public string DisplayName;
+        public MsrSatelliteDishTier Tier;
+        public PreviewDishTargetMode TargetMode;
+        public float SettingWatts;
+        public float YawOffsetDeg;
+        public float AimErrorDeg;
+        public bool IsOnline = true;
+        public bool IsObstructed;
+        public bool IsIgnoredTrading;
+    }
+
+    internal sealed class PreviewSiteSatelliteSpec
+    {
+        public MsrNetworkSnapshot Snapshot;
+        public float RawWanCardGbps;
+        public int RawWanCardTier;
+        public float EnvPropagation01 = 0.96f;
+        public bool IsStormActive;
+        public readonly List<PreviewMockDishSpec> Dishes = new List<PreviewMockDishSpec>();
+    }
+
     internal sealed class PreviewScenarioState
     {
         public PreviewScenarioKind Kind;
         public string Label;
         public string Description;
+        public MsrPlanetPreset PlanetPreset = MsrPlanetPreset.Mars;
         public MsrNetworkSnapshot PrimarySnapshot;
         public readonly List<MsrLinkedSiteSnapshot> LinkedSites = new List<MsrLinkedSiteSnapshot>();
         public readonly List<MsrCarriedCreditCard> CarriedCards = new List<MsrCarriedCreditCard>();
+        public readonly List<PreviewSiteSatelliteSpec> SiteSatellites = new List<PreviewSiteSatelliteSpec>();
         public float SimElapsedSec;
         public float SampleAccumSec;
     }
@@ -99,6 +135,9 @@ namespace ModularServerRack.UiPreview
                     break;
             }
 
+            // Populate realistic live Keplerian Satellite Dishes & RF summaries for every scenario & linked site
+            SeedPreviewSatellites(state);
+
             // Seed rolling telemetry ring buffer so charts render full rich curves on Frame 1
             if (telemetry != null && state.PrimarySnapshot != null)
             {
@@ -116,6 +155,7 @@ namespace ModularServerRack.UiPreview
             state.SampleAccumSec += dt;
             MsrHypervisorContext.SimClockSeconds += dt * 4.0;
             MsrGlobalMarketEngine.Tick(dt * 8.0f);
+            UpdatePreviewSatellites(state);
 
             float t = state.SimElapsedSec;
 
@@ -2234,6 +2274,346 @@ namespace ModularServerRack.UiPreview
                 telemetry.PortfolioLockPct.Push(baseSum.PortfolioLockPct);
             }
             telemetry.RecordSample(snap);
+        }
+
+        // =====================================================================
+        // LIVE KEPLERIAN SATELLITE DISH SIMULATION FOR UIPREVIEW SCENARIOS
+        // =====================================================================
+        private static readonly MsrSatelliteRelayState[] _previewRelays =
+            new MsrSatelliteRelayState[MsrSatelliteOrbitalMath.MaxRelayCount];
+        private static MsrSatelliteDishEval[] _previewEvalScratch = new MsrSatelliteDishEval[16];
+
+        private static void SeedPreviewSatellites(PreviewScenarioState state)
+        {
+            if (state == null || state.PrimarySnapshot == null) return;
+            state.SiteSatellites.Clear();
+
+            // Showcase different planetary orbital regimes across the 5 UiPreview scenarios!
+            switch (state.Kind)
+            {
+                case PreviewScenarioKind.Starter_Onboarding:         state.PlanetPreset = MsrPlanetPreset.Moon;   break;
+                case PreviewScenarioKind.Faults_And_Contention:      state.PlanetPreset = MsrPlanetPreset.Venus;  break;
+                case PreviewScenarioKind.Stress_50_Racks:            state.PlanetPreset = MsrPlanetPreset.Vulcan; break;
+                case PreviewScenarioKind.Storage_HA_And_Replication: state.PlanetPreset = MsrPlanetPreset.Europa; break;
+                default:                                             state.PlanetPreset = MsrPlanetPreset.Mars;   break;
+            }
+            MsrPlanetOrbitalProfile prof = MsrSatelliteOrbitalMath.GetPresetProfile(state.PlanetPreset);
+            MsrSatelliteDishService.SetPreviewPlanetProfile(in prof);
+
+            MsrNetworkSnapshot primary = state.PrimarySnapshot;
+            var pSite = new PreviewSiteSatelliteSpec
+            {
+                Snapshot = primary,
+                RawWanCardGbps = Math.Max(primary.RawWanCardBandwidthGbps, primary.TotalWanBandwidthGbps),
+                RawWanCardTier = Math.Max(1, primary.BestWanTier),
+                EnvPropagation01 = 0.96f,
+                IsStormActive = false
+            };
+
+            switch (state.Kind)
+            {
+                case PreviewScenarioKind.Starter_Onboarding:
+                    pSite.EnvPropagation01 = 1.00f; // Vacuum moon starter
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "ROOF-SAT-01", Tier = MsrSatelliteDishTier.Small,
+                        TargetMode = PreviewDishTargetMode.TrackGeoAlpha, SettingWatts = 200f, YawOffsetDeg = 0f
+                    });
+                    break;
+
+                case PreviewScenarioKind.Faults_And_Contention:
+                    pSite.EnvPropagation01 = 0.66f; // Active Mars dust storm RF attenuation!
+                    pSite.IsStormActive = true;
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "SAT-IGSO-01", Tier = MsrSatelliteDishTier.Medium,
+                        TargetMode = PreviewDishTargetMode.TrackIgso, SettingWatts = 680f, YawOffsetDeg = 90f, AimErrorDeg = 2.5f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "SAT-BAY-OBSTRUCTED", Tier = MsrSatelliteDishTier.Large,
+                        TargetMode = PreviewDishTargetMode.TrackIgso, SettingWatts = 3500f, YawOffsetDeg = 180f, IsObstructed = true
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "SAT-MISALIGNED", Tier = MsrSatelliteDishTier.Small,
+                        TargetMode = PreviewDishTargetMode.TrackGeoAlpha, SettingWatts = 200f, YawOffsetDeg = 270f, AimErrorDeg = 28f
+                    });
+                    break;
+
+                case PreviewScenarioKind.Stress_50_Racks:
+                    pSite.EnvPropagation01 = 0.95f;
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "MEGA-IGSO-01", Tier = MsrSatelliteDishTier.Large,
+                        TargetMode = PreviewDishTargetMode.TrackIgso, SettingWatts = 4000f, YawOffsetDeg = 0f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "MEGA-IGSO-02", Tier = MsrSatelliteDishTier.Large,
+                        TargetMode = PreviewDishTargetMode.TrackIgso, SettingWatts = 4000f, YawOffsetDeg = 90f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "MEGA-LEO-A1", Tier = MsrSatelliteDishTier.Medium,
+                        TargetMode = PreviewDishTargetMode.TrackLeoOdd, SettingWatts = 1500f, YawOffsetDeg = 0f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "MEGA-LEO-B1", Tier = MsrSatelliteDishTier.Medium,
+                        TargetMode = PreviewDishTargetMode.TrackLeoEven, SettingWatts = 1500f, YawOffsetDeg = 180f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "MEGA-LEO-A2", Tier = MsrSatelliteDishTier.Medium,
+                        TargetMode = PreviewDishTargetMode.TrackLeoOdd, SettingWatts = 1500f, YawOffsetDeg = 90f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "MEGA-LEO-B2", Tier = MsrSatelliteDishTier.Medium,
+                        TargetMode = PreviewDishTargetMode.TrackLeoEven, SettingWatts = 1500f, YawOffsetDeg = 270f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "NPC-TRADER-01", Tier = MsrSatelliteDishTier.Small,
+                        TargetMode = PreviewDishTargetMode.VanillaTrading, SettingWatts = 200f, YawOffsetDeg = 0f, IsIgnoredTrading = true
+                    });
+                    break;
+
+                case PreviewScenarioKind.Storage_HA_And_Replication:
+                    pSite.EnvPropagation01 = 0.96f;
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "SAN-IGSO-01", Tier = MsrSatelliteDishTier.Large,
+                        TargetMode = PreviewDishTargetMode.TrackIgso, SettingWatts = 4000f, YawOffsetDeg = 90f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "SAN-LEO-A", Tier = MsrSatelliteDishTier.Medium,
+                        TargetMode = PreviewDishTargetMode.TrackLeoOdd, SettingWatts = 1500f, YawOffsetDeg = 0f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "SAN-LEO-B", Tier = MsrSatelliteDishTier.Medium,
+                        TargetMode = PreviewDishTargetMode.TrackLeoEven, SettingWatts = 1500f, YawOffsetDeg = 270f
+                    });
+                    break;
+
+                default: // MidGame_Blades_And_Labs
+                    pSite.EnvPropagation01 = 0.96f;
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "ROOF-IGSO-01", Tier = MsrSatelliteDishTier.Large,
+                        TargetMode = PreviewDishTargetMode.TrackIgso, SettingWatts = 4000f, YawOffsetDeg = 90f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "ROOF-LEO-A", Tier = MsrSatelliteDishTier.Medium,
+                        TargetMode = PreviewDishTargetMode.TrackLeoOdd, SettingWatts = 1500f, YawOffsetDeg = 0f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "ROOF-LEO-B", Tier = MsrSatelliteDishTier.Medium,
+                        TargetMode = PreviewDishTargetMode.TrackLeoEven, SettingWatts = 1500f, YawOffsetDeg = 180f
+                    });
+                    pSite.Dishes.Add(new PreviewMockDishSpec
+                    {
+                        RefId = NextId(), DisplayName = "TRADER-DISH-01", Tier = MsrSatelliteDishTier.Small,
+                        TargetMode = PreviewDishTargetMode.VanillaTrading, SettingWatts = 200f, YawOffsetDeg = 0f, IsIgnoredTrading = true
+                    });
+                    break;
+            }
+            state.SiteSatellites.Add(pSite);
+
+            // Also populate any linked federated sites (e.g. VAULT-NORTH in Mid-Game scenario)
+            for (int i = 0; i < state.LinkedSites.Count; i++)
+            {
+                MsrNetworkSnapshot remote = state.LinkedSites[i]?.Snapshot;
+                if (remote == null || remote == primary) continue;
+                var rSite = new PreviewSiteSatelliteSpec
+                {
+                    Snapshot = remote,
+                    RawWanCardGbps = Math.Max(remote.RawWanCardBandwidthGbps, remote.TotalWanBandwidthGbps),
+                    RawWanCardTier = Math.Max(1, remote.BestWanTier),
+                    EnvPropagation01 = 0.96f,
+                    IsStormActive = false
+                };
+                rSite.Dishes.Add(new PreviewMockDishSpec
+                {
+                    RefId = NextId(), DisplayName = "VAULT-SAT-01", Tier = MsrSatelliteDishTier.Medium,
+                    TargetMode = PreviewDishTargetMode.TrackGeoAlpha, SettingWatts = 1500f, YawOffsetDeg = 270f
+                });
+                state.SiteSatellites.Add(rSite);
+            }
+
+            UpdatePreviewSatellites(state);
+        }
+
+        private static void UpdatePreviewSatellites(PreviewScenarioState state)
+        {
+            if (state == null || state.SiteSatellites.Count == 0) return;
+
+            MsrPlanetOrbitalProfile prof = MsrSatelliteOrbitalMath.GetPresetProfile(state.PlanetPreset);
+            MsrSatelliteDishService.SetPreviewPlanetProfile(in prof);
+
+            int activeCount = MsrSatelliteOrbitalMath.EvaluateRelays(
+                in prof,
+                MsrGlobalMarketEngine.WorldMarketSeed,
+                MsrGlobalMarketEngine.WorldCalendarSeconds,
+                _previewRelays);
+
+            int leoStart = MsrSatelliteOrbitalMath.GetLeoStartIndex(prof.Regime);
+
+            // Best deep-space relays (for MovingLagrangePlanet like Vulcan/Venus, pick highest currently visible!)
+            int primaryDeepIdx = 0;
+            int secondaryDeepIdx = Math.Min(1, Math.Max(0, leoStart - 1));
+            if (prof.Regime == MsrOrbitalRegime.MovingLagrangePlanet)
+            {
+                float e1 = -999f, e2 = -999f;
+                for (int di = 0; di < leoStart && di < activeCount; di++)
+                {
+                    if (_previewRelays[di].ElevationDeg > e1)
+                    {
+                        e2 = e1; secondaryDeepIdx = primaryDeepIdx;
+                        e1 = _previewRelays[di].ElevationDeg; primaryDeepIdx = di;
+                    }
+                    else if (_previewRelays[di].ElevationDeg > e2)
+                    {
+                        e2 = _previewRelays[di].ElevationDeg; secondaryDeepIdx = di;
+                    }
+                }
+            }
+
+            // Pick best Plane A, best Plane B, and best overall Walker(8/2/1) LEO satellite
+            int bestLeoIdx = leoStart, bestPlaneA = leoStart, bestPlaneB = Math.Min(leoStart + 4, activeCount - 1);
+            float bestLeoEl = -999f, bestAEl = -999f, bestBEl = -999f;
+            for (int li = leoStart; li < activeCount; li++)
+            {
+                float el = _previewRelays[li].ElevationDeg;
+                if (el > bestLeoEl) { bestLeoEl = el; bestLeoIdx = li; }
+                if (_previewRelays[li].LeoPlane == 0 && el > bestAEl) { bestAEl = el; bestPlaneA = li; }
+                if (_previewRelays[li].LeoPlane == 1 && el > bestBEl) { bestBEl = el; bestPlaneB = li; }
+            }
+
+            float maxAimZen = Math.Max(10f, 90f - prof.HorizonMaskDeg - 1f);
+
+            for (int s = 0; s < state.SiteSatellites.Count; s++)
+            {
+                PreviewSiteSatelliteSpec site = state.SiteSatellites[s];
+                MsrNetworkSnapshot snap = site.Snapshot;
+                if (snap == null) continue;
+
+                int count = site.Dishes.Count;
+                if (_previewEvalScratch.Length < count)
+                    _previewEvalScratch = new MsrSatelliteDishEval[Math.Max(16, count * 2)];
+
+                snap.SatelliteDishes.Clear();
+                for (int i = 0; i < count; i++)
+                {
+                    PreviewMockDishSpec spec = site.Dishes[i];
+                    MsrSatelliteDishSpecs dSpecs = MsrSatelliteOrbitalMath.GetDishSpecs(spec.Tier);
+                    float minW = dSpecs.MinDatacenterWatts;
+                    float maxW = dSpecs.MaxDatacenterWatts;
+                    float clampedW = Mathf.Clamp(spec.SettingWatts, minW, maxW);
+
+                    MsrSatelliteRelayState targetRelay;
+                    switch (spec.TargetMode)
+                    {
+                        case PreviewDishTargetMode.TrackIgso:
+                            targetRelay = _previewRelays[secondaryDeepIdx];
+                            break;
+                        case PreviewDishTargetMode.TrackLeoOdd:
+                            targetRelay = _previewRelays[bestPlaneA];
+                            break;
+                        case PreviewDishTargetMode.TrackLeoEven:
+                            targetRelay = _previewRelays[bestPlaneB];
+                            break;
+                        case PreviewDishTargetMode.TrackLeoBest:
+                            targetRelay = _previewRelays[bestLeoIdx];
+                            break;
+                        default:
+                            targetRelay = _previewRelays[primaryDeepIdx];
+                            break;
+                    }
+
+                    float aimAz = spec.TargetMode == PreviewDishTargetMode.VanillaTrading
+                        ? 42f
+                        : MsrSatelliteOrbitalMath.Wrap360(targetRelay.AzimuthDeg + spec.AimErrorDeg);
+                    float aimZen = spec.TargetMode == PreviewDishTargetMode.VanillaTrading
+                        ? 45f
+                        : Mathf.Clamp(targetRelay.ZenithDeg, 0f, maxAimZen);
+                    float aimEl = 90f - aimZen;
+
+                    MsrSatelliteOrbitalMath.SkyAnglesToDirection(aimAz, aimEl, out float ax, out float ay, out float az);
+
+                    MsrSatelliteDishEval eval = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                        spec.Tier, spec.IsOnline, spec.IsIgnoredTrading, spec.IsObstructed,
+                        ax, ay, az,
+                        clampedW, minW, maxW,
+                        site.EnvPropagation01, _previewRelays, activeCount,
+                        prof.HorizonMaskDeg, prof.FullSkyElevDeg);
+                    _previewEvalScratch[i] = eval;
+
+                    var info = new MsrSatelliteDishLiveInfo
+                    {
+                        ReferenceId = spec.RefId,
+                        ScopeId = snap.ScopeId,
+                        DisplayName = spec.DisplayName,
+                        Tier = spec.Tier,
+                        IsOnline = spec.IsOnline,
+                        IsIgnoredTrading = spec.IsIgnoredTrading,
+                        IsObstructed = spec.IsObstructed,
+                        SettingWatts = clampedW,
+                        RawDialWatts = spec.SettingWatts,
+                        MinWatts = minW,
+                        MaxWatts = maxW,
+                        LiveTransmitWatts = (!spec.IsIgnoredTrading && spec.IsOnline) ? clampedW : 0f,
+                        RawLocalHorizontalDeg = MsrSatelliteOrbitalMath.Wrap360(aimAz - spec.YawOffsetDeg),
+                        RawLocalVerticalDeg = aimZen,
+                        WorldAimAzimuthDeg = aimAz,
+                        WorldAimElevationDeg = aimEl,
+                        WorldAimZenithDeg = aimZen,
+                        CalibratedAzOffsetDeg = spec.YawOffsetDeg,
+                        HasCalibratedOffset = true,
+                        TargetPrimaryDeepLocalH = MsrSatelliteOrbitalMath.Wrap360(_previewRelays[primaryDeepIdx].AzimuthDeg - spec.YawOffsetDeg),
+                        TargetPrimaryDeepLocalV = _previewRelays[primaryDeepIdx].ZenithDeg,
+                        TargetPrimaryDeepCode = _previewRelays[primaryDeepIdx].Code,
+                        TargetPrimaryDeepVisible = _previewRelays[primaryDeepIdx].IsAboveHorizon,
+                        TargetSecondaryDeepLocalH = MsrSatelliteOrbitalMath.Wrap360(_previewRelays[secondaryDeepIdx].AzimuthDeg - spec.YawOffsetDeg),
+                        TargetSecondaryDeepLocalV = _previewRelays[secondaryDeepIdx].ZenithDeg,
+                        TargetSecondaryDeepCode = _previewRelays[secondaryDeepIdx].Code,
+                        TargetSecondaryDeepVisible = _previewRelays[secondaryDeepIdx].IsAboveHorizon,
+                        TargetBestLeoLocalH = MsrSatelliteOrbitalMath.Wrap360(_previewRelays[bestLeoIdx].AzimuthDeg - spec.YawOffsetDeg),
+                        TargetBestLeoLocalV = _previewRelays[bestLeoIdx].ZenithDeg,
+                        TargetBestLeoCode = _previewRelays[bestLeoIdx].Code,
+                        TargetBestLeoVisible = _previewRelays[bestLeoIdx].IsAboveHorizon,
+                        Eval = eval
+                    };
+                    snap.SatelliteDishes.Add(info);
+                }
+
+                MsrSiteSatelliteSummary summary = MsrSatelliteOrbitalMath.AggregateSiteWanWithDishes(
+                    MsrSatelliteDishMode.Enforced,
+                    site.RawWanCardGbps,
+                    site.RawWanCardTier,
+                    hasExistingActiveContracts: true,
+                    siteEverHadClaimedDish: count > 0,
+                    site.EnvPropagation01,
+                    site.IsStormActive,
+                    _previewEvalScratch,
+                    count);
+
+                summary.IsAlmanacSynced = true;
+                summary.AlmanacRemainingDays = (float)MsrSatelliteOrbitalMath.AlmanacCacheDays;
+                summary.AlmanacSyncProgress01 = 1f;
+
+                snap.RawWanCardBandwidthGbps = site.RawWanCardGbps;
+                snap.SatelliteSummary = summary;
+                snap.WanRfJitterMs = summary.AverageRfJitterMs;
+                snap.TotalWanBandwidthGbps = summary.EffectiveWanBandwidthGbps;
+                snap.BestWanTier = summary.EffectiveWanTier;
+                snap.BestWanLatencyMs = summary.EffectiveWanLatencyMs;
+            }
         }
     }
 }

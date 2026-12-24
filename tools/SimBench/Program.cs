@@ -2721,6 +2721,308 @@ namespace ModularServerRack.SimBench
                   div3 == 300 && mat8Exact == 80 && mat8 == 10,
                 $"Softened bonus stacking verified: RepMax={repMax:F2}x, PeakAdditive={combPeak:F2}x (cap={combClamped:F2}x), Dividend={div3}/10k (3%), Maturity={mat8Exact}/1k (8%)");
 
+            // -----------------------------------------------------------------
+            // 10. PHASE 1 SATELLITE DISHES, MULTI-PLANET LAGRANGE/WALKER ORBITS & OPTION A TRANSPONDER LOCK
+            // -----------------------------------------------------------------
+            var relA = new MsrSatelliteRelayState[MsrSatelliteOrbitalMath.MaxRelayCount];
+            var relB = new MsrSatelliteRelayState[MsrSatelliteOrbitalMath.MaxRelayCount];
+            MsrPlanetOrbitalProfile marsProf = MsrSatelliteOrbitalMath.GetPresetProfile(MsrPlanetPreset.Mars);
+            int marsCount = MsrSatelliteOrbitalMath.EvaluateRelays(in marsProf, 424242, 0.0, relA);
+            MsrSatelliteOrbitalMath.EvaluateRelays(in marsProf, 424242, 10000.0, relB);
+            bool geoStationary =
+                marsCount == 10 &&
+                Math.Abs(relA[0].AzimuthDeg - relB[0].AzimuthDeg) < 1e-4f &&
+                Math.Abs(relA[0].ElevationDeg - relB[0].ElevationDeg) < 1e-4f &&
+                relA[0].ElevationDeg >= 40f && relA[0].ElevationDeg <= 80f;
+
+            // Sweep full 2,400 s repeat cycle across ALL 6 Stationeers planet presets verifying:
+            //   - 0.0 s Deep (T1-T3) coverage gaps (GEO/IGSO on Mars, fixed L1/L4/L5 on Moons, moving L1/L2/L4/L5 on Vulcan & Venus!)
+            //   - 0.0 s T4 Walker(8/2/1) 2-dish slewing gaps using realistic zero-oracle IC10 handoff (1.80 deg/s H, 0.90 deg/s V)
+            var presets = new[]
+            {
+                MsrPlanetPreset.Mars, MsrPlanetPreset.Vulcan, MsrPlanetPreset.Moon,
+                MsrPlanetPreset.Europa, MsrPlanetPreset.Mimas, MsrPlanetPreset.Venus
+            };
+            var curRel = new MsrSatelliteRelayState[MsrSatelliteOrbitalMath.MaxRelayCount];
+            var prevRel = new MsrSatelliteRelayState[MsrSatelliteOrbitalMath.MaxRelayCount];
+            int totalDeepGapsAll6 = 0;
+            int totalLeoGapsAll6 = 0;
+            float marsIgsoMinEl = 90f, marsIgsoMaxEl = -90f;
+
+            for (int pi = 0; pi < presets.Length; pi++)
+            {
+                MsrPlanetOrbitalProfile prof = MsrSatelliteOrbitalMath.GetPresetProfile(presets[pi]);
+                int leoStart = MsrSatelliteOrbitalMath.GetLeoStartIndex(prof.Regime);
+                int cnt = MsrSatelliteOrbitalMath.EvaluateRelays(in prof, 424242, 0.0, curRel);
+                // Initialize 2 Medium dishes locked on the 2 highest Walker LEO satellites at t = 0
+                int b0 = leoStart, b1 = leoStart + 1;
+                for (int k = leoStart; k < cnt; k++) if (curRel[k].ElevationDeg > curRel[b0].ElevationDeg) b0 = k;
+                b1 = b0 == leoStart ? leoStart + 1 : leoStart;
+                for (int k = leoStart; k < cnt; k++) if (k != b0 && curRel[k].ElevationDeg > curRel[b1].ElevationDeg) b1 = k;
+
+                float maxAimZen = 90f - prof.HorizonMaskDeg - 1f;
+                float hA = curRel[b0].AzimuthDeg, vA = Math.Min(maxAimZen, curRel[b0].ZenithDeg);
+                MsrSatelliteRelayId idA = curRel[b0].Id;
+                float hB = curRel[b1].AzimuthDeg, vB = Math.Min(maxAimZen, curRel[b1].ZenithDeg);
+                MsrSatelliteRelayId idB = curRel[b1].Id;
+                float earlyEl = Math.Max(prof.HorizonMaskDeg + 16f, 28f);
+
+                for (int t = 0; t < 2400; t++)
+                {
+                    MsrSatelliteOrbitalMath.EvaluateRelays(in prof, 424242, t, curRel);
+                    MsrSatelliteOrbitalMath.EvaluateRelays(in prof, 424242, t - 1.0, prevRel);
+
+                    if (presets[pi] == MsrPlanetPreset.Mars)
+                    {
+                        if (curRel[1].ElevationDeg < marsIgsoMinEl) marsIgsoMinEl = curRel[1].ElevationDeg;
+                        if (curRel[1].ElevationDeg > marsIgsoMaxEl) marsIgsoMaxEl = curRel[1].ElevationDeg;
+                    }
+
+                    bool anyDeepUp = false;
+                    for (int di = 0; di < leoStart; di++) if (curRel[di].IsAboveHorizon) { anyDeepUp = true; break; }
+                    if (!anyDeepUp) totalDeepGapsAll6++;
+
+                    int iA = MsrSatelliteOrbitalMath.FindRelayIndexById(curRel, cnt, idA);
+                    int iB = MsrSatelliteOrbitalMath.FindRelayIndexById(curRel, cnt, idB);
+                    MsrSatelliteOrbitalMath.SkyAnglesToDirection(hA, 90f - vA, out float axA, out float ayA, out float azA);
+                    MsrSatelliteOrbitalMath.SkyAnglesToDirection(hB, 90f - vB, out float axB, out float ayB, out float azB);
+                    bool lA0 = iA >= leoStart && curRel[iA].IsAboveHorizon && (Math.Acos(Math.Max(-1.0, Math.Min(1.0, axA * curRel[iA].DirX + ayA * curRel[iA].DirY + azA * curRel[iA].DirZ))) * (180.0 / Math.PI)) <= 6.0;
+                    bool lB0 = iB >= leoStart && curRel[iB].IsAboveHorizon && (Math.Acos(Math.Max(-1.0, Math.Min(1.0, axB * curRel[iB].DirX + ayB * curRel[iB].DirY + azB * curRel[iB].DirZ))) * (180.0 / Math.PI)) <= 6.0;
+                    float rateA = iA >= leoStart ? (curRel[iA].ElevationDeg - prevRel[iA].ElevationDeg) : 0f;
+                    float rateB = iB >= leoStart ? (curRel[iB].ElevationDeg - prevRel[iB].ElevationDeg) : 0f;
+                    bool aSetLow = iA >= leoStart && rateA < -0.01f && curRel[iA].ElevationDeg < earlyEl;
+                    bool bSetLow = iB >= leoStart && rateB < -0.01f && curRel[iB].ElevationDeg < earlyEl;
+                    bool freeA = iA < leoStart || !curRel[iA].IsAboveHorizon || (lA0 && lB0 && aSetLow && !bSetLow) || (!lA0 && rateA < -0.01f && curRel[iA].ElevationDeg < prof.HorizonMaskDeg + 12f);
+                    bool freeB = iB < leoStart || !curRel[iB].IsAboveHorizon || (lA0 && lB0 && bSetLow && !aSetLow) || (!lB0 && rateB < -0.01f && curRel[iB].ElevationDeg < prof.HorizonMaskDeg + 12f);
+                    if (freeA && iA >= leoStart && !curRel[iA].IsAboveHorizon && rateA > 0.09f && curRel[iA].ElevationDeg >= prof.HorizonMaskDeg - 24f && lB0) freeA = false;
+                    if (freeB && iB >= leoStart && !curRel[iB].IsAboveHorizon && rateB > 0.09f && curRel[iB].ElevationDeg >= prof.HorizonMaskDeg - 24f && lA0) freeB = false;
+
+                    int PickLeo(MsrSatelliteRelayId excl, float dHNow)
+                    {
+                        int best = leoStart; double bs = -1e9;
+                        for (int k = leoStart; k < cnt; k++)
+                        {
+                            if (curRel[k].Id == excl) continue;
+                            float el = curRel[k].ElevationDeg, rt = el - prevRel[k].ElevationDeg;
+                            float diff = Math.Abs(curRel[k].AzimuthDeg - dHNow) % 360f; if (diff > 180f) diff = 360f - diff;
+                            double sc;
+                            if (rt > 0.01f && el >= prof.HorizonMaskDeg)              sc = 340.0 + el - diff * 0.35;
+                            else if (rt > 0.09f && el >= prof.HorizonMaskDeg - 24f)   sc = 260.0 + el + rt * 80.0 - diff * 0.25;
+                            else if (rt <= 0.01f && el >= prof.HorizonMaskDeg + 16f)  sc = 180.0 + el - diff * 0.45;
+                            else if (el >= prof.HorizonMaskDeg)                       sc =  80.0 + el - diff * 0.45;
+                            else if (rt > 0.01f && el >= prof.HorizonMaskDeg - 18f)   sc =  40.0 + el - diff * 0.25;
+                            else                                                      sc = -100.0 + el;
+                            if (sc > bs) { bs = sc; best = k; }
+                        }
+                        return best;
+                    }
+
+                    if (freeA) { iA = PickLeo(freeB ? MsrSatelliteRelayId.None : curRel[iB].Id, hA); idA = curRel[iA].Id; }
+                    if (freeB || curRel[iB].Id == curRel[iA].Id) { iB = PickLeo(curRel[iA].Id, hB); idB = curRel[iB].Id; }
+
+                    void Slew(ref float dh, ref float dv, MsrSatelliteRelayState tg)
+                    {
+                        float gH = tg.AzimuthDeg, gV = Math.Min(tg.ZenithDeg, maxAimZen);
+                        float dH = gH - dh; if (dH > 180f) dH -= 360f; if (dH < -180f) dH += 360f;
+                        dh = Math.Abs(dH) <= 1.8f ? gH : MsrSatelliteOrbitalMath.Wrap360(dh + Math.Sign(dH) * 1.8f);
+                        float dV = gV - dv;
+                        dv = Math.Abs(dV) <= 0.9f ? gV : Math.Max(0f, Math.Min(90f, dv + Math.Sign(dV) * 0.9f));
+                    }
+                    Slew(ref hA, ref vA, curRel[iA]);
+                    Slew(ref hB, ref vB, curRel[iB]);
+
+                    MsrSatelliteOrbitalMath.SkyAnglesToDirection(hA, 90f - vA, out axA, out ayA, out azA);
+                    MsrSatelliteOrbitalMath.SkyAnglesToDirection(hB, 90f - vB, out axB, out ayB, out azB);
+                    bool lA = curRel[iA].IsAboveHorizon && (Math.Acos(Math.Max(-1.0, Math.Min(1.0, axA * curRel[iA].DirX + ayA * curRel[iA].DirY + azA * curRel[iA].DirZ))) * (180.0 / Math.PI)) <= 6.0;
+                    bool lB = curRel[iB].IsAboveHorizon && (Math.Acos(Math.Max(-1.0, Math.Min(1.0, axB * curRel[iB].DirX + ayB * curRel[iB].DirY + azB * curRel[iB].DirZ))) * (180.0 / Math.PI)) <= 6.0;
+                    if (!lA && !lB) totalLeoGapsAll6++;
+                }
+            }
+
+            Check(geoStationary && marsIgsoMinEl >= 25f && marsIgsoMaxEl >= 68f && totalDeepGapsAll6 == 0 && totalLeoGapsAll6 == 0,
+                $"All 6 planets verified over 2,400s cycle: Mars GEO fixed ({relA[0].ElevationDeg:F1} deg) + IGSO [{marsIgsoMinEl:F1}..{marsIgsoMaxEl:F1}] deg; Deep(T1-T3) gaps={totalDeepGapsAll6}s; Walker(8/2/1) T4 2-dish gaps={totalLeoGapsAll6}s across Mars/Vulcan/Moon/Europa/Mimas/Venus!");
+
+            // 10b. Option A Transponder Lock / Hysteresis (crossing LEO never hijacks locked GEO dish!)
+            var crossRelays = new MsrSatelliteRelayState[MsrSatelliteOrbitalMath.MaxRelayCount];
+            Array.Copy(relA, crossRelays, marsCount);
+            // Aim 1.5 deg off GEO-ALPHA, then place a Walker LEO satellite dead-on the exact aim vector (0.0 deg error!)
+            MsrSatelliteOrbitalMath.SkyAnglesToDirection(relA[0].AzimuthDeg + 1.5f, relA[0].ElevationDeg, out float gAx, out float gAy, out float gAz);
+            crossRelays[2].DirX = gAx; crossRelays[2].DirY = gAy; crossRelays[2].DirZ = gAz;
+            crossRelays[2].ElevationDeg = relA[0].ElevationDeg;
+            crossRelays[2].IsAboveHorizon = true;
+            MsrSatelliteDishEval noLockPrior = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Large, true, false, false, gAx, gAy, gAz, 4000f, 2000f, 4000f, 1.0f, crossRelays, marsCount, 6f, 12f, MsrSatelliteRelayId.None);
+            MsrSatelliteDishEval stickyGeo = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Large, true, false, false, gAx, gAy, gAz, 4000f, 2000f, 4000f, 1.0f, crossRelays, marsCount, 6f, 12f, MsrSatelliteRelayId.GeoAlpha);
+            // Intentionally slew 20 deg off GEO onto IGSO -> cleanly releases GEO and acquires IGSO!
+            MsrSatelliteDishEval slewedToIgso = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Large, true, false, false, relA[1].DirX, relA[1].DirY, relA[1].DirZ, 4000f, 2000f, 4000f, 1.0f, relA, marsCount, 6f, 12f, MsrSatelliteRelayId.GeoAlpha);
+            Check(noLockPrior.LockedRelay == MsrSatelliteRelayId.LeoA1 &&
+                  stickyGeo.LockedRelay == MsrSatelliteRelayId.GeoAlpha && stickyGeo.LinkState == MsrSatelliteLinkState.Locked &&
+                  slewedToIgso.LockedRelay == MsrSatelliteRelayId.IgsoOptic && slewedToIgso.LinkState == MsrSatelliteLinkState.Locked,
+                $"Option A Transponder Lock verified: unlocked dish picks crossing LEO-A1 (0 deg); locked GEO dish resists 0 deg crossing LEO hijack & stays LOCKED on GEO-ALPHA; slewing off GEO cleanly switches to IGSO-OPTIC");
+
+            // 10c. Agility vs. Aperture Dish Roles (No fake tier locks + 2.0x LEO proximity bonus + horizon masking)
+            int visLeoIdx = -1, setLeoIdx = -1;
+            for (int k = 2; k < marsCount; k++)
+            {
+                if (relA[k].IsAboveHorizon && relA[k].ElevationDeg >= 15f && visLeoIdx < 0) visLeoIdx = k;
+                if (!relA[k].IsAboveHorizon && setLeoIdx < 0) setLeoIdx = k;
+            }
+            MsrSatelliteRelayState visLeo = relA[visLeoIdx];
+            MsrSatelliteRelayState setLeo = relA[setLeoIdx];
+            MsrSatelliteRelayState igso0  = relA[1];
+            MsrSatelliteDishEval medOnLeo = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Medium, true, false, false, visLeo.DirX, visLeo.DirY, visLeo.DirZ, 1500f, 500f, 1500f, 1.0f, relA, marsCount, 6f, 12f);
+            MsrSatelliteDishEval smOnLeo = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Small, true, false, false, visLeo.DirX, visLeo.DirY, visLeo.DirZ, 200f, 50f, 200f, 1.0f, relA, marsCount, 6f, 12f);
+            MsrSatelliteDishEval lgOnIgso = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Large, true, false, false, igso0.DirX, igso0.DirY, igso0.DirZ, 4000f, 2000f, 4000f, 1.0f, relA, marsCount, 6f, 12f);
+            MsrSatelliteDishEval medOnBelowHorz = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Medium, true, false, false, setLeo.DirX, setLeo.DirY, setLeo.DirZ, 1500f, 500f, 1500f, 1.0f, relA, marsCount, 6f, 12f);
+            MsrSatelliteOrbitalMath.SkyAnglesToDirection(igso0.AzimuthDeg, igso0.ElevationDeg - 14.0f, out float d14x, out float d14y, out float d14z);
+            var soloIgso = new[] { igso0 };
+            MsrSatelliteDishEval lgOff14 = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Large, true, false, false, d14x, d14y, d14z, 4000f, 2000f, 4000f, 1.0f, soloIgso, 1, 6f, 12f);
+            Check(medOnLeo.LinkState == MsrSatelliteLinkState.Locked && medOnLeo.EffectiveTier == 4 && medOnLeo.EffectiveLatencyMs == 2 && Math.Abs(medOnLeo.EffectiveBandwidthGbps - 50f) < 0.1f &&
+                  smOnLeo.LinkState == MsrSatelliteLinkState.Locked && smOnLeo.EffectiveTier == 4 && Math.Abs(smOnLeo.EffectiveBandwidthGbps - 10f) < 0.1f &&
+                  lgOnIgso.LinkState == MsrSatelliteLinkState.Locked && lgOnIgso.EffectiveTier == 3 && Math.Abs(lgOnIgso.EffectiveBandwidthGbps - 100f) < 0.1f &&
+                  medOnBelowHorz.LinkState == MsrSatelliteLinkState.NoLock &&
+                  lgOff14.LinkState == MsrSatelliteLinkState.NoLock,
+                $"Medium locks T4 LEO ({medOnLeo.EffectiveBandwidthGbps:F0} Gbps @ 2ms, 2x bonus); Small locks T4 LEO ({smOnLeo.EffectiveBandwidthGbps:F0} Gbps); Large locks T3 IGSO ({lgOnIgso.EffectiveBandwidthGbps:F0} Gbps); below-horizon LEO & 14 deg off-axis blocked");
+
+            // 10d. Transmit wattage Setting scales Gbps & gives real storm fade margin punch-through (500..1500 W Medium ceiling)
+            float marsClear = MsrSatelliteOrbitalMath.EvaluateEnvironmentPropagation(15f, false, 1f);
+            float marsStorm = MsrSatelliteOrbitalMath.EvaluateEnvironmentPropagation(15f, true, 0.25f);
+            MsrSatelliteDishEval medClearLowW = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Medium, true, false, false, igso0.DirX, igso0.DirY, igso0.DirZ, 500f, 500f, 1500f, marsClear, relA, marsCount, 6f, 12f);
+            MsrSatelliteDishEval medStormMidW = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Medium, true, false, false, igso0.DirX, igso0.DirY, igso0.DirZ, 700f, 500f, 1500f, marsStorm, relA, marsCount, 6f, 12f);
+            MsrSatelliteDishEval medStormMaxW = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Medium, true, false, false, igso0.DirX, igso0.DirY, igso0.DirZ, 1500f, 500f, 1500f, marsStorm, relA, marsCount, 6f, 12f);
+            Check(marsClear > 0.94f && marsStorm < 0.72f &&
+                  medStormMaxW.Signal01 > medStormMidW.Signal01 + 0.08f &&
+                  medStormMaxW.EffectiveBandwidthGbps > medStormMidW.EffectiveBandwidthGbps * 1.4f &&
+                  medClearLowW.EffectiveBandwidthGbps < 10f && medClearLowW.EffectiveBandwidthGbps > 5f,
+                $"Mars storm drops RF {marsClear * 100f:F0}% -> {marsStorm * 100f:F0}%; boosting Setting watts punches through storm ({medStormMidW.SignalPct}%/{medStormMidW.EffectiveBandwidthGbps:F1} Gbps -> {medStormMaxW.SignalPct}%/{medStormMaxW.EffectiveBandwidthGbps:F1} Gbps)");
+
+            // 10e. Obstructed & Ignored (Vanilla Trading) states + Enforced/Legacy/MonitorOnly aggregation
+            MsrSatelliteDishEval obsDish = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Small, true, false, true, relA[0].DirX, relA[0].DirY, relA[0].DirZ, 200f, 50f, 200f, 1f, relA, marsCount, 6f, 12f);
+            MsrSatelliteDishEval ignDish = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                MsrSatelliteDishTier.Small, true, true, false, 0f, 1f, 0f, 200f, 50f, 200f, 1f, relA, marsCount, 6f, 12f);
+            var evalArr = new[] { medStormMaxW, obsDish, ignDish };
+            MsrSiteSatelliteSummary enfSum = MsrSatelliteOrbitalMath.AggregateSiteWanWithDishes(
+                MsrSatelliteDishMode.Enforced, 80f, 4, true, true, marsStorm, true, evalArr, 3);
+            MsrSiteSatelliteSummary legacySum = MsrSatelliteOrbitalMath.AggregateSiteWanWithDishes(
+                MsrSatelliteDishMode.Enforced, 40f, 3, true, false, 1f, false, Array.Empty<MsrSatelliteDishEval>(), 0);
+            MsrSiteSatelliteSummary monSum = MsrSatelliteOrbitalMath.AggregateSiteWanWithDishes(
+                MsrSatelliteDishMode.MonitorOnly, 80f, 4, false, false, 1f, false, Array.Empty<MsrSatelliteDishEval>(), 0);
+            Check(obsDish.LinkState == MsrSatelliteLinkState.Obstructed && obsDish.EffectiveBandwidthGbps == 0f &&
+                  ignDish.LinkState == MsrSatelliteLinkState.IgnoredTrading &&
+                  enfSum.ClaimedDishes == 2 && enfSum.ObstructedDishes == 1 && enfSum.LockedDishes == 1 &&
+                  enfSum.EffectiveWanBandwidthGbps < 25.1f && enfSum.EffectiveWanTier == 3 &&
+                  legacySum.IsLegacyNoDishGrace && Math.Abs(legacySum.EffectiveWanBandwidthGbps - 40f) < 0.01f &&
+                  Math.Abs(monSum.EffectiveWanBandwidthGbps - 80f) < 0.01f && monSum.EffectiveWanTier == 4,
+                $"Obstructed/Trading isolation, Enforced WAN cap ({enfSum.EffectiveWanBandwidthGbps:F1} Gbps @ T{enfSum.EffectiveWanTier}), Legacy grace & MonitorOnly bypass verified");
+
+            // 10f. Native LogicStack bit-packed Internal Memory round-trip (16 words = 128 B, exact 53-bit `ext` unpack)
+            MsrPlanetOrbitalProfile venusProf = MsrSatelliteOrbitalMath.GetPresetProfile(MsrPlanetPreset.Venus);
+            {
+                ulong Ext(double word, int pos, int len)
+                {
+                    ulong raw = (ulong)(long)(word % 9007199254740992.0) & 0x1FFFFFFFFFFFFFUL;
+                    ulong mask = (1UL << len) - 1UL;
+                    return (raw >> pos) & mask;
+                }
+
+                int vcTest = MsrSatelliteOrbitalMath.EvaluateRelays(in venusProf, 424242, 420.0, curRel);
+                double wDeep = MsrSatelliteOrbitalMath.PackRelayMemoryWord(in curRel[0]);   // SV-L1 (OP 1)
+                double wLeoA = MsrSatelliteOrbitalMath.PackRelayMemoryWord(in curRel[4]);   // LVO-A1 (OP 2)
+                double wLeoB = MsrSatelliteOrbitalMath.PackRelayMemoryWord(in curRel[8]);   // LVO-B1 (OP 3)
+                double wSite = MsrSatelliteOrbitalMath.PackSiteUplinkMemoryWord(in enfSum); // SiteUplink (OP 4)
+                double wProf = MsrSatelliteOrbitalMath.PackPlanetProfileMemoryWord(in venusProf, vcTest); // PlanetProfile (OP 5)
+
+                bool relayBitsOk =
+                    Ext(wDeep, 0, 8) == MsrSatelliteOrbitalMath.OrbitalMemOpDeepRelay &&
+                    Ext(wLeoA, 0, 8) == MsrSatelliteOrbitalMath.OrbitalMemOpLeoPlaneA &&
+                    Ext(wLeoB, 0, 8) == MsrSatelliteOrbitalMath.OrbitalMemOpLeoPlaneB &&
+                    Ext(wLeoA, 8, 8) == (curRel[4].IsAboveHorizon ? 1UL : 0UL) &&
+                    Math.Abs(Ext(wLeoA, 16, 16) / 10.0 - curRel[4].AzimuthDeg) <= 0.11 &&
+                    Math.Abs(Ext(wLeoA, 32, 16) / 10.0 - curRel[4].ZenithDeg) <= 0.11 &&
+                    wDeep < (double)(1UL << 48) && wLeoA < (double)(1UL << 48) && wLeoB < (double)(1UL << 48);
+
+                bool metaBitsOk =
+                    Ext(wSite, 0, 8) == MsrSatelliteOrbitalMath.OrbitalMemOpSiteUplink &&
+                    Ext(wSite, 8, 8) == (ulong)Math.Round(enfSum.WeightedSignal01 * 100f) &&
+                    Ext(wSite, 24, 8) == (enfSum.IsStormActive ? 1UL : 0UL) &&
+                    Ext(wSite, 32, 16) == (ulong)Math.Round(enfSum.TotalEffectiveDishGbps * 10f) &&
+                    Ext(wProf, 0, 8) == MsrSatelliteOrbitalMath.OrbitalMemOpPlanetProfile &&
+                    Ext(wProf, 8, 8) == (ulong)vcTest &&
+                    Ext(wProf, 16, 8) == 18UL &&
+                    Ext(wProf, 24, 8) == 72UL;
+
+                Check(relayBitsOk && metaBitsOk,
+                    $"LogicStack 48-bit Internal Memory packing & IC10 `ext` unpack verified (Deep=OP1, LeoA=OP2, LeoB=OP3, Site=OP4, Venus Mask=18°/MaxV=72°=OP5)");
+            }
+
+            // 10g. Cold-Start TLE Orbital Almanac Handshake (4 s), Public Anchors & 7-Day Rolling Cache
+            {
+                bool anchorsOk =
+                    MsrSatelliteOrbitalMath.IsPublicAnchorRelay(MsrSatelliteRelayId.GeoAlpha) &&
+                    MsrSatelliteOrbitalMath.IsPublicAnchorRelay(MsrSatelliteRelayId.LagrangeL1) &&
+                    MsrSatelliteOrbitalMath.IsPublicAnchorRelay(MsrSatelliteRelayId.LagrangeL2) &&
+                    MsrSatelliteOrbitalMath.IsPublicAnchorRelay(MsrSatelliteRelayId.LagrangeL4) &&
+                    MsrSatelliteOrbitalMath.IsPublicAnchorRelay(MsrSatelliteRelayId.LagrangeL5) &&
+                    !MsrSatelliteOrbitalMath.IsPublicAnchorRelay(MsrSatelliteRelayId.IgsoOptic) &&
+                    !MsrSatelliteOrbitalMath.IsPublicAnchorRelay(MsrSatelliteRelayId.LeoA1) &&
+                    !MsrSatelliteOrbitalMath.IsPublicAnchorRelay(MsrSatelliteRelayId.LeoB4);
+
+                double exp = 0.0;
+                float hs = 0f;
+                // Partial 2.0 s lock -> syncing 50%, not yet unlocked
+                for (int k = 0; k < 4; k++)
+                    MsrSatelliteOrbitalMath.EvaluateAlmanacState(true, 100.0 + k * 0.5, ref exp, ref hs, 0.5f, out _, out _, out _);
+                MsrSatelliteOrbitalMath.EvaluateAlmanacState(true, 102.0, ref exp, ref hs, 0.0001f, out bool sHalf, out _, out float pHalf);
+                // Lock lost before 4 s -> resets cleanly
+                MsrSatelliteOrbitalMath.EvaluateAlmanacState(false, 103.0, ref exp, ref hs, 0.5f, out bool sDrop, out _, out float pDrop);
+                // Hold 4.0 s steady carrier lock -> unlocks 7.0-day cache
+                bool sDone = false; float remDone = 0f; float pDone = 0f;
+                for (int k = 0; k < 8; k++)
+                    MsrSatelliteOrbitalMath.EvaluateAlmanacState(true, 200.0 + k * 0.5, ref exp, ref hs, 0.5f, out sDone, out remDone, out pDone);
+                // 3 days later with NO dishes locked -> still synced (4.0 d remaining)
+                MsrSatelliteOrbitalMath.EvaluateAlmanacState(false, 203.5 + 3.0 * 1200.0, ref exp, ref hs, 0.5f, out bool sOutage, out float remOutage, out _);
+                // Brief lock refreshes rolling window back to full 7.0 d
+                MsrSatelliteOrbitalMath.EvaluateAlmanacState(true, 203.5 + 3.0 * 1200.0, ref exp, ref hs, 0.5f, out bool sRefreshed, out float remRefreshed, out _);
+                // 7.1 days after refresh with no lock -> expires back to Cold Start
+                MsrSatelliteOrbitalMath.EvaluateAlmanacState(false, 203.5 + 10.1 * 1200.0, ref exp, ref hs, 0.5f, out bool sExpired, out float remExpired, out _);
+
+                Check(anchorsOk && !sHalf && pHalf >= 0.49f && !sDrop && pDrop == 0f &&
+                      sDone && Math.Abs(remDone - 7.0f) < 0.01f && pDone == 1f &&
+                      sOutage && Math.Abs(remOutage - 4.0f) < 0.02f &&
+                      sRefreshed && Math.Abs(remRefreshed - 7.0f) < 0.01f &&
+                      !sExpired && remExpired == 0f,
+                    $"Cold-Start TLE Almanac (Public GEO/L1-L5 anchors, 4 s handshake, 7.0 d rolling outage cache & expiry) verified");
+            }
+
+            // 10h. Zero-GC steady-state Multi-Planet Satellite RF evaluation (12 Venus relays + RF eval + Option A lock + aggregation + LogicStack pack + Almanac)
+            long satGc0 = GC.GetAllocatedBytesForCurrentThread();
+            double gcExp = 9000.0; float gcHs = 0f;
+            for (int iter = 0; iter < 1000; iter++)
+            {
+                int vc = MsrSatelliteOrbitalMath.EvaluateRelays(in venusProf, 424242, iter * 0.5, curRel);
+                evalArr[0] = MsrSatelliteOrbitalMath.EvaluateDishRfLink(
+                    MsrSatelliteDishTier.Medium, true, false, false, curRel[0].DirX, curRel[0].DirY, curRel[0].DirZ, 1500f, 500f, 1500f, 0.85f, curRel, vc, venusProf.HorizonMaskDeg, venusProf.FullSkyElevDeg, MsrSatelliteRelayId.LagrangeL1);
+                MsrSiteSatelliteSummary sTmp = MsrSatelliteOrbitalMath.AggregateSiteWanWithDishes(
+                    MsrSatelliteDishMode.Enforced, 80f, 4, true, true, 0.85f, false, evalArr, 1);
+                MsrSatelliteOrbitalMath.EvaluateAlmanacState(true, iter * 0.5, ref gcExp, ref gcHs, 0.5f, out _, out _, out _);
+                _ = MsrSatelliteOrbitalMath.PackRelayMemoryWord(in curRel[0]);
+                _ = MsrSatelliteOrbitalMath.PackSiteUplinkMemoryWord(in sTmp);
+                _ = MsrSatelliteOrbitalMath.PackPlanetProfileMemoryWord(in venusProf, vc);
+            }
+            long satGcDelta = GC.GetAllocatedBytesForCurrentThread() - satGc0;
+            Check(satGcDelta == 0L, $"1,000-tick Multi-Planet Satellite Orbital + RF + Option A Lock + Almanac + LogicStack Pack loop allocated {satGcDelta} B (0 B/tick)");
+
             Console.WriteLine($"  Living Sim Assertions: {passed} passed, {failed} failed");
             return failed == 0;
         }

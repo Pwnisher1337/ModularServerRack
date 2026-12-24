@@ -38,6 +38,7 @@ namespace ModularServerRack.UI
 
         public MsrTelemetrySampler Telemetry { get; } = new MsrTelemetrySampler();
         public MsrTelemetryPopupWindow TelemetryPopup { get; }
+        public MsrSatelliteRadarPopupWindow SatelliteRadarPopup { get; } = new MsrSatelliteRadarPopupWindow();
         public MsrHardwareAssignPopup HardwareAssignPopup { get; } = new MsrHardwareAssignPopup();
         public MsrContractDeployPopup ContractDeployPopup { get; } = new MsrContractDeployPopup();
         public MsrHostMigratePopup HostMigratePopup { get; } = new MsrHostMigratePopup();
