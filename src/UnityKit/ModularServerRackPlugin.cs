@@ -14,7 +14,7 @@ namespace ModularServerRack
     {
         public const string PluginGuid = "com.modularserverrack";
         public const string PluginName = "Modular Server Rack";
-        public const string PluginVersion = "0.10.0";
+        public const string PluginVersion = "0.11.0";
 
         public static Mod LaunchPadMod { get; private set; }
         internal static ManualLogSource Log { get; private set; }
@@ -76,6 +76,10 @@ namespace ModularServerRack
                     Logger.LogWarning($"[{PluginName}] Registered {patchClassesOk} Harmony patch class(es) with {patchClassesFailed} failure(s).");
                 else
                     Logger.LogInfo($"[{PluginName}] Config (EnableDatacenterServers={MsrConfig.EnableDatacenterServers}), {patchClassesOk} Harmony patch class(es) & LaunchPadBooster SaveData types registered cleanly.");
+
+                // Start pure-C# procedural rack audio DSP synthesis on a background thread now
+                // so all 26 PCM clips are ready before the player loads into a world.
+                MsrRackAudioSystem.PrewarmAudioAsync();
             }
             catch (Exception ex)
             {

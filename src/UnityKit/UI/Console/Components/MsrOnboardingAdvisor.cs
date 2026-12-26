@@ -156,11 +156,14 @@ namespace ModularServerRack.UI
                 primaryLabel: "Hardware",
                 onPrimary: c => c.SwitchTab(MsrConsoleTabId.Hardware));
 
-            // Step 3: Mount SAN Storage & LAN/WAN Fabric
+            // Step 3: Mount SAN Storage, Network Fabric & Satellite Dish
             bool hasSan = snap.TotalStorageTb >= 4f;
             bool hasLan = snap.TotalLanMaxServers > 0 && !snap.LanCapacityShortfall;
+            bool coreMissing = snap.LiveEnterpriseFabric != null && snap.LiveEnterpriseFabric.Core.CoreRequiredMissing;
             bool hasWan = snap.TotalWanBandwidthGbps >= 1f;
-            bool step3Ok = hasSan && hasLan && hasWan;
+            bool dishesEnforced = MsrConfig.SatelliteDishMode == MsrSatelliteDishMode.Enforced;
+            bool wanCardsPresentButDishNeeded = !hasWan && dishesEnforced && snap.RawWanCardBandwidthGbps >= 1f;
+            bool step3Ok = hasSan && hasLan && !coreMissing && hasWan;
             string step3Hint;
             if (step3Ok)
             {
@@ -168,20 +171,49 @@ namespace ModularServerRack.UI
             }
             else
             {
-                var missing = new List<string>(3);
+                var missing = new List<string>(4);
                 if (!hasSan) missing.Add("2U Storage Server + SSD (4+ TB)");
-                if (snap.TotalLanMaxServers == 0) missing.Add("1U Network Chassis + LAN Switch");
-                else if (snap.LanCapacityShortfall) missing.Add($"extra LAN Switch ({snap.ManagedServers}/{snap.TotalLanMaxServers} ports)");
-                if (!hasWan) missing.Add("WAN Uplink Module");
+                if (snap.TotalLanMaxServers == 0) missing.Add("1U Starter Network Chassis (or 1U Access Switch) + LAN Switch Module");
+                else if (snap.LanCapacityShortfall) missing.Add($"extra Access Switch / LAN Module ({snap.ManagedServers}/{snap.TotalLanMaxServers} ports)");
+                if (coreMissing) missing.Add("2U Core Switch (required for 2+ Access/FW or Blade+Access)");
+                if (!hasWan)
+                {
+                    if (wanCardsPresentButDishNeeded)
+                    {
+                        if (snap.SatelliteSummary.ClaimedDishes == 0)
+                            missing.Add("outdoor Satellite Dish wired to Data Cable (aim at GEO/Lagrange)");
+                        else if (snap.SatelliteSummary.ObstructedDishes > 0)
+                            missing.Add("clear Satellite Dish sky obstruction");
+                        else
+                            missing.Add("lock Satellite Dish onto GEO/Lagrange relay");
+                    }
+                    else
+                    {
+                        missing.Add("WAN Uplink Module (in 1U Starter Chassis or 1U WAN Edge Router)");
+                    }
+                }
                 step3Hint = "Missing: " + string.Join(", ", missing);
             }
+
+            long step3Scope = snap.ScopeId;
+            string step3Btn = (!hasSan || (!hasWan && !wanCardsPresentButDishNeeded) || snap.TotalLanMaxServers == 0)
+                ? "Hardware"
+                : wanCardsPresentButDishNeeded
+                    ? "Satellites"
+                    : "Network & SDN";
+            Action<MsrConsoleContext> step3Act = (!hasSan || (!hasWan && !wanCardsPresentButDishNeeded) || snap.TotalLanMaxServers == 0)
+                ? (Action<MsrConsoleContext>)(c => c.SwitchTab(MsrConsoleTabId.Hardware))
+                : wanCardsPresentButDishNeeded
+                    ? (Action<MsrConsoleContext>)(c => c.OpenSiteNetwork(step3Scope, MsrSiteNetworkSubTab.SatelliteUplinks))
+                    : (Action<MsrConsoleContext>)(c => c.OpenSiteNetwork(step3Scope, MsrSiteNetworkSubTab.CoreAndAccess));
+
             dst5[2] = new MsrCommissioningStep(
                 3,
-                "Mount SAN Storage & LAN/WAN Fabric",
+                "Mount SAN, Network Fabric & Satellite Dish",
                 step3Ok,
                 step3Hint,
-                primaryLabel: "Hardware",
-                onPrimary: c => c.SwitchTab(MsrConsoleTabId.Hardware));
+                primaryLabel: step3Btn,
+                onPrimary: step3Act);
 
             // Step 4: Create Starter Cluster & Pool Servers
             MsrGroupSnapshot readyGrp = FindStarterReadyGroup(snap);

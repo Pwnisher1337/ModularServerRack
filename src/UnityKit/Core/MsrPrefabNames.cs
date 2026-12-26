@@ -33,13 +33,24 @@ namespace ModularServerRack
         public const string StorageServer2U = "StructureMsrStorageServer2U";
         public const string NetworkChassis1U = "StructureMsrNetworkChassis1U";
         public const string BlankingPlate1U = "StructureMsrBlankingPlate1U";
+        public const string AccessSwitch1U = "StructureMsrAccessSwitch1U";
+        public const string CoreSwitch2U = "StructureMsrCoreSwitch2U";
+        public const string WanRouter1U = "StructureMsrWanRouter1U";
+        public const string FirewallAppliance1U = "StructureMsrFirewallAppliance1U";
 
-        // Construction Kits & Portable Assembled Server / Blades
+        // Construction Kits, Stackable Rack-Direct Hardware & Portable Assembled Servers / Blades
         public const string KitRack12U = "ItemMsrKitRack12U";
         public const string KitWorkbench = "ItemMsrKitWorkbench";
         public const string KitBladeWorkbench = "ItemMsrKitBladeWorkbench";
-        public const string KitServers = "ItemMsrKitServers";
+        public const string KitServers = "ItemMsrKitServers"; // Legacy sunset kit (hidden, kept for old-save safety)
         public const string KitBladeChassis4U = "ItemMsrKitBladeChassis4U";
+        public const string ItemStorageServer2U = "ItemMsrStorageServer2U";
+        public const string ItemBlankingPlate1U = "ItemMsrBlankingPlate1U";
+        public const string ItemNetworkChassis1U = "ItemMsrNetworkChassis1U";
+        public const string ItemAccessSwitch1U = "ItemMsrAccessSwitch1U";
+        public const string ItemCoreSwitch2U = "ItemMsrCoreSwitch2U";
+        public const string ItemWanRouter1U = "ItemMsrWanRouter1U";
+        public const string ItemFirewallAppliance1U = "ItemMsrFirewallAppliance1U";
         public const string PortableComputeServer = "ItemMsrPortableComputeServer";
         public const string PortableComputeServer1U = "ItemMsrPortableComputeServer1U";
         public const string BladeStandard = "ItemMsrBladeStandard";
@@ -58,6 +69,7 @@ namespace ModularServerRack
         public static string Drive(int tier) => $"ItemMsrDriveT{tier}";
         public static string LanModule(int tier) => $"ItemMsrLanModuleT{tier}";
         public static string WanModule(int tier) => $"ItemMsrWanModuleT{tier}";
+        public static string FirewallModuleTier(int tier) => tier <= 1 ? FirewallModule : $"ItemMsrFirewallModuleT{tier}";
 
         public static readonly Dictionary<string, string> DisplayNames = new Dictionary<string, string>
         {
@@ -71,14 +83,25 @@ namespace ModularServerRack
             [BladeAssemblyHeavy] = "Blade H2 (Workbench)",
             [BladeAssemblyGpu] = "Blade G1 (Workbench)",
             [StorageServer2U] = "2U Storage Server",
-            [NetworkChassis1U] = "1U Modular Network Chassis",
+            [NetworkChassis1U] = "1U Starter Network Chassis",
             [BlankingPlate1U] = "1U Blanking Plate",
+            [AccessSwitch1U] = "1U Access Switch",
+            [CoreSwitch2U] = "2U Core Switch",
+            [WanRouter1U] = "1U WAN Edge Router",
+            [FirewallAppliance1U] = "1U Firewall Appliance",
 
             [KitRack12U] = "Kit (12U Server Rack)",
             [KitWorkbench] = "Kit (Server Assembly Workbench)",
             [KitBladeWorkbench] = "Kit (Blade Assembly Workbench)",
             [KitServers] = "Kit (Rack Servers)",
             [KitBladeChassis4U] = "Kit (4U Blade Enclosure)",
+            [ItemStorageServer2U] = "2U Storage Server",
+            [ItemBlankingPlate1U] = "1U Blanking Plate",
+            [ItemNetworkChassis1U] = "1U Starter Network Chassis",
+            [ItemAccessSwitch1U] = "1U Access Switch",
+            [ItemCoreSwitch2U] = "2U Core Switch",
+            [ItemWanRouter1U] = "1U WAN Edge Router",
+            [ItemFirewallAppliance1U] = "1U Firewall Appliance",
             [PortableComputeServer] = "Kit (2U Compute Server)",
             [PortableComputeServer1U] = "Kit (1U Compute Server)",
             [BladeStandard] = "Compute Blade S1 (1C / 8R)",
@@ -88,7 +111,10 @@ namespace ModularServerRack
             [MonitoringMotherboard] = "Datacenter Monitoring Motherboard",
             [OperationsMotherboard] = "Operations & R&D Motherboard",
             [DiagnosticCartridge] = "Server Diagnostic Cartridge",
-            [FirewallModule] = "Hot-Swap Firewall & Mgmt Module",
+            [FirewallModule] = "Hot-Swap Firewall & Crypto Module (Tier 1)",
+            ["ItemMsrFirewallModuleT2"] = "Hot-Swap Firewall & Crypto Module (Tier 2)",
+            ["ItemMsrFirewallModuleT3"] = "Hot-Swap Firewall & Crypto Module (Tier 3)",
+            ["ItemMsrFirewallModuleT4"] = "Hot-Swap Firewall & Crypto Module (Tier 4)",
 
             ["ItemMsrCpuT1"] = "Server CPU (Tier 1)",
             ["ItemMsrCpuT2"] = "Server CPU (Tier 2)",
@@ -142,7 +168,8 @@ namespace ModularServerRack
         public static bool IsServerModulePrefab(string prefabName)
         {
             if (string.IsNullOrEmpty(prefabName)) return false;
-            if (prefabName == Rack12U || prefabName == KitRack12U || prefabName == BlankingPlate1U)
+            if (prefabName == Rack12U || prefabName == KitRack12U ||
+                prefabName == BlankingPlate1U || prefabName == ItemBlankingPlate1U)
                 return false;
             return DisplayNames.ContainsKey(prefabName);
         }

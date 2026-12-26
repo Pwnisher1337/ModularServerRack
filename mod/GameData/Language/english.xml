@@ -192,7 +192,7 @@
     <RecordThing>
       <Key>StructureMsrRack12U</Key>
       <Value>12U Server Rack</Value>
-      <Description>Full-height 12U enterprise datacenter cabinet built to match standard floor framing and cabling. Mounts any combination of 1U, 2U, and 4U rack units totaling up to 12U — including {THING:StructureMsrComputeServer1U}, {THING:StructureMsrComputeServer2U}, {THING:StructureMsrBladeChassis4U}, {THING:StructureMsrStorageServer2U}, {THING:StructureMsrNetworkChassis1U}, and {THING:StructureMsrBlankingPlate1U}.
+      <Description>Full-height 12U enterprise datacenter cabinet built to match standard floor framing and cabling. Mounts any combination of 1U, 2U, and 4U rack units totaling up to 12U — including {THING:StructureMsrComputeServer1U}, {THING:StructureMsrComputeServer2U}, {THING:StructureMsrBladeChassis4U}, {THING:StructureMsrStorageServer2U}, {THING:StructureMsrNetworkChassis1U}, {THING:StructureMsrAccessSwitch1U}, {THING:StructureMsrCoreSwitch2U}, {THING:StructureMsrWanRouter1U}, {THING:StructureMsrFirewallAppliance1U}, and {THING:StructureMsrBlankingPlate1U}.
 
 {HEADER:CONSTRUCTION &amp; WIRING}
 Requires a completed {THING:StructureFrameIron} beneath its 2x2 footprint. Place Stage 1 with {THING:ItemMsrKitRack12U} and finish the enclosure using 2x {THING:ItemIronSheets}. Connect rear Power and Data ports with {THING:ItemCableCoil} or {THING:ItemCableCoilHeavy}, then toggle the front header power switch to energize all mounted rack units.
@@ -291,27 +291,63 @@ Name the server directly with a {THING:ItemLabeller} while mounted in a rack, on
     <RecordThing>
       <Key>StructureMsrStorageServer2U</Key>
       <Value>2U Storage Server</Value>
-      <Description>Full-depth 2U enterprise all-flash storage chassis with 8 front-accessible vertical hot-swap SSD bays.
+      <Description>Full-depth 2U enterprise all-flash storage chassis (12 W base idle) with 8 front-accessible vertical hot-swap SSD bays.
 
 {HEADER:OPERATION}
-Mounts directly into any 2U opening inside a {THING:StructureMsrRack12U} using {THING:ItemMsrKitServers}. Click any front bay while holding a {THING:ItemMsrDriveT1} through {THING:ItemMsrDriveT4} stack to insert one drive at a time; activity LEDs illuminate automatically when the parent rack is powered on. All drives must be removed before deconstructing with a {THING:ItemWrench}. Supports {THING:ItemLabeller} naming and Spray Can top-rail tinting.</Description>
+Mounts directly into any 2U opening inside a {THING:StructureMsrRack12U} using {THING:ItemMsrStorageServer2U}. Click any front bay while holding a {THING:ItemMsrDriveT1} through {THING:ItemMsrDriveT4} stack to insert one drive at a time; activity LEDs illuminate automatically when the parent rack is powered on. All drives must be removed before deconstructing with a {THING:ItemWrench}. Supports {THING:ItemLabeller} naming and Spray Can top-rail tinting.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>StructureMsrNetworkChassis1U</Key>
-      <Value>1U Modular Network Chassis</Value>
-      <Description>Full-depth 1U enterprise switching and uplink chassis featuring 4 universal front hot-swap module bays.
+      <Value>1U Starter Network Chassis</Value>
+      <Description>Compact 1U all-in-one starter switching and uplink chassis (10 W base idle) featuring 4 universal front hot-swap module bays.
 
-{HEADER:MODULAR LINE CARDS}
-Mounts directly into any 1U slot inside a {THING:StructureMsrRack12U} using {THING:ItemMsrKitServers}. Every bay accepts a Hot-Swap LAN Switch Module ({THING:ItemMsrLanModuleT1}–{THING:ItemMsrLanModuleT4}), a Hot-Swap WAN Uplink Module ({THING:ItemMsrWanModuleT1}–{THING:ItemMsrWanModuleT4}), or a {THING:ItemMsrFirewallModule} for PIN security and wireless {THING:ItemLaptop} management — mix and match freely in any ratio. Module activity LEDs respond to rack power. Empty all 4 bays before removing with a {THING:ItemWrench}.</Description>
+{HEADER:STARTER ALL-IN-ONE &amp; UPGRADE PATH}
+Mounts directly into any 1U slot inside a {THING:StructureMsrRack12U} using {THING:ItemMsrNetworkChassis1U}. Mix any combination of Hot-Swap LAN Switch Modules ({THING:ItemMsrLanModuleT1}–{THING:ItemMsrLanModuleT4}), Hot-Swap WAN Uplink Modules ({THING:ItemMsrWanModuleT1}–{THING:ItemMsrWanModuleT4}), or a Tier 1 {THING:ItemMsrFirewallModule} to spin up a starter Tier 1 rack cleanly with zero Core Switch required. Scale into higher tiers and multi-rack fabrics with dedicated {THING:StructureMsrAccessSwitch1U}, {THING:StructureMsrCoreSwitch2U}, {THING:StructureMsrWanRouter1U}, and {THING:StructureMsrFirewallAppliance1U} appliances. Empty all 4 bays before removing with a {THING:ItemWrench}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrAccessSwitch1U</Key>
+      <Value>1U Access Switch</Value>
+      <Description>Dedicated 1U enterprise top-of-rack / end-of-row server access switch (12 W base idle) with 2 left hot-swap LAN module bays and a 12-port RJ45 + dual SFP+ optical uplink bezel.
+
+{HEADER:SERVER ACCESS &amp; DUAL-ROLE LAN MODULES}
+Mounts directly into any 1U slot inside a {THING:StructureMsrRack12U} using {THING:ItemMsrAccessSwitch1U}. Accepts {THING:ItemMsrLanModuleT1} through {THING:ItemMsrLanModuleT4} line cards (up to 48 server ports and 300 Gbps uplink at Tier 4). Empty both bays before removing with a {THING:ItemWrench}. Supports {THING:ItemLabeller} naming and Spray Can top-rail tinting.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrCoreSwitch2U</Key>
+      <Value>2U Core Switch</Value>
+      <Description>Heavy-duty 2U Spine-Leaf backbone switch (28 W base idle) featuring 4 front 2x2 hot-swap LAN Trunk bays alongside a QSFP-DD Spine Supervisor and dual high-flow cooling grilles. Unlocked via Tier 2 Spine Networking R&amp;D.
+
+{HEADER:SPINE-LEAF BACKBONE}
+Mounts directly into any 2U span inside a {THING:StructureMsrRack12U} using {THING:ItemMsrCoreSwitch2U}. Reuses standard {THING:ItemMsrLanModuleT1} through {THING:ItemMsrLanModuleT4} line cards in Spine Trunk mode (4/6/8/12 Trunk Ports and 40/120/320/800 Gbps Backplane per card — up to 48 Trunks and 3.2 Tbps per chassis at Tier 4!). Pair two 2U Core Switches for Active/Active Spine-Leaf High Availability. Empty all 4 bays before removing with a {THING:ItemWrench}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrWanRouter1U</Key>
+      <Value>1U WAN Edge Router</Value>
+      <Description>Dedicated 1U external carrier &amp; SatCom edge router (14 W base idle) with 2 front hot-swap WAN module bays and armored optical carrier / BGP telemetry ports.
+
+{HEADER:CARRIER EDGE &amp; SATELLITE ROUTING}
+Mounts directly into any 1U slot inside a {THING:StructureMsrRack12U} using {THING:ItemMsrWanRouter1U}. Accepts {THING:ItemMsrWanModuleT1} through {THING:ItemMsrWanModuleT4} optical line cards (up to 160 Gbps @ 2 ms per chassis at Tier 4) to route North-South external traffic through wired outdoor Satellite Dishes. Empty both bays before removing with a {THING:ItemWrench}.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>StructureMsrFirewallAppliance1U</Key>
+      <Value>1U Firewall Appliance</Value>
+      <Description>Dedicated 1U armored perimeter security &amp; crypto inspection appliance (14 W base idle) with 2 front hot-swap Firewall/Crypto bays and a key-locked DMZ enclave faceplate.
+
+{HEADER:CHASSIS SECURITY POLICY &amp; TIERED CRYPTO MODULES}
+Mounts directly into any 1U slot inside a {THING:StructureMsrRack12U} using {THING:ItemMsrFirewallAppliance1U}. Accepts any combination of {THING:ItemMsrFirewallModule} (Tier 1) and {THING:ItemMsrFirewallModuleT2} through {THING:ItemMsrFirewallModuleT4} crypto blades (up to 320 Gbps inspected throughput, 32 VLANs, and 16 Multi-Site Tunnels per appliance at Tier 4). Security configuration (Network ID, PIN, Wireless Laptop access, and Shared vs. Dedicated Customer Enclave mode) lives directly on the chassis! Empty both bays before removing with a {THING:ItemWrench}.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>StructureMsrBlankingPlate1U</Key>
       <Value>1U Blanking Plate</Value>
-      <Description>Enterprise 1U airflow baffle panel built to seal unused U-slots inside a {THING:StructureMsrRack12U} for clean front-to-back rack presentation and airflow discipline.
+      <Description>Enterprise 1U airflow baffle panel (0 W) built to seal unused U-slots inside a {THING:StructureMsrRack12U} for clean front-to-back rack presentation and airflow discipline.
 
-Constructed directly on any open 1U rail slot using {THING:ItemMsrKitServers} and removed with any {THING:ItemWrench}. Top accent rail supports Spray Can painting to match neighboring servers.</Description>
+Constructed directly on any open 1U rail slot using {THING:ItemMsrBlankingPlate1U} and removed with any {THING:ItemWrench}. Top accent rail supports Spray Can painting to match neighboring servers.</Description>
     </RecordThing>
 
     <!-- ================================================================ -->
@@ -332,9 +368,49 @@ Constructed directly on any open 1U rail slot using {THING:ItemMsrKitServers} an
     <RecordThing>
       <Key>ItemMsrKitServers</Key>
       <Value>Kit (Rack Servers)</Value>
-      <Description>Low-profile blue-banded equipment flight case used to mount rack-direct 1U and 2U units straight into a {THING:StructureMsrRack12U}: {THING:StructureMsrStorageServer2U}, {THING:StructureMsrNetworkChassis1U}, and {THING:StructureMsrBlankingPlate1U}. Printed in the {THING:StructureElectronicsPrinter}.
+      <Description>Legacy construction kit retained for compatibility with older saves. Replaced in the {THING:StructureElectronicsPrinter} by individual stackable rack-direct hardware parts: {THING:ItemMsrStorageServer2U}, {THING:ItemMsrNetworkChassis1U}, {THING:ItemMsrBlankingPlate1U}, {THING:ItemMsrAccessSwitch1U}, {THING:ItemMsrCoreSwitch2U}, {THING:ItemMsrWanRouter1U}, and {THING:ItemMsrFirewallAppliance1U}.</Description>
+    </RecordThing>
 
-For 1U or 2U Compute Servers, use the dedicated {THING:ItemMsrPortableComputeServer1U} or {THING:ItemMsrPortableComputeServer}.</Description>
+    <RecordThing>
+      <Key>ItemMsrStorageServer2U</Key>
+      <Value>2U Storage Server</Value>
+      <Description>Stackable empty chassis for mounting a {THING:StructureMsrStorageServer2U} (8 vertical hot-swap SSD bays) directly into any 2U span of a {THING:StructureMsrRack12U}. Printed in the {THING:StructureElectronicsPrinter}. Stacks up to 4.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrBlankingPlate1U</Key>
+      <Value>1U Blanking Plate</Value>
+      <Description>Lightweight stackable steel airflow baffle panel for sealing any empty 1U slot inside a {THING:StructureMsrRack12U} ({THING:StructureMsrBlankingPlate1U}). Printed cheaply from Iron in the {THING:StructureElectronicsPrinter}. Stacks up to 10.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrNetworkChassis1U</Key>
+      <Value>1U Starter Network Chassis</Value>
+      <Description>Stackable empty 4-bay all-in-one starter network chassis for mounting a {THING:StructureMsrNetworkChassis1U} directly into any 1U slot of a {THING:StructureMsrRack12U}. Accepts LAN, WAN, and Tier 1 {THING:ItemMsrFirewallModule} cards for quick Day-1 Tier 1 rack setups. Printed in the {THING:StructureElectronicsPrinter}. Stacks up to 4.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrAccessSwitch1U</Key>
+      <Value>1U Access Switch</Value>
+      <Description>Stackable empty 2-bay server access switch chassis for mounting a {THING:StructureMsrAccessSwitch1U} into any 1U slot of a {THING:StructureMsrRack12U}. Accepts {THING:ItemMsrLanModuleT1}–{THING:ItemMsrLanModuleT4} modules. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 4.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrCoreSwitch2U</Key>
+      <Value>2U Core Switch</Value>
+      <Description>Stackable empty 4-bay Spine-Leaf backbone switch chassis for mounting a {THING:StructureMsrCoreSwitch2U} into any 2U span of a {THING:StructureMsrRack12U}. Reuses {THING:ItemMsrLanModuleT1}–{THING:ItemMsrLanModuleT4} modules as high-capacity Spine Trunks. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Spine Networking R&amp;D. Stacks up to 4.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrWanRouter1U</Key>
+      <Value>1U WAN Edge Router</Value>
+      <Description>Stackable empty 2-bay carrier edge router chassis for mounting a {THING:StructureMsrWanRouter1U} into any 1U slot of a {THING:StructureMsrRack12U}. Accepts {THING:ItemMsrWanModuleT1}–{THING:ItemMsrWanModuleT4} optical uplink modules. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 4.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrFirewallAppliance1U</Key>
+      <Value>1U Firewall Appliance</Value>
+      <Description>Stackable empty 2-bay security enclave chassis for mounting a {THING:StructureMsrFirewallAppliance1U} into any 1U slot of a {THING:StructureMsrRack12U}. Accepts {THING:ItemMsrFirewallModule} (T1) and {THING:ItemMsrFirewallModuleT2}–{THING:ItemMsrFirewallModuleT4} crypto blades. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 4.</Description>
     </RecordThing>
 
     <RecordThing>
@@ -434,14 +510,32 @@ Displays live Income (Cr/hr), Account Balance / SLA Debt, Solar Market Index &am
 
     <RecordThing>
       <Key>ItemMsrFirewallModule</Key>
-      <Value>Hot-Swap Firewall &amp; Mgmt Module</Value>
-      <Description>Enterprise security and wireless management line card (8 W idle / 18 W load) that plugs into any universal bay of a {THING:StructureMsrNetworkChassis1U}. Printed in the {THING:StructureElectronicsPrinter}.
+      <Value>Hot-Swap Firewall &amp; Crypto Module (Tier 1)</Value>
+      <Description>Entry-grade Tier 1 security and wireless management line card (Black trim · 4 Gbps inspected · 4 VLANs · 1 Multi-Site Tunnel · 1.40× crypto overhead · 8 W idle / 18 W load). Fits both the {THING:StructureMsrNetworkChassis1U} (stores PIN/Wireless config on-card) and the dedicated {THING:StructureMsrFirewallAppliance1U}. Available at start in the {THING:StructureElectronicsPrinter}.
 
 {HEADER:SECURITY LEVELS, WIRELESS ROAMING &amp; MULTI-SITE TUNNELS}
-Configure from the MSR-VE → Network &amp; SDN view of any wired {THING:StructureComputer} running {THING:ItemMsrRackControlMotherboard}: assign a Network ID, set a 4–8 character Access PIN, toggle 35 m wireless {THING:ItemLaptop} access, enable Stealth mode, revoke saved Laptop tokens, or peer/unlink Firewalls across separate server rooms via encrypted Multi-Site WAN Tunnels (L1↔L1 standard or Hardened L2↔L2 Black-Box tunnels).
-- L0 Unprotected: No online Firewall Module (air-gapped wired &amp; direct crash-cart tap only).
-- L1 Encrypted: Online Firewall Module installed.
+Configure from the MSR-VE → Network &amp; SDN view of any wired {THING:StructureComputer} running {THING:ItemMsrRackControlMotherboard}: assign a Network ID, set a 4–8 character Access PIN, toggle 35 m wireless {THING:ItemLaptop} access, enable Stealth mode, revoke saved Laptop tokens, or peer Firewalls across separate server rooms via encrypted Multi-Site WAN Tunnels (L1↔L1 standard or Hardened L2↔L2 Black-Box tunnels).
+- L0 Unprotected: No online Firewall (air-gapped wired &amp; direct crash-cart tap only).
+- L1 Encrypted: Online Firewall active.
 - L2 Hardened Black Box: Online Firewall with PIN Lock ON and Wireless OFF — required for Classified Black Box Defense contracts and Hardened L2↔L2 vault tunnels.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrFirewallModuleT2</Key>
+      <Value>Hot-Swap Firewall &amp; Crypto Module (Tier 2)</Value>
+      <Description>Mid-grade Tier 2 hardware crypto inspection blade (Gray trim) built for the 2 front bays of a {THING:StructureMsrFirewallAppliance1U}. Specs: 15 Gbps inspected · 8 VLANs · 2 Multi-Site Tunnels · 1.30× crypto overhead · 12 W idle / 28 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Spine Networking R&amp;D. Stacks up to 4.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrFirewallModuleT3</Key>
+      <Value>Hot-Swap Firewall &amp; Crypto Module (Tier 3)</Value>
+      <Description>High-throughput Tier 3 enterprise crypto inspection blade (Bronze/Copper trim) for a {THING:StructureMsrFirewallAppliance1U}. Specs: 50 Gbps inspected · 12 VLANs · 4 Multi-Site Tunnels · 1.20× crypto overhead · 18 W idle / 44 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Optical Carrier Fabric R&amp;D. Stacks up to 4.</Description>
+    </RecordThing>
+
+    <RecordThing>
+      <Key>ItemMsrFirewallModuleT4</Key>
+      <Value>Hot-Swap Firewall &amp; Crypto Module (Tier 4)</Value>
+      <Description>Flagship Tier 4 quantum-crypto inspection blade (Gold trim) delivering maximum inspected throughput inside a {THING:StructureMsrFirewallAppliance1U}. Specs: 160 Gbps inspected · 16 VLANs · 8 Multi-Site Tunnels · 1.10× crypto overhead · 26 W idle / 68 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Quantum-Sync Fabric R&amp;D. Stacks up to 4.</Description>
     </RecordThing>
 
     <!-- ================================================================ -->
@@ -558,25 +652,25 @@ Configure from the MSR-VE → Network &amp; SDN view of any wired {THING:Structu
     <RecordThing>
       <Key>ItemMsrLanModuleT1</Key>
       <Value>Hot-Swap LAN Switch Module (Tier 1)</Value>
-      <Description>Entry-grade Tier 1 4-port RJ45 LAN switching line card (Black ejector lever) for any universal bay of a {THING:StructureMsrNetworkChassis1U}. Specs: 6 Servers · 20 Gbps internal fabric · 5 W idle / 12 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
+      <Description>Entry-grade Tier 1 4-port RJ45 LAN switching line card (Black ejector lever) usable in {THING:StructureMsrAccessSwitch1U}, {THING:StructureMsrCoreSwitch2U}, and {THING:StructureMsrNetworkChassis1U}. Dual-role specs: Access Switch (6 Server Ports · 10 Gbps Uplink) · Core Switch (4 Trunk Ports · 40 Gbps Backplane) · 5 W idle / 12 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>ItemMsrLanModuleT2</Key>
       <Value>Hot-Swap LAN Switch Module (Tier 2)</Value>
-      <Description>Mid-grade Tier 2 8-port RJ45 LAN switching line card (Gray ejector lever) for a {THING:StructureMsrNetworkChassis1U}. Specs: 14 Servers · 80 Gbps internal fabric · 8 W idle / 20 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Optical Networking R&amp;D. Stacks up to 8.</Description>
+      <Description>Mid-grade Tier 2 8-port RJ45 LAN switching line card (Gray ejector lever) usable in {THING:StructureMsrAccessSwitch1U}, {THING:StructureMsrCoreSwitch2U}, and {THING:StructureMsrNetworkChassis1U}. Dual-role specs: Access Switch (10 Server Ports · 25 Gbps Uplink) · Core Switch (6 Trunk Ports · 120 Gbps Backplane) · 8 W idle / 20 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Spine Networking R&amp;D. Stacks up to 8.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>ItemMsrLanModuleT3</Key>
       <Value>Hot-Swap LAN Switch Module (Tier 3)</Value>
-      <Description>High-throughput Tier 3 hybrid LAN switching line card (Bronze/Copper ejector lever) with 6x RJ45 + 2x SFP+ fiber trunks for a {THING:StructureMsrNetworkChassis1U}. Specs: 30 Servers · 250 Gbps internal fabric · 12 W idle / 32 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Spine-Leaf Fabric R&amp;D. Stacks up to 8.</Description>
+      <Description>High-throughput Tier 3 hybrid LAN switching line card (Bronze/Copper ejector lever) with 6x RJ45 + 2x SFP+ fiber trunks for {THING:StructureMsrAccessSwitch1U}, {THING:StructureMsrCoreSwitch2U}, and {THING:StructureMsrNetworkChassis1U}. Dual-role specs: Access Switch (16 Server Ports · 60 Gbps Uplink) · Core Switch (8 Trunk Ports · 320 Gbps Backplane) · 12 W idle / 32 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Optical Carrier Fabric R&amp;D. Stacks up to 8.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>ItemMsrLanModuleT4</Key>
       <Value>Hot-Swap LAN Switch Module (Tier 4)</Value>
-      <Description>Flagship Tier 4 spine-fabric LAN line card (Gold ejector lever) with 4x QSFP28 optical cages for large multi-rack {THING:StructureMsrNetworkChassis1U} clusters. Specs: 64 Servers · 800 Gbps internal fabric · 18 W idle / 50 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Quantum Optical Fabric R&amp;D. Stacks up to 8.</Description>
+      <Description>Flagship Tier 4 spine-fabric LAN line card (Gold ejector lever) with 4x QSFP28 optical cages for {THING:StructureMsrAccessSwitch1U}, {THING:StructureMsrCoreSwitch2U}, and {THING:StructureMsrNetworkChassis1U}. Dual-role specs: Access Switch (24 Server Ports · 150 Gbps Uplink) · Core Switch (12 Trunk Ports · 800 Gbps Backplane) · 18 W idle / 50 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Quantum-Sync Fabric R&amp;D. Stacks up to 8.</Description>
     </RecordThing>
 
     <!-- ================================================================ -->
@@ -585,25 +679,25 @@ Configure from the MSR-VE → Network &amp; SDN view of any wired {THING:Structu
     <RecordThing>
       <Key>ItemMsrWanModuleT1</Key>
       <Value>Hot-Swap WAN Uplink Module (Tier 1)</Value>
-      <Description>Entry-grade Tier 1 armored optical WAN uplink card (Black ejector lever) for any universal bay of a {THING:StructureMsrNetworkChassis1U}. Specs: 1 Gbps · 2 Uplinks · 40 ms Standard latency · 5 W idle / 14 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
+      <Description>Entry-grade Tier 1 armored optical WAN uplink card (Black ejector lever) for {THING:StructureMsrWanRouter1U} and {THING:StructureMsrNetworkChassis1U}. Specs: 1 Gbps · 2 Uplinks · 40 ms Standard latency · 5 W idle / 14 W load. Available at start in the {THING:StructureElectronicsPrinter}. Stacks up to 8.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>ItemMsrWanModuleT2</Key>
       <Value>Hot-Swap WAN Uplink Module (Tier 2)</Value>
-      <Description>Mid-grade Tier 2 dual-channel optical WAN uplink card (Gray ejector lever) for a {THING:StructureMsrNetworkChassis1U}. Specs: 5 Gbps · 6 Uplinks · 20 ms Low latency (qualifies for Financial Trading) · 8 W idle / 24 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Optical Networking R&amp;D. Stacks up to 8.</Description>
+      <Description>Mid-grade Tier 2 dual-channel optical WAN uplink card (Gray ejector lever) for {THING:StructureMsrWanRouter1U} and {THING:StructureMsrNetworkChassis1U}. Specs: 5 Gbps · 6 Uplinks · 20 ms Low latency (qualifies for Financial Trading) · 8 W idle / 24 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 2 Spine Networking R&amp;D. Stacks up to 8.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>ItemMsrWanModuleT3</Key>
       <Value>Hot-Swap WAN Uplink Module (Tier 3)</Value>
-      <Description>High-bandwidth Tier 3 quad-channel carrier optical WAN line card (Bronze/Copper ejector lever) for a {THING:StructureMsrNetworkChassis1U}. Specs: 20 Gbps · 16 Uplinks · 8 ms Ultra-Low latency · 14 W idle / 40 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Spine-Leaf Fabric R&amp;D. Stacks up to 8.</Description>
+      <Description>High-bandwidth Tier 3 quad-channel carrier optical WAN line card (Bronze/Copper ejector lever) for {THING:StructureMsrWanRouter1U} and {THING:StructureMsrNetworkChassis1U}. Specs: 20 Gbps · 16 Uplinks · 8 ms Ultra-Low latency · 14 W idle / 40 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 3 Optical Carrier Fabric R&amp;D. Stacks up to 8.</Description>
     </RecordThing>
 
     <RecordThing>
       <Key>ItemMsrWanModuleT4</Key>
       <Value>Hot-Swap WAN Uplink Module (Tier 4)</Value>
-      <Description>Flagship Tier 4 8-channel OSFP optical WAN line card (Gold ejector lever) engineered for peak datacenter external bandwidth inside a {THING:StructureMsrNetworkChassis1U}. Specs: 80 Gbps · 40 Uplinks · 2 ms Quantum-Sync latency · 22 W idle / 65 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Quantum Optical Fabric R&amp;D. Stacks up to 8.</Description>
+      <Description>Flagship Tier 4 8-channel OSFP optical WAN line card (Gold ejector lever) engineered for peak datacenter external bandwidth inside {THING:StructureMsrWanRouter1U} and {THING:StructureMsrNetworkChassis1U}. Specs: 80 Gbps · 40 Uplinks · 2 ms Quantum-Sync latency · 22 W idle / 65 W load. Unlocked in the {THING:StructureElectronicsPrinter} via Tier 4 Quantum-Sync Fabric R&amp;D. Stacks up to 8.</Description>
     </RecordThing>
   </Things>
 
@@ -623,28 +717,30 @@ Configure from the MSR-VE → Network &amp; SDN view of any wired {THING:Structu
 {HEADER:2. ASSEMBLING 1U/2U COMPUTE SERVERS &amp; 4U TWIN-NODE BLADES}
 {LIST}- 1U &amp; 2U Compute Servers: Print {THING:ItemMsrKitWorkbench} plus {THING:ItemMsrPortableComputeServer1U} (1 CPU · 4 RAM, Tier 1 starter/odd-U filler) or {THING:ItemMsrPortableComputeServer} (2 CPU · 8 RAM · 4 GPU), then place your {THING:StructureMsrWorkbench} on floor frames.
 - Aim at the workbench ESD mat to seat a {THING:StructureMsrComputeServer1U} or {THING:StructureMsrComputeServer2U} open-lid. Prep parts in the right-side 14-slot ESD staging tray (4 GPU, 8 RAM, 2 CPU — stacks supported), click motherboard sockets to install 1 part at a time, then use any {THING:ItemWrench} to seal and pack it back into your portable carrier with all parts, Server Group, Spray Can color, and {THING:ItemLabeller} nameplate intact.
-- 4U Twin-Node Blade Ecosystem (Tier 2 &amp; Tier 3 Compute R&amp;D): Mount up to 3 {THING:StructureMsrBladeChassis4U} enclosures per rack (24 independent compute nodes per 12U rack!) using {THING:ItemMsrKitBladeChassis4U}. Each populated 4U enclosure draws 40 W shared midplane idle (0 W when empty) and aggregates all 8 blades behind just 4 LAN Switch ports!
+- 4U Twin-Node Blade Ecosystem (Tier 2 &amp; Tier 3 Compute R&amp;D): Mount up to 3 {THING:StructureMsrBladeChassis4U} enclosures per rack (24 independent compute nodes per 12U rack!) using {THING:ItemMsrKitBladeChassis4U}. Each populated 4U enclosure draws 40 W shared midplane idle (0 W when empty), uses 4 Starter LAN ports on Starter-only sites, and trunks directly into a {THING:StructureMsrCoreSwitch2U} (consuming 0 Access Switch ports!) on Enterprise fabrics.
 - Assemble hot-swap {THING:ItemMsrBladeStandard} (S1: 1C / 8R, horizontal louvers), {THING:ItemMsrBladeGpu} (G1: 1C / 4R / 1G flat 90° PCIe riser, GPU turbo tunnel), and Tier 3 {THING:ItemMsrBladeHeavy} (H2: 2C / 16R tandem dual-socket, split-core ballistic spine) on the 19-slot {THING:StructureMsrBladeWorkbench}. Use any {THING:ItemScrewdriver} to close &amp; pack blades off the workbench, snap the hologram freely into any empty bay (B1–B8) of a 4U Blade Enclosure, and hold a {THING:ItemScrewdriver} (0.65 s) on any seated blade to unlatch and eject it safely into your off-hand (or aim a {THING:ItemLabeller} directly at a blade to rename it in place).{/LIST}
 
-{HEADER:3. STORAGE, NETWORKING, CONSOLE &amp; HANDHELD DIAGNOSTICS}
-{LIST}- Use {THING:ItemMsrKitServers} to mount rack-direct units straight onto a {THING:StructureMsrRack12U}: {THING:StructureMsrStorageServer2U} (8 vertical hot-swap SSD bays), {THING:StructureMsrNetworkChassis1U} (4 universal bays mixing LAN Switch, WAN Uplink, and {THING:ItemMsrFirewallModule} cards), and {THING:StructureMsrBlankingPlate1U}.
+{HEADER:3. STORAGE, ENTERPRISE NETWORKING, CONSOLE &amp; HANDHELD DIAGNOSTICS}
+{LIST}- Individual Stackable Rack-Direct Hardware: Print and stack individual chassis directly in the {THING:StructureElectronicsPrinter} — {THING:ItemMsrStorageServer2U} (8 vertical hot-swap SSD bays), {THING:ItemMsrBlankingPlate1U} (cheap Iron airflow filler), {THING:ItemMsrNetworkChassis1U} (4-bay Day-1 starter all-in-one), plus the 4 dedicated enterprise networking appliances: {THING:ItemMsrAccessSwitch1U} (2 LAN bays), {THING:ItemMsrCoreSwitch2U} (4 LAN Trunk bays, T2 R&amp;D), {THING:ItemMsrWanRouter1U} (2 WAN bays), and {THING:ItemMsrFirewallAppliance1U} (2 Firewall/Crypto bays accepting T1–T4 Firewall cards).
 - 3-Card Multi-Screen NOC &amp; 6-Tab Datacenter Console: Install {THING:ItemMsrRackControlMotherboard} (NOC Command &amp; Alerts + handheld {THING:ItemLaptop} roaming), {THING:ItemMsrMonitoringMotherboard} (Live CPU/RAM/GPU/SAN/WAN Bars &amp; Thermal Watchlist), and {THING:ItemMsrOperationsMotherboard} (Adaptive Economy, Contracts &amp; Living R&amp;D Progress) into side-by-side wired {THING:StructureComputer}s to build a live control room wall and launch directly into the 6-tab Console.
-- Handheld Floor Diagnostics: Print {THING:ItemMsrDiagnosticCartridge} and slot it into any {THING:ItemTablet} or {THING:ItemAdvancedTablet} to aim at racks, servers, or individual seated 4U Blades (B1–B8) for 3-page live vitals, hosted VMs, hardware bays, and a standby UID Locate rangefinder.
-- Security, Site VLANs &amp; Multi-Site Tunnels: Open MSR-VE → Network &amp; SDN to monitor LAN ports, stacked WAN pipe traffic, Site-wide 802.1Q VLANs, and {THING:ItemMsrFirewallModule} policy (L1 Encrypted PIN or L2 Hardened Black Box with PIN ON + Wireless OFF). Peer Firewalls across separate server rooms via encrypted Multi-Site WAN Tunnels (L1↔L1 or Hardened L2↔L2) to manage multiple sites in one Console and live-migrate contracts across rooms.
+- Handheld Floor Diagnostics: Print {THING:ItemMsrDiagnosticCartridge} and slot it into any {THING:ItemTablet} or {THING:ItemAdvancedTablet} to aim at racks, servers, seated 4U Blades (B1–B8), or any Enterprise Network Appliance ({THING:StructureMsrAccessSwitch1U}, {THING:StructureMsrCoreSwitch2U}, {THING:StructureMsrWanRouter1U}, {THING:StructureMsrFirewallAppliance1U}) for 3-page live vitals, hosted VMs, hardware bays, and a standby UID Locate rangefinder.
+- 5-Layer Enterprise Fabric &amp; Starter Bypass: Enterprise wings route through Satellite Dishes → {THING:StructureMsrWanRouter1U} → {THING:StructureMsrFirewallAppliance1U} → {THING:StructureMsrCoreSwitch2U} → {THING:StructureMsrAccessSwitch1U}. Day-1 Tier 1 Shared wings work effortlessly on {THING:StructureMsrNetworkChassis1U} with Starter Direct-Link Bypass (0 Core Switches needed; pre-overhaul T2–T4 contracts are preserved under Legacy Grace). Deploying new T2–T4 or VIP Dedicated contracts requires Enterprise appliances, and expanding to 2+ Access Switches, 2+ Firewalls, or Blade+Access requires a {THING:StructureMsrCoreSwitch2U} (pair 2 across separate racks for Active/Active Spine HA).
+- Access Pinning, Dual-Homed HA &amp; Per-Tier WAN Waterfall: Servers auto-plug into same-rack Access Switches first so same-switch Compute↔Storage SAN traffic adds 0 Core backplane load; optionally Pin servers or enable 2-port Dual-Homed HA across 2 Access Switches in MSR-VE → Network &amp; SDN → WAN, Core &amp; Access. Installed WAN cards (T1 40ms · T2 20ms · T3 8ms · T4 2ms) are matched per-tier against locked Satellite Dishes so cheap T1 cards cannot pad T2+ latency requirements (note: Financial Trading requires T2+ WAN even at Tier 1).
+- Firewalls (T1–T4), Dedicated L2 Enclaves &amp; Multi-Site Tunnels: Slot {THING:ItemMsrFirewallModule}–{THING:ItemMsrFirewallModuleT4} cards (4/15/50/160 Gbps DPI · 4/8/12/16 VLANs · 1/2/4/8 Tunnels) into {THING:StructureMsrFirewallAppliance1U} chassis. Run 2+ Shared Firewalls across separate racks as an Active/Active HA Pair (with automatic Multi-Site Tunnel failover), or switch a firewall to Dedicated 1:1 Enclave mode for VIP Black-Box Defense, T3–T4 Financial Trading, or Dedicated Group leases — locking Wireless OFF (Hardened L2 Air-Gap) per enclave without disabling Wireless Laptop roaming on your Shared Firewalls! Pair Shared Firewalls across separate wings via encrypted Multi-Site WAN Tunnels (L1↔L1 or Hardened L2↔L2) to manage multiple sites in one Console and live-migrate contracts across rooms.
 - Satellite Dishes, Multi-Planet Orbits &amp; IC10 Tracking: Wire outdoor vanilla Stationeers Satellite Dishes (Small 5G/10G LEO @ 200 W, Medium 25G/50G LEO @ 1.5 kW, Large 100G deep trunk @ 4 kW) onto your Data Cable to feed WAN Uplinks. Mars offers fixed GEO + 20m IGSO figure-8; tidally locked moons (Moon, Europa, Mimas) use fixed L1/L4/L5 Lagrange anchors; Vulcan and Venus use moving day/night Lagrange relays (no GEO!). Every world adds an inclined 2-plane Walker(8/2/1) T4 LEO constellation (2 ms, 2× close-range BW). Lock any dish onto a public anchor (GEO / Lagrange L1–L5) for 4 s to download the 7-day cached TLE Orbital Almanac and unlock IGSO &amp; LEO telemetry. Open Satellite Uplinks for the resizable Polar Sky Radar, each dish's IC10 Yaw offset, and see {THING:StructureMsrRack12U} in Stationpedia for the 16-word packed LogicStack Internal Memory map.{/LIST}
 
 {HEADER:4. MSR-VE CLUSTERS, SITE VLANs, 3-NODE HA &amp; WORKLOAD PHYSICS}
 {LIST}- Open MSR-VE to organize 1U/2U Compute Servers, seated 4U Blades, and 2U Storage Servers into Production or R&amp;D Lab clusters (with per-host Role Affinity: Any, Control &amp; Latency, Data &amp; DB, or Compute &amp; Batch).
-- Site-Wide VLANs &amp; WAN QoS: Every site supports up to 16 shared 802.1Q VLANs in Network &amp; SDN with Routing Mode (Public WAN, Firewall PIN, Air-Gap Enclave, Internal SAN-Only), Tenancy (Shared or Single-Client Isolated), and real WAN QoS caps so bulk traffic never starves priority SLA VLANs. Mis-tagged contracts can be rescued live via instant same-cluster VLAN re-tagging in Live Migrate.
+- Site-Wide VLANs, WAN QoS &amp; Bridge Hold: Every site supports up to 16 shared 802.1Q VLANs in Network &amp; SDN (scaling with online Shared Firewall VLAN capacity) with Routing Mode (Public WAN, Firewall PIN, Air-Gap Enclave, Internal SAN-Only), Tenancy (Shared or Single-Client Isolated), and real WAN QoS caps so bulk traffic never starves priority SLA VLANs. Mis-tagged contracts can be rescued live via instant same-cluster VLAN re-tagging in Live Migrate. Accidentally touching two established Data Cable networks activates Non-Destructive Bridge Hold (nothing overwritten) — cut the rogue cable or click Merge Networks... cleanly.
 - 3-Node Quorum HA, Auto-DRS &amp; Maintenance Mode: 3+ online compute hosts unlock automatic Quorum HA failover; Tier 2 R&amp;D unlocks latency-aware Auto-DRS alongside per-VM Host Pinning. Always enter Graceful Maintenance Mode (amber LED) to drain/evacuate VMs before pulling a live server or blade, and avoid hot-pulling SSDs while a SAN pool is full.
 - Living VMs, Clock Physics &amp; 4 Archetypes: Every VM simulates 5 living virtual devices (vCPU, vRAM, vGPU, growing/compacting vDisk, vNIC) under strict 1:1 RAM/VRAM and shareable CPU/GPU Cores × GHz. Running higher-tier VMs on slow lower-tier silicon triggers single-core clock stretching and Clock Bottlenecks; noisy neighbors spike Host Scheduling Delay (ms), impacting [LAT] Latency-Critical and [INT] Interactive workloads while [BAT] Throughput/Batch and [ARC] Storage/Archival follow their own physics. Triage hardware, VLAN, and security faults live in Monitoring → Health &amp; Triage.
 - Policies &amp; SAN Thin Provisioning: New clusters start at safe 2:1 Overcommit and 1:1 Thick SAN; expand Advanced Policies for higher overcommit or SAN Thin Provisioning (1.5:1–3:1) while guarding against SAN HIGH (85%) and SAN FULL (100%).{/LIST}
 
 {HEADER:5. CLIENT RFPs, FIXED-TERM CONTRACTS, BATCH CAMPAIGNS &amp; GLOBAL MARKET}
 {LIST}- 8 Hosting Paths &amp; Sign-at-Your-Own-Risk Onboarding: Serve Cloud VMs, Scientific Sims, Cold Storage, AI Training &amp; Hosting, Financial Trading, Media/VR CDN, CAD Rendering, and Black Box Defense across Low, Medium, High, and 25–50 Day Dedicated Leases. Review neutral Client RFPs in Available Offers, then open the 3-step Onboard modal to pick your Cluster, Site VLAN (or design one inline), and Compute Hosts — only structural impossibilities are blocked, so plan capacity and security carefully!
-- Metered SLAs, Breach Windows &amp; Renewals: Fixed-term SLA contracts (3–50 Days) lock their Global Market rate at signing, settle metered 20% Reserved + 80% Live Usage payouts, award +5% clean-statement dividends (Daily/Weekly/Monthly at ≥95% uptime) and a +15% maturity bonus, and offer zero-downtime Renewals near expiry. Severe faults immediately suspend pay (0 Cr/hr) and display live Breach ~Xm Ys countdowns (~9–16 min recovery window), recovering at +30%/min once fixed.
-- High-Stakes Batch Campaigns: Tight WAN-calibrated deadlines, sustained heat soak, 20% SAN checkpoint recovery (or STRICT NO-INT zero-interrupt rules), and a +20% Express early-completion bonus.
-- Global Market, Standing Yield &amp; Credit Cards: Solar-System demand waves and macro market events shift per-path rates over the 20-minute Contract Day calendar, while Reputation XP boosts Standing Yield (1.00×–1.20×). Carry one or more {THING:ItemCreditCard}s to withdraw Credits (100,000 Cr/card spillover) or pay off SLA Debt.{/LIST}
+- Metered SLAs, Breach Windows &amp; Renewals: Fixed-term SLA contracts (3–50 Days) lock their Global Market rate at signing, settle metered 20% Reserved + 80% Live Usage payouts, award +3% clean-statement dividends (Daily/Weekly/Monthly at ≥95% uptime) and a +8% maturity bonus, and offer zero-downtime Renewals near expiry. Severe faults immediately suspend pay (0 Cr/hr) and display live Breach ~Xm Ys countdowns (~9–16 min recovery window), recovering at +30%/min once fixed.
+- High-Stakes Batch Campaigns: Tight WAN-calibrated deadlines, sustained heat soak, 20% SAN checkpoint recovery (or STRICT NO-INT zero-interrupt rules), and a +12% Express early-completion bonus.
+- Global Market, Standing Yield &amp; Credit Cards: Solar-System demand waves and macro market events shift per-path rates over the 20-minute Contract Day calendar, while Reputation XP boosts Standing Yield (1.00×–1.12×, up to 1.15× with T4 Firmware). Carry one or more {THING:ItemCreditCard}s to withdraw Credits (100,000 Cr/card spillover) or pay off SLA Debt.{/LIST}
 
 {HEADER:6. LIVING R&amp;D LABS &amp; 4-TRACK, 17-NODE TECH TREE (TIER 1 → TIER 4)}
 {LIST}- You begin with Tier 1 blueprints unlocked in the {THING:StructureElectronicsPrinter}. Progress horizontally across 4 tracks (17 nodes): Silicon (CPU/RAM/GPU T2–T4), Chassis &amp; Blades (4U Enclosures, S1/G1, Heavy Blade H2), SAN &amp; Carrier Fabric (SSD &amp; LAN/WAN T2–T4), and MSR-VE Firmware (Auto-DRS, SAN Deduplication, Low-Jitter Kernel + 2nd Lab Slot, Optical Tunnel Compression) — plus preview 4 upcoming Post-T4 Endgame Specialization paths inside the Research tab! (Tier 3–4 hardware also requires the Tier 2 Electronics Printer upgrade.)
@@ -667,20 +763,24 @@ Structures:
 - {THING:StructureMsrBladeChassis4U}
 - {THING:StructureMsrStorageServer2U}
 - {THING:StructureMsrNetworkChassis1U}
+- {THING:StructureMsrAccessSwitch1U}
+- {THING:StructureMsrCoreSwitch2U}
+- {THING:StructureMsrWanRouter1U}
+- {THING:StructureMsrFirewallAppliance1U}
 - {THING:StructureMsrBlankingPlate1U}{/LIST}
 
-Kits, Blades &amp; Control:
+Kits, Stackable Hardware, Blades &amp; Control:
 {LIST}- {THING:ItemMsrKitRack12U}
 - {THING:ItemMsrKitWorkbench}
 - {THING:ItemMsrKitBladeWorkbench}
-- {THING:ItemMsrKitServers}
 - {THING:ItemMsrKitBladeChassis4U}
+- {THING:ItemMsrStorageServer2U}, {THING:ItemMsrBlankingPlate1U}, {THING:ItemMsrNetworkChassis1U}
+- {THING:ItemMsrAccessSwitch1U}, {THING:ItemMsrCoreSwitch2U}, {THING:ItemMsrWanRouter1U}, {THING:ItemMsrFirewallAppliance1U}
 - {THING:ItemMsrPortableComputeServer1U}
 - {THING:ItemMsrPortableComputeServer}
 - {THING:ItemMsrBladeStandard}, {THING:ItemMsrBladeGpu}, {THING:ItemMsrBladeHeavy}
 - {THING:ItemMsrRackControlMotherboard}, {THING:ItemMsrMonitoringMotherboard}, {THING:ItemMsrOperationsMotherboard}
-- {THING:ItemMsrDiagnosticCartridge}
-- {THING:ItemMsrFirewallModule}{/LIST}
+- {THING:ItemMsrDiagnosticCartridge}{/LIST}
 
 Compute Components:
 {LIST}- CPUs: {THING:ItemMsrCpuT1}, {THING:ItemMsrCpuT2}, {THING:ItemMsrCpuT3}, {THING:ItemMsrCpuT4}
@@ -690,7 +790,8 @@ Compute Components:
 Hot-Swap Rack Modules:
 {LIST}- SSDs: {THING:ItemMsrDriveT1}, {THING:ItemMsrDriveT2}, {THING:ItemMsrDriveT3}, {THING:ItemMsrDriveT4}
 - LAN Modules: {THING:ItemMsrLanModuleT1}, {THING:ItemMsrLanModuleT2}, {THING:ItemMsrLanModuleT3}, {THING:ItemMsrLanModuleT4}
-- WAN Modules: {THING:ItemMsrWanModuleT1}, {THING:ItemMsrWanModuleT2}, {THING:ItemMsrWanModuleT3}, {THING:ItemMsrWanModuleT4}{/LIST}</Text>
+- WAN Modules: {THING:ItemMsrWanModuleT1}, {THING:ItemMsrWanModuleT2}, {THING:ItemMsrWanModuleT3}, {THING:ItemMsrWanModuleT4}
+- Firewall &amp; Crypto Modules: {THING:ItemMsrFirewallModule}, {THING:ItemMsrFirewallModuleT2}, {THING:ItemMsrFirewallModuleT3}, {THING:ItemMsrFirewallModuleT4}{/LIST}</Text>
     </StationpediaPage>
   </HelpPage>
 </Language>

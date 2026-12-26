@@ -573,7 +573,8 @@ namespace ModularServerRack.UI
 
             bool laptopUnlinked = isLaptop && _activeMotherboard.ActiveLaptopMode == MsrLaptopLinkMode.None;
             bool laptopOutOfRange = isLaptop && _activeMotherboard.IsWirelessOutOfRange;
-            bool requiresPinAuth = isLaptop && !laptopUnlinked && !laptopOutOfRange && !_activeMotherboard.IsAuthorizedFor(snap.PrimaryFirewall);
+            IMsrFirewallEndpoint primaryFw = snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall;
+            bool requiresPinAuth = isLaptop && !laptopUnlinked && !laptopOutOfRange && !_activeMotherboard.IsAuthorizedFor(primaryFw);
 
             using (MsrImGuiStyle.PushConsoleStyle())
             {
@@ -681,7 +682,7 @@ namespace ModularServerRack.UI
                                             else if (laptopOutOfRange)
                                                 _laptopView.DrawSignalLostView(_ctx);
                                             else if (requiresPinAuth)
-                                                _laptopView.DrawFirewallPinAuthGate(_ctx, snap.PrimaryFirewall);
+                                                _laptopView.DrawFirewallPinAuthGate(_ctx, primaryFw);
                                             else
                                                 GetActiveTab()?.Draw(_ctx);
                                         }

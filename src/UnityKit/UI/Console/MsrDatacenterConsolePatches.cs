@@ -1,4 +1,5 @@
 using Assets.Scripts.Inventory;
+using Assets.Scripts.Objects.Items;
 using Assets.Scripts.UI;
 using HarmonyLib;
 using UI.ImGuiUi.ImGuiWindows;
@@ -6,6 +7,23 @@ using UnityEngine;
 
 namespace ModularServerRack.UI
 {
+    /// <summary>
+    /// Renders ModularServerRack's orbital relay satellites inside Stationeers' native Celestial Scanner
+    /// (<see cref="SPUCelestialScanner"/> Sensor Lenses) AR sky overlay whenever powered Celestial Scanner glasses
+    /// are worn. Zero overhead when glasses are off (single boolean check before <see cref="OrbitalSimulation.Draw"/> resets it).
+    /// </summary>
+    [HarmonyPatch(typeof(OrbitalSimulation), nameof(OrbitalSimulation.Draw))]
+    internal static class CelestialScannerOrbitalOverlayPatch
+    {
+        [HarmonyPrefix]
+        [HarmonyWrapSafe]
+        private static void Prefix()
+        {
+            if (!SPUCelestialScanner.ShowVisualization) return;
+            MsrCelestialScannerOverlay.DrawIfActive();
+        }
+    }
+
     /// <summary>
     /// Renders MsrDatacenterConsole inside Stationeers' native ImGuiManager overlay frame every LateUpdate.
     /// </summary>

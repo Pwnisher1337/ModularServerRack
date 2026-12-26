@@ -33,7 +33,15 @@ namespace ModularServerRack.MeshPreview
             MeshData bladeH2Closed,
             MeshData bladeH2OpenEmpty,
             MeshData bladeG1Closed,
-            MeshData bladeG1OpenEmpty)
+            MeshData bladeG1OpenEmpty,
+            MeshData accessSwitchPop,
+            MeshData accessSwitchEmpty,
+            MeshData coreSwitchPop,
+            MeshData coreSwitchEmpty,
+            MeshData wanRouterPop,
+            MeshData wanRouterEmpty,
+            MeshData fwAppliancePop,
+            MeshData fwApplianceEmpty)
         {
             int failures = 0;
 
@@ -47,6 +55,10 @@ namespace ModularServerRack.MeshPreview
             failures += CheckEarWidth(bladeChassisPopulated, tiePlateInnerX);
             failures += CheckEarWidth(storagePopulated, tiePlateInnerX);
             failures += CheckEarWidth(networkPopulated, tiePlateInnerX);
+            failures += CheckEarWidth(accessSwitchPop, tiePlateInnerX);
+            failures += CheckEarWidth(coreSwitchPop, tiePlateInnerX);
+            failures += CheckEarWidth(wanRouterPop, tiePlateInnerX);
+            failures += CheckEarWidth(fwAppliancePop, tiePlateInnerX);
             failures += CheckEarWidth(blankingPlate, tiePlateInnerX);
 
             // 2. Rack U-rail index notches stay strictly behind ServerFrontFaceZ (-0.432m) across the ear zone
@@ -58,6 +70,10 @@ namespace ModularServerRack.MeshPreview
             failures += CheckRearDockAlignment(rack, bladeChassisPopulated, bottomU: 0, spanU: 4);
             failures += CheckRearDockAlignment(rack, storagePopulated, bottomU: 0, spanU: 2);
             failures += CheckRearDockAlignment(rack, networkPopulated, bottomU: 10, spanU: 1);
+            failures += CheckRearDockAlignment(rack, accessSwitchPop, bottomU: 11, spanU: 1);
+            failures += CheckRearDockAlignment(rack, coreSwitchPop, bottomU: 6, spanU: 2);
+            failures += CheckRearDockAlignment(rack, wanRouterPop, bottomU: 10, spanU: 1);
+            failures += CheckRearDockAlignment(rack, fwAppliancePop, bottomU: 9, spanU: 1);
 
             // 4. All 6 component item families fit cleanly inside the Workbench 376x214mm Parts Tray pockets
             failures += CheckWorkbenchTrayFit();
@@ -82,12 +98,19 @@ namespace ModularServerRack.MeshPreview
                 bladeG1OpenEmpty,
                 storageEmpty,
                 networkEmpty,
+                accessSwitchEmpty,
+                coreSwitchEmpty,
+                wanRouterEmpty,
+                fwApplianceEmpty,
                 blankingPlate,
                 ComponentItemsModel.BuildStorageDrive(true, 1, includeDynamicFaultLeds: true),
                 ComponentItemsModel.BuildStorageDrive(true, 2, includeDynamicFaultLeds: true),
                 ComponentItemsModel.BuildStorageDrive(true, 3, includeDynamicFaultLeds: true),
                 ComponentItemsModel.BuildStorageDrive(true, 4, includeDynamicFaultLeds: true),
-                ComponentItemsModel.BuildFirewallModule(true),
+                ComponentItemsModel.BuildFirewallModule(true, 1),
+                ComponentItemsModel.BuildFirewallModule(true, 2),
+                ComponentItemsModel.BuildFirewallModule(true, 3),
+                ComponentItemsModel.BuildFirewallModule(true, 4),
                 DiagnosticCartridgeModel.Build()
             };
             foreach (MeshData m in zScanTargets)

@@ -22,6 +22,7 @@ namespace ModularServerRack.UI
             public string ClusterName = string.Empty;
             public int VlanId; // 0 = unselected
             public string StoragePoolName = string.Empty; // "" = Auto zpool
+            public long DedicatedFirewallRefId; // 0 = Auto first idle Dedicated FW
         }
 
         private sealed class RoleGroupRow
@@ -191,7 +192,8 @@ namespace ModularServerRack.UI
             bool hasVlan = targetVlanId > 0;
             string structReason = string.Empty;
             bool structOk = hasCluster && hasVlan &&
-                            MsrHypervisorEngine.CanAcceptOfferStructural(targetSnap, o, targetCluster, targetVlanId, out structReason);
+                            MsrHypervisorEngine.CanAcceptOfferStructural(
+                                targetSnap, o, targetCluster, targetVlanId, out structReason, ch.DedicatedFirewallRefId);
 
             bool needsManualPlacement = hasCluster && !o.IsDedicatedGroup && _eligibleHosts.Count >= 2;
             bool allSlotsAssigned = !needsManualPlacement || assignedSlots >= _specBuf.Count;
@@ -306,13 +308,13 @@ namespace ModularServerRack.UI
                             {
                                 ctx.Motherboard.SendAcceptContract(
                                     anchor, o.OfferId, targetCluster, targetVlanId, autoCreateIsolatedVlan: false,
-                                    sendHosts, sendPins, ch.StoragePoolName);
+                                    sendHosts, sendPins, ch.StoragePoolName, ch.DedicatedFirewallRefId);
                             }
                             else
                             {
                                 MsrHypervisorEngine.AcceptOffer(
                                     targetSnap, o.OfferId, targetCluster, targetVlanId, autoCreateIsolatedVlan: false,
-                                    sendHosts, sendPins, out _, ch.StoragePoolName);
+                                    sendHosts, sendPins, out _, ch.StoragePoolName, ch.DedicatedFirewallRefId);
                             }
                             string remoteNote = targetSnap.ScopeId != ctx.Snapshot.ScopeId ? $" on {targetSnap.NetworkName}" : string.Empty;
                             string zpoolNote = !string.IsNullOrEmpty(ch.StoragePoolName)
@@ -513,6 +515,7 @@ namespace ModularServerRack.UI
                                 if (siteChanged)
                                 {
                                     ch.VlanId = 0;
+                                    ch.DedicatedFirewallRefId = 0L;
                                     _creatingVlan = false;
                                 }
                             }
@@ -525,7 +528,8 @@ namespace ModularServerRack.UI
                     ImGui.SameLine(0f, 6f);
                     DrawSiteVlanCombo(o, targetSnap, siteCfg, ch);
 
-                    if (!ctx.ViewOnly && vlanCount < MsrSiteNetworkConfig.MaxVlansPerSite)
+                    MsrSiteTunnelService.ComputeSiteFirewallLimits(targetSnap, out int maxDeployVlans, out _);
+                    if (!ctx.ViewOnly && vlanCount < maxDeployVlans)
                     {
                         string newVlanLbl = _creatingVlan ? "Close##DeployCloseVlan" : "+ New VLAN##DeployNewVlan";
                         float newVlanW = MsrImGuiWidgets.MeasureButtonWidth(newVlanLbl);
@@ -575,12 +579,30 @@ namespace ModularServerRack.UI
                             MsrImGuiWidgets.SetHoverHint($"Select which OpenZFS Pool (zpool) within '{targetGrp.GroupName}' will host this workload's ZVOL dataset.", MsrHintTone.Info, "ZPOOL");
                     }
 
+                    if (targetGrp != null && o.RequiresDedicatedFirewall)
+                    {
+                        float fwNeedW = ImGui.CalcTextSize("Dedicated FW:").x + 6f + 260f;
+                        if (cardRightEdge - (ImGui.GetItemRectMax().x + 10f) >= fwNeedW)
+                            ImGui.SameLine(0f, 10f);
+                        else
+                            ImGui.Spacing();
+
+                        MsrKit.CellAlignText();
+                        MsrImGuiWidgets.TextColored(MsrImGuiStyle.GetTierVec(4), "Dedicated FW:");
+                        ImGui.SameLine(0f, 6f);
+                        DrawDedicatedFirewallCombo(o, targetSnap, ch);
+                        if (ImGui.IsItemHovered())
+                            MsrImGuiWidgets.SetHoverHint(
+                                "VIP / Black-Box / Dedicated-Group contracts bind 1:1 to a Dedicated 1U Firewall Appliance enclave (isolated L2 air-gap without disabling Shared site Wireless).",
+                                MsrHintTone.Info, "DEDICATED ENCLAVE");
+                    }
+
                     // Neutral Side-by-Side Spec vs Selected Target Telemetry Table
                     if (targetGrp != null)
                     {
                         ImGui.Spacing();
                         MsrContractCompatChecklist.DrawNeutralTargetTelemetryTable(
-                            targetSnap, o, targetGrp, ch.VlanId, startAgg, _telemetryRows, ch.StoragePoolName);
+                            targetSnap, o, targetGrp, ch.VlanId, startAgg, _telemetryRows, ch.StoragePoolName, ch.DedicatedFirewallRefId);
 
                         bool selPoolStripe = MsrZpoolPicker.TryFindSelectedPool(_zpoolScratch, ch.StoragePoolName, out MsrZpoolOptionInfo selP)
                             ? selP.IsStripeOnly && selP.TotalVdevs > 0
@@ -615,6 +637,108 @@ namespace ModularServerRack.UI
 
             feedback = localFeedback;
             shouldClose = localClose;
+        }
+
+        private static void DrawDedicatedFirewallCombo(
+            MsrContractOffer o,
+            MsrNetworkSnapshot targetSnap,
+            OfferDeployChoice ch)
+        {
+            MsrSiteEnterpriseFabric fab = targetSnap.LiveEnterpriseFabric;
+            int idleDedicated = 0;
+            string selectedLabel = null;
+
+            for (int r = 0; r < targetSnap.Racks.Count; r++)
+            {
+                MsrRackSnapshot rk = targetSnap.Racks[r];
+                bool rackOnline = rk.IsOnline && !rk.IsHalted;
+                for (int u = 0; u < rk.Units.Count; u++)
+                {
+                    MsrUnitSnapshot un = rk.Units[u];
+                    if (un.Kind != MsrUnitKind.FirewallAppliance1U) continue;
+
+                    MsrFirewallAppliance app = un.UnitRef as MsrFirewallAppliance;
+                    MsrFirewallNode node = default;
+                    bool hasNode = fab != null && fab.TryGetFirewallNode(un.ReferenceId, out node);
+                    bool isDed = app != null ? app.IsDedicated : (hasNode && node.IsDedicated);
+                    int boundId = app != null ? app.BoundContractId : (hasNode ? node.BoundContractId : 0);
+                    bool hasMod = app != null ? app.HasAnyInstalledFirewallModule : (un.FirewallCount > 0 || (hasNode && node.HasInstalledModule));
+                    bool isIdleOk = rackOnline && hasMod && isDed && boundId <= 0;
+                    if (isIdleOk) idleDedicated++;
+
+                    if (ch.DedicatedFirewallRefId == un.ReferenceId)
+                    {
+                        if (!isIdleOk)
+                            ch.DedicatedFirewallRefId = 0L;
+                        else
+                        {
+                            bool l2 = app != null ? (app.HasPin && !app.WirelessEnabled) : (hasNode && node.IsHardenedL2);
+                            float cap = hasNode ? node.InspectedGbps : un.Specs.FirewallInspectedGbps;
+                            selectedLabel = $"{un.DisplayName} ({cap:F0}G · {(l2 ? "L2 OK" : "PIN/WiFi")})";
+                        }
+                    }
+                }
+            }
+
+            string preview = !string.IsNullOrEmpty(selectedLabel)
+                ? selectedLabel
+                : (idleDedicated > 0
+                    ? $"Auto (First Idle Dedicated · {idleDedicated} ready)"
+                    : "None Idle (Mount & switch 1U FW to Dedicated)");
+
+            if (MsrImGuiWidgets.BeginAutoCombo($"##DealDedFwCombo_{o.OfferId}", preview, minWidth: 215f, maxWidth: 340f))
+            {
+                if (ImGui.Selectable($"Auto (First Idle Dedicated FW · {idleDedicated} available)##dedfw_auto", ch.DedicatedFirewallRefId == 0L))
+                    ch.DedicatedFirewallRefId = 0L;
+
+                int countShown = 0;
+                for (int r = 0; r < targetSnap.Racks.Count; r++)
+                {
+                    MsrRackSnapshot rk = targetSnap.Racks[r];
+                    bool rackOnline = rk.IsOnline && !rk.IsHalted;
+                    for (int u = 0; u < rk.Units.Count; u++)
+                    {
+                        MsrUnitSnapshot un = rk.Units[u];
+                        if (un.Kind != MsrUnitKind.FirewallAppliance1U) continue;
+                        countShown++;
+
+                        MsrFirewallAppliance app = un.UnitRef as MsrFirewallAppliance;
+                        MsrFirewallNode node = default;
+                        bool hasNode = fab != null && fab.TryGetFirewallNode(un.ReferenceId, out node);
+                        bool isDed = app != null ? app.IsDedicated : (hasNode && node.IsDedicated);
+                        int boundId = app != null ? app.BoundContractId : (hasNode ? node.BoundContractId : 0);
+                        bool hasMod = app != null ? app.HasAnyInstalledFirewallModule : (un.FirewallCount > 0 || (hasNode && node.HasInstalledModule));
+                        bool hasPin = app != null ? app.HasPin : (hasNode && node.HasPin);
+                        bool wifiOn = app != null ? app.WirelessEnabled : (hasNode && node.WirelessEnabled);
+                        float cap = hasNode ? node.InspectedGbps : un.Specs.FirewallInspectedGbps;
+
+                        bool selectable = rackOnline && hasMod && isDed && boundId <= 0;
+                        string statusTag;
+                        if (!rackOnline) statusTag = "  [Rack Offline]";
+                        else if (!hasMod) statusTag = "  [Empty — install FW module]";
+                        else if (!isDed) statusTag = "  [Shared mode — switch to Dedicated in SDN]";
+                        else if (boundId > 0)
+                        {
+                            MsrActiveContract bc = MsrHypervisorContext.FindActiveContract(boundId);
+                            statusTag = bc != null ? $"  [Bound -> {bc.Title}]" : $"  [Bound #{boundId}]";
+                        }
+                        else
+                        {
+                            string l2Txt = (hasPin && !wifiOn) ? "L2 HARDENED" : (hasPin ? "PIN ON · WiFi ON" : "NO PIN");
+                            statusTag = $"  ·  {cap:F0}G · {l2Txt}";
+                        }
+
+                        string lbl = $"{un.DisplayName} ({rk.DisplayName}){statusTag}##dedfw_{un.ReferenceId}";
+                        if (ImGui.Selectable(lbl, ch.DedicatedFirewallRefId == un.ReferenceId, selectable ? ImGuiSelectableFlags.None : ImGuiSelectableFlags.Disabled))
+                            ch.DedicatedFirewallRefId = un.ReferenceId;
+                    }
+                }
+
+                if (countShown == 0)
+                    MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, "No 1U Firewall Appliances installed on this site.");
+
+                ImGui.EndCombo();
+            }
         }
 
         private static void DrawSiteVlanCombo(

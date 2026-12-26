@@ -80,6 +80,14 @@ namespace ModularServerRack.MeshPreview
             MeshData storageEmpty = StorageServerModel.Build(populatedDrives: false);
             MeshData networkPopulated = NetworkChassisModel.Build(populatedModules: true);
             MeshData networkEmpty = NetworkChassisModel.Build(populatedModules: false);
+            MeshData accessSwitchPop = EnterpriseNetworkingModels.BuildAccessSwitch(populatedModules: true, previewTier: 2);
+            MeshData accessSwitchEmpty = EnterpriseNetworkingModels.BuildAccessSwitch(populatedModules: false);
+            MeshData coreSwitchPop = EnterpriseNetworkingModels.BuildCoreSwitch(populatedModules: true, previewTier: 3);
+            MeshData coreSwitchEmpty = EnterpriseNetworkingModels.BuildCoreSwitch(populatedModules: false);
+            MeshData wanRouterPop = EnterpriseNetworkingModels.BuildWanRouter(populatedModules: true, previewTier: 2);
+            MeshData wanRouterEmpty = EnterpriseNetworkingModels.BuildWanRouter(populatedModules: false);
+            MeshData fwAppliancePop = EnterpriseNetworkingModels.BuildFirewallAppliance(populatedModules: true, previewTier: 2);
+            MeshData fwApplianceEmpty = EnterpriseNetworkingModels.BuildFirewallAppliance(populatedModules: false);
             MeshData blankingPlate = BlankingPlateModel.Build();
             MeshData bladeChassisPopulated = BladeChassis4UModel.Build(populatedBlades: true);
             MeshData bladeChassisEmpty = BladeChassis4UModel.Build(populatedBlades: false);
@@ -126,6 +134,14 @@ namespace ModularServerRack.MeshPreview
                 (storageEmpty,         true,  false),
                 (networkPopulated,     true,  false),
                 (networkEmpty,         true,  false),
+                (accessSwitchPop,      true,  false),
+                (accessSwitchEmpty,    true,  false),
+                (coreSwitchPop,        true,  false),
+                (coreSwitchEmpty,      true,  false),
+                (wanRouterPop,         true,  false),
+                (wanRouterEmpty,       true,  false),
+                (fwAppliancePop,       true,  false),
+                (fwApplianceEmpty,     true,  false),
                 (blankingPlate,        true,  false),
 
                 // Construction Kits & Tier Progression Lineup
@@ -148,7 +164,10 @@ namespace ModularServerRack.MeshPreview
                 (ComponentItemsModel.BuildStorageDrive(true, 3), true,  false),
                 (ComponentItemsModel.BuildLanModule(true, 3),    true,  false),
                 (ComponentItemsModel.BuildWanModule(true, 3),    true,  false),
-                (ComponentItemsModel.BuildFirewallModule(true),  true,  false),
+                (ComponentItemsModel.BuildFirewallModule(true, 1), true, false),
+                (ComponentItemsModel.BuildFirewallModule(true, 2), true, false),
+                (ComponentItemsModel.BuildFirewallModule(true, 3), true, false),
+                (ComponentItemsModel.BuildFirewallModule(true, 4), true, false),
                 (DiagnosticCartridgeModel.Build(),               true,  false),
             };
 
@@ -206,7 +225,11 @@ namespace ModularServerRack.MeshPreview
                 bladeChassisPopulated, bladeChassisEmpty, bladeWorkbench,
                 bladeS1Closed, bladeS1OpenEmpty,
                 bladeH2Closed, bladeH2OpenEmpty,
-                bladeG1Closed, bladeG1OpenEmpty);
+                bladeG1Closed, bladeG1OpenEmpty,
+                accessSwitchPop, accessSwitchEmpty,
+                coreSwitchPop, coreSwitchEmpty,
+                wanRouterPop, wanRouterEmpty,
+                fwAppliancePop, fwApplianceEmpty);
 
             Console.WriteLine(new string('-', 72));
             Console.WriteLine($"Exported {catalog.Length} .glb files to: {glbDir}");

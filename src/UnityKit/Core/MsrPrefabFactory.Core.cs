@@ -52,9 +52,15 @@ namespace ModularServerRack
                 return;
             }
 
+            var swTotal = System.Diagnostics.Stopwatch.StartNew();
             try
             {
+                var swStage = System.Diagnostics.Stopwatch.StartNew();
                 VanillaKitbash.Initialize(world.SourcePrefabs);
+                long kitbashMs = swStage.ElapsedMilliseconds;
+                swStage.Restart();
+
+                UnityMeshBridge.BeginMeshRegistrationCache();
 
                 if (_prefabRoot == null)
                 {
@@ -116,15 +122,23 @@ namespace ModularServerRack
                     out Thing rackMobo);
 
                 // ------------------------------------------------------------------
-                // 3. Core 1U Blanking Plate (builds from Kit (Rack Servers) when Servers enabled,
-                //    or gracefully falls back to Kit (12U Server Rack) if Servers module is toggled off!)
+                // 3. Core 1U Blanking Plate (own stackable item, always available even if Servers off!
+                //    Also attached to legacy KitServers so existing pre-overhaul kits keep working.)
                 // ------------------------------------------------------------------
-                MultiConstructor blankingKit = (MsrConfig.EnableDatacenterServers && kitServers != null)
-                    ? kitServers
-                    : kitRack;
+                MeshData blankingData = BlankingPlateModel.Build();
+                MultiConstructor itemBlankingPlate = BuildStackableRackUnitItem(
+                    MsrPrefabNames.ItemBlankingPlate1U,
+                    blankingData,
+                    maxQuantity: 10,
+                    invScale: 0.45f,
+                    mass: 1.5f,
+                    handOffset: new Vector3(0f, -0.02f, 0.08f),
+                    tplKitBattery);
                 MsrBlankingPlate blankingPlate = BuildSimpleRackUnit<MsrBlankingPlate>(
-                    MsrPrefabNames.BlankingPlate1U, BlankingPlateModel.Build(), spanU: 1, blankingKit, wrench, tplCircuit);
-                blankingKit.Constructables.Add(blankingPlate);
+                    MsrPrefabNames.BlankingPlate1U, blankingData, spanU: 1, itemBlankingPlate, wrench, tplCircuit);
+                itemBlankingPlate.Constructables.Add(blankingPlate);
+                kitServers?.Constructables.Add(blankingPlate);
+                allPrefabs.Add(itemBlankingPlate);
                 allPrefabs.Add(blankingPlate);
 
                 // ------------------------------------------------------------------
@@ -134,39 +148,88 @@ namespace ModularServerRack
                 if (diagCartridge != null)
                     allPrefabs.Add(diagCartridge);
 
+                int sharedMeshes = UnityMeshBridge.SharedMeshCacheHits;
+                UnityMeshBridge.EndMeshRegistrationCache();
+                long prefabsMs = swStage.ElapsedMilliseconds;
+                swStage.Restart();
+
                 // ------------------------------------------------------------------
-                // 4. Render crisp 512x512 3D thumbnails, apply module Stationpedia toggle & register
+                // 4. Render crisp 256x256 (4x MSAA) 3D thumbnails in a single shared studio,
+                //    sharing identical sprites between matching handheld Item <-> Structure pairs!
                 // ------------------------------------------------------------------
+                var thumbShareSourceByTarget = new Dictionary<Thing, Thing>(16);
                 for (int i = 0; i < allPrefabs.Count; i++)
                 {
                     Thing p = allPrefabs[i];
-                    if (p == null) continue;
-
-                    p.HideInStationpedia = !MsrConfig.IsPrefabModuleEnabled(p.PrefabName) || (p is MsrBladeAssemblyUnit);
-
-                    if ((p != rackMobo && !(p is UI.MsrRackControlMotherboard)) || p.Thumbnail == null)
+                    if (p is MultiConstructor mc &&
+                        (p is MsrStackableRackUnitKit || p is MsrPortableComputeServer || p is MsrPortableComputeServer1U || p is MsrComputeBladeItem) &&
+                        mc.Constructables != null && mc.Constructables.Count == 1 && mc.Constructables[0] != null)
                     {
-                        bool isWorkbench = p.PrefabName == MsrPrefabNames.Workbench || p.PrefabName == MsrPrefabNames.BladeWorkbench;
-                        float yaw = p is MsrRack12U ? 30f : (isWorkbench ? 34f : 28f);
-                        float pitch = p is MsrRack12U ? 14f : (isWorkbench ? 28f : 22f);
-                        Sprite thumb = VanillaKitbash.RenderThumbnail(p.gameObject, yaw, pitch);
-                        AssignThumbnail(p, thumb);
-                        if (p is Structure st && st.BuildStates != null)
-                        {
-                            for (int b = 0; b < st.BuildStates.Count; b++)
-                                if (st.BuildStates[b] != null) st.BuildStates[b].Thumbnail = thumb;
-                        }
+                        thumbShareSourceByTarget[mc.Constructables[0]] = mc;
                     }
-
-                    AddIfMissing(world.SourcePrefabs, p);
                 }
+
+                int thumbsRendered = 0;
+                int thumbsShared = 0;
+                VanillaKitbash.BeginThumbnailBatch();
+                try
+                {
+                    for (int i = 0; i < allPrefabs.Count; i++)
+                    {
+                        Thing p = allPrefabs[i];
+                        if (p == null) continue;
+
+                        p.HideInStationpedia = !MsrConfig.IsPrefabModuleEnabled(p.PrefabName) ||
+                                               (p is MsrBladeAssemblyUnit) ||
+                                               string.Equals(p.PrefabName, MsrPrefabNames.KitServers, StringComparison.Ordinal);
+
+                        if ((p != rackMobo && !(p is UI.MsrRackControlMotherboard)) || p.Thumbnail == null)
+                        {
+                            Sprite thumb = null;
+                            if (thumbShareSourceByTarget.TryGetValue(p, out Thing srcThing) && srcThing != null && srcThing.Thumbnail != null)
+                            {
+                                thumb = srcThing.Thumbnail;
+                                thumbsShared++;
+                            }
+                            else
+                            {
+                                bool isWorkbench = p.PrefabName == MsrPrefabNames.Workbench || p.PrefabName == MsrPrefabNames.BladeWorkbench;
+                                float yaw = p is MsrRack12U ? 30f : (isWorkbench ? 34f : 28f);
+                                float pitch = p is MsrRack12U ? 14f : (isWorkbench ? 28f : 22f);
+                                thumb = VanillaKitbash.RenderThumbnail(p.gameObject, yaw, pitch);
+                                thumbsRendered++;
+                            }
+
+                            AssignThumbnail(p, thumb);
+                            if (p is Structure st && st.BuildStates != null)
+                            {
+                                for (int b = 0; b < st.BuildStates.Count; b++)
+                                    if (st.BuildStates[b] != null) st.BuildStates[b].Thumbnail = thumb;
+                            }
+                        }
+
+                        AddIfMissing(world.SourcePrefabs, p);
+                    }
+                }
+                finally
+                {
+                    VanillaKitbash.EndThumbnailBatch();
+                }
+
+                long thumbsMs = swStage.ElapsedMilliseconds;
+                swTotal.Stop();
 
                 Prefab.OnPrefabsLoaded += RunStartupAudit;
                 _registered = true;
-                Debug.Log($"[ModularServerRack] Registered {allPrefabs.Count} pure-C# procedural prefabs cleanly (ServersEnabled={MsrConfig.EnableDatacenterServers})!");
+                Debug.Log(
+                    $"[ModularServerRack] Registered {allPrefabs.Count} pure-C# procedural prefabs in {swTotal.ElapsedMilliseconds} ms " +
+                    $"(kitbash={kitbashMs} ms, prefabs={prefabsMs} ms, thumbs={thumbsMs} ms [{thumbsRendered} rendered, {thumbsShared} shared], " +
+                    $"sharedMeshes={sharedMeshes}, ServersEnabled={MsrConfig.EnableDatacenterServers})!");
             }
             catch (Exception ex)
             {
+                UnityMeshBridge.EndMeshRegistrationCache();
+                VanillaKitbash.EndThumbnailBatch();
                 Debug.LogError($"[ModularServerRack] Prefab registration failed: {ex}");
             }
         }
@@ -513,6 +576,50 @@ namespace ModularServerRack
             return kit;
         }
 
+        /// <summary>
+        /// Builds a stackable handheld rack-direct hardware item displaying its actual 3D chassis model
+        /// (unlit LEDs, matte hull, optional front nameplate) with zero scroll-wheel kit clutter.
+        /// </summary>
+        private static MsrStackableRackUnitKit BuildStackableRackUnitItem(
+            string prefabName,
+            MeshData data,
+            int maxQuantity,
+            float invScale,
+            float mass,
+            Vector3 handOffset,
+            Thing tplKit,
+            string badgeText = null,
+            Vector3 badgePos = default,
+            Vector2 badgeSize = default)
+        {
+            Bounds bounds = UnityMeshBridge.ToUnityBounds(data.ComputeBounds(), Vector3.zero);
+            var go = CreatePrefabGo(prefabName, tplKit);
+            var kit = go.AddComponent<MsrStackableRackUnitKit>();
+            InitCommonThing(kit, prefabName, bounds, tplKit);
+
+            kit.SlotType = Slot.Class.None;
+            kit.SortingClass = SortingClass.Kits;
+            kit.MaxQuantity = maxQuantity;
+            kit.InventoryScale = invScale;
+            kit.LocalOffSetInHand = handOffset;
+            kit.LocalRotationInHand = new Vector3(0f, 90f, 0f);
+            kit.Constructables = new List<Structure>();
+            kit.StackedGeneCollections = new List<GeneCollection>();
+            AddStackSplitInteractables(kit);
+
+            UnityMeshBridge.AttachModelWithDynamicLeds(go, data, Vector3.zero, out Mesh mesh, out _, initialLit: false);
+            if (!string.IsNullOrEmpty(badgeText))
+            {
+                DiegeticLabelKit.AttachStaticText(
+                    go.transform, go.layer, "ModelBadge", badgeText,
+                    badgePos, Quaternion.identity, badgeSize.x, badgeSize.y, Color.black, emissiveInk: false);
+            }
+            UnityMeshBridge.AddBoxCollider(go, "ColKit", bounds.center, bounds.size);
+            AttachItemPhysics(kit, mass);
+            kit.Blueprint = DynamicVisualKit.BuildMergedBlueprint(prefabName, go, bounds, mesh, _prefabRoot.transform);
+            return kit;
+        }
+
         // =====================================================================
         // SHARED PREFAB HELPERS (Used by Core, Servers, and future Logic modules)
         // =====================================================================
@@ -698,6 +805,35 @@ namespace ModularServerRack
                 }
             }
             Debug.Log($"[ModularServerRack] Startup Prefab Audit complete: {ok} verified, {missing} warnings.");
+        }
+    }
+
+    // =========================================================================
+    // STACKABLE RACK-DIRECT HARDWARE ITEM (Real 3D Chassis in Hand, Matte Hull)
+    // =========================================================================
+    public class MsrStackableRackUnitKit : MultiConstructor
+    {
+        public override string GetStationpediaCategoryKey() => MsrRack12U.StationpediaCategoryKey;
+        public override string GetStationpediaCategory() => MsrRack12U.ResolveStationpediaCategory();
+
+        public override void Awake()
+        {
+            base.Awake();
+            VanillaKitbash.ApplyMatteHullToThing(this);
+        }
+
+        public override void OnFinishedLoad()
+        {
+            base.OnFinishedLoad();
+            if (!IsCursor)
+                VanillaKitbash.ApplyMatteHullToThing(this);
+        }
+
+        public override bool CanCacheRenderer(Renderer selectedRenderer)
+        {
+            if (selectedRenderer != null && selectedRenderer.gameObject.name == "DynamicLeds")
+                return false;
+            return base.CanCacheRenderer(selectedRenderer);
         }
     }
 

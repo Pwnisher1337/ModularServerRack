@@ -259,7 +259,11 @@ namespace ModularServerRack.UI
                 case MsrUnitKind.BladeChassis4U:
                 case MsrUnitKind.BladeCompute: return UnitCompute;
                 case MsrUnitKind.Storage2U: return UnitStorage;
-                case MsrUnitKind.Network1U: return UnitNetwork;
+                case MsrUnitKind.Network1U:
+                case MsrUnitKind.AccessSwitch1U:
+                case MsrUnitKind.CoreSwitch2U:
+                case MsrUnitKind.WanRouter1U:
+                case MsrUnitKind.FirewallAppliance1U: return UnitNetwork;
                 default: return UnitBlank;
             }
         }

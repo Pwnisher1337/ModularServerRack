@@ -135,6 +135,37 @@ namespace ModularServerRack.Models
             return new Vec3(x, NetworkModuleBayCenterY, 0f);
         }
 
+        /// <summary>
+        /// 1U Enterprise Networking Appliances (Access Switch, WAN Edge Router, Firewall Appliance):
+        /// 2 left-aligned hot-swap module bays (matching columns 0 &amp; 1 of NetworkChassis1U at X = -0.234, -0.078)
+        /// leaving the entire right half (X = +0.010..+0.314) for each appliance's distinct fixed industrial faceplate!
+        /// </summary>
+        public const int Enterprise1UModuleBayCount = 2;
+
+        public static Vec3 GetEnterprise1UModuleBayLocalPos(int bayIndex)
+        {
+            return GetNetworkModuleBayLocalPos(bayIndex);
+        }
+
+        /// <summary>
+        /// 2U Core Switch Spine Fabric: 4 left-aligned hot-swap Trunk bays (2 cols x 2 rows) accepting LAN T1..T4 modules
+        /// as high-speed SFP+/QSFP Trunk Blades, paired with a bold 2U Spine Supervisor &amp; dual grilles on the right half.
+        /// </summary>
+        public const int CoreSwitchBayCols = 2;
+        public const int CoreSwitchBayRows = 2;
+        public const int CoreSwitchBayCount = 4;
+        public const float CoreSwitchTopRowY = 0.044f;
+        public const float CoreSwitchBotRowY = -0.056f;
+
+        public static Vec3 GetCoreSwitchBayLocalPos(int bayIndex)
+        {
+            int col = bayIndex & 1;
+            int row = (bayIndex >> 1) & 1;
+            float x = GetNetworkModuleBayLocalPos(col).X;
+            float y = row == 0 ? CoreSwitchTopRowY : CoreSwitchBotRowY;
+            return new Vec3(x, y, 0f);
+        }
+
         // =====================================================================
         // 4U TWIN-NODE BLADE ENCLOSURE (8 Universal Front Horizontal Bays: 2 cols x 4 rows)
         // =====================================================================

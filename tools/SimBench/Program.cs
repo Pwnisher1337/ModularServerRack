@@ -105,6 +105,11 @@ namespace ModularServerRack.SimBench
                 return 3;
 
             Console.WriteLine();
+            bool netOk = EnterpriseNetworkVerification.Run();
+            if (!netOk)
+                return 4;
+
+            Console.WriteLine();
             Console.WriteLine("Note: Measures pure-C# Living VM (vCPU/vRAM/vGPU/vDisk/vNIC) + Diurnal + Host Contention +");
             Console.WriteLine("      Per-Component Watts + Hybrid Metered Billing. Use in-game Mod Config ->");
             Console.WriteLine("      EnablePerfDiagnostics to measure Unity/Stationeers topology, atmo & ImGui overhead.");

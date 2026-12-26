@@ -270,10 +270,19 @@ namespace ModularServerRack.Simulation
                 MsrDiskWearService.FlushAccumulatedWear(buckets, wearWindowSec);
             }
 
-            // Push live lifecycle-scaled Compute, Storage, and Network loads to every Rack (real Watts & heat!)
+            // Finalize 5-layer Enterprise Network Fabric live loads (Core Backplane, Access Uplinks, Firewall Inspection)
+            // then push live lifecycle-scaled Compute, Storage, and Network loads to every Rack (real Watts & heat!)
             long pwrT0 = profOn ? MsrPerfProfiler.Begin() : 0L;
             for (int b = 0; b < buckets.Count; b++)
-                MsrPowerTelemetryPublisher.ApplyRackLoads(buckets[b]);
+            {
+                MsrNetworkBucket net = buckets[b];
+                // ZFS Replication & HA RF=2/3 mirroring traverse Core Backplane across racks/switches
+                net.Fabric.CrossSwitchLanGbps += (net.LiveSanReplicationLanGBps + net.LiveSyncHaReplicationLanGBps) * 8f;
+                net.Fabric.FinalizeLiveTrafficPhysics(
+                    net.ActiveWanTrafficGBps * 8f,
+                    net.Fabric.NorthSouthSharedEncryptedGbps + net.Fabric.TransferSharedEncryptedGbps);
+                MsrPowerTelemetryPublisher.ApplyRackLoads(net);
+            }
             if (profOn) MsrPerfProfiler.End(MsrPerfSection.SimPower, pwrT0);
 
             // Step active orbital freight shuttles (stack-by-stack vending delivery & gas tanker pumping)
@@ -290,7 +299,10 @@ namespace ModularServerRack.Simulation
             if (profOn) vmSlaTicks += Stopwatch.GetTimestamp() - tOrph;
 
             for (int i = 0; i < _toRemoveContracts.Count; i++)
+            {
+                ReleaseDedicatedFirewallForContract(_toRemoveContracts[i]);
                 MsrHypervisorContext.ActiveContracts.Remove(_toRemoveContracts[i]);
+            }
 
             for (int b = 0; b < buckets.Count; b++)
             {
@@ -621,8 +633,9 @@ namespace ModularServerRack.Simulation
             MsrGroupAdmissionService.CanAcceptOffer(snap, offer, groupName, vlanId, autoCreateIsolatedVlan, out reason);
 
         internal static bool CanAcceptOfferStructural(
-            MsrNetworkSnapshot snap, MsrContractOffer offer, string groupName, int vlanId, out string reason) =>
-            MsrGroupAdmissionService.CanAcceptOfferStructural(snap, offer, groupName, vlanId, out reason);
+            MsrNetworkSnapshot snap, MsrContractOffer offer, string groupName, int vlanId, out string reason,
+            long dedicatedFirewallRefId = 0L) =>
+            MsrGroupAdmissionService.CanAcceptOfferStructural(snap, offer, groupName, vlanId, out reason, dedicatedFirewallRefId);
 
         internal static bool CanMigrateContractTo(MsrNetworkSnapshot snap, MsrActiveContract contract, string destGroup, out string reason) =>
             MsrGroupAdmissionService.CanMigrateContractTo(snap, contract, destGroup, out reason);
@@ -642,8 +655,8 @@ namespace ModularServerRack.Simulation
         internal static bool AcceptOffer(
             MsrNetworkSnapshot snap, int offerId, string groupName, int vlanId, bool autoCreateIsolatedVlan,
             Dictionary<int, long> initialVmHosts, Dictionary<int, bool> initialVmPins, out string feedback,
-            string preferredPoolName = null) =>
-            MsrContractCommandService.AcceptOffer(snap, offerId, groupName, vlanId, autoCreateIsolatedVlan, initialVmHosts, initialVmPins, out feedback, preferredPoolName);
+            string preferredPoolName = null, long dedicatedFirewallRefId = 0L) =>
+            MsrContractCommandService.AcceptOffer(snap, offerId, groupName, vlanId, autoCreateIsolatedVlan, initialVmHosts, initialVmPins, out feedback, preferredPoolName, dedicatedFirewallRefId);
 
         internal static bool StartContractMigration(MsrNetworkSnapshot snap, int contractId, string destGroup, out string feedback) =>
             MsrContractCommandService.StartContractMigration(snap, contractId, destGroup, out feedback);
@@ -815,6 +828,45 @@ namespace ModularServerRack.Simulation
 
         internal static void ComputeUnhealthyOffboardPenalty(MsrActiveContract c, out int creditFine, out int repLoss) =>
             MsrContractBillingService.ComputeUnhealthyOffboardPenalty(c, out creditFine, out repLoss);
+
+        internal static void ReleaseDedicatedFirewallForContract(MsrActiveContract c)
+        {
+            if (c == null) return;
+            long fwId = c.DedicatedFirewallRefId;
+            if (fwId != 0L && MsrFirewallEndpoints.FindActive(fwId) is MsrFirewallAppliance app &&
+                app.BoundContractId == c.ContractId)
+            {
+                app.SetDedicatedMode(isDedicated: true, boundContractId: 0);
+            }
+            c.DedicatedFirewallRefId = 0L;
+        }
+
+        internal static bool TryGetLiveSiteFabric(long scopeId, out MsrSiteEnterpriseFabric fabric)
+        {
+            return MsrHypervisorNetworkTopology.TryGetFabricForScope(scopeId, out fabric);
+        }
+
+        public static bool SetServerAccessSwitchPin(long scopeId, long serverRefId, long accessSwitchRefId)
+        {
+            if (scopeId <= 0L || serverRefId == 0L) return false;
+            MsrSiteNetworkConfig cfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(scopeId);
+            if (cfg == null) return false;
+            if (!cfg.SetServerAccessPin(serverRefId, accessSwitchRefId)) return false;
+            MsrHypervisorContext.StateRevision++;
+            MsrHypervisorContext.RequestImmediateNetworkSync();
+            return true;
+        }
+
+        public static bool SetServerDualHomedHa(long scopeId, long serverRefId, bool dualHomed)
+        {
+            if (scopeId <= 0L || serverRefId == 0L) return false;
+            MsrSiteNetworkConfig cfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(scopeId);
+            if (cfg == null) return false;
+            if (!cfg.SetServerDualHomed(serverRefId, dualHomed)) return false;
+            MsrHypervisorContext.StateRevision++;
+            MsrHypervisorContext.RequestImmediateNetworkSync();
+            return true;
+        }
 
         internal static MsrRack12U FindPrimaryPersistenceRack() =>
             MsrHypervisorPersistence.FindPrimaryPersistenceRack();

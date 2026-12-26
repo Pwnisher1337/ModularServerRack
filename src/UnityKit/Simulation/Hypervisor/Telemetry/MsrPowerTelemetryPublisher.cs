@@ -149,7 +149,7 @@ namespace ModularServerRack.Simulation
                 for (int i = 0; i < structs.Count; i++)
                 {
                     if (!(structs[i] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
-                    if (unit is MsrComputeServer || unit is MsrStorageServer || unit is MsrNetworkChassis)
+                    if (unit is MsrComputeServer || unit is MsrStorageServer || unit is MsrNetworkChassis || unit is MsrNetworkApplianceBase)
                         mountedServerCount++;
                     else if (unit is IMsrComputeHostContainer hc)
                         mountedServerCount += hc.LanPortDemand;
@@ -174,6 +174,75 @@ namespace ModularServerRack.Simulation
                         MsrHypervisorContext.UnitLoadByRefId[unit.ReferenceId] = netUnitLoad;
                         MsrHypervisorContext.UnitLedFlagsByRefId[unit.ReferenceId] =
                             (byte)((netUnitBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (net.LanShortfall ? MsrHypervisorEngine.LedFlagWarn : 0));
+                    }
+                    else if (unit is MsrNetworkApplianceBase app)
+                    {
+                        float appRatio = 0f;
+                        bool appWarn = false;
+                        if (app is MsrAccessSwitch)
+                        {
+                            if (net.Fabric.AccessSwitchIndexByRefId.TryGetValue(app.ReferenceId, out int swIdx) && swIdx < net.Fabric.AccessSwitchCount)
+                            {
+                                MsrAccessSwitchNode sw = net.Fabric.AccessSwitches[swIdx];
+                                appRatio = sw.UplinkGbps > 0.01f
+                                    ? Mathf.Clamp01(sw.LiveUplinkTrafficGbps / sw.UplinkGbps)
+                                    : liveLanRatio;
+                                appWarn = sw.OversubscribedPorts > 0 || sw.IsUplinkSaturated || net.Fabric.Core.CoreRequiredMissing;
+                            }
+                            else
+                            {
+                                appRatio = liveLanRatio;
+                                appWarn = net.LanShortfall;
+                            }
+                            unitWatts = uCap.IdleWatts + uCap.LanDeltaWatts * appRatio;
+                        }
+                        else if (app is MsrCoreSwitch)
+                        {
+                            appRatio = net.Fabric.Core.BackplaneUtilization01;
+                            appWarn = net.Fabric.Core.TrunkShortfall || net.Fabric.Core.BackplaneSaturated;
+                            unitWatts = uCap.IdleWatts + uCap.LanDeltaWatts * appRatio;
+                        }
+                        else if (app is MsrWanRouter)
+                        {
+                            appRatio = liveWanRatio;
+                            appWarn = uCap.WanBandwidthGbps > 0.01f && !net.WanFabric.IsLinkUp;
+                            unitWatts = uCap.IdleWatts + uCap.WanDeltaWatts * appRatio;
+                        }
+                        else if (app is MsrFirewallAppliance fwApp)
+                        {
+                            if (net.Fabric.TryGetFirewallNode(fwApp.ReferenceId, out MsrFirewallNode fn))
+                            {
+                                if (fn.IsDedicated)
+                                {
+                                    appRatio = fn.InspectedGbps > 0.01f ? Mathf.Clamp01(fn.LiveInspectedLoadGbps / fn.InspectedGbps) : 0f;
+                                    appWarn = !fn.HasInstalledModule || fn.WanThrottleScale < 0.995f;
+                                }
+                                else
+                                {
+                                    appRatio = net.Fabric.Firewall.SharedUtilization01;
+                                    appWarn = !fn.HasInstalledModule || net.Fabric.Firewall.SharedInspectionSaturated || net.Fabric.Firewall.SharedBridgedAirGapBroken;
+                                }
+                            }
+                            else
+                            {
+                                appRatio = fwRatio;
+                                appWarn = uCap.FirewallCount <= 0;
+                            }
+                            unitWatts = uCap.IdleWatts + uCap.FirewallDeltaWatts * appRatio;
+                        }
+                        else
+                        {
+                            unitWatts = uCap.IdleWatts;
+                        }
+
+                        float appDeltaPeak = uCap.PeakLoadWatts - uCap.IdleWatts;
+                        float appLoad = appDeltaPeak > 0.01f
+                            ? Mathf.Clamp01((unitWatts - uCap.IdleWatts) / appDeltaPeak)
+                            : 0f;
+                        bool appBusy = appDeltaPeak > 0.01f && appLoad > 0.005f;
+                        MsrHypervisorContext.UnitLoadByRefId[unit.ReferenceId] = appLoad;
+                        MsrHypervisorContext.UnitLedFlagsByRefId[unit.ReferenceId] =
+                            (byte)((appBusy ? MsrHypervisorEngine.LedFlagBusy : 0) | (appWarn ? MsrHypervisorEngine.LedFlagWarn : 0));
                     }
                     else if (unit is MsrBladeChassis4U enclosure)
                     {

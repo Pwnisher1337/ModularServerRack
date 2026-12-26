@@ -17,14 +17,101 @@ namespace ModularServerRack
     /// </summary>
     public static class UnityMeshBridge
     {
+        private readonly struct MeshCacheKey : IEquatable<MeshCacheKey>
+        {
+            public readonly string Name;
+            public readonly int VertCount;
+            public readonly int TriCount;
+            public readonly int RoleCount;
+            public readonly int Ox;
+            public readonly int Oy;
+            public readonly int Oz;
+            public readonly bool IsLed;
+
+            public MeshCacheKey(MeshData data, Vector3 offset, bool isLed)
+            {
+                Name = data.Name ?? string.Empty;
+                VertCount = data.Vertices.Count;
+                TriCount = data.TotalTriangleCount;
+                RoleCount = data.MaterialRoles.Count;
+                Ox = Mathf.RoundToInt(offset.x * 10000f);
+                Oy = Mathf.RoundToInt(offset.y * 10000f);
+                Oz = Mathf.RoundToInt(offset.z * 10000f);
+                IsLed = isLed;
+            }
+
+            public bool Equals(MeshCacheKey other) =>
+                VertCount == other.VertCount && TriCount == other.TriCount && RoleCount == other.RoleCount &&
+                Ox == other.Ox && Oy == other.Oy && Oz == other.Oz && IsLed == other.IsLed &&
+                string.Equals(Name, other.Name, StringComparison.Ordinal);
+
+            public override bool Equals(object obj) => obj is MeshCacheKey o && Equals(o);
+
+            public override int GetHashCode()
+            {
+                unchecked
+                {
+                    int h = StringComparer.Ordinal.GetHashCode(Name);
+                    h = (h * 397) ^ VertCount;
+                    h = (h * 397) ^ TriCount;
+                    h = (h * 397) ^ RoleCount;
+                    h = (h * 397) ^ Ox;
+                    h = (h * 397) ^ Oy;
+                    h = (h * 397) ^ Oz;
+                    h = (h * 397) ^ (IsLed ? 1 : 0);
+                    return h;
+                }
+            }
+        }
+
         private static readonly FieldInfo BuildStateInitialDrawDataField =
             typeof(BuildState).GetField("initialDrawData", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static Dictionary<MeshCacheKey, (Mesh mesh, Material[] mats)> _bodyMeshCache;
+        private static Dictionary<MeshCacheKey, (Mesh mesh, int mask)> _ledMeshCache;
+        public static int SharedMeshCacheHits { get; private set; }
+
+        public static void BeginMeshRegistrationCache()
+        {
+            _bodyMeshCache = new Dictionary<MeshCacheKey, (Mesh, Material[])>(64);
+            _ledMeshCache = new Dictionary<MeshCacheKey, (Mesh, int)>(32);
+            SharedMeshCacheHits = 0;
+        }
+
+        public static void EndMeshRegistrationCache()
+        {
+            _bodyMeshCache = null;
+            _ledMeshCache = null;
+        }
+
+        private static bool NeedsTangents(Material[] mats)
+        {
+            if (mats == null) return false;
+            for (int i = 0; i < mats.Length; i++)
+            {
+                Material m = mats[i];
+                if (m == null) continue;
+                if (m.HasProperty("_BumpMap") && m.GetTexture("_BumpMap") != null)
+                    return true;
+            }
+            return false;
+        }
 
         public static Vector3 ToUnity(Vec3 v) => new Vector3(v.X, v.Y, v.Z);
         public static Bounds ToUnityBounds(Bounds3 b, Vector3 offset) => new Bounds(ToUnity(b.Center) + offset, ToUnity(b.Size));
 
         public static Mesh BuildUnityMesh(MeshData data, Vector3 vertexOffset, out Material[] submeshMaterials)
         {
+            if (_bodyMeshCache != null)
+            {
+                var key = new MeshCacheKey(data, vertexOffset, isLed: false);
+                if (_bodyMeshCache.TryGetValue(key, out var cached))
+                {
+                    SharedMeshCacheHits++;
+                    submeshMaterials = cached.mats;
+                    return cached.mesh;
+                }
+            }
             int srcVertCount = data.Vertices.Count;
             var verts = new List<Vector3>(srcVertCount);
             var norms = new List<Vector3>(srcVertCount);
@@ -166,7 +253,10 @@ namespace ModularServerRack
                 mesh.SetTriangles(submeshTris[s], s, calculateBounds: false);
 
             mesh.RecalculateBounds();
-            mesh.RecalculateTangents();
+            if (NeedsTangents(submeshMaterials))
+                mesh.RecalculateTangents();
+            if (_bodyMeshCache != null)
+                _bodyMeshCache[new MeshCacheKey(data, vertexOffset, isLed: false)] = (mesh, submeshMaterials);
             return mesh;
         }
 
@@ -195,6 +285,16 @@ namespace ModularServerRack
         /// </summary>
         public static Mesh BuildDynamicLedMesh(MeshData ledData, Vector3 vertexOffset, out int presentChannelMask)
         {
+            if (_ledMeshCache != null)
+            {
+                var key = new MeshCacheKey(ledData, vertexOffset, isLed: true);
+                if (_ledMeshCache.TryGetValue(key, out var cached))
+                {
+                    SharedMeshCacheHits++;
+                    presentChannelMask = cached.mask;
+                    return cached.mesh;
+                }
+            }
             int srcVertCount = ledData.Vertices.Count;
             var verts = new List<Vector3>(srcVertCount);
             var norms = new List<Vector3>(srcVertCount);
@@ -257,7 +357,8 @@ namespace ModularServerRack
             mesh.subMeshCount = 1;
             mesh.SetTriangles(mergedTris, 0, calculateBounds: false);
             mesh.RecalculateBounds();
-            mesh.RecalculateTangents();
+            if (_ledMeshCache != null)
+                _ledMeshCache[new MeshCacheKey(ledData, vertexOffset, isLed: true)] = (mesh, presentChannelMask);
             return mesh;
         }
 

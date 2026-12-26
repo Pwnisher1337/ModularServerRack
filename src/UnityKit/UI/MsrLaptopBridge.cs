@@ -14,7 +14,7 @@ namespace ModularServerRack.UI
 {
     internal sealed class MsrWirelessEndpoint
     {
-        public MsrFirewallModuleItem Firewall;
+        public IMsrFirewallEndpoint Firewall;
         public MsrRack12U HostRack;
         public CableNetwork DataNetwork;
         public string NetworkId;
@@ -133,50 +133,11 @@ namespace ModularServerRack.UI
             results.Clear();
             _bestByKeyScratch.Clear();
 
+            foreach (MsrFirewallAppliance app in MsrFirewallAppliance.ActiveAppliances)
+                ConsiderWirelessEndpoint(app, origin, maxRange, includeHidden);
+
             foreach (MsrFirewallModuleItem fw in MsrFirewallModuleItem.ActiveModules)
-            {
-                if (fw == null || fw.IsBeingDestroyed) continue;
-                if (!fw.WirelessEnabled) continue;
-                if (!includeHidden && fw.HideNetworkId) continue;
-                if (!fw.IsSeatedInOnlineRack(out MsrRack12U hostRack)) continue;
-
-                float dist = Vector3.Distance(origin, hostRack.Position);
-                if (dist > maxRange) continue;
-
-                CableNetwork dataNet = hostRack.DataCableNetwork;
-                // Deduplicate multiple Firewalls on the same Data Cable Network (or key by rack if standalone)
-                long groupKey = dataNet != null ? dataNet.ReferenceId : -hostRack.ReferenceId;
-
-                var ep = new MsrWirelessEndpoint
-                {
-                    Firewall = fw,
-                    HostRack = hostRack,
-                    DataNetwork = dataNet,
-                    NetworkId = MsrFirewallModuleItem.SanitizeNetworkId(fw.MgmtNetworkId),
-                    HasPin = fw.HasPin,
-                    IsHidden = fw.HideNetworkId,
-                    DistanceMeters = dist,
-                    RackCount = CountRacksOnNetwork(dataNet, hostRack)
-                };
-
-                if (_bestByKeyScratch.TryGetValue(groupKey, out MsrWirelessEndpoint existing))
-                {
-                    // Prefer deterministic primary Firewall (lowest ReferenceId), keeping closest distance for signal
-                    if (fw.ReferenceId < existing.Firewall.ReferenceId)
-                    {
-                        ep.DistanceMeters = Mathf.Min(ep.DistanceMeters, existing.DistanceMeters);
-                        _bestByKeyScratch[groupKey] = ep;
-                    }
-                    else
-                    {
-                        existing.DistanceMeters = Mathf.Min(existing.DistanceMeters, dist);
-                    }
-                }
-                else
-                {
-                    _bestByKeyScratch[groupKey] = ep;
-                }
-            }
+                ConsiderWirelessEndpoint(fw, origin, maxRange, includeHidden);
 
             foreach (var kv in _bestByKeyScratch)
                 results.Add(kv.Value);
@@ -184,6 +145,57 @@ namespace ModularServerRack.UI
 
             if (results.Count > 1)
                 results.Sort(DistanceComparison);
+        }
+
+        private static void ConsiderWirelessEndpoint(
+            IMsrFirewallEndpoint fw, Vector3 origin, float maxRange, bool includeHidden)
+        {
+            if (fw == null || fw.IsEndpointDestroyed) return;
+            if (fw.IsDedicatedEnclave) return;
+            if (!fw.WirelessEnabled) return;
+            if (!includeHidden && fw.HideNetworkId) return;
+            if (!fw.IsFirewallOnline(out MsrRack12U hostRack)) return;
+
+            float dist = Vector3.Distance(origin, hostRack.Position);
+            if (dist > maxRange) return;
+
+            CableNetwork dataNet = hostRack.DataCableNetwork;
+            // Deduplicate multiple Firewalls on the same Data Cable Network (or key by rack if standalone)
+            long groupKey = dataNet != null ? dataNet.ReferenceId : -hostRack.ReferenceId;
+
+            var ep = new MsrWirelessEndpoint
+            {
+                Firewall = fw,
+                HostRack = hostRack,
+                DataNetwork = dataNet,
+                NetworkId = MsrFirewallModuleItem.SanitizeNetworkId(fw.MgmtNetworkId),
+                HasPin = fw.HasPin,
+                IsHidden = fw.HideNetworkId,
+                DistanceMeters = dist,
+                RackCount = CountRacksOnNetwork(dataNet, hostRack)
+            };
+
+            if (_bestByKeyScratch.TryGetValue(groupKey, out MsrWirelessEndpoint existing))
+            {
+                // Prefer dedicated 1U Firewall Appliance over legacy card, tie-breaking by lowest RefId
+                bool candIsApp = fw is MsrFirewallAppliance;
+                bool curIsApp = existing.Firewall is MsrFirewallAppliance;
+                bool prefer = (candIsApp && !curIsApp) ||
+                              (candIsApp == curIsApp && fw.FirewallRefId < existing.Firewall.FirewallRefId);
+                if (prefer)
+                {
+                    ep.DistanceMeters = Mathf.Min(ep.DistanceMeters, existing.DistanceMeters);
+                    _bestByKeyScratch[groupKey] = ep;
+                }
+                else
+                {
+                    existing.DistanceMeters = Mathf.Min(existing.DistanceMeters, dist);
+                }
+            }
+            else
+            {
+                _bestByKeyScratch[groupKey] = ep;
+            }
         }
 
         public static bool TryFindWirelessByNetworkId(
@@ -210,13 +222,14 @@ namespace ModularServerRack.UI
         /// Data Cable network) is still powered, wireless-enabled, and within range.
         /// </summary>
         public static bool CheckWirelessLink(
-            Vector3 origin, MsrFirewallModuleItem firewall, float maxRange, out MsrRack12U hostRack, out float distanceMeters)
+            Vector3 origin, IMsrFirewallEndpoint firewall, float maxRange, out MsrRack12U hostRack, out float distanceMeters)
         {
             hostRack = null;
             distanceMeters = float.PositiveInfinity;
-            if (firewall == null || firewall.IsBeingDestroyed) return false;
+            if (firewall == null || firewall.IsEndpointDestroyed) return false;
+            if (firewall.IsDedicatedEnclave) return false;
             if (!firewall.WirelessEnabled) return false;
-            if (!firewall.IsSeatedInOnlineRack(out hostRack)) return false;
+            if (!firewall.IsFirewallOnline(out hostRack)) return false;
 
             distanceMeters = Vector3.Distance(origin, hostRack.Position);
             return distanceMeters <= maxRange;

@@ -436,8 +436,8 @@ namespace ModularServerRack.Simulation
                     Id = MsrResearchNodeId.NetworkT2, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 2,
                     Prerequisite = MsrResearchNodeId.None,
                     Title = "Tier 2 Spine Networking",
-                    ShortLabel = "LAN + WAN T2",
-                    UnlocksSummary = "LAN T2 (14 Srv / 80 Gbps) · WAN T2 (5 Gbps / 20 ms)",
+                    ShortLabel = "Core + Net T2",
+                    UnlocksSummary = "2U Core Switch · LAN T2 · WAN T2 (5G / 20 ms) · Firewall T2 (15 Gbps)",
                     AlloyHint = "Steel & Electrum",
                     LabProfileSummary = "High-GHz Fabric + Probe (rd-pkt, rd-lat)",
                     BaseGrantCredits = 1400,
@@ -468,8 +468,8 @@ namespace ModularServerRack.Simulation
                     Id = MsrResearchNodeId.NetworkT3, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 3,
                     Prerequisite = MsrResearchNodeId.NetworkT2,
                     Title = "Tier 3 Optical Carrier Fabric",
-                    ShortLabel = "LAN + WAN T3",
-                    UnlocksSummary = "LAN T3 (30 Srv / 250 Gbps) · WAN T3 (20 Gbps / 8 ms)",
+                    ShortLabel = "Net + FW T3",
+                    UnlocksSummary = "LAN T3 (16 Acc / 8 Core) · WAN T3 (20G / 8 ms) · Firewall T3 (50 Gbps)",
                     AlloyHint = "Invar, Constantan & Solder",
                     LabProfileSummary = "Carrier Packet + [LAT] Probe (rd-pkt, rd-lat)",
                     BaseGrantCredits = 11000,
@@ -500,8 +500,8 @@ namespace ModularServerRack.Simulation
                     Id = MsrResearchNodeId.NetworkT4, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 4,
                     Prerequisite = MsrResearchNodeId.NetworkT3,
                     Title = "Tier 4 Quantum-Sync Fabric",
-                    ShortLabel = "LAN + WAN T4",
-                    UnlocksSummary = "LAN T4 (64 Srv / 800 Gbps) · WAN T4 (80 Gbps / 2 ms)",
+                    ShortLabel = "Net + FW T4",
+                    UnlocksSummary = "LAN T4 (24 Acc / 12 Core) · WAN T4 (80G / 2 ms) · Firewall T4 (160 Gbps)",
                     AlloyHint = "Astroloy, Stellite & Waspaloy",
                     LabProfileSummary = "Quantum-Sync Optical Fabric (rd-pkt, rd-lat)",
                     BaseGrantCredits = 55000,
@@ -929,7 +929,7 @@ namespace ModularServerRack.Simulation
 
         public static bool IsComponentUnlocked(MsrComponentKind kind, int tier)
         {
-            if (tier <= 1 || kind == MsrComponentKind.FirewallModule || kind == MsrComponentKind.None)
+            if (tier <= 1 || kind == MsrComponentKind.None)
                 return true;
 
             switch (kind)
@@ -952,6 +952,7 @@ namespace ModularServerRack.Simulation
 
                 case MsrComponentKind.LanModule:
                 case MsrComponentKind.WanModule:
+                case MsrComponentKind.FirewallModule:
                     if (tier == 2) return IsUnlocked(MsrResearchNodeId.NetworkT2);
                     if (tier == 3) return IsUnlocked(MsrResearchNodeId.NetworkT3);
                     return IsUnlocked(MsrResearchNodeId.NetworkT4);
@@ -1088,9 +1089,9 @@ namespace ModularServerRack.Simulation
                 for (int i = 0; i < structs.Count; i++)
                 {
                     if (!(structs[i] is MsrRackUnit unit) || unit.IsBeingDestroyed) continue;
-                    if (unit is MsrNetworkChassis netCh)
+                    if (unit is MsrNetworkChassis || unit is MsrWanRouter)
                     {
-                        MsrUnitCapacity ncap = MsrHardwareSpecs.ComputeUnitCapacity(netCh);
+                        MsrUnitCapacity ncap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
                         if (ncap.WanBandwidthGbps > 0.01f)
                         {
                             hasWan = true;
@@ -2349,6 +2350,9 @@ namespace ModularServerRack.Simulation
 
             if (pName == MsrPrefabNames.BladeHeavy)
                 return IsUnlocked(MsrResearchNodeId.BladeHeavyT3);
+
+            if (pName == MsrPrefabNames.ItemCoreSwitch2U)
+                return IsUnlocked(MsrResearchNodeId.NetworkT2);
 
             return true;
         }

@@ -370,6 +370,10 @@ namespace ModularServerRack.Simulation
                                     return true;
                             }
                         }
+                        else if (structs[si] is MsrFirewallAppliance fwApp && !fwApp.IsBeingDestroyed && fwApp.HasAnyInstalledFirewallModule)
+                        {
+                            return true;
+                        }
                     }
                 }
             }
@@ -609,16 +613,32 @@ namespace ModularServerRack.Simulation
             string customFw = null;
             if (snap != null)
             {
-                for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+                for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
                 {
-                    MsrFirewallModuleItem fw = snap.InstalledFirewalls[i];
-                    MsrRack12U fwRack = fw != null ? fw.GetParentRack() : null;
+                    MsrFirewallAppliance app = snap.InstalledFirewallAppliances[i];
+                    if (app == null || app.IsBeingDestroyed || app.IsDedicated) continue;
+                    MsrRack12U fwRack = app.GetParentRack();
                     if (fwRack == null) continue;
                     long fwOrig = ResolveOriginalScopeForRack(fwRack.ReferenceId, snap.SdnDiagnostics.BridgedEstablishedScopes);
-                    if (fwOrig == scopeId && !string.IsNullOrWhiteSpace(fw.MgmtNetworkId))
+                    if (fwOrig == scopeId && !string.IsNullOrWhiteSpace(app.MgmtNetworkId))
                     {
-                        customFw = fw.MgmtNetworkId;
+                        customFw = app.MgmtNetworkId;
                         break;
+                    }
+                }
+                if (string.IsNullOrWhiteSpace(customFw))
+                {
+                    for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+                    {
+                        MsrFirewallModuleItem fw = snap.InstalledFirewalls[i];
+                        MsrRack12U fwRack = fw != null ? fw.GetParentRack() : null;
+                        if (fwRack == null) continue;
+                        long fwOrig = ResolveOriginalScopeForRack(fwRack.ReferenceId, snap.SdnDiagnostics.BridgedEstablishedScopes);
+                        if (fwOrig == scopeId && !string.IsNullOrWhiteSpace(fw.MgmtNetworkId))
+                        {
+                            customFw = fw.MgmtNetworkId;
+                            break;
+                        }
                     }
                 }
             }
@@ -724,16 +744,30 @@ namespace ModularServerRack.Simulation
                     if (u.FirewallCount > 0)
                     {
                         side.FirewallCount += u.FirewallCount;
-                        for (int sl = 0; sl < u.Slots.Count; sl++)
+                        if (u.UnitRef is MsrFirewallAppliance fwApp && !fwApp.IsBeingDestroyed)
                         {
-                            if (u.Slots[sl].FirewallRef != null)
+                            string fwId = fwApp.MgmtNetworkId ?? MsrFirewallModuleItem.DefaultNetworkId;
+                            side.FirewallNames.Add(fwApp.IsDedicated ? $"{fwId} [Ded]" : fwId);
+                            if (!fwApp.IsDedicated)
                             {
-                                string fwId = u.Slots[sl].FirewallRef.MgmtNetworkId ?? MsrFirewallModuleItem.DefaultNetworkId;
-                                side.FirewallNames.Add(fwId);
-                                // Adopt custom firewall ID as display name if side had no custom name yet
                                 MsrSiteNetworkConfig cfg = MsrHypervisorContext.FindSiteNetworkConfig(orig);
                                 if (cfg != null && string.IsNullOrWhiteSpace(cfg.CustomSiteName))
                                     side.DisplayName = cfg.GetDisplayName(fwId);
+                            }
+                        }
+                        else
+                        {
+                            for (int sl = 0; sl < u.Slots.Count; sl++)
+                            {
+                                if (u.Slots[sl].FirewallRef != null)
+                                {
+                                    string fwId = u.Slots[sl].FirewallRef.MgmtNetworkId ?? MsrFirewallModuleItem.DefaultNetworkId;
+                                    side.FirewallNames.Add(fwId);
+                                    // Adopt custom firewall ID as display name if side had no custom name yet
+                                    MsrSiteNetworkConfig cfg = MsrHypervisorContext.FindSiteNetworkConfig(orig);
+                                    if (cfg != null && string.IsNullOrWhiteSpace(cfg.CustomSiteName))
+                                        side.DisplayName = cfg.GetDisplayName(fwId);
+                                }
                             }
                         }
                     }
@@ -947,7 +981,8 @@ namespace ModularServerRack.Simulation
                     usedVlans.Add(v.VlanId);
                 }
                 mergedSite.AppendRackOrder(primaryCfg.RackOrder);
-              mergedSite.AppendIgnoredSatelliteDishes(primaryCfg.IgnoredSatelliteDishRefIds);
+                mergedSite.AppendIgnoredSatelliteDishes(primaryCfg.IgnoredSatelliteDishRefIds);
+                mergedSite.MergeAccessTopologyPrefsFrom(primaryCfg);
                 if (primaryCfg.AlmanacExpiresAtCalendarSec > mergedSite.AlmanacExpiresAtCalendarSec)
                     mergedSite.AlmanacExpiresAtCalendarSec = primaryCfg.AlmanacExpiresAtCalendarSec;
             }
@@ -971,7 +1006,8 @@ namespace ModularServerRack.Simulation
                 MsrSiteNetworkConfig secCfg = MsrHypervisorContext.FindSiteNetworkConfig(secScope);
                 if (secCfg == null) continue;
                 mergedSite.AppendRackOrder(secCfg.RackOrder);
-              mergedSite.AppendIgnoredSatelliteDishes(secCfg.IgnoredSatelliteDishRefIds);
+                mergedSite.AppendIgnoredSatelliteDishes(secCfg.IgnoredSatelliteDishRefIds);
+                mergedSite.MergeAccessTopologyPrefsFrom(secCfg);
                 if (secCfg.AlmanacExpiresAtCalendarSec > mergedSite.AlmanacExpiresAtCalendarSec)
                     mergedSite.AlmanacExpiresAtCalendarSec = secCfg.AlmanacExpiresAtCalendarSec;
 

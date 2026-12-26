@@ -80,7 +80,7 @@ namespace ModularServerRack.UI
                         MsrWirelessEndpoint ep = _wirelessEndpoints[i];
                         bool isCur = mode == MsrLaptopLinkMode.Wireless && mobo.WirelessFirewall == ep.Firewall;
                         string lockStr = ep.HasPin ? (mobo.IsAuthorizedFor(ep.Firewall) ? "Saved Key" : "PIN") : "Open";
-                        string itemLabel = $"{ep.NetworkId}  ({ep.DistanceMeters:F0}m · {lockStr} · {ep.RackCount}R)##wifi_{ep.Firewall.ReferenceId}";
+                        string itemLabel = $"{ep.NetworkId}  ({ep.DistanceMeters:F0}m · {lockStr} · {ep.RackCount}R)##wifi_{ep.Firewall.FirewallRefId}";
                         if (ImGui.Selectable(itemLabel, isCur))
                             ConnectWirelessEndpoint(ctx, ep);
                     }
@@ -140,7 +140,7 @@ namespace ModularServerRack.UI
                         "NoWifiInfo",
                         "No visible Firewall wireless beacons detected in range",
                         "To enable wireless roaming on a datacenter:\n" +
-                        "  1. Plug a Hot-Swap Firewall & Mgmt Module into any 1U Modular Network Chassis.\n" +
+                        "  1. Mount a Shared 1U Firewall Appliance (with a Firewall Module) or plug a Firewall Module into a 1U Starter Network Chassis.\n" +
                         "  2. Power on the host 12U Server Rack.\n" +
                         "  3. Open MSR-VE -> Network & SDN on a wired Desktop Computer to set your Network ID & PIN.\n\n" +
                         "If your target network has Stealth (Hide Network ID) enabled, type its exact ID on the right.",
@@ -167,7 +167,7 @@ namespace ModularServerRack.UI
                         string sub = $"{ep.DistanceMeters:F1}m / {MsrLaptopBridge.WirelessRangeMeters:F0}m  ·  {ep.RackCount} Rack(s)  ·  Host: {ep.HostRack.DisplayName}";
 
                         if (MsrImGuiWidgets.SelectableCard(
-                                $"wifi_{ep.Firewall.ReferenceId}",
+                                $"wifi_{ep.Firewall.FirewallRefId}",
                                 ep.NetworkId,
                                 sub,
                                 dotCol,
@@ -260,13 +260,13 @@ namespace ModularServerRack.UI
             ImGui.EndChild();
         }
 
-        public void DrawFirewallPinAuthGate(MsrConsoleContext ctx, MsrFirewallModuleItem fw)
+        public void DrawFirewallPinAuthGate(MsrConsoleContext ctx, IMsrFirewallEndpoint fw)
         {
             if (fw == null) return;
             MsrRackControlMotherboard mobo = ctx.Motherboard;
-            if (_authPromptFirewallId != fw.ReferenceId)
+            if (_authPromptFirewallId != fw.FirewallRefId)
             {
-                _authPromptFirewallId = fw.ReferenceId;
+                _authPromptFirewallId = fw.FirewallRefId;
                 _pinEntryInput = string.Empty;
                 _pinErrorText = string.Empty;
             }
@@ -337,7 +337,7 @@ namespace ModularServerRack.UI
             if (ep == null || ep.Firewall == null) return;
             _pinEntryInput = string.Empty;
             _pinErrorText = string.Empty;
-            _authPromptFirewallId = ep.Firewall.ReferenceId;
+            _authPromptFirewallId = ep.Firewall.FirewallRefId;
             ctx.Motherboard.BindWireless(ep.Firewall);
             ctx.SelectedRackId = 0L;
             ctx.SelectedUnitId = 0L;

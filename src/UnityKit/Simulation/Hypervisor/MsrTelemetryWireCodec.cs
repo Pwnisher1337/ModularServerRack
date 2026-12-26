@@ -29,7 +29,7 @@ namespace ModularServerRack.Simulation
             if (sb == null || c == null) return;
             var inv = CultureInfo.InvariantCulture;
             sb.AppendLine(string.Format(inv,
-                "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}|{84}|{85}|{86}|{87}|{88}|{89:R}|{90}|{91}|{92}|{93}|{94:R}",
+                "CON|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}|{8}|{9}|{10}|{11}|{12:R}|{13:R}|{14:R}|{15}|{16}|{17}|{18}|{19:R}|{20:R}|{21:R}|{22}|{23}|{24}|{25}|{26:R}|{27:R}|{28}|{29:R}|{30:R}|{31:R}|{32:R}|{33:R}|{34:R}|{35:R}|{36:R}|{37}|{38:R}|{39:R}|{40}|{41}|{42}|{43}|{44}|{45}|{46:R}|{47:R}|{48:R}|{49}|{50}|{51}|{52}|{53}|{54}|{55:R}|{56:R}|{57}|{58:R}|{59:R}|{60:R}|{61}|{62:R}|{63:R}|{64:R}|{65:R}|{66:R}|{67}|{68:R}|{69}|{70}|{71}|{72}|{73:R}|{74}|{75:R}|{76}|{77}|{78:R}|{79}|{80}|{81:R}|{82:R}|{83}|{84}|{85}|{86}|{87}|{88}|{89:R}|{90}|{91}|{92}|{93}|{94:R}|{95}|{96}",
                 c.ContractId, Esc(c.ClientName), Esc(c.Title), Esc(c.VmPrefix), (int)c.Path, (int)c.Mode, c.Tier,
                 Esc(c.GroupName), c.AnchorRackRefId, c.AutoApproveScaling ? 1 : 0,
                 c.MinVms, c.MaxVms, c.MinExtraStorageTb, c.MaxExtraStorageTb, c.CurrentExtraStorageTb,
@@ -57,7 +57,8 @@ namespace ModularServerRack.Simulation
                 Esc(c.ClearanceRouteId),
                 (int)c.Faction, Esc(c.StoryChapterId), c.StoryStage, Esc(c.StoryBrief),
                 c.InitialDownloadGb, Esc(c.PreferredStoragePool), Esc(c.MigratingToPool),
-                c.AwaitingReplicaFailover ? 1 : 0, c.IsReplicaLanRestore ? 1 : 0, c.TermCleanDeliverySec));
+                c.AwaitingReplicaFailover ? 1 : 0, c.IsReplicaLanRestore ? 1 : 0, c.TermCleanDeliverySec,
+                c.DedicatedFirewallRefId, c.IsLegacyNetworkGrace ? 1 : 0));
         }
 
         public static bool TryParseContractLine(
@@ -242,7 +243,10 @@ namespace ModularServerRack.Simulation
                 MigratingToPool = p.Length >= 93 ? Unesc(p[92]) : string.Empty,
                 AwaitingReplicaFailover = p.Length >= 94 && ParseInt(p[93]) != 0,
                 IsReplicaLanRestore = p.Length >= 95 && ParseInt(p[94]) != 0,
-                TermCleanDeliverySec = p.Length >= 96 ? Math.Max(0f, ParseFloat(p[95], termElap)) : termElap
+                TermCleanDeliverySec = p.Length >= 96 ? Math.Max(0f, ParseFloat(p[95], termElap)) : termElap,
+                DedicatedFirewallRefId = p.Length >= 97 ? ParseLong(p[96]) : 0L,
+                // Pre-Phase-2 saves (p.Length < 98) automatically get soft Legacy Network Grace so existing contracts never crash!
+                IsLegacyNetworkGrace = p.Length >= 98 ? (ParseInt(p[97]) != 0) : true
             };
             return true;
         }

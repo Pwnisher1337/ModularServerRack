@@ -99,7 +99,14 @@ namespace ModularServerRack.Simulation
             public MsrActiveContract Contract;
             public bool NoLanSwitches;
             public bool PartialLanOversubscribed;
-            public bool LanOk => !NoLanSwitches && !PartialLanOversubscribed;
+            public bool CoreRequiredMissing;
+            public bool CoreTrunkShortfall;
+            public bool DedicatedFwFault;
+            public string DedicatedFwFaultNote = string.Empty;
+            public bool FirewallInspectSaturated;
+            public float AddedNetworkDelayMs;
+            public float PreFirewallWanScale = 1f;
+            public bool LanOk => !NoLanSwitches && !PartialLanOversubscribed && !CoreRequiredMissing && !CoreTrunkShortfall;
             public bool WanTierOk;
             public bool WanBwOk;
             public bool VlanInternalBlocked;
@@ -133,6 +140,13 @@ namespace ModularServerRack.Simulation
                 Contract = null;
                 NoLanSwitches = false;
                 PartialLanOversubscribed = false;
+                CoreRequiredMissing = false;
+                CoreTrunkShortfall = false;
+                DedicatedFwFault = false;
+                DedicatedFwFaultNote = string.Empty;
+                FirewallInspectSaturated = false;
+                AddedNetworkDelayMs = 0f;
+                PreFirewallWanScale = 1f;
                 WanTierOk = false;
                 WanBwOk = false;
                 VlanInternalBlocked = false;
@@ -368,6 +382,18 @@ namespace ModularServerRack.Simulation
             }
 
             float remainingWanGbps = net.TotalWanBandwidthGbps;
+            float remWanAtLeastT4 = net.WanFabric.TieredWan.EffectiveAtLeastT4;
+            float remWanAtLeastT3 = net.WanFabric.TieredWan.EffectiveAtLeastT3;
+            float remWanAtLeastT2 = net.WanFabric.TieredWan.EffectiveAtLeastT2;
+            float remWanAtLeastT1 = net.WanFabric.TieredWan.EffectiveAtLeastT1;
+            // Fallback when TieredWan wasn't populated (e.g. unit test / synthetic bucket)
+            if (remWanAtLeastT1 <= 0.001f && remainingWanGbps > 0.001f)
+            {
+                remWanAtLeastT1 = remainingWanGbps;
+                if (net.BestWanTier >= 2) remWanAtLeastT2 = remainingWanGbps;
+                if (net.BestWanTier >= 3) remWanAtLeastT3 = remainingWanGbps;
+                if (net.BestWanTier >= 4) remWanAtLeastT4 = remainingWanGbps;
+            }
             float totalEffectiveRunningWanGbps = 0f;
             _vlanDemandWanScratch.Clear();
             _vlanContractCountScratch.Clear();
@@ -503,18 +529,75 @@ namespace ModularServerRack.Simulation
 
                 bool noLanSwitches = net.TotalLanMaxServers <= 0;
                 bool partialLanOversub = !noLanSwitches && net.LanShortfall;
-                bool wanTierOk = c.MinWanTier <= 0 || net.BestWanTier >= c.MinWanTier;
-                bool pinOk = !c.RequiresPinFirewall || (net.PrimaryFirewall != null && net.PrimaryFirewall.HasPin && net.PrimaryFirewallOnline);
-                bool blackBoxOk = !c.RequiresBlackBoxL2 || net.SecurityLevel == MsrSecurityLevel.HardenedBlackBox;
+                bool coreRequiredMissing = net.Fabric.Core.CoreRequiredMissing;
+                bool coreTrunkShortfall = net.Fabric.Core.TrunkShortfall;
+                float tierAvailWan = c.MinWanTier >= 4 ? remWanAtLeastT4
+                                   : c.MinWanTier == 3 ? remWanAtLeastT3
+                                   : c.MinWanTier == 2 ? remWanAtLeastT2
+                                   : remWanAtLeastT1;
+                bool wanTierOk = c.MinWanTier <= 0 ||
+                                 net.WanFabric.TieredWan.GetEffectiveGbpsForMinTier(c.MinWanTier) > 0.01f ||
+                                 (net.WanFabric.TieredWan.TotalEffectiveGbps <= 0.001f && net.BestWanTier >= c.MinWanTier);
+
+                // Layer 3 Security: Per-Enclave Dedicated Firewall OR Shared Site Firewalls
+                bool dedicatedFwFault = false;
+                string dedicatedFwFaultNote = string.Empty;
+                float fwInspectLatencyMs = 0f;
+                float fwWanThrottle = 1.0f;
+                bool pinOk;
+                bool blackBoxOk;
+                bool usingDedicatedFw = c.DedicatedFirewallRefId != 0L;
+
+                if (usingDedicatedFw)
+                {
+                    if (net.Fabric.TryGetFirewallNode(c.DedicatedFirewallRefId, out MsrFirewallNode dedFw) &&
+                        dedFw.IsOperational && dedFw.IsDedicated &&
+                        (dedFw.BoundContractId == c.ContractId || dedFw.BoundContractId == 0))
+                    {
+                        pinOk = !c.RequiresPinFirewall || dedFw.HasPin;
+                        blackBoxOk = !c.RequiresBlackBoxL2 || dedFw.IsHardenedL2;
+                        net.Fabric.GetPrevDedicatedFirewallPhysics(c.DedicatedFirewallRefId, out fwInspectLatencyMs, out fwWanThrottle);
+                    }
+                    else
+                    {
+                        dedicatedFwFault = true;
+                        dedicatedFwFaultNote = "Dedicated 1U Firewall Appliance offline / unpopulated!";
+                        pinOk = false;
+                        blackBoxOk = false;
+                        fwWanThrottle = 0f;
+                    }
+                }
+                else
+                {
+                    if (c.RequiresDedicatedFirewall && !c.IsLegacyNetworkGrace && net.Fabric.HasEnterpriseAppliances)
+                    {
+                        dedicatedFwFault = true;
+                        dedicatedFwFaultNote = "Requires Dedicated 1U Firewall Appliance enclave";
+                    }
+                    bool sharedPinOnline = net.AllOnlineSharedFirewallsPinned;
+                    pinOk = !c.RequiresPinFirewall || sharedPinOnline;
+                    blackBoxOk = !c.RequiresBlackBoxL2 || net.SecurityLevel == MsrSecurityLevel.HardenedBlackBox;
+                    fwInspectLatencyMs = net.Fabric.PrevSharedFirewallLatencyMs;
+                    fwWanThrottle = net.Fabric.PrevSharedFirewallWanThrottle;
+                }
+
                 int cVlanId = MsrVlanConfig.ClampVlanId(c.VlanId);
                 MsrVlanConfig vlanCfg = MsrNetworkBridgeMergeService.GetEffectiveSiteVlanForContract(net, c);
                 bool vlanInternalBlocked = vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.InternalSanOnly && c.TotalWanGbps > 0.01f;
-                if (vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.FirewallPin &&
-                    !(net.PrimaryFirewall != null && net.PrimaryFirewall.HasPin && net.PrimaryFirewallOnline))
-                    pinOk = false;
-                if (vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.AirGapEnclave &&
-                    net.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
-                    blackBoxOk = false;
+                if (vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.FirewallPin)
+                {
+                    bool routePinOk = usingDedicatedFw
+                        ? (!dedicatedFwFault && net.Fabric.TryGetFirewallNode(c.DedicatedFirewallRefId, out var df) && df.IsOperational && df.HasPin)
+                        : net.AllOnlineSharedFirewallsPinned;
+                    if (!routePinOk) pinOk = false;
+                }
+                if (vlanCfg != null && vlanCfg.RoutingMode == MsrVlanRoutingMode.AirGapEnclave)
+                {
+                    bool routeL2Ok = usingDedicatedFw
+                        ? (!dedicatedFwFault && net.Fabric.TryGetFirewallNode(c.DedicatedFirewallRefId, out var df) && df.IsHardenedL2)
+                        : (net.SecurityLevel == MsrSecurityLevel.HardenedBlackBox);
+                    if (!routeL2Ok) blackBoxOk = false;
+                }
 
                 int contractsOnVlan = _vlanContractCountScratch.TryGetValue(cVlanId, out int cvc) ? cvc : 1;
                 bool vlanIsolationViolation =
@@ -523,8 +606,9 @@ namespace ModularServerRack.Simulation
 
                 bool vlanQosThrottled = false;
                 int vlanQosCapPct = vlanCfg != null ? vlanCfg.WanQosCapPct : 100;
-                float contractWanScale = vlanInternalBlocked ? 0f : wanAvailScale;
-                float effectiveContractWanDraw = vlanInternalBlocked ? 0f : c.TotalWanGbps;
+                float preFirewallWanScale = vlanInternalBlocked ? 0f : wanAvailScale;
+                float contractWanScale = vlanInternalBlocked ? 0f : Math.Min(wanAvailScale, fwWanThrottle);
+                float effectiveContractWanDraw = vlanInternalBlocked ? 0f : c.TotalWanGbps * fwWanThrottle;
                 if (!vlanInternalBlocked && vlanQosCapPct < 100 && c.TotalWanGbps > 0.01f)
                 {
                     float vlanCeiling = net.TotalWanBandwidthGbps * (vlanQosCapPct * 0.01f);
@@ -533,14 +617,32 @@ namespace ModularServerRack.Simulation
                     {
                         vlanQosThrottled = true;
                         float vlanScale = vlanCeiling > 0.001f ? Mathf.Clamp01(vlanCeiling / vlanDemand) : 0f;
+                        preFirewallWanScale = Math.Min(preFirewallWanScale, vlanScale);
                         contractWanScale = Math.Min(contractWanScale, vlanScale);
-                        effectiveContractWanDraw = c.TotalWanGbps * vlanScale;
+                        effectiveContractWanDraw = c.TotalWanGbps * Math.Min(vlanScale, fwWanThrottle);
                     }
                 }
 
-                bool wanBwOk = c.TotalWanGbps <= 0.01f || (!vlanInternalBlocked && remainingWanGbps >= effectiveContractWanDraw - 0.05f);
-                if (effectiveContractWanDraw > 0.01f)
-                    remainingWanGbps = Math.Max(0f, remainingWanGbps - effectiveContractWanDraw);
+                bool wanBwOk = c.TotalWanGbps <= 0.01f ||
+                               (!vlanInternalBlocked &&
+                                remainingWanGbps >= effectiveContractWanDraw - 0.05f &&
+                                tierAvailWan >= effectiveContractWanDraw - 0.05f);
+                // Only deduct bandwidth actually available in the contract's eligible WAN tier pool
+                // so a starved T3/T4 contract never drains idle T1/T2 WAN capacity from lower-tier contracts.
+                float actualTierDraw = wanTierOk
+                    ? Math.Min(effectiveContractWanDraw, Math.Min(remainingWanGbps, tierAvailWan))
+                    : 0f;
+                if (actualTierDraw > 0.01f)
+                {
+                    remainingWanGbps = Math.Max(0f, remainingWanGbps - actualTierDraw);
+                    remWanAtLeastT1 = Math.Max(0f, remWanAtLeastT1 - actualTierDraw);
+                    if (c.MinWanTier >= 2) remWanAtLeastT2 = Math.Max(0f, Math.Min(remWanAtLeastT1, remWanAtLeastT2 - actualTierDraw));
+                    else remWanAtLeastT2 = Math.Min(remWanAtLeastT2, remWanAtLeastT1);
+                    if (c.MinWanTier >= 3) remWanAtLeastT3 = Math.Max(0f, Math.Min(remWanAtLeastT2, remWanAtLeastT3 - actualTierDraw));
+                    else remWanAtLeastT3 = Math.Min(remWanAtLeastT3, remWanAtLeastT2);
+                    if (c.MinWanTier >= 4) remWanAtLeastT4 = Math.Max(0f, Math.Min(remWanAtLeastT3, remWanAtLeastT4 - actualTierDraw));
+                    else remWanAtLeastT4 = Math.Min(remWanAtLeastT4, remWanAtLeastT3);
+                }
 
                 RecordContractSanUsage(c);
                 if (!storageOk || storageQuiescedMaint)
@@ -580,13 +682,20 @@ namespace ModularServerRack.Simulation
                 eval.Contract = c;
                 eval.NoLanSwitches = noLanSwitches;
                 eval.PartialLanOversubscribed = partialLanOversub;
+                eval.CoreRequiredMissing = coreRequiredMissing;
+                eval.CoreTrunkShortfall = coreTrunkShortfall;
+                eval.DedicatedFwFault = dedicatedFwFault;
+                eval.DedicatedFwFaultNote = dedicatedFwFaultNote;
+                eval.FirewallInspectSaturated = fwWanThrottle < 0.995f && c.TotalWanGbps > 0.01f;
+                eval.AddedNetworkDelayMs = net.Fabric.PrevCoreFabricLatencyMs + (c.TotalWanGbps > 0.01f ? fwInspectLatencyMs : 0f);
+                eval.PreFirewallWanScale = preFirewallWanScale;
                 eval.WanTierOk = wanTierOk;
                 eval.WanBwOk = wanBwOk;
                 eval.VlanInternalBlocked = vlanInternalBlocked;
                 eval.VlanIsolationViolation = vlanIsolationViolation;
                 eval.VlanQosThrottled = vlanQosThrottled;
                 eval.VlanQosCapPct = vlanQosCapPct;
-                eval.BridgedAirGapBroken = !blackBoxOk && net.IsBridgedAirGapBroken;
+                eval.BridgedAirGapBroken = !blackBoxOk && !usingDedicatedFw && net.IsBridgedAirGapBroken;
                 eval.SanFull = groupSanFull && c.TotalStorageTb > 0.01f;
                 eval.HasStorage = storageOk;
                 eval.VolumeNeedsResync = extNeedsResync;
@@ -1363,8 +1472,11 @@ namespace ModularServerRack.Simulation
                         (archetype == MsrWorkloadArchetype.LatencyCritical || archetype == MsrWorkloadArchetype.InteractiveBurst))
                         ? net.WanFabric.RfJitterMs
                         : 0f;
+                    long hostSwId = h?.Host != null ? net.Fabric.GetServerPrimarySwitchId(h.Host.HostRefId) : 0L;
+                    float accessUplinkMs = net.Fabric.GetPrevAccessUplinkLatencyMs(hostSwId);
                     vm.EffectiveDelayMs = MsrComputePhysics.EvaluateVmEffectiveDelayMs(
-                        archetype, hCpuDelay, hGpuDelay, vm.CpuClockOverrunMs, vm.GpuClockOverrunMs, vm.GpuCores, sanDelayMs) + rfJitterMs;
+                        archetype, hCpuDelay, hGpuDelay, vm.CpuClockOverrunMs, vm.GpuClockOverrunMs, vm.GpuCores, sanDelayMs)
+                        + rfJitterMs + eval.AddedNetworkDelayMs + accessUplinkMs;
                     if (vm.EffectiveDelayMs > c.WorstVmDelayMs)
                         c.WorstVmDelayMs = vm.EffectiveDelayMs;
 
@@ -1391,6 +1503,66 @@ namespace ModularServerRack.Simulation
                     net.ActiveWanTrafficGBps += vm.LiveWanGbps / 8f;
                     net.ActiveLanTrafficGBps += vm.LiveLanGbps / 8f;
 
+                    // Layer 3-5 Live Traffic Accounting:
+                    // Feed pre-firewall offered WAN demand (DemandWanGbps * PreFirewallWanScale) into firewall
+                    // inspection physics to prevent 0.5 s throttle <-> unthrottle square-wave oscillation, while
+                    // actual delivered WAN (LiveWanGbps) drives Access Switch uplinks and site WAN telemetry.
+                    float offeredFwWanGbps = vm.DemandWanGbps * eval.PreFirewallWanScale;
+                    if (offeredFwWanGbps > 0.001f)
+                    {
+                        bool isEnc = c.RequiresBlackBoxL2 || c.RequiresPinFirewall;
+                        if (c.DedicatedFirewallRefId != 0L)
+                            net.Fabric.RecordDedicatedFirewallTraffic(c.DedicatedFirewallRefId, offeredFwWanGbps, isEnc);
+                        else
+                        {
+                            net.Fabric.NorthSouthSharedWanGbps += offeredFwWanGbps;
+                            if (isEnc) net.Fabric.NorthSouthSharedEncryptedGbps += offeredFwWanGbps;
+                        }
+                    }
+                    if (vm.LiveWanGbps > 0.001f && hostSwId != 0L)
+                        net.Fabric.RecordAccessSwitchUplinkTraffic(hostSwId, vm.LiveWanGbps);
+
+                    // Same-switch Compute <-> Storage stays local (0 Core load!); cross-switch SAN traverses Uplinks + Core.
+                    // Distribute multi-extent striped traffic across all bound volume extents proportionally.
+                    if (vm.LiveLanGbps > 0.001f)
+                    {
+                        int extCount = c.VolumeExtents.Count;
+                        if (extCount <= 1)
+                        {
+                            long primaryStorId = extCount == 1 ? c.VolumeExtents[0].StorageRefId : 0L;
+                            long storSwId = primaryStorId != 0L ? net.Fabric.GetServerPrimarySwitchId(primaryStorId) : 0L;
+                            bool sameSwitch = hostSwId != 0L && storSwId != 0L && hostSwId == storSwId;
+                            if (!sameSwitch)
+                            {
+                                net.Fabric.CrossSwitchLanGbps += vm.LiveLanGbps;
+                                if (hostSwId != 0L) net.Fabric.RecordAccessSwitchUplinkTraffic(hostSwId, vm.LiveLanGbps);
+                                if (storSwId != 0L) net.Fabric.RecordAccessSwitchUplinkTraffic(storSwId, vm.LiveLanGbps);
+                            }
+                        }
+                        else
+                        {
+                            float totalExtWeight = 0f;
+                            for (int ei = 0; ei < extCount; ei++)
+                                totalExtWeight += Math.Max(0f, c.VolumeExtents[ei].ShareWeight);
+                            for (int ei = 0; ei < extCount; ei++)
+                            {
+                                float share = totalExtWeight > 0.001f
+                                    ? (Math.Max(0f, c.VolumeExtents[ei].ShareWeight) / totalExtWeight)
+                                    : (1f / extCount);
+                                float extLanGbps = vm.LiveLanGbps * share;
+                                if (extLanGbps <= 0.0005f) continue;
+                                long storSwId = net.Fabric.GetServerPrimarySwitchId(c.VolumeExtents[ei].StorageRefId);
+                                bool sameSwitch = hostSwId != 0L && storSwId != 0L && hostSwId == storSwId;
+                                if (!sameSwitch)
+                                {
+                                    net.Fabric.CrossSwitchLanGbps += extLanGbps;
+                                    if (hostSwId != 0L) net.Fabric.RecordAccessSwitchUplinkTraffic(hostSwId, extLanGbps);
+                                    if (storSwId != 0L) net.Fabric.RecordAccessSwitchUplinkTraffic(storSwId, extLanGbps);
+                                }
+                            }
+                        }
+                    }
+
                     MsrVmClass vmCls = MsrContractGenerator.GetEffectiveVmClass(vm);
                     bool isWorker = vmCls == MsrVmClass.Compute || vmCls == MsrVmClass.Accelerator;
                     bool vmThermThrottled = ve.HostThrottling || ve.HostPerf < 0.995f;
@@ -1401,9 +1573,9 @@ namespace ModularServerRack.Simulation
 
                     if (vm.IsCpuClockCapped || vm.IsGpuClockCapped) anyClockCappedVm = true;
 
-                    int netSev = (!eval.LanOk || !eval.WanTierOk || !eval.WanBwOk || eval.VlanInternalBlocked || eval.VlanIsolationViolation || eval.SanFull || (isHighStrict && (vmThermThrottled || eval.PartialLanOversubscribed)))
+                    int netSev = (!eval.LanOk || !eval.WanTierOk || !eval.WanBwOk || eval.DedicatedFwFault || eval.VlanInternalBlocked || eval.VlanIsolationViolation || eval.SanFull || (isHighStrict && (vmThermThrottled || eval.PartialLanOversubscribed || eval.FirewallInspectSaturated)))
                         ? 2
-                        : ((eval.PartialLanOversubscribed || eval.VlanQosThrottled || (archetype != MsrWorkloadArchetype.LatencyCritical && ve.HostPerf < 0.995f)) ? 1 : 0);
+                        : ((eval.PartialLanOversubscribed || eval.FirewallInspectSaturated || eval.VlanQosThrottled || (archetype != MsrWorkloadArchetype.LatencyCritical && ve.HostPerf < 0.995f)) ? 1 : 0);
                     int vmSev = Math.Max(ah.Severity, netSev);
                     if (vmSev == 2 && ah.IsClockBottleneck) anySevereClockCapVm = true;
                     if (vmSev > worstArchetypeSeverity) worstArchetypeSeverity = vmSev;
@@ -1425,8 +1597,12 @@ namespace ModularServerRack.Simulation
                         vm.StatusNote = eval.SanFull ? (vm.CompactionBurstRemainingSec > 0f ? "SAN FULL — compacting vDisk" : "SAN FULL — writes stalled")
                                       : eval.VlanIsolationViolation ? $"VLAN {c.VlanId} Isolation Breach!"
                                       : eval.VlanInternalBlocked ? $"VLAN {c.VlanId} Internal/SAN-Only"
+                                      : eval.CoreRequiredMissing ? "CORE SWITCH REQUIRED (2+ Access/FW)"
+                                      : eval.CoreTrunkShortfall ? "Core Switch trunk ports full"
+                                      : eval.DedicatedFwFault ? eval.DedicatedFwFaultNote
                                       : eval.NoLanSwitches ? "No LAN Switch installed"
                                       : !eval.WanTierOk ? $"Needs T{c.MinWanTier}+ WAN"
+                                      : eval.FirewallInspectSaturated ? "Firewall inspection saturated!"
                                       : !eval.WanBwOk ? "WAN saturated"
                                       : eval.VlanQosThrottled ? $"VLAN {c.VlanId} QoS cap ({eval.VlanQosCapPct}%)"
                                       : (isHighStrict && vmThermThrottled) ? "Strict SLA: host throttled!"
@@ -1539,13 +1715,16 @@ namespace ModularServerRack.Simulation
                                 dedicatedFloorBreached ||
                                 eval.SanFull ||
                                 eval.NoLanSwitches ||
+                                eval.CoreRequiredMissing ||
+                                eval.CoreTrunkShortfall ||
+                                eval.DedicatedFwFault ||
                                 eval.VlanIsolationViolation ||
                                 wanBad ||
                                 eval.WorstThermalPerf < 0.65f ||
                                 worstArchetypeSeverity >= 2 ||
-                                (isHighStrict && (anyThrottling || eval.PartialLanOversubscribed || anyClockCappedVm));
+                                (isHighStrict && (anyThrottling || eval.PartialLanOversubscribed || eval.FirewallInspectSaturated || anyClockCappedVm));
                 bool isMild = !isSevere && (eval.MaintenanceParkedVms > 0 || (!isHighStrict &&
-                              (worstArchetypeSeverity == 1 || anyThrottling || eval.PartialLanOversubscribed || anyClockCappedVm || eval.VlanQosThrottled)));
+                              (worstArchetypeSeverity == 1 || anyThrottling || eval.PartialLanOversubscribed || eval.FirewallInspectSaturated || anyClockCappedVm || eval.VlanQosThrottled)));
 
                 c.SlaFaultSeverity = isSevere ? MsrSlaFaultSeverity.SevereFault
                                    : isMild ? MsrSlaFaultSeverity.MildTrouble
@@ -1600,12 +1779,20 @@ namespace ModularServerRack.Simulation
                         ? $"VLAN COMPLIANCE FAULT: VLAN {c.VlanId} is not an exclusive Isolated VLAN (migrate to Isolated VLAN)"
                         : eval.VlanInternalBlocked
                         ? $"SEVERE FAULT: VLAN {c.VlanId} is Internal/SAN-Only (no WAN route)"
+                        : eval.CoreRequiredMissing
+                        ? "SEVERE FAULT: Scale-out network requires a 2U Core Switch!"
+                        : eval.CoreTrunkShortfall
+                        ? "SEVERE FAULT: 2U Core Switch trunk ports oversubscribed!"
+                        : eval.DedicatedFwFault
+                        ? $"SEVERE FAULT: {eval.DedicatedFwFaultNote}"
                         : eval.NoLanSwitches
                         ? "SEVERE FAULT: No LAN Switch installed on network!"
                         : !eval.WanTierOk
                             ? $"SEVERE FAULT: Requires T{c.MinWanTier}+ WAN Uplink!"
-                            : !eval.WanBwOk
-                                ? "SEVERE FAULT: Network WAN bandwidth saturated!"
+                            : eval.FirewallInspectSaturated
+                                ? "Firewall crypto inspection throughput saturated (upgrade Firewall modules)!"
+                                : !eval.WanBwOk
+                                    ? "SEVERE FAULT: Network WAN bandwidth saturated!"
                                 : eval.VlanQosThrottled
                                     ? $"VLAN QoS cap ({eval.VlanQosCapPct}%) throttling WAN"
                                     : eval.WorstThermalPerf < 0.65f

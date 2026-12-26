@@ -354,6 +354,128 @@ namespace ModularServerRack.Simulation
             return ded != null && ded.RequiresBlackBoxL2;
         }
 
+        private static bool IsFirewallOnSnapshot(MsrNetworkSnapshot snap, long firewallRefId)
+        {
+            if (snap == null || firewallRefId == 0L) return false;
+            for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
+            {
+                MsrFirewallAppliance app = snap.InstalledFirewallAppliances[i];
+                if (app != null && !app.IsBeingDestroyed && app.ReferenceId == firewallRefId)
+                    return true;
+            }
+            for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+            {
+                MsrFirewallModuleItem fw = snap.InstalledFirewalls[i];
+                if (fw != null && !fw.IsBeingDestroyed && fw.ReferenceId == firewallRefId)
+                    return true;
+            }
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                var units = snap.Racks[r].Units;
+                for (int u = 0; u < units.Count; u++)
+                {
+                    if (units[u].ReferenceId == firewallRefId && units[u].Kind == MsrUnitKind.FirewallAppliance1U)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private static long FindIdleDedicatedFirewallOnSnapshot(
+            MsrNetworkSnapshot snap, bool preferHardenedL2, bool preferPin, int excludeContractId = 0)
+        {
+            if (snap == null) return 0L;
+            long fallbackAny = 0L;
+            long fallbackPin = 0L;
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                MsrRackSnapshot rk = snap.Racks[r];
+                if (!rk.IsOnline || rk.IsHalted) continue;
+                var units = rk.Units;
+                for (int u = 0; u < units.Count; u++)
+                {
+                    if (!(units[u].UnitRef is MsrFirewallAppliance app) || app.IsBeingDestroyed) continue;
+                    if (!app.IsDedicated || !app.IsFirewallOnline(out _)) continue;
+                    if (app.BoundContractId > 0 && app.BoundContractId != excludeContractId)
+                    {
+                        MsrActiveContract bound = MsrHypervisorContext.FindActiveContract(app.BoundContractId);
+                        if (bound != null && bound.Phase != MsrContractPhase.Completed && bound.Phase != MsrContractPhase.Failed)
+                            continue;
+                    }
+                    bool l2 = app.HasPin && !app.WirelessEnabled;
+                    if (preferHardenedL2 && l2)
+                        return app.ReferenceId;
+                    if (preferPin && app.HasPin && fallbackPin == 0L)
+                        fallbackPin = app.ReferenceId;
+                    if (!preferHardenedL2 && !preferPin)
+                        return app.ReferenceId;
+                    if (fallbackAny == 0L)
+                        fallbackAny = app.ReferenceId;
+                }
+            }
+            return fallbackPin != 0L ? fallbackPin : fallbackAny;
+        }
+
+        private static bool AreAllOnlineSharedFirewallsPinned(MsrNetworkSnapshot snap)
+        {
+            if (snap == null) return false;
+            int onlineShared = 0;
+            int pinnedShared = 0;
+            for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
+            {
+                MsrFirewallAppliance app = snap.InstalledFirewallAppliances[i];
+                if (app == null || app.IsBeingDestroyed || app.IsDedicated || !app.IsFirewallOnline(out _)) continue;
+                onlineShared++;
+                if (app.HasPin) pinnedShared++;
+            }
+            for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+            {
+                MsrFirewallModuleItem fw = snap.InstalledFirewalls[i];
+                if (fw == null || fw.IsBeingDestroyed || !fw.IsFirewallOnline(out _)) continue;
+                onlineShared++;
+                if (fw.HasPin) pinnedShared++;
+            }
+            if (onlineShared > 0)
+                return pinnedShared == onlineShared;
+            return snap.HasFirewall && snap.PrimaryFirewallRackOnline && snap.HasPin;
+        }
+
+        private static void ResolveEffectiveFirewallCompliance(
+            MsrNetworkSnapshot snap,
+            long dedicatedFirewallRefId,
+            out bool hasFw,
+            out bool fwOnline,
+            out bool hasPin,
+            out bool wirelessEnabled,
+            out bool isHardenedL2,
+            out bool isBridgedAirGapBroken,
+            out string fwLabel)
+        {
+            if (dedicatedFirewallRefId != 0L &&
+                IsFirewallOnSnapshot(snap, dedicatedFirewallRefId) &&
+                MsrFirewallEndpoints.FindActive(dedicatedFirewallRefId) is MsrFirewallAppliance dedApp &&
+                !dedApp.IsBeingDestroyed &&
+                dedApp.IsDedicated)
+            {
+                hasFw = true;
+                fwOnline = dedApp.IsFirewallOnline(out _);
+                hasPin = fwOnline && dedApp.HasPin;
+                wirelessEnabled = dedApp.WirelessEnabled;
+                isHardenedL2 = fwOnline && dedApp.HasPin && !dedApp.WirelessEnabled;
+                isBridgedAirGapBroken = false;
+                fwLabel = $"Dedicated Firewall '{dedApp.FirewallDisplayName}'";
+                return;
+            }
+
+            hasFw = snap != null && snap.HasFirewall;
+            fwOnline = snap != null && snap.PrimaryFirewallRackOnline;
+            hasPin = AreAllOnlineSharedFirewallsPinned(snap);
+            wirelessEnabled = snap != null && snap.WirelessEnabled;
+            isHardenedL2 = snap != null && snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox;
+            isBridgedAirGapBroken = snap != null && snap.IsBridgedAirGapBroken;
+            fwLabel = "Firewall";
+        }
+
         public static bool CanContractUseVlan(
             MsrNetworkSnapshot snap,
             string clusterName,
@@ -364,7 +486,8 @@ namespace ModularServerRack.Simulation
             bool isDedicatedGroup,
             bool contractUsesWan,
             int excludeContractId,
-            out string reason)
+            out string reason,
+            long dedicatedFirewallRefId = 0L)
         {
             reason = string.Empty;
             if (snap == null || string.IsNullOrEmpty(clusterName))
@@ -373,24 +496,29 @@ namespace ModularServerRack.Simulation
                 return false;
             }
 
+            ResolveEffectiveFirewallCompliance(
+                snap, dedicatedFirewallRefId,
+                out bool hasFw, out bool fwOnline, out bool hasPin, out _, out bool isHardenedL2, out _, out string fwLabel);
+
             long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
             MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.FindSiteNetworkConfig(scopeId);
 
             if (autoCreateIsolatedVlan)
             {
-                if (siteCfg != null && siteCfg.Vlans.Count >= MsrSiteNetworkConfig.MaxVlansPerSite)
+                MsrSiteTunnelService.ComputeSiteFirewallLimits(snap, out int maxVlans, out _);
+                if (siteCfg != null && siteCfg.Vlans.Count >= maxVlans)
                 {
-                    reason = $"Site reached max {MsrSiteNetworkConfig.MaxVlansPerSite} VLANs";
+                    reason = $"Site Firewall reached max {maxVlans} VLANs (upgrade Firewall tier or add Shared HA Firewall)";
                     return false;
                 }
-                if (reqBlackBoxL2 && snap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
+                if (reqBlackBoxL2 && !isHardenedL2)
                 {
-                    reason = "Isolated Air-Gap VLAN requires Hardened L2 Black-Box Firewall";
+                    reason = $"Isolated Air-Gap VLAN requires Hardened L2 Black-Box {fwLabel}";
                     return false;
                 }
-                if (reqPinFirewall && !(snap.HasFirewall && snap.PrimaryFirewallRackOnline && snap.HasPin))
+                if (reqPinFirewall && !(hasFw && fwOnline && hasPin))
                 {
-                    reason = "Isolated PIN VLAN requires an online PIN-locked Firewall";
+                    reason = $"Isolated PIN VLAN requires an online PIN-locked {fwLabel}";
                     return false;
                 }
                 return true;
@@ -402,14 +530,14 @@ namespace ModularServerRack.Simulation
                 reason = $"VLAN {vlan.VlanId} ({vlan.Name}) is LAN-Only (no WAN route)";
                 return false;
             }
-            if (vlan.RoutingMode == MsrVlanRoutingMode.FirewallPin && !(snap.HasFirewall && snap.PrimaryFirewallRackOnline && snap.HasPin))
+            if (vlan.RoutingMode == MsrVlanRoutingMode.FirewallPin && !(hasFw && fwOnline && hasPin))
             {
-                reason = $"VLAN {vlan.VlanId} PIN Protected zone requires an online PIN Firewall";
+                reason = $"VLAN {vlan.VlanId} PIN Protected zone requires an online PIN {fwLabel}";
                 return false;
             }
-            if (vlan.RoutingMode == MsrVlanRoutingMode.AirGapEnclave && snap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
+            if (vlan.RoutingMode == MsrVlanRoutingMode.AirGapEnclave && !isHardenedL2)
             {
-                reason = $"VLAN {vlan.VlanId} Air-Gap Enclave requires Hardened L2 Firewall (PIN ON + Wireless OFF)";
+                reason = $"VLAN {vlan.VlanId} Air-Gap Enclave requires Hardened L2 {fwLabel} (PIN ON + Wireless OFF)";
                 return false;
             }
             if ((isDedicatedGroup || reqBlackBoxL2) && vlan.TenancyMode != MsrVlanTenancyMode.SingleClientIsolated)
@@ -472,7 +600,8 @@ namespace ModularServerRack.Simulation
             MsrContractOffer offer,
             string groupName,
             int vlanId,
-            out string reason)
+            out string reason,
+            long dedicatedFirewallRefId = 0L)
         {
             reason = string.Empty;
             if (offer == null)
@@ -515,6 +644,62 @@ namespace ModularServerRack.Simulation
             {
                 reason = $"Cluster '{cleanGroup}' is dedicated to R&D Labs (contracts excluded)";
                 return false;
+            }
+
+            // Soft Starter Chassis Cap: T1 Shared contracts work forever on 1U Starter Network Chassis;
+            // new T2–T4 or VIP Dedicated-Firewall contracts require enterprise networking appliances.
+            if (offer.Tier >= 2 || offer.RequiresDedicatedFirewall)
+            {
+                bool hasStarter = false;
+                bool hasEnterprise = false;
+                for (int r = 0; r < snap.Racks.Count; r++)
+                {
+                    var units = snap.Racks[r].Units;
+                    for (int u = 0; u < units.Count; u++)
+                    {
+                        MsrUnitKind k = units[u].Kind;
+                        if (k == MsrUnitKind.Network1U) hasStarter = true;
+                        else if (k == MsrUnitKind.AccessSwitch1U || k == MsrUnitKind.CoreSwitch2U ||
+                                 k == MsrUnitKind.WanRouter1U || k == MsrUnitKind.FirewallAppliance1U)
+                        {
+                            hasEnterprise = true;
+                        }
+                    }
+                }
+                if (hasStarter && !hasEnterprise)
+                {
+                    reason = offer.RequiresDedicatedFirewall
+                        ? "VIP / Dedicated contracts require enterprise networking (1U Access Switch, WAN Router & Dedicated 1U Firewall Appliance)"
+                        : "1U Starter Network Chassis supports T1 Shared contracts only — deploy enterprise Access/WAN/Firewall appliances for T2–T4";
+                    return false;
+                }
+            }
+
+            // Dedicated Firewall exclusivity + site ownership check when a specific 1U Firewall Appliance is selected
+            if (dedicatedFirewallRefId != 0L)
+            {
+                if (!IsFirewallOnSnapshot(snap, dedicatedFirewallRefId))
+                {
+                    reason = "Selected Dedicated 1U Firewall Appliance does not belong to the target site";
+                    return false;
+                }
+                if (MsrFirewallEndpoints.FindActive(dedicatedFirewallRefId) is MsrFirewallAppliance app)
+                {
+                    if (!app.IsDedicated)
+                    {
+                        reason = $"'{app.FirewallDisplayName}' is in Shared mode — switch it to Dedicated Enclave mode first";
+                        return false;
+                    }
+                    if (app.BoundContractId > 0)
+                    {
+                        MsrActiveContract bound = MsrHypervisorContext.FindActiveContract(app.BoundContractId);
+                        if (bound != null && bound.Phase != MsrContractPhase.Completed && bound.Phase != MsrContractPhase.Failed)
+                        {
+                            reason = $"Dedicated Firewall '{app.FirewallDisplayName}' is already bound to '{bound.Title}'";
+                            return false;
+                        }
+                    }
+                }
             }
 
             MsrActiveContract existingDed = FindDedicatedContractForGroup(snap, cleanGroup);
@@ -573,7 +758,8 @@ namespace ModularServerRack.Simulation
             int vlanId = 1,
             bool autoCreateIsolatedVlan = false,
             bool contractHasExternalWan = false,
-            int vlanExcludeContractId = 0)
+            int vlanExcludeContractId = 0,
+            long dedicatedFirewallRefId = 0L)
         {
             reason = string.Empty;
             if (snap == null)
@@ -658,32 +844,37 @@ namespace ModularServerRack.Simulation
                 return false;
             }
 
-            if (reqBlackBoxL2 && snap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox)
+            ResolveEffectiveFirewallCompliance(
+                snap, dedicatedFirewallRefId,
+                out bool effHasFw, out bool effFwOnline, out bool effHasPin, out bool effWireless,
+                out bool effHardenedL2, out bool effBridgedBroken, out string effFwLabel);
+
+            if (reqBlackBoxL2 && !effHardenedL2)
             {
-                if (snap.IsBridgedAirGapBroken)
+                if (effBridgedBroken)
                     reason = "Air-gap broken (bridged wireless/unsecured firewall)";
-                else if (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
-                    reason = "Install & power a Firewall Module, then set PIN ON + Wireless OFF (MSR-VE -> Network & SDN)";
-                else if (!snap.HasPin && snap.WirelessEnabled)
-                    reason = "MSR-VE -> Network & SDN: enable PIN + turn Wireless OFF on Firewall";
-                else if (!snap.HasPin)
-                    reason = "MSR-VE -> Network & SDN: enable PIN on Firewall";
+                else if (!effHasFw || !effFwOnline)
+                    reason = $"Install & power a {effFwLabel}, then set PIN ON + Wireless OFF (MSR-VE -> Network & SDN)";
+                else if (!effHasPin && effWireless)
+                    reason = $"MSR-VE -> Network & SDN: enable PIN + turn Wireless OFF on {effFwLabel}";
+                else if (!effHasPin)
+                    reason = $"MSR-VE -> Network & SDN: enable PIN on {effFwLabel}";
                 else
-                    reason = "MSR-VE -> Network & SDN: turn Wireless OFF on Firewall";
+                    reason = $"MSR-VE -> Network & SDN: turn Wireless OFF on {effFwLabel}";
                 return false;
             }
 
-            if (reqPinFirewall && !(snap.HasFirewall && snap.HasPin && snap.PrimaryFirewallRackOnline))
+            if (reqPinFirewall && !(effHasFw && effHasPin && effFwOnline))
             {
-                reason = (!snap.HasFirewall || !snap.PrimaryFirewallRackOnline)
-                    ? "Install & power a Firewall Module, then enable PIN (MSR-VE -> Network & SDN)"
-                    : "MSR-VE -> Network & SDN: enable PIN on Firewall";
+                reason = (!effHasFw || !effFwOnline)
+                    ? $"Install & power a {effFwLabel}, then enable PIN (MSR-VE -> Network & SDN)"
+                    : $"MSR-VE -> Network & SDN: enable PIN on all online {effFwLabel}s";
                 return false;
             }
 
             bool usesWan = addWanGbps > 0.01f || requireWanForDownload || contractHasExternalWan;
             int effVlanExclude = vlanExcludeContractId > 0 ? vlanExcludeContractId : excludeContractId;
-            if (!CanContractUseVlan(snap, grp.GroupName, vlanId, autoCreateIsolatedVlan, reqPinFirewall, reqBlackBoxL2, isDedicatedGroup, usesWan, effVlanExclude, out reason))
+            if (!CanContractUseVlan(snap, grp.GroupName, vlanId, autoCreateIsolatedVlan, reqPinFirewall, reqBlackBoxL2, isDedicatedGroup, usesWan, effVlanExclude, out reason, dedicatedFirewallRefId))
                 return false;
 
             MsrGroupAllocation used = ComputeGroupAllocation(snap, grp.GroupName, excludeContractId);
@@ -903,6 +1094,7 @@ namespace ModularServerRack.Simulation
                 return true;
             }
 
+            long effectiveDstDedFwId = crossSite ? 0L : contract.DedicatedFirewallRefId;
             if (crossSite)
             {
                 if (!MsrSiteTunnelService.FindTunnelBetweenSnapshots(srcSnap, dstSnap, out _, out MsrTunnelStatus tStatus, out string tNote))
@@ -919,6 +1111,16 @@ namespace ModularServerRack.Simulation
                 {
                     reason = "Black-Box L2 migration requires Hardened L2 <-> L2 tunnel (PIN ON + Wireless OFF on both sites)";
                     return false;
+                }
+                if (contract.RequiresDedicatedFirewall || contract.DedicatedFirewallRefId != 0L)
+                {
+                    effectiveDstDedFwId = FindIdleDedicatedFirewallOnSnapshot(
+                        dstSnap, contract.RequiresBlackBoxL2, contract.RequiresPinFirewall, contract.ContractId);
+                    if (contract.RequiresDedicatedFirewall && effectiveDstDedFwId == 0L)
+                    {
+                        reason = "Destination site requires an online idle Dedicated 1U Firewall Appliance";
+                        return false;
+                    }
                 }
             }
 
@@ -943,7 +1145,8 @@ namespace ModularServerRack.Simulation
                 contract.IsDedicatedGroup, contract.MinGroupComputeHosts, contract.MinGroupCpuCores, contract.MinGroupRamGb,
                 contract.MinGroupGpuCores, contract.MinGroupGpuVramGb, contract.MinGroupStorageTb, contract.MinGroupStorageIoGbps,
                 contract.MaxGroupOvercommitRatio, contract.DiurnalProfile, destVlanId, autoCreateIsolatedVlan,
-                contractHasExternalWan: contract.TotalWanGbps > 0.01f || contract.UploadResultGb > 0.01f);
+                contractHasExternalWan: contract.TotalWanGbps > 0.01f || contract.UploadResultGb > 0.01f,
+                dedicatedFirewallRefId: effectiveDstDedFwId);
         }
 
         public static bool CanApproveChangeOrder(MsrNetworkSnapshot snap, MsrActiveContract contract, out string reason)
@@ -982,7 +1185,8 @@ namespace ModularServerRack.Simulation
                 incomingDiurnalProfile: contract.DiurnalProfile,
                 vlanId: contract.VlanId,
                 contractHasExternalWan: contract.TotalWanGbps > 0.01f || addVms > 0,
-                vlanExcludeContractId: contract.ContractId);
+                vlanExcludeContractId: contract.ContractId,
+                dedicatedFirewallRefId: contract.DedicatedFirewallRefId);
         }
     }
 }

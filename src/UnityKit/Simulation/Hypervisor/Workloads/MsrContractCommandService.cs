@@ -44,7 +44,8 @@ namespace ModularServerRack.Simulation
             Dictionary<int, long> initialVmHosts,
             Dictionary<int, bool> initialVmPins,
             out string feedback,
-            string preferredPoolName = null)
+            string preferredPoolName = null,
+            long dedicatedFirewallRefId = 0L)
         {
             EnsureOffersPopulated();
             MsrContractOffer offer = null;
@@ -91,10 +92,18 @@ namespace ModularServerRack.Simulation
             }
 
             string cleanGroup = MsrServerGroups.SanitizeGroupName(groupName);
-            if (!MsrGroupAdmissionService.CanAcceptOfferStructural(snap, offer, cleanGroup, vlanId, out string reason))
+            if (!MsrGroupAdmissionService.CanAcceptOfferStructural(snap, offer, cleanGroup, vlanId, out string reason, dedicatedFirewallRefId))
             {
                 feedback = reason;
                 return false;
+            }
+
+            // If offer requires a Dedicated Firewall and caller didn't pick one explicitly,
+            // auto-bind the first idle online Dedicated 1U Firewall Appliance on this site if available.
+            long boundDedicatedFwId = dedicatedFirewallRefId;
+            if (boundDedicatedFwId == 0L && offer.RequiresDedicatedFirewall && snap != null)
+            {
+                boundDedicatedFwId = FindFirstIdleDedicatedFirewallOnSite(snap, offer.RequiresBlackBoxL2);
             }
 
             long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
@@ -161,6 +170,8 @@ namespace ModularServerRack.Simulation
                 MigratingToScopeId = 0L,
                 MigratingToVlanId = 1,
                 AnchorRackRefId = anchorRackId,
+                DedicatedFirewallRefId = boundDedicatedFwId,
+                IsLegacyNetworkGrace = false,
                 AutoApproveScaling = false,
                 MinVms = offer.MinVms,
                 MaxVms = offer.MaxVms,
@@ -223,6 +234,11 @@ namespace ModularServerRack.Simulation
             }
 
             MsrHypervisorContext.ActiveContracts.Add(active);
+            if (boundDedicatedFwId != 0L &&
+                MsrFirewallEndpoints.FindActive(boundDedicatedFwId) is MsrFirewallAppliance boundFwApp)
+            {
+                boundFwApp.SetDedicatedMode(isDedicated: true, boundContractId: active.ContractId);
+            }
             MsrStorageVolumeScheduler.BindContractExtentsFromSnapshotGroup(
                 active,
                 MsrHypervisorContext.GetNetworkScopeId(snap),
@@ -245,6 +261,27 @@ namespace ModularServerRack.Simulation
                 ? $"Started Qualification Trial '{active.Title}' on '{cleanGroup}' (VLAN {boundVlanId}) — downloading {active.TransferTotalGb:F1} GB..."
                 : $"Accepted '{active.Title}' onto '{cleanGroup}' (VLAN {boundVlanId}) — downloading {active.TransferTotalGb:F1} GB...";
             return true;
+        }
+
+        private static long FindFirstIdleDedicatedFirewallOnSite(MsrNetworkSnapshot snap, bool preferHardenedL2)
+        {
+            if (snap == null) return 0L;
+            long fallbackId = 0L;
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                var units = snap.Racks[r].Units;
+                for (int u = 0; u < units.Count; u++)
+                {
+                    if (!(units[u].UnitRef is MsrFirewallAppliance fw) || fw.IsBeingDestroyed) continue;
+                    if (!fw.IsDedicated || fw.BoundContractId > 0) continue;
+                    if (!fw.IsFirewallOnline(out _)) continue;
+                    if (!preferHardenedL2 || (fw.HasPin && !fw.WirelessEnabled))
+                        return fw.ReferenceId;
+                    if (fallbackId == 0L)
+                        fallbackId = fw.ReferenceId;
+                }
+            }
+            return fallbackId;
         }
 
         public static bool StartContractMigration(MsrNetworkSnapshot snap, int contractId, string destGroup, out string feedback)
@@ -778,6 +815,7 @@ namespace ModularServerRack.Simulation
                     {
                         MsrContractBillingService.ApplyContractBreachPenalty(
                             c, 1.0f, $"Corrupted by reckless live-pull of '{cleanHost}'", out _, out _, out _, out _);
+                        MsrHypervisorEngine.ReleaseDedicatedFirewallForContract(c);
                         MsrHypervisorContext.ActiveContracts.RemoveAt(ci);
                     }
                     else
@@ -1330,6 +1368,7 @@ namespace ModularServerRack.Simulation
                     {
                         c.VolumeExtents.Clear();
                         c.MigrationDestExtents.Clear();
+                        MsrHypervisorEngine.ReleaseDedicatedFirewallForContract(c);
                         MsrHypervisorContext.ActiveContracts.RemoveAt(i);
                         MsrContractBillingService.RecordHistory(c, succeeded: false, repDelta: 0, "Qualification Trial aborted (retry anytime)");
                         MsrHypervisorContext.StateRevision++;
@@ -1380,6 +1419,7 @@ namespace ModularServerRack.Simulation
 
                     c.VolumeExtents.Clear();
                     c.MigrationDestExtents.Clear();
+                    MsrHypervisorEngine.ReleaseDedicatedFirewallForContract(c);
                     MsrHypervisorContext.ActiveContracts.RemoveAt(i);
 
                     bool forcedActiveSla = c.Phase == MsrContractPhase.Terminating ||

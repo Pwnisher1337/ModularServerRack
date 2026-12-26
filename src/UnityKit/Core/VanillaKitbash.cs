@@ -20,8 +20,15 @@ namespace ModularServerRack
     public static class VanillaKitbash
     {
         private const int ThumbnailLayer = 31;
-        private const int ThumbnailResolution = 512;
+        private const int ThumbnailResolution = 256;
         private static readonly Vector3 OffWorldStudioPos = new Vector3(1150f, 1150f, 1150f);
+
+        private static GameObject _batchStudioRoot;
+        private static Camera _batchThumbCam;
+        private static RenderTexture _batchThumbRt;
+        private static MaterialPropertyBlock _batchThumbMpb;
+        private static RenderTexture _batchPrevActiveRt;
+        private static bool _thumbnailBatchActive;
 
         public const int PaletteTexWidth = 32;
         public const int LedAtlasWidth = 4;
@@ -629,7 +636,60 @@ namespace ModularServerRack
         }
 
         /// <summary>
-        /// Renders a clean 512x512 off-world 3D RenderTexture thumbnail directly from any procedural prefab.
+        /// Opens a reusable off-world thumbnail studio (1 Camera, 2 Lights, 1 RenderTexture, 1 MPB)
+        /// so bulk prefab registration avoids ~70 Camera/Light/RT create-and-destroy cycles.
+        /// Always pair with <see cref="EndThumbnailBatch"/> in a finally block.
+        /// </summary>
+        public static void BeginThumbnailBatch()
+        {
+            if (IsHeadless || _thumbnailBatchActive) return;
+
+            _batchPrevActiveRt = RenderTexture.active;
+            _batchStudioRoot = new GameObject("MSR_ThumbStudio_Batch");
+            _batchStudioRoot.transform.position = OffWorldStudioPos;
+            _batchStudioRoot.layer = ThumbnailLayer;
+
+            var camGo = new GameObject("ThumbCam");
+            camGo.transform.SetParent(_batchStudioRoot.transform, worldPositionStays: false);
+            _batchThumbCam = camGo.AddComponent<Camera>();
+            _batchThumbCam.clearFlags = CameraClearFlags.SolidColor;
+            _batchThumbCam.backgroundColor = new Color(0f, 0f, 0f, 0f);
+            _batchThumbCam.orthographic = true;
+            _batchThumbCam.cullingMask = 1 << ThumbnailLayer;
+            _batchThumbCam.allowHDR = false;
+            _batchThumbCam.allowMSAA = true;
+            _batchThumbCam.enabled = false;
+
+            AddLight(_batchStudioRoot.transform, "Key", new Vector3(36f, 32f, 0f), new Color(1.00f, 0.99f, 0.96f), 1.35f);
+            AddLight(_batchStudioRoot.transform, "Fill", new Vector3(18f, -55f, 0f), new Color(0.74f, 0.85f, 1.00f), 0.60f);
+
+            _batchThumbRt = RenderTexture.GetTemporary(ThumbnailResolution, ThumbnailResolution, 24, RenderTextureFormat.ARGB32);
+            _batchThumbRt.antiAliasing = 4;
+            _batchThumbCam.targetTexture = _batchThumbRt;
+            _batchThumbMpb = new MaterialPropertyBlock();
+            _thumbnailBatchActive = true;
+        }
+
+        public static void EndThumbnailBatch()
+        {
+            if (!_thumbnailBatchActive) return;
+            _thumbnailBatchActive = false;
+
+            RenderTexture.active = _batchPrevActiveRt;
+            _batchPrevActiveRt = null;
+            if (_batchThumbCam != null) _batchThumbCam.targetTexture = null;
+            if (_batchThumbRt != null) RenderTexture.ReleaseTemporary(_batchThumbRt);
+            if (_batchStudioRoot != null) UnityEngine.Object.DestroyImmediate(_batchStudioRoot);
+
+            _batchThumbRt = null;
+            _batchThumbCam = null;
+            _batchStudioRoot = null;
+            _batchThumbMpb = null;
+        }
+
+        /// <summary>
+        /// Renders a crisp 256x256 (4x MSAA) off-world 3D RenderTexture thumbnail directly from any procedural prefab.
+        /// Reuses the active batch studio when called between <see cref="BeginThumbnailBatch"/> and <see cref="EndThumbnailBatch"/>.
         /// Safe on headless servers (returns a fallback 2D icon).
         /// </summary>
         public static Sprite RenderThumbnail(GameObject sourcePrefab, float yawDegrees = 32f, float pitchDegrees = 20f)
@@ -637,23 +697,23 @@ namespace ModularServerRack
             if (sourcePrefab == null || IsHeadless)
                 return CreateFallbackSprite(new Color(0.24f, 0.28f, 0.34f, 1f));
 
-            GameObject studioRoot = null;
-            RenderTexture rt = null;
-            RenderTexture prevActive = RenderTexture.active;
+            bool openedLocalBatch = false;
+            if (!_thumbnailBatchActive)
+            {
+                BeginThumbnailBatch();
+                openedLocalBatch = true;
+            }
 
+            GameObject host = null;
             try
             {
-                studioRoot = new GameObject("MSR_ThumbStudio");
-                studioRoot.transform.position = OffWorldStudioPos;
-                studioRoot.layer = ThumbnailLayer;
-
-                var host = new GameObject("Model");
-                host.transform.SetParent(studioRoot.transform, worldPositionStays: false);
+                host = new GameObject("Model");
+                host.transform.SetParent(_batchStudioRoot.transform, worldPositionStays: false);
                 host.layer = ThumbnailLayer;
 
                 Bounds combined = default;
                 bool hasBounds = false;
-                var mpb = new MaterialPropertyBlock();
+                MaterialPropertyBlock mpb = _batchThumbMpb ?? new MaterialPropertyBlock();
 
                 MeshFilter[] filters = sourcePrefab.GetComponentsInChildren<MeshFilter>(includeInactive: true);
                 for (int i = 0; i < filters.Length; i++)
@@ -740,31 +800,14 @@ namespace ModularServerRack
                 Quaternion orbit = Quaternion.Euler(pitchDegrees, yawDegrees, 0f);
                 Vector3 camDir = orbit * new Vector3(0f, 0f, -1f);
 
-                var camGo = new GameObject("ThumbCam");
-                camGo.transform.SetParent(studioRoot.transform, worldPositionStays: false);
-                camGo.transform.position = target + camDir * camDist;
-                camGo.transform.LookAt(target, Vector3.up);
+                _batchThumbCam.transform.position = target + camDir * camDist;
+                _batchThumbCam.transform.LookAt(target, Vector3.up);
+                _batchThumbCam.orthographicSize = radius * 0.88f;
+                _batchThumbCam.nearClipPlane = 0.05f;
+                _batchThumbCam.farClipPlane = camDist + radius * 4f;
+                _batchThumbCam.Render();
 
-                var cam = camGo.AddComponent<Camera>();
-                cam.clearFlags = CameraClearFlags.SolidColor;
-                cam.backgroundColor = new Color(0f, 0f, 0f, 0f);
-                cam.orthographic = true;
-                cam.orthographicSize = radius * 0.88f;
-                cam.nearClipPlane = 0.05f;
-                cam.farClipPlane = camDist + radius * 4f;
-                cam.cullingMask = 1 << ThumbnailLayer;
-                cam.allowHDR = false;
-                cam.allowMSAA = true;
-
-                AddLight(studioRoot.transform, "Key", new Vector3(36f, 32f, 0f), new Color(1.00f, 0.99f, 0.96f), 1.35f);
-                AddLight(studioRoot.transform, "Fill", new Vector3(18f, -55f, 0f), new Color(0.74f, 0.85f, 1.00f), 0.60f);
-
-                rt = RenderTexture.GetTemporary(ThumbnailResolution, ThumbnailResolution, 24, RenderTextureFormat.ARGB32);
-                rt.antiAliasing = 4;
-                cam.targetTexture = rt;
-                cam.Render();
-
-                RenderTexture.active = rt;
+                RenderTexture.active = _batchThumbRt;
                 var tex = new Texture2D(ThumbnailResolution, ThumbnailResolution, TextureFormat.RGBA32, mipChain: false)
                 {
                     name = "MSR_Thumb_" + sourcePrefab.name,
@@ -782,9 +825,8 @@ namespace ModularServerRack
             }
             finally
             {
-                RenderTexture.active = prevActive;
-                if (rt != null) RenderTexture.ReleaseTemporary(rt);
-                if (studioRoot != null) UnityEngine.Object.DestroyImmediate(studioRoot);
+                if (host != null) UnityEngine.Object.DestroyImmediate(host);
+                if (openedLocalBatch) EndThumbnailBatch();
             }
         }
 

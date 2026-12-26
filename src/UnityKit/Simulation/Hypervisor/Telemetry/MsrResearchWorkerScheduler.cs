@@ -280,7 +280,8 @@ namespace ModularServerRack.Simulation
         private static string ResolveSiteDisplayName(MsrNetworkBucket net)
         {
             if (net == null) return "Local Site";
-            string fwCustom = net.PrimaryFirewall != null ? net.PrimaryFirewall.MgmtNetworkId : null;
+            IMsrFirewallEndpoint primFw = net.PrimaryFirewallEndpoint ?? net.PrimaryFirewall;
+            string fwCustom = primFw != null ? primFw.MgmtNetworkId : null;
             MsrSiteNetworkConfig siteCfg = net.ScopeId > 0L ? MsrHypervisorContext.FindSiteNetworkConfig(net.ScopeId) : null;
             if (siteCfg != null)
                 return siteCfg.GetDisplayName(fwCustom);

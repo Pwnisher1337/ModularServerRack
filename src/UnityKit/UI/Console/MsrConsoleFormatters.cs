@@ -239,7 +239,7 @@ namespace ModularServerRack.UI
                 if (u.Kind == MsrUnitKind.BladeChassis4U) c += u.SeatedBladeCount;
                 else if (u.IsCompute) c++;
                 else if (u.Kind == MsrUnitKind.Storage2U) s++;
-                else if (u.Kind == MsrUnitKind.Network1U) n++;
+                else if (u.IsNetworkUnit) n++;
             }
             if (c == 0 && s == 0 && n == 0) return "Empty";
             return $"{c} Compute · {s} Storage · {n} Net";
@@ -280,6 +280,10 @@ namespace ModularServerRack.UI
                     return u.FirewallCount > 0
                         ? $"{u.LanCount} LAN · {u.WanCount} WAN · {u.FirewallCount} FW"
                         : $"{u.LanCount} LAN · {u.WanCount} WAN";
+                case MsrUnitKind.AccessSwitch1U: return $"{u.LanCount}/2 LAN";
+                case MsrUnitKind.CoreSwitch2U:   return $"{u.LanCount}/4 Trunk";
+                case MsrUnitKind.WanRouter1U:    return $"{u.WanCount}/2 WAN";
+                case MsrUnitKind.FirewallAppliance1U: return $"{u.FirewallCount}/2 FW";
                 case MsrUnitKind.Blanking1U: return "Blanking";
                 default: return "Unit";
             }
@@ -330,7 +334,8 @@ namespace ModularServerRack.UI
                     MsrWanSpec wan = MsrHardwareSpecs.GetWan(tier);
                     idleW = wan.IdleWatts; loadW = wan.LoadWatts; return;
                 case MsrComponentKind.FirewallModule:
-                    idleW = MsrHardwareSpecs.FirewallIdleWatts; loadW = MsrHardwareSpecs.FirewallLoadWatts; return;
+                    MsrFirewallSpec fw = MsrHardwareSpecs.GetFirewall(tier);
+                    idleW = fw.IdleWatts; loadW = fw.LoadWatts; return;
                 default:
                     idleW = 0f; loadW = 0f; return;
             }

@@ -346,7 +346,7 @@ namespace ModularServerRack
                     int span = Math.Max(1, unit.SpanUnits);
                     int slotKind = unit is MsrBlankingPlate ? UnityMeshBridge.RackShadowSlotBlanking
                                  : unit is MsrBladeChassis4U ? UnityMeshBridge.RackShadowSlotBladeRear
-                                 : (unit is MsrStorageServer || unit is MsrNetworkChassis) ? UnityMeshBridge.RackShadowSlotFrontBay
+                                 : (unit is MsrStorageServer || unit is MsrNetworkChassis || unit is MsrNetworkApplianceBase) ? UnityMeshBridge.RackShadowSlotFrontBay
                                  : UnityMeshBridge.RackShadowSlotClosed;
 
                     for (int k = 0; k < span; k++)

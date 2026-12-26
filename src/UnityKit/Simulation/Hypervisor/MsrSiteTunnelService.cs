@@ -67,21 +67,181 @@ namespace ModularServerRack.Simulation
             return null;
         }
 
+        public static IMsrFirewallEndpoint FindActiveEndpoint(long fwRefId)
+        {
+            return MsrFirewallEndpoints.FindActive(fwRefId);
+        }
+
+        private static readonly List<long> _scratchSiteFwIdsA = new List<long>(8);
+        private static readonly List<long> _scratchSiteFwIdsB = new List<long>(8);
+
+        public static void ComputeSiteFirewallLimits(MsrNetworkSnapshot snap, out int maxVlans, out int maxTunnels)
+        {
+            maxVlans = MsrSiteNetworkConfig.MaxVlansPerSite;
+            maxTunnels = 0;
+            if (snap == null) return;
+
+            if (snap.LiveEnterpriseFabric != null && snap.LiveEnterpriseFabric.Firewall.OnlineSharedFirewalls > 0)
+            {
+                maxVlans = Math.Min(MsrSiteNetworkConfig.MaxVlansPerSite, Math.Max(1, snap.LiveEnterpriseFabric.Firewall.SharedMaxVlans));
+                maxTunnels = Math.Max(1, snap.LiveEnterpriseFabric.Firewall.SharedMaxTunnels);
+                return;
+            }
+
+            int sumVlans = 0;
+            int sumTunnels = 0;
+            bool anyOnlineShared = false;
+            for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
+            {
+                MsrFirewallAppliance app = snap.InstalledFirewallAppliances[i];
+                if (app == null || app.IsBeingDestroyed || app.IsDedicated || !app.IsFirewallOnline(out _)) continue;
+                MsrUnitCapacity cap = MsrHardwareSpecs.ComputeUnitCapacity(app);
+                if (cap.FirewallCount > 0)
+                {
+                    anyOnlineShared = true;
+                    sumVlans += cap.FirewallMaxVlans;
+                    sumTunnels += cap.FirewallMaxTunnels;
+                }
+            }
+            for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+            {
+                MsrFirewallModuleItem fw = snap.InstalledFirewalls[i];
+                if (fw == null || fw.IsBeingDestroyed || !fw.IsFirewallOnline(out _)) continue;
+                anyOnlineShared = true;
+                MsrFirewallSpec sp = MsrHardwareSpecs.GetFirewall(fw.Tier);
+                sumVlans += sp.MaxVlans;
+                sumTunnels += sp.MaxTunnels;
+            }
+
+            if (anyOnlineShared)
+            {
+                maxVlans = Math.Min(MsrSiteNetworkConfig.MaxVlansPerSite, Math.Max(1, sumVlans));
+                maxTunnels = Math.Max(1, sumTunnels);
+            }
+        }
+
+        private static void CollectSharedFirewallIds(MsrNetworkSnapshot snap, List<long> outIds)
+        {
+            outIds.Clear();
+            if (snap == null) return;
+            for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
+            {
+                MsrFirewallAppliance app = snap.InstalledFirewallAppliances[i];
+                if (app != null && !app.IsBeingDestroyed && !app.IsDedicated && !outIds.Contains(app.ReferenceId))
+                    outIds.Add(app.ReferenceId);
+            }
+            for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+            {
+                MsrFirewallModuleItem fw = snap.InstalledFirewalls[i];
+                if (fw != null && !fw.IsBeingDestroyed && !outIds.Contains(fw.ReferenceId))
+                    outIds.Add(fw.ReferenceId);
+            }
+            IMsrFirewallEndpoint prim = snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall;
+            if (prim != null && !prim.IsDedicatedEnclave && !outIds.Contains(prim.FirewallRefId))
+                outIds.Add(prim.FirewallRefId);
+        }
+
+        private static void CollectSharedFirewallIds(MsrNetworkBucket bucket, List<long> outIds)
+        {
+            outIds.Clear();
+            if (bucket == null) return;
+            var fws = bucket.Fabric.Firewalls;
+            int cnt = bucket.Fabric.FirewallCount;
+            for (int i = 0; i < cnt; i++)
+            {
+                if (!fws[i].IsDedicated && fws[i].UnitRefId != 0L && !outIds.Contains(fws[i].UnitRefId))
+                    outIds.Add(fws[i].UnitRefId);
+            }
+            IMsrFirewallEndpoint prim = bucket.PrimaryFirewallEndpoint ?? bucket.PrimaryFirewall;
+            if (prim != null && !prim.IsDedicatedEnclave && !outIds.Contains(prim.FirewallRefId))
+                outIds.Add(prim.FirewallRefId);
+        }
+
+        private static MsrSiteTunnelRecord FindTunnelBetweenEndpointSets(
+            List<long> idsA, List<long> idsB, out long matchedA, out long matchedB)
+        {
+            matchedA = 0L;
+            matchedB = 0L;
+            if (idsA == null || idsB == null || idsA.Count == 0 || idsB.Count == 0) return null;
+            for (int i = 0; i < MsrHypervisorContext.SiteTunnels.Count; i++)
+            {
+                MsrSiteTunnelRecord rec = MsrHypervisorContext.SiteTunnels[i];
+                if (rec == null) continue;
+                if (idsA.Contains(rec.FirewallARefId) && idsB.Contains(rec.FirewallBRefId))
+                {
+                    matchedA = rec.FirewallARefId;
+                    matchedB = rec.FirewallBRefId;
+                    return rec;
+                }
+                if (idsA.Contains(rec.FirewallBRefId) && idsB.Contains(rec.FirewallARefId))
+                {
+                    matchedA = rec.FirewallBRefId;
+                    matchedB = rec.FirewallARefId;
+                    return rec;
+                }
+            }
+            return null;
+        }
+
+        public static int CountSiteTunnels(MsrNetworkSnapshot snap, List<long> excludePeerFwIds = null)
+        {
+            if (snap == null) return 0;
+            CollectSharedFirewallIds(snap, _scratchSiteFwIdsA);
+            if (_scratchSiteFwIdsA.Count == 0) return 0;
+            int count = 0;
+            for (int i = 0; i < MsrHypervisorContext.SiteTunnels.Count; i++)
+            {
+                MsrSiteTunnelRecord rec = MsrHypervisorContext.SiteTunnels[i];
+                if (rec == null) continue;
+                long peerId = 0L;
+                if (_scratchSiteFwIdsA.Contains(rec.FirewallARefId)) peerId = rec.FirewallBRefId;
+                else if (_scratchSiteFwIdsA.Contains(rec.FirewallBRefId)) peerId = rec.FirewallARefId;
+                else continue;
+                if (excludePeerFwIds != null && excludePeerFwIds.Contains(peerId))
+                    continue;
+                count++;
+            }
+            return count;
+        }
+
         public static bool CanPairTunnel(
-            MsrFirewallModuleItem localFw,
+            IMsrFirewallEndpoint localFw,
             bool localOnline,
             float localWanGbps,
-            MsrFirewallModuleItem remoteFw,
+            IMsrFirewallEndpoint remoteFw,
             bool remoteOnline,
             float remoteWanGbps,
             string enteredNetworkId,
             string enteredPin,
             out string reason)
         {
+            return CanPairTunnel(
+                localFw, localOnline, localWanGbps, remoteFw, remoteOnline, remoteWanGbps,
+                enteredNetworkId, enteredPin, localSnap: null, remoteSnap: null, out reason);
+        }
+
+        public static bool CanPairTunnel(
+            IMsrFirewallEndpoint localFw,
+            bool localOnline,
+            float localWanGbps,
+            IMsrFirewallEndpoint remoteFw,
+            bool remoteOnline,
+            float remoteWanGbps,
+            string enteredNetworkId,
+            string enteredPin,
+            MsrNetworkSnapshot localSnap,
+            MsrNetworkSnapshot remoteSnap,
+            out string reason)
+        {
             reason = string.Empty;
             if (localFw == null || !localOnline)
             {
-                reason = "Local site requires an installed, online Primary Firewall Module.";
+                reason = "Local site requires an installed, online Shared Firewall.";
+                return false;
+            }
+            if (localFw.IsDedicatedEnclave)
+            {
+                reason = "Dedicated Customer Enclave Firewalls cannot terminate site-wide WAN tunnels (use a Shared Firewall).";
                 return false;
             }
             if (!localFw.HasPin)
@@ -100,7 +260,12 @@ namespace ModularServerRack.Simulation
                 reason = "Remote Firewall is offline or unseated.";
                 return false;
             }
-            if (remoteFw.ReferenceId == localFw.ReferenceId)
+            if (remoteFw.IsDedicatedEnclave)
+            {
+                reason = "Remote Firewall is a Dedicated Customer Enclave (select a Shared Firewall).";
+                return false;
+            }
+            if (remoteFw.FirewallRefId == localFw.FirewallRefId)
             {
                 reason = "Cannot pair a Firewall with itself.";
                 return false;
@@ -135,14 +300,72 @@ namespace ModularServerRack.Simulation
                 reason = "Incorrect Access PIN for remote Firewall.";
                 return false;
             }
+
+            // Enforce Shared Firewall Max Tunnels limit on both endpoints when creating a new tunnel
+            if (FindTunnelForFirewalls(localFw.FirewallRefId, remoteFw.FirewallRefId) == null)
+            {
+                MsrNetworkSnapshot effLocal = localSnap ?? (localRack != null
+                    ? (localRack.DataCableNetwork != null
+                        ? MsrNetworkSnapshot.CaptureFromCableNetwork(localRack.DataCableNetwork)
+                        : MsrNetworkSnapshot.CaptureSingleRack(localRack))
+                    : null);
+                MsrNetworkSnapshot effRemote = remoteSnap ?? (remoteRack != null
+                    ? (remoteRack.DataCableNetwork != null
+                        ? MsrNetworkSnapshot.CaptureFromCableNetwork(remoteRack.DataCableNetwork)
+                        : MsrNetworkSnapshot.CaptureSingleRack(remoteRack))
+                    : null);
+
+                if (effLocal != null)
+                {
+                    CollectSharedFirewallIds(effRemote, _scratchSiteFwIdsB);
+                    bool alreadySitePaired = effRemote != null &&
+                        FindTunnelBetweenEndpointSets(
+                            CopyIds(effLocal), _scratchSiteFwIdsB, out _, out _) != null;
+                    if (!alreadySitePaired)
+                    {
+                        ComputeSiteFirewallLimits(effLocal, out _, out int localMaxTunnels);
+                        int localActiveTunnels = CountSiteTunnels(effLocal);
+                        if (localMaxTunnels > 0 && localActiveTunnels >= localMaxTunnels)
+                        {
+                            reason = $"Local Shared Firewall reached max {localMaxTunnels} tunnel(s) — upgrade Firewall tier or add a Shared HA Firewall.";
+                            return false;
+                        }
+                    }
+                }
+                if (effRemote != null)
+                {
+                    CollectSharedFirewallIds(effLocal, _scratchSiteFwIdsB);
+                    bool alreadySitePaired = effLocal != null &&
+                        FindTunnelBetweenEndpointSets(
+                            CopyIds(effRemote), _scratchSiteFwIdsB, out _, out _) != null;
+                    if (!alreadySitePaired)
+                    {
+                        ComputeSiteFirewallLimits(effRemote, out _, out int remoteMaxTunnels);
+                        int remoteActiveTunnels = CountSiteTunnels(effRemote);
+                        if (remoteMaxTunnels > 0 && remoteActiveTunnels >= remoteMaxTunnels)
+                        {
+                            reason = $"Remote Shared Firewall reached max {remoteMaxTunnels} tunnel(s) — upgrade remote Firewall tier or add a Shared HA Firewall.";
+                            return false;
+                        }
+                    }
+                }
+            }
+
             return true;
         }
 
+        private static List<long> CopyIds(MsrNetworkSnapshot snap)
+        {
+            var list = new List<long>(4);
+            CollectSharedFirewallIds(snap, list);
+            return list;
+        }
+
         public static bool TryPairTunnel(
-            MsrFirewallModuleItem localFw,
+            IMsrFirewallEndpoint localFw,
             bool localOnline,
             float localWanGbps,
-            MsrFirewallModuleItem remoteFw,
+            IMsrFirewallEndpoint remoteFw,
             bool remoteOnline,
             float remoteWanGbps,
             string enteredNetworkId,
@@ -155,10 +378,10 @@ namespace ModularServerRack.Simulation
                 return false;
             }
 
-            long minId = localFw.ReferenceId < remoteFw.ReferenceId ? localFw.ReferenceId : remoteFw.ReferenceId;
-            long maxId = localFw.ReferenceId < remoteFw.ReferenceId ? remoteFw.ReferenceId : localFw.ReferenceId;
-            int minEpoch = localFw.ReferenceId < remoteFw.ReferenceId ? localFw.AuthEpoch : remoteFw.AuthEpoch;
-            int maxEpoch = localFw.ReferenceId < remoteFw.ReferenceId ? remoteFw.AuthEpoch : localFw.AuthEpoch;
+            long minId = localFw.FirewallRefId < remoteFw.FirewallRefId ? localFw.FirewallRefId : remoteFw.FirewallRefId;
+            long maxId = localFw.FirewallRefId < remoteFw.FirewallRefId ? remoteFw.FirewallRefId : localFw.FirewallRefId;
+            int minEpoch = localFw.FirewallRefId < remoteFw.FirewallRefId ? localFw.AuthEpoch : remoteFw.AuthEpoch;
+            int maxEpoch = localFw.FirewallRefId < remoteFw.FirewallRefId ? remoteFw.AuthEpoch : localFw.AuthEpoch;
 
             MsrSiteTunnelRecord existing = FindTunnelForFirewalls(minId, maxId);
             if (existing != null)
@@ -206,30 +429,38 @@ namespace ModularServerRack.Simulation
 
         public static void EvaluateTunnel(
             MsrSiteTunnelRecord rec,
-            MsrFirewallModuleItem fwLocal,
+            IMsrFirewallEndpoint fwLocal,
             bool localOnline,
             MsrSecurityLevel localSec,
             bool localBridgedBroken,
             float localWanGbps,
-            MsrFirewallModuleItem fwPeer,
+            IMsrFirewallEndpoint fwPeer,
             bool peerOnline,
             MsrSecurityLevel peerSec,
             bool peerBridgedBroken,
             float peerWanGbps,
             out MsrTunnelStatus status,
-            out string note)
+            out string note,
+            long recordedLocalFwId = 0L,
+            long recordedPeerFwId = 0L)
         {
-            if (rec == null || fwLocal == null || fwPeer == null || !localOnline || !peerOnline || !fwLocal.HasPin || !fwPeer.HasPin)
+            if (rec == null || fwLocal == null || fwPeer == null || !localOnline || !peerOnline || !fwLocal.HasPin || !fwPeer.HasPin ||
+                fwLocal.IsDedicatedEnclave || fwPeer.IsDedicatedEnclave)
             {
                 status = MsrTunnelStatus.PausedFirewallOrWanDown;
-                note = "Paused — Firewall offline or missing PIN";
+                note = "Paused — Shared Firewall offline or missing PIN";
                 return;
             }
 
-            bool localIsA = rec.FirewallARefId == fwLocal.ReferenceId;
+            long checkLocalId = recordedLocalFwId != 0L ? recordedLocalFwId : fwLocal.FirewallRefId;
+            long checkPeerId = recordedPeerFwId != 0L ? recordedPeerFwId : fwPeer.FirewallRefId;
+            bool localIsA = rec.FirewallARefId == checkLocalId;
             int expectedLocalEpoch = localIsA ? rec.EpochA : rec.EpochB;
             int expectedPeerEpoch = localIsA ? rec.EpochB : rec.EpochA;
-            if (fwLocal.AuthEpoch != expectedLocalEpoch || fwPeer.AuthEpoch != expectedPeerEpoch)
+
+            IMsrFirewallEndpoint epochLocalEp = (checkLocalId != fwLocal.FirewallRefId ? FindActiveEndpoint(checkLocalId) : null) ?? fwLocal;
+            IMsrFirewallEndpoint epochPeerEp = (checkPeerId != fwPeer.FirewallRefId ? FindActiveEndpoint(checkPeerId) : null) ?? fwPeer;
+            if (epochLocalEp.AuthEpoch != expectedLocalEpoch || epochPeerEp.AuthEpoch != expectedPeerEpoch)
             {
                 status = MsrTunnelStatus.InvalidatedAuthEpoch;
                 note = "Invalidated — Auth PIN/Token changed since pairing";
@@ -295,13 +526,17 @@ namespace ModularServerRack.Simulation
                 note = "Tunnel site unreachable or offline";
                 return false;
             }
-            if (srcBucket.PrimaryFirewall == null || dstBucket.PrimaryFirewall == null)
+            IMsrFirewallEndpoint srcFw = srcBucket.PrimaryFirewallEndpoint ?? srcBucket.PrimaryFirewall;
+            IMsrFirewallEndpoint dstFw = dstBucket.PrimaryFirewallEndpoint ?? dstBucket.PrimaryFirewall;
+            if (srcFw == null || dstFw == null)
             {
                 note = "Missing Primary Firewall on paired site";
                 return false;
             }
 
-            record = FindTunnelForFirewalls(srcBucket.PrimaryFirewall.ReferenceId, dstBucket.PrimaryFirewall.ReferenceId);
+            CollectSharedFirewallIds(srcBucket, _scratchSiteFwIdsA);
+            CollectSharedFirewallIds(dstBucket, _scratchSiteFwIdsB);
+            record = FindTunnelBetweenEndpointSets(_scratchSiteFwIdsA, _scratchSiteFwIdsB, out long recSrcId, out long recDstId);
             if (record == null)
             {
                 note = "No Firewall tunnel paired between these sites";
@@ -310,9 +545,9 @@ namespace ModularServerRack.Simulation
 
             EvaluateTunnel(
                 record,
-                srcBucket.PrimaryFirewall, srcBucket.PrimaryFirewallOnline, srcBucket.SecurityLevel, srcBucket.IsBridgedAirGapBroken, srcBucket.TotalWanBandwidthGbps,
-                dstBucket.PrimaryFirewall, dstBucket.PrimaryFirewallOnline, dstBucket.SecurityLevel, dstBucket.IsBridgedAirGapBroken, dstBucket.TotalWanBandwidthGbps,
-                out status, out note);
+                srcFw, srcBucket.PrimaryFirewallOnline, srcBucket.SecurityLevel, srcBucket.IsBridgedAirGapBroken, srcBucket.TotalWanBandwidthGbps,
+                dstFw, dstBucket.PrimaryFirewallOnline, dstBucket.SecurityLevel, dstBucket.IsBridgedAirGapBroken, dstBucket.TotalWanBandwidthGbps,
+                out status, out note, recSrcId, recDstId);
             return true;
         }
 
@@ -327,17 +562,21 @@ namespace ModularServerRack.Simulation
             status = MsrTunnelStatus.PausedFirewallOrWanDown;
             note = "No Firewall tunnel paired";
 
-            if (srcSnap?.PrimaryFirewall == null || dstSnap?.PrimaryFirewall == null)
+            IMsrFirewallEndpoint srcFw = srcSnap?.PrimaryFirewallEndpoint ?? srcSnap?.PrimaryFirewall;
+            IMsrFirewallEndpoint dstFw = dstSnap?.PrimaryFirewallEndpoint ?? dstSnap?.PrimaryFirewall;
+            if (srcFw == null || dstFw == null)
                 return false;
 
-            record = FindTunnelForFirewalls(srcSnap.PrimaryFirewall.ReferenceId, dstSnap.PrimaryFirewall.ReferenceId);
+            CollectSharedFirewallIds(srcSnap, _scratchSiteFwIdsA);
+            CollectSharedFirewallIds(dstSnap, _scratchSiteFwIdsB);
+            record = FindTunnelBetweenEndpointSets(_scratchSiteFwIdsA, _scratchSiteFwIdsB, out long recSrcId, out long recDstId);
             if (record == null) return false;
 
             EvaluateTunnel(
                 record,
-                srcSnap.PrimaryFirewall, srcSnap.PrimaryFirewallRackOnline, srcSnap.SecurityLevel, srcSnap.IsBridgedAirGapBroken, srcSnap.TotalWanBandwidthGbps,
-                dstSnap.PrimaryFirewall, dstSnap.PrimaryFirewallRackOnline, dstSnap.SecurityLevel, dstSnap.IsBridgedAirGapBroken, dstSnap.TotalWanBandwidthGbps,
-                out status, out note);
+                srcFw, srcSnap.PrimaryFirewallRackOnline, srcSnap.SecurityLevel, srcSnap.IsBridgedAirGapBroken, srcSnap.TotalWanBandwidthGbps,
+                dstFw, dstSnap.PrimaryFirewallRackOnline, dstSnap.SecurityLevel, dstSnap.IsBridgedAirGapBroken, dstSnap.TotalWanBandwidthGbps,
+                out status, out note, recSrcId, recDstId);
             return true;
         }
 
@@ -347,30 +586,16 @@ namespace ModularServerRack.Simulation
         public static bool IsScopeReachableViaUpTunnel(long localFwRefId, long targetScopeId)
         {
             if (localFwRefId == 0L || targetScopeId == 0L) return false;
-            MsrFirewallModuleItem localFw = FindActiveFirewall(localFwRefId);
-            if (localFw == null || !localFw.IsSeatedInOnlineRack(out MsrRack12U localRack)) return false;
+            IMsrFirewallEndpoint localFw = FindActiveEndpoint(localFwRefId);
+            if (localFw == null || !localFw.IsFirewallOnline(out MsrRack12U localRack) || localRack == null) return false;
 
-            for (int i = 0; i < MsrHypervisorContext.SiteTunnels.Count; i++)
-            {
-                MsrSiteTunnelRecord rec = MsrHypervisorContext.SiteTunnels[i];
-                if (rec == null || !rec.Involves(localFwRefId)) continue;
-                long peerFwId = rec.GetPeerRefId(localFwRefId);
-                MsrFirewallModuleItem peerFw = FindActiveFirewall(peerFwId);
-                if (peerFw == null || !peerFw.IsSeatedInOnlineRack(out MsrRack12U peerRack)) continue;
+            MsrNetworkSnapshot localSnap = localRack.DataCableNetwork != null
+                ? MsrNetworkSnapshot.CaptureFromCableNetwork(localRack.DataCableNetwork)
+                : MsrNetworkSnapshot.CaptureSingleRack(localRack);
+            MsrNetworkSnapshot targetSnap = CaptureSnapshotForScope(targetScopeId);
+            if (localSnap == null || targetSnap == null) return false;
 
-                long peerScope = MsrHypervisorContext.GetNetworkScopeId(peerRack.DataCableNetwork, peerRack);
-                if (peerScope != targetScopeId) continue;
-
-                MsrNetworkSnapshot localSnap = MsrNetworkSnapshot.CaptureFromCableNetwork(localRack.DataCableNetwork);
-                MsrNetworkSnapshot peerSnap = MsrNetworkSnapshot.CaptureFromCableNetwork(peerRack.DataCableNetwork);
-                EvaluateTunnel(
-                    rec,
-                    localSnap.PrimaryFirewall, localSnap.PrimaryFirewallRackOnline, localSnap.SecurityLevel, localSnap.IsBridgedAirGapBroken, localSnap.TotalWanBandwidthGbps,
-                    peerSnap.PrimaryFirewall, peerSnap.PrimaryFirewallRackOnline, peerSnap.SecurityLevel, peerSnap.IsBridgedAirGapBroken, peerSnap.TotalWanBandwidthGbps,
-                    out MsrTunnelStatus st, out _);
-                return IsTunnelUp(st);
-            }
-            return false;
+            return FindTunnelBetweenSnapshots(localSnap, targetSnap, out _, out MsrTunnelStatus st, out _) && IsTunnelUp(st);
         }
 
         private static readonly List<string> _scratchScopeClusters = new List<string>(16);
@@ -415,39 +640,61 @@ namespace ModularServerRack.Simulation
 
             CableNetwork localNet = localSnap != null ? localSnap.SourceCableNetwork : null;
             long localScope = localSnap != null ? localSnap.ScopeId : 0L;
-            long localPrimaryFwId = localSnap?.PrimaryFirewall != null ? localSnap.PrimaryFirewall.ReferenceId : 0L;
+            IMsrFirewallEndpoint localPrimaryEp = localSnap?.PrimaryFirewallEndpoint ?? localSnap?.PrimaryFirewall;
+            long localPrimaryFwId = localPrimaryEp != null ? localPrimaryEp.FirewallRefId : 0L;
 
-            foreach (MsrFirewallModuleItem fw in MsrFirewallModuleItem.ActiveModules)
+            void TryAddDiscoverable(IMsrFirewallEndpoint ep)
             {
-                if (fw == null || fw.IsBeingDestroyed || fw.HideNetworkId) continue;
-                MsrRack12U fwRack = fw.GetParentRack();
-                if (fwRack == null || fwRack.IsBeingDestroyed) continue;
-                if (localNet != null && fwRack.DataCableNetwork == localNet) continue;
+                if (ep == null || ep.IsEndpointDestroyed || ep.HideNetworkId || ep.IsDedicatedEnclave) return;
+                MsrRack12U fwRack = ep.GetParentRack();
+                if (fwRack == null || fwRack.IsBeingDestroyed) return;
+                if (localNet != null && fwRack.DataCableNetwork == localNet) return;
 
                 long peerScope = MsrHypervisorContext.GetNetworkScopeId(fwRack.DataCableNetwork, fwRack);
-                if (peerScope == 0L || peerScope == localScope) continue;
+                if (peerScope == 0L || peerScope == localScope) return;
 
                 MsrNetworkSnapshot peerSnap = fwRack.DataCableNetwork != null
-                    ? MsrNetworkSnapshot.CaptureFromCableNetwork(fwRack.DataCableNetwork, fw.MgmtNetworkId)
+                    ? MsrNetworkSnapshot.CaptureFromCableNetwork(fwRack.DataCableNetwork, ep.MgmtNetworkId)
                     : MsrNetworkSnapshot.CaptureSingleRack(fwRack);
 
-                // Only list the primary Firewall of each remote Data Cable network cleanly
-                if (peerSnap.PrimaryFirewall != null && peerSnap.PrimaryFirewall.ReferenceId != fw.ReferenceId)
-                    continue;
+                IMsrFirewallEndpoint peerPrimary = peerSnap.PrimaryFirewallEndpoint ?? peerSnap.PrimaryFirewall;
+                if (peerPrimary == null || peerPrimary.FirewallRefId != ep.FirewallRefId)
+                    return;
+
+                for (int k = 0; k < outList.Count; k++)
+                    if (outList[k].FirewallRefId == ep.FirewallRefId) return;
+
+                bool alreadyPaired = false;
+                if (localSnap != null)
+                {
+                    CollectSharedFirewallIds(localSnap, _scratchSiteFwIdsA);
+                    CollectSharedFirewallIds(peerSnap, _scratchSiteFwIdsB);
+                    alreadyPaired = FindTunnelBetweenEndpointSets(_scratchSiteFwIdsA, _scratchSiteFwIdsB, out _, out _) != null;
+                }
 
                 outList.Add(new MsrDiscoverableFirewallInfo
                 {
-                    FirewallRefId = fw.ReferenceId,
+                    FirewallRefId = ep.FirewallRefId,
                     ScopeId = peerSnap.ScopeId,
-                    NetworkId = string.IsNullOrWhiteSpace(fw.MgmtNetworkId) ? MsrFirewallModuleItem.DefaultNetworkId : fw.MgmtNetworkId,
-                    DisplayName = fw.DisplayName,
-                    Online = fw.IsSeatedInOnlineRack(out _),
-                    HasPin = fw.HasPin,
-                    WirelessEnabled = fw.WirelessEnabled,
+                    NetworkId = string.IsNullOrWhiteSpace(ep.MgmtNetworkId) ? MsrFirewallModuleItem.DefaultNetworkId : ep.MgmtNetworkId,
+                    DisplayName = ep.FirewallDisplayName,
+                    Online = ep.IsFirewallOnline(out _),
+                    HasPin = ep.HasPin,
+                    WirelessEnabled = ep.WirelessEnabled,
                     WanBandwidthGbps = peerSnap.TotalWanBandwidthGbps,
                     SecurityLevel = peerSnap.SecurityLevel,
-                    IsAlreadyPaired = localPrimaryFwId != 0L && FindTunnelForFirewalls(localPrimaryFwId, fw.ReferenceId) != null
+                    IsAlreadyPaired = alreadyPaired
                 });
+            }
+
+            foreach (MsrFirewallAppliance app in MsrFirewallAppliance.ActiveAppliances)
+                TryAddDiscoverable(app);
+            foreach (MsrFirewallModuleItem fw in MsrFirewallModuleItem.ActiveModules)
+            {
+                // Firewall cards seated inside a 1U Firewall Appliance are owned by the appliance endpoint (not standalone!)
+                if (fw != null && fw.ParentSlot?.Parent is MsrFirewallAppliance)
+                    continue;
+                TryAddDiscoverable(fw);
             }
 
             outList.Sort((a, b) =>
@@ -461,18 +708,34 @@ namespace ModularServerRack.Simulation
         {
             if (outList == null) return;
             outList.Clear();
-            if (localSnap?.PrimaryFirewall == null) return;
+            IMsrFirewallEndpoint localEp = localSnap?.PrimaryFirewallEndpoint ?? localSnap?.PrimaryFirewall;
+            if (localEp == null) return;
 
-            long localFwId = localSnap.PrimaryFirewall.ReferenceId;
+            var localSharedIds = CopyIds(localSnap);
             CableNetwork localNet = localSnap.SourceCableNetwork;
 
             for (int i = 0; i < MsrHypervisorContext.SiteTunnels.Count; i++)
             {
                 MsrSiteTunnelRecord rec = MsrHypervisorContext.SiteTunnels[i];
-                if (rec == null || !rec.Involves(localFwId)) continue;
+                if (rec == null) continue;
+                long matchedLocalId = 0L;
+                long peerFwId = 0L;
+                if (localSharedIds.Contains(rec.FirewallARefId))
+                {
+                    matchedLocalId = rec.FirewallARefId;
+                    peerFwId = rec.FirewallBRefId;
+                }
+                else if (localSharedIds.Contains(rec.FirewallBRefId))
+                {
+                    matchedLocalId = rec.FirewallBRefId;
+                    peerFwId = rec.FirewallARefId;
+                }
+                else
+                {
+                    continue;
+                }
 
-                long peerFwId = rec.GetPeerRefId(localFwId);
-                MsrFirewallModuleItem peerFw = FindActiveFirewall(peerFwId);
+                IMsrFirewallEndpoint peerFw = FindActiveEndpoint(peerFwId);
                 MsrRack12U peerRack = peerFw != null ? peerFw.GetParentRack() : null;
                 if (peerFw == null || peerRack == null || peerRack.IsBeingDestroyed)
                 {
@@ -507,11 +770,12 @@ namespace ModularServerRack.Simulation
                     ? MsrNetworkSnapshot.CaptureFromCableNetwork(peerRack.DataCableNetwork, peerFw.MgmtNetworkId, _scratchScopeClusters)
                     : MsrNetworkSnapshot.CaptureSingleRack(peerRack, _scratchScopeClusters);
 
+                IMsrFirewallEndpoint peerPrimary = peerSnap.PrimaryFirewallEndpoint ?? peerSnap.PrimaryFirewall;
                 EvaluateTunnel(
                     rec,
-                    localSnap.PrimaryFirewall, localSnap.PrimaryFirewallRackOnline, localSnap.SecurityLevel, localSnap.IsBridgedAirGapBroken, localSnap.TotalWanBandwidthGbps,
-                    peerSnap.PrimaryFirewall, peerSnap.PrimaryFirewallRackOnline, peerSnap.SecurityLevel, peerSnap.IsBridgedAirGapBroken, peerSnap.TotalWanBandwidthGbps,
-                    out MsrTunnelStatus st, out string note);
+                    localEp, localSnap.PrimaryFirewallRackOnline, localSnap.SecurityLevel, localSnap.IsBridgedAirGapBroken, localSnap.TotalWanBandwidthGbps,
+                    peerPrimary, peerSnap.PrimaryFirewallRackOnline, peerSnap.SecurityLevel, peerSnap.IsBridgedAirGapBroken, peerSnap.TotalWanBandwidthGbps,
+                    out MsrTunnelStatus st, out string note, matchedLocalId, peerFwId);
 
                 outList.Add(new MsrLinkedSiteSnapshot
                 {

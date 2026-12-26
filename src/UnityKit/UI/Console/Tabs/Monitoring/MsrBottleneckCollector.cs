@@ -33,7 +33,8 @@ namespace ModularServerRack.UI
         OpenContract = 5,
         OpenGroup = 6,
         OpenSecurity = 7,
-        OpenSatellite = 8
+        OpenSatellite = 8,
+        OpenCoreAndAccess = 9
     }
 
     internal struct MsrBottleneckItem
@@ -330,33 +331,103 @@ namespace ModularServerRack.UI
                             });
                         }
 
-                        // 3. Firewall / Perimeter Security Policy Breach (Contract or VLAN zone requirement)
+                        // 3. Firewall / Perimeter Security Policy Breach (Dedicated Enclave OR Shared Site Firewall)
                         bool needsL2Sec = con.RequiresBlackBoxL2 || (vCfg != null && vCfg.RoutingMode == MsrVlanRoutingMode.AirGapEnclave);
                         bool needsPinSec = con.RequiresPinFirewall || (vCfg != null && vCfg.RoutingMode == MsrVlanRoutingMode.FirewallPin);
-                        bool secViolated = (needsL2Sec && conSnap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox) ||
-                                           (needsPinSec && !(conSnap.HasFirewall && conSnap.PrimaryFirewallRackOnline && conSnap.HasPin));
-                        if (secViolated)
+                        MsrSiteEnterpriseFabric conFab = conSnap.LiveEnterpriseFabric;
+                        if (con.DedicatedFirewallRefId != 0L)
                         {
-                            string secDetail = needsL2Sec
-                                ? (conSnap.IsBridgedAirGapBroken
-                                    ? "Bridged Firewall air-gap broken (Wireless ON or missing PIN)"
-                                    : "Requires Hardened L2 Air-Gap (Online Firewall · PIN ON · Wireless OFF)")
-                                : "Requires online Firewall Module with Access PIN enabled";
+                            MsrFirewallNode dedNode = default;
+                            bool dedAlive = conFab != null && conFab.TryGetFirewallNode(con.DedicatedFirewallRefId, out dedNode) &&
+                                            dedNode.IsOperational && dedNode.IsDedicated;
+                            if (!dedAlive)
+                            {
+                                AddItem(new MsrBottleneckItem
+                                {
+                                    Severity = MsrBottleneckSeverity.Critical,
+                                    Category = MsrBottleneckCategory.NetworkFabric,
+                                    SortScore = 97.5f,
+                                    SiteNetworkId = conSiteId,
+                                    BadgeText = "DEDICATED FW",
+                                    BadgeColor = MsrImGuiStyle.StatusErr,
+                                    TargetLabel = PrefixSite(multiSite, conSiteId, $"{con.Title} ({con.GroupName})"),
+                                    Diagnosis = $"Bound Dedicated 1U Firewall Appliance is offline or unpopulated{etaSuffix} — restore rack power & Firewall Module in MSR-VE -> Network & SDN.",
+                                    JumpKind = MsrBottleneckJumpKind.OpenSecurity,
+                                    JumpSiteScopeId = conScopeId,
+                                    JumpFocusTunnels = false,
+                                    PrimaryActionLabel = "Firewalls"
+                                });
+                            }
+                            else
+                            {
+                                bool dedViolated = (needsL2Sec && !dedNode.IsHardenedL2) || (needsPinSec && !dedNode.HasPin);
+                                if (dedViolated)
+                                {
+                                    AddItem(new MsrBottleneckItem
+                                    {
+                                        Severity = MsrBottleneckSeverity.Critical,
+                                        Category = MsrBottleneckCategory.NetworkFabric,
+                                        SortScore = 96.5f,
+                                        SiteNetworkId = conSiteId,
+                                        BadgeText = "ENCLAVE L2",
+                                        BadgeColor = MsrImGuiStyle.StatusErr,
+                                        TargetLabel = PrefixSite(multiSite, conSiteId, $"{con.Title} ({con.GroupName})"),
+                                        Diagnosis = needsL2Sec
+                                            ? $"Dedicated Firewall enclave requires PIN ON + Wireless OFF (Black-Box L2){etaSuffix} — edit its policy in MSR-VE -> Network & SDN."
+                                            : $"Dedicated Firewall enclave requires Access PIN ON{etaSuffix} — edit its policy in MSR-VE -> Network & SDN.",
+                                        JumpKind = MsrBottleneckJumpKind.OpenSecurity,
+                                        JumpSiteScopeId = conScopeId,
+                                        JumpFocusTunnels = false,
+                                        PrimaryActionLabel = "Enclave FW"
+                                    });
+                                }
+                            }
+                        }
+                        else if (con.RequiresDedicatedFirewall && !con.IsLegacyNetworkGrace && conFab != null && conFab.HasEnterpriseAppliances)
+                        {
                             AddItem(new MsrBottleneckItem
                             {
                                 Severity = MsrBottleneckSeverity.Critical,
                                 Category = MsrBottleneckCategory.NetworkFabric,
-                                SortScore = 96f,
+                                SortScore = 97f,
                                 SiteNetworkId = conSiteId,
-                                BadgeText = "SEC POLICY",
+                                BadgeText = "DEDICATED FW",
                                 BadgeColor = MsrImGuiStyle.StatusErr,
                                 TargetLabel = PrefixSite(multiSite, conSiteId, $"{con.Title} ({con.GroupName})"),
-                                Diagnosis = $"Security compliance fault: {secDetail}{etaSuffix} — configure in MSR-VE -> Network & SDN.",
+                                Diagnosis = $"VIP / Black-Box contract requires a Dedicated 1U Firewall Appliance enclave{etaSuffix} — mount a 1U Firewall Appliance and switch it to Dedicated mode.",
                                 JumpKind = MsrBottleneckJumpKind.OpenSecurity,
                                 JumpSiteScopeId = conScopeId,
                                 JumpFocusTunnels = false,
-                                PrimaryActionLabel = "Firewall"
+                                PrimaryActionLabel = "Firewalls"
                             });
+                        }
+                        else
+                        {
+                            bool secViolated = (needsL2Sec && conSnap.SecurityLevel != MsrSecurityLevel.HardenedBlackBox) ||
+                                               (needsPinSec && !(conSnap.HasFirewall && conSnap.PrimaryFirewallRackOnline && conSnap.HasPin));
+                            if (secViolated)
+                            {
+                                string secDetail = needsL2Sec
+                                    ? (conSnap.IsBridgedAirGapBroken
+                                        ? "Bridged Firewall air-gap broken (Wireless ON or missing PIN)"
+                                        : "Requires Hardened L2 Air-Gap (Online Firewall · PIN ON · Wireless OFF)")
+                                    : "Requires online Firewall Module with Access PIN enabled";
+                                AddItem(new MsrBottleneckItem
+                                {
+                                    Severity = MsrBottleneckSeverity.Critical,
+                                    Category = MsrBottleneckCategory.NetworkFabric,
+                                    SortScore = 96f,
+                                    SiteNetworkId = conSiteId,
+                                    BadgeText = "SEC POLICY",
+                                    BadgeColor = MsrImGuiStyle.StatusErr,
+                                    TargetLabel = PrefixSite(multiSite, conSiteId, $"{con.Title} ({con.GroupName})"),
+                                    Diagnosis = $"Security compliance fault: {secDetail}{etaSuffix} — configure in MSR-VE -> Network & SDN.",
+                                    JumpKind = MsrBottleneckJumpKind.OpenSecurity,
+                                    JumpSiteScopeId = conScopeId,
+                                    JumpFocusTunnels = false,
+                                    PrimaryActionLabel = "Firewall"
+                                });
+                            }
                         }
 
                         // 4. Site-wide VLAN WAN QoS Cap bottleneck check
@@ -553,14 +624,15 @@ namespace ModularServerRack.UI
                         MsrUnitSnapshot unit = rack.Units[ui];
                         _unitByRefId[unit.ReferenceId] = new UnitRackPair(rack, unit);
 
-                        if (unit.Kind == MsrUnitKind.Network1U && rackActive)
+                        if (unit.IsNetworkUnit && rackActive)
                         {
                             if (unit.WanCount > 0 && (primaryWanNet == null || unit.Specs.WanBandwidthGbps > primaryWanNet.Specs.WanBandwidthGbps))
                             {
                                 primaryWanNet = unit;
                                 primaryWanNetRack = rack;
                             }
-                            if (unit.LanCount > 0 && (primaryLanNet == null || unit.Specs.LanMaxServers > primaryLanNet.Specs.LanMaxServers))
+                            if (unit.LanCount > 0 && unit.Kind != MsrUnitKind.CoreSwitch2U &&
+                                (primaryLanNet == null || unit.Specs.LanMaxServers > primaryLanNet.Specs.LanMaxServers))
                             {
                                 primaryLanNet = unit;
                                 primaryLanNetRack = rack;
@@ -645,15 +717,204 @@ namespace ModularServerRack.UI
                         BadgeText = "LAN PORTS",
                         BadgeColor = MsrImGuiStyle.StatusErr,
                         TargetLabel = snap.NetworkName,
-                        Diagnosis = $"{snap.ManagedServers}/{snap.TotalLanMaxServers} managed servers — install another LAN Switch Module on a 1U Network Chassis.",
+                        Diagnosis = $"{snap.ManagedServers}/{snap.TotalLanMaxServers} access ports — mount a 1U Access Switch or install higher-tier LAN Switch Modules.",
                         LocateRackRefId = primaryLanNetRack != null ? primaryLanNetRack.ReferenceId : 0L,
                         LocateUnitRefId = primaryLanNet != null ? primaryLanNet.ReferenceId : 0L,
                         LocateLabel = primaryLanNet != null && primaryLanNetRack != null ? $"{primaryLanNet.DisplayName} ({primaryLanNetRack.DisplayName})" : string.Empty,
-                        JumpKind = primaryLanNet != null ? MsrBottleneckJumpKind.InspectHost : MsrBottleneckJumpKind.None,
-                        JumpRackRefId = primaryLanNetRack != null ? primaryLanNetRack.ReferenceId : 0L,
-                        JumpUnitRefId = primaryLanNet != null ? primaryLanNet.ReferenceId : 0L,
-                        PrimaryActionLabel = primaryLanNet != null ? "Inspect" : "Configure"
+                        JumpKind = MsrBottleneckJumpKind.OpenCoreAndAccess,
+                        JumpSiteScopeId = scopeId,
+                        PrimaryActionLabel = "Switching"
                     });
+                }
+
+                // Rule 7c: 5-Layer Enterprise Networking & Security Fabric Triage (Core, Access Uplinks, Firewall Inspection, Starter Cap)
+                MsrSiteEnterpriseFabric fab = snap.LiveEnterpriseFabric;
+                if (fab != null)
+                {
+                    if (fab.Core.CoreRequiredMissing)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Critical,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = 95f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "CORE REQUIRED",
+                            BadgeColor = MsrImGuiStyle.StatusErr,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = "2U Core Switch required (2+ Access Switches, 2+ Firewalls, or 4U Blade + Access) — mount a 2U Core Switch with LAN Trunk Modules.",
+                            JumpKind = MsrBottleneckJumpKind.OpenCoreAndAccess,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Core Spine"
+                        });
+                    }
+                    else if (fab.Core.TrunkShortfall)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Critical,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = 92f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "CORE TRUNKS",
+                            BadgeColor = MsrImGuiStyle.StatusErr,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = $"Core Switch trunk ports exhausted ({fab.Core.PrimaryTrunkDemand}/{fab.Core.TotalTrunkPorts} trunks needed) — add LAN Trunk Modules or a 2nd 2U Core Switch.",
+                            JumpKind = MsrBottleneckJumpKind.OpenCoreAndAccess,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Core Spine"
+                        });
+                    }
+                    else if (fab.Core.CoreSpof)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Advisory,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = 38f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "CORE SPOF",
+                            BadgeColor = MsrImGuiStyle.AccentOrange,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = "Single 2U Core Switch is a single point of failure — mount a 2nd Core Switch in a separate rack for Active/Active dual-spine HA.",
+                            JumpKind = MsrBottleneckJumpKind.OpenCoreAndAccess,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Core Spine"
+                        });
+                    }
+
+                    if (fab.Core.BackplaneSaturated || fab.Core.FabricLatencyMs > 1.0f)
+                    {
+                        bool sat = fab.Core.BackplaneSaturated;
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = sat ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = (sat ? 84f : 64f) + fab.Core.FabricLatencyMs * 0.3f,
+                            SiteNetworkId = siteId,
+                            BadgeText = sat ? "CORE SAT" : "CORE LOAD",
+                            BadgeColor = sat ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = $"Core Backplane at {fab.Core.LiveBackplaneTrafficGbps:F1}/{fab.Core.TotalBackplaneGbps:F0} Gbps (+{fab.Core.FabricLatencyMs:F1} ms fabric delay) — upgrade Core LAN Modules or add a 2nd Spine Core.",
+                            JumpKind = MsrBottleneckJumpKind.OpenCoreAndAccess,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Core Spine"
+                        });
+                    }
+
+                    if (fab.Access.AnyUplinkSaturated || fab.Access.WorstUplinkLatencyMs > 1.0f)
+                    {
+                        bool sat = fab.Access.AnyUplinkSaturated;
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = sat ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = (sat ? 82f : 62f) + fab.Access.WorstUplinkLatencyMs * 0.3f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "ACCESS UPLINK",
+                            BadgeColor = sat ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = $"Access Switch uplink congested (+{fab.Access.WorstUplinkLatencyMs:F1} ms delay) — pin Compute & Storage to the same Access Switch or upgrade LAN Switch Modules.",
+                            JumpKind = MsrBottleneckJumpKind.OpenCoreAndAccess,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Access"
+                        });
+                    }
+
+                    if (fab.Access.DualHomedDegradedCount > 0)
+                    {
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = MsrBottleneckSeverity.Warning,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = 54f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "DUAL-HOMED",
+                            BadgeColor = MsrImGuiStyle.StatusWarn,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = $"{fab.Access.DualHomedDegradedCount} Dual-Homed HA server(s) degraded to single Access Switch — restore backup Access Switch.",
+                            JumpKind = MsrBottleneckJumpKind.OpenCoreAndAccess,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Access"
+                        });
+                    }
+
+                    if (fab.Firewall.SharedInspectionSaturated || fab.Firewall.SharedInspectionLatencyMs > 1.0f)
+                    {
+                        bool sat = fab.Firewall.SharedInspectionSaturated;
+                        string thrPart = sat ? $" · WAN throttled to {fab.Firewall.SharedWanThrottleScale * 100f:F0}%" : string.Empty;
+                        AddItem(new MsrBottleneckItem
+                        {
+                            Severity = sat ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                            Category = MsrBottleneckCategory.NetworkFabric,
+                            SortScore = (sat ? 86f : 66f) + fab.Firewall.SharedInspectionLatencyMs * 0.3f,
+                            SiteNetworkId = siteId,
+                            BadgeText = "FW INSPECT",
+                            BadgeColor = sat ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                            TargetLabel = snap.NetworkName,
+                            Diagnosis = $"Shared Firewall inspection load at {fab.Firewall.SharedLiveLoadGbps:F1}/{fab.Firewall.SharedInspectedGbps:F0} Gbps (+{fab.Firewall.SharedInspectionLatencyMs:F1} ms{thrPart}) — upgrade Firewall Modules (T2–T4) or add a 2nd Shared Firewall.",
+                            JumpKind = MsrBottleneckJumpKind.OpenSecurity,
+                            JumpSiteScopeId = scopeId,
+                            PrimaryActionLabel = "Firewalls"
+                        });
+                    }
+
+                    for (int f = 0; f < fab.FirewallCount; f++)
+                    {
+                        MsrFirewallNode dfw = fab.Firewalls[f];
+                        if (!dfw.IsDedicated || !dfw.IsOperational) continue;
+                        if (dfw.WanThrottleScale > 0.001f && dfw.WanThrottleScale < 0.995f || dfw.InspectionLatencyMs > 1.0f)
+                        {
+                            bool sat = dfw.WanThrottleScale > 0.001f && dfw.WanThrottleScale < 0.995f;
+                            AddItem(new MsrBottleneckItem
+                            {
+                                Severity = sat ? MsrBottleneckSeverity.Critical : MsrBottleneckSeverity.Warning,
+                                Category = MsrBottleneckCategory.NetworkFabric,
+                                SortScore = sat ? 85f : 65f,
+                                SiteNetworkId = siteId,
+                                BadgeText = "DED FW SAT",
+                                BadgeColor = sat ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn,
+                                TargetLabel = PrefixSite(multiSite, siteId, $"Dedicated FW #{dfw.UnitRefId}"),
+                                Diagnosis = $"Dedicated Firewall inspection at {dfw.LiveInspectedLoadGbps:F1}/{dfw.InspectedGbps:F0} Gbps (+{dfw.InspectionLatencyMs:F1} ms) — install higher-tier Firewall Modules (T2–T4).",
+                                JumpKind = MsrBottleneckJumpKind.OpenSecurity,
+                                JumpSiteScopeId = scopeId,
+                                PrimaryActionLabel = "Firewalls"
+                            });
+                        }
+                    }
+
+                    if (fab.IsLegacyStarterOnlySite)
+                    {
+                        bool hasLegacyGraceContract = false;
+                        if (contracts != null)
+                        {
+                            for (int ci = 0; ci < contracts.Count; ci++)
+                            {
+                                if (contracts[ci].IsLegacyNetworkGrace && (contracts[ci].Tier >= 2 || contracts[ci].RequiresDedicatedFirewall))
+                                {
+                                    hasLegacyGraceContract = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (hasLegacyGraceContract || snap.ManagedServers >= 6)
+                        {
+                            AddItem(new MsrBottleneckItem
+                            {
+                                Severity = MsrBottleneckSeverity.Advisory,
+                                Category = MsrBottleneckCategory.NetworkFabric,
+                                SortScore = 32f,
+                                SiteNetworkId = siteId,
+                                BadgeText = "STARTER CAP",
+                                BadgeColor = MsrImGuiStyle.AccentOrange,
+                                TargetLabel = snap.NetworkName,
+                                Diagnosis = "Site uses 1U Starter Network Chassis (T1 Shared cap; legacy T2–T4 kept in Grace) — upgrade to Enterprise Access/WAN/Firewall appliances for new T2–T4 contracts.",
+                                JumpKind = MsrBottleneckJumpKind.OpenCoreAndAccess,
+                                JumpSiteScopeId = scopeId,
+                                PrimaryActionLabel = "Upgrade Net"
+                            });
+                        }
+                    }
                 }
 
                 // Rule 7b: Vanilla Satellite Dish Uplink Health & RF Signal Triage
@@ -1948,6 +2209,9 @@ namespace ModularServerRack.UI
                     break;
                 case MsrBottleneckJumpKind.OpenSatellite:
                     ctx.OpenSiteNetwork(item.JumpSiteScopeId, MsrSiteNetworkSubTab.SatelliteUplinks);
+                    break;
+                case MsrBottleneckJumpKind.OpenCoreAndAccess:
+                    ctx.OpenSiteNetwork(item.JumpSiteScopeId, MsrSiteNetworkSubTab.CoreAndAccess);
                     break;
             }
         }

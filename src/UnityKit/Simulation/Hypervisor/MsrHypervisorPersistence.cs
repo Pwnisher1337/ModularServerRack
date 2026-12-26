@@ -135,6 +135,44 @@ namespace ModularServerRack.Simulation
                     vm.EffectiveDelayMs, vm.IsCpuClockCapped ? 1 : 0, vm.IsGpuClockCapped ? 1 : 0, vm.DemandGpuMhz));
             }
 
+            var liveBuckets = MsrHypervisorNetworkTopology.LastBuckets;
+            if (liveBuckets != null)
+            {
+                for (int bi = 0; bi < liveBuckets.Count; bi++)
+                {
+                    MsrNetworkBucket b = liveBuckets[bi];
+                    if (b == null || b.ScopeId <= 0L) continue;
+                    MsrSiteEnterpriseFabric fab = b.Fabric;
+                    MsrTieredWanResult tw = fab.TieredWan;
+                    sb.AppendLine(string.Format(inv,
+                        "FTEL|{0}|{1:R}|{2:R}|{3:R}|{4:R}|{5:R}|{6:R}|{7:R}|{8:R}|{9:R}|{10:R}|{11:R}|{12:R}|{13:R}|{14:R}|{15:R}|{16:R}|{17:R}|{18:R}",
+                        b.ScopeId,
+                        fab.CrossSwitchLanGbps,
+                        fab.NorthSouthSharedWanGbps,
+                        fab.NorthSouthSharedEncryptedGbps,
+                        fab.TransferSharedWanGbps,
+                        fab.TransferSharedEncryptedGbps,
+                        b.ActiveWanTrafficGBps * 8f,
+                        tw.CardGbpsT1, tw.CardGbpsT2, tw.CardGbpsT3, tw.CardGbpsT4,
+                        tw.DishGbpsT1, tw.DishGbpsT2, tw.DishGbpsT3, tw.DishGbpsT4,
+                        tw.EffectiveAtLeastT1, tw.EffectiveAtLeastT2, tw.EffectiveAtLeastT3, tw.EffectiveAtLeastT4));
+
+                    for (int si = 0; si < fab.AccessSwitchCount; si++)
+                    {
+                        MsrAccessSwitchNode sw = fab.AccessSwitches[si];
+                        if (sw.UnitRefId != 0L && sw.LiveUplinkTrafficGbps > 0.001f)
+                            sb.AppendLine(string.Format(inv, "FUTL|{0}|{1}|{2:R}", b.ScopeId, sw.UnitRefId, sw.LiveUplinkTrafficGbps));
+                    }
+
+                    foreach (var dkv in fab.DedicatedFwLiveWanGbps)
+                    {
+                        if (dkv.Key == 0L || dkv.Value <= 0.001f) continue;
+                        float enc = fab.DedicatedFwLiveEncGbps.TryGetValue(dkv.Key, out float eVal) ? eVal : 0f;
+                        sb.AppendLine(string.Format(inv, "FDTL|{0}|{1}|{2:R}|{3:R}", b.ScopeId, dkv.Key, dkv.Value, enc));
+                    }
+                }
+            }
+
             if (!string.IsNullOrEmpty(MsrHypervisorContext.LegacyRdMigrationNotice))
                 sb.AppendLine($"MIGR|{Esc(MsrHypervisorContext.LegacyRdMigrationNotice)}");
 
@@ -321,6 +359,29 @@ namespace ModularServerRack.Simulation
                 if (kv.Key > 0L && siteCfg.AlmanacExpiresAtCalendarSec > 0.0)
                 {
                     sb.AppendLine(string.Format(inv, "SATL|{0}|{1:R}", kv.Key, siteCfg.AlmanacExpiresAtCalendarSec));
+                }
+                if (kv.Key > 0L && siteCfg.ServerAccessPinByUnitId.Count > 0)
+                {
+                    foreach (var pkv in siteCfg.ServerAccessPinByUnitId)
+                    {
+                        if (pkv.Key != 0L && pkv.Value != 0L)
+                            sb.AppendLine(string.Format(inv, "APIN|{0}|{1}|{2}", kv.Key, pkv.Key, pkv.Value));
+                    }
+                }
+                if (kv.Key > 0L && siteCfg.DualHomedServerIds.Count > 0)
+                {
+                    sb.Append("ADHA|");
+                    sb.Append(kv.Key.ToString(inv));
+                    sb.Append('|');
+                    bool firstDh = true;
+                    foreach (long dhid in siteCfg.DualHomedServerIds)
+                    {
+                        if (dhid == 0L) continue;
+                        if (!firstDh) sb.Append(',');
+                        sb.Append(dhid.ToString(inv));
+                        firstDh = false;
+                    }
+                    sb.AppendLine();
                 }
             }
 
@@ -561,7 +622,10 @@ namespace ModularServerRack.Simulation
             bool sawMkthLine = false;
             bool sawAnyStorageArrayMeta = false;
             if (allowTelemetry)
+            {
                 MsrGlobalMarketEngine.ActiveEvents.Clear();
+                MsrHypervisorContext.SyncedFabricTelemetryByScopeId.Clear();
+            }
 
             MsrActiveContract curContract = null;
             Dictionary<int, MsrActiveContract> contractById = allowTelemetry
@@ -1013,6 +1077,35 @@ namespace ModularServerRack.Simulation
                         }
                         break;
 
+                    case "APIN":
+                        if (p.Length >= 4)
+                        {
+                            long pinScope = ParseLong(p[1]);
+                            long srvId = ParseLong(p[2]);
+                            long swId = ParseLong(p[3]);
+                            MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(pinScope);
+                            if (siteCfg != null && srvId != 0L && swId != 0L)
+                                siteCfg.SetServerAccessPin(srvId, swId);
+                        }
+                        break;
+
+                    case "ADHA":
+                        if (p.Length >= 3)
+                        {
+                            long dhScope = ParseLong(p[1]);
+                            MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.GetOrCreateSiteNetworkConfig(dhScope);
+                            if (siteCfg != null && !string.IsNullOrWhiteSpace(p[2]))
+                            {
+                                string[] tokens = p[2].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                                for (int ti = 0; ti < tokens.Length; ti++)
+                                {
+                                    long sid = ParseLong(tokens[ti]);
+                                    if (sid != 0L) siteCfg.SetServerDualHomed(sid, true);
+                                }
+                            }
+                        }
+                        break;
+
                     case "SVLAN":
                         if (p.Length >= 7)
                         {
@@ -1368,6 +1461,71 @@ namespace ModularServerRack.Simulation
                             {
                                 MsrStorageArrayState arr = MsrHypervisorContext.GetOrCreateStorageArray(sRefId);
                                 MsrTelemetryWireCodec.TryApplyArrayTelemetryLine(p, arr);
+                            }
+                        }
+                        break;
+
+                    case "FTEL":
+                        if (allowTelemetry && p.Length >= 20)
+                        {
+                            long fScope = ParseLong(p[1]);
+                            var ft = MsrHypervisorContext.GetOrCreateSyncedFabricTelemetry(fScope);
+                            if (ft != null)
+                            {
+                                ft.CrossSwitchLanGbps = Math.Max(0f, ParseFloat(p[2]));
+                                ft.NorthSouthSharedWanGbps = Math.Max(0f, ParseFloat(p[3]));
+                                ft.NorthSouthSharedEncryptedGbps = Math.Max(0f, ParseFloat(p[4]));
+                                ft.TransferSharedWanGbps = Math.Max(0f, ParseFloat(p[5]));
+                                ft.TransferSharedEncryptedGbps = Math.Max(0f, ParseFloat(p[6]));
+                                ft.TotalSiteWanTrafficGbps = Math.Max(0f, ParseFloat(p[7]));
+                                var tw = new MsrTieredWanResult
+                                {
+                                    CardGbpsT1 = Math.Max(0f, ParseFloat(p[8])),
+                                    CardGbpsT2 = Math.Max(0f, ParseFloat(p[9])),
+                                    CardGbpsT3 = Math.Max(0f, ParseFloat(p[10])),
+                                    CardGbpsT4 = Math.Max(0f, ParseFloat(p[11])),
+                                    DishGbpsT1 = Math.Max(0f, ParseFloat(p[12])),
+                                    DishGbpsT2 = Math.Max(0f, ParseFloat(p[13])),
+                                    DishGbpsT3 = Math.Max(0f, ParseFloat(p[14])),
+                                    DishGbpsT4 = Math.Max(0f, ParseFloat(p[15])),
+                                    EffectiveAtLeastT1 = Math.Max(0f, ParseFloat(p[16])),
+                                    EffectiveAtLeastT2 = Math.Max(0f, ParseFloat(p[17])),
+                                    EffectiveAtLeastT3 = Math.Max(0f, ParseFloat(p[18])),
+                                    EffectiveAtLeastT4 = Math.Max(0f, ParseFloat(p[19]))
+                                };
+                                tw.BestEffectiveTier = tw.EffectiveAtLeastT4 > 0.01f ? 4
+                                    : tw.EffectiveAtLeastT3 > 0.01f ? 3
+                                    : tw.EffectiveAtLeastT2 > 0.01f ? 2
+                                    : tw.EffectiveAtLeastT1 > 0.01f ? 1 : 0;
+                                ft.TieredWan = tw;
+                            }
+                        }
+                        break;
+
+                    case "FUTL":
+                        if (allowTelemetry && p.Length >= 4)
+                        {
+                            long fScope = ParseLong(p[1]);
+                            long swId = ParseLong(p[2]);
+                            float uGbps = Math.Max(0f, ParseFloat(p[3]));
+                            var ft = MsrHypervisorContext.GetOrCreateSyncedFabricTelemetry(fScope);
+                            if (ft != null && swId != 0L)
+                                ft.AccessUplinkTrafficBySwitchId[swId] = uGbps;
+                        }
+                        break;
+
+                    case "FDTL":
+                        if (allowTelemetry && p.Length >= 5)
+                        {
+                            long fScope = ParseLong(p[1]);
+                            long fwId = ParseLong(p[2]);
+                            float rawW = Math.Max(0f, ParseFloat(p[3]));
+                            float encW = Math.Max(0f, ParseFloat(p[4]));
+                            var ft = MsrHypervisorContext.GetOrCreateSyncedFabricTelemetry(fScope);
+                            if (ft != null && fwId != 0L)
+                            {
+                                ft.DedicatedFwWanByRefId[fwId] = rawW;
+                                ft.DedicatedFwEncByRefId[fwId] = encW;
                             }
                         }
                         break;

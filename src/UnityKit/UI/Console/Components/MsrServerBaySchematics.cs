@@ -446,28 +446,68 @@ namespace ModularServerRack.UI
             if (ctx == null || ctx.Snapshot == null || unit == null) return;
             MsrNetworkSnapshot snap = ctx.Snapshot;
 
-            string netBadge = unit.FirewallCount > 0
-                ? $"{unit.LanCount} LAN · {unit.WanCount} WAN · {unit.FirewallCount} FW"
-                : $"{unit.LanCount} LAN · {unit.WanCount} WAN";
+            int bayCount = Mathf.Max(1, unit.TotalSlots > 0 ? unit.TotalSlots : MsrNetworkChassis.ModuleBayCount);
+            string headerTitle;
+            string netBadge;
+            string bayHelp;
+            string emptyAccepts;
+            switch (unit.Kind)
+            {
+                case MsrUnitKind.AccessSwitch1U:
+                    headerTitle = "HOT-SWAP ACCESS SWITCH MODULE BAYS";
+                    netBadge = $"{unit.LanCount}/{bayCount} LAN Switch Modules";
+                    bayHelp = "2 dedicated front hot-swap bays — accepts LAN Switch Modules (T1–T4) for server access ports and uplinks.";
+                    emptyAccepts = "LAN Switch (T1–T4)";
+                    break;
+                case MsrUnitKind.CoreSwitch2U:
+                    headerTitle = "HOT-SWAP CORE SPINE SWITCH BAYS";
+                    netBadge = $"{unit.LanCount}/{bayCount} Core Fabric Modules";
+                    bayHelp = "4 high-speed spine bays — accepts LAN Switch Modules (T1–T4) operating in Core Trunk & Backplane mode.";
+                    emptyAccepts = "LAN Switch (Core Mode)";
+                    break;
+                case MsrUnitKind.WanRouter1U:
+                    headerTitle = "HOT-SWAP WAN EDGE UPLINK BAYS";
+                    netBadge = $"{unit.WanCount}/{bayCount} WAN Uplink Modules";
+                    bayHelp = "2 dedicated WAN edge bays — accepts WAN Uplink Modules (T1–T4) paired with orbital Satellite Dishes.";
+                    emptyAccepts = "WAN Uplink (T1–T4)";
+                    break;
+                case MsrUnitKind.FirewallAppliance1U:
+                    headerTitle = "HOT-SWAP FIREWALL & CRYPTO MODULE BAYS";
+                    netBadge = $"{unit.FirewallCount}/{bayCount} Firewall Modules";
+                    bayHelp = "2 dedicated security bays — accepts Firewall & Crypto Modules (T1–T4) for Shared Perimeter or Dedicated Enclave DPI.";
+                    emptyAccepts = "Firewall Mod (T1–T4)";
+                    break;
+                default:
+                    headerTitle = "UNIVERSAL HOT-SWAP MODULE BAYS";
+                    netBadge = unit.FirewallCount > 0
+                        ? $"{unit.LanCount} LAN · {unit.WanCount} WAN · {unit.FirewallCount} FW"
+                        : $"{unit.LanCount} LAN · {unit.WanCount} WAN";
+                    bayHelp = "4 universal front bays — hot-plug LAN Switch, WAN Uplink, or Firewall modules live in the rack.";
+                    emptyAccepts = "LAN / WAN / FW";
+                    break;
+            }
+
             MsrImGuiWidgets.BadgedSectionHeader(
-                "UNIVERSAL HOT-SWAP MODULE BAYS",
+                headerTitle,
                 netBadge,
                 "FRONT HOT-SWAP",
                 MsrImGuiStyle.StatusOk,
-                "4 universal front bays — hot-plug LAN Switch, WAN Uplink, or Firewall modules live in the rack.",
+                bayHelp,
                 MsrImGuiStyle.UnitNetwork);
             ImGui.Spacing();
 
             float availW = ImGui.GetContentRegionAvail().x;
             float lineH = MsrImGuiWidgets.LineHeight;
-            int cols = availW >= 500f ? 4 : 2;
+            int cols = Mathf.Min(bayCount, availW >= 500f ? 4 : 2);
             const float gap = 8f;
             float cardW = Mathf.Max(110f, Mathf.Floor((availW - gap * (cols - 1)) / cols));
             float cardH = Mathf.Ceil(lineH * 3.5f + 28f);
             Vector2 origin = ImGui.GetCursorScreenPos();
             ImDrawListPtr dl = ImGui.GetWindowDrawList();
+            MsrFirewallAppliance fwAppliance = unit.UnitRef as MsrFirewallAppliance;
+            long primaryFwId = (snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall)?.FirewallRefId ?? 0L;
 
-            for (int b = 0; b < MsrNetworkChassis.ModuleBayCount; b++)
+            for (int b = 0; b < bayCount; b++)
             {
                 int col = b % cols;
                 int row = b / cols;
@@ -480,7 +520,7 @@ namespace ModularServerRack.UI
                 bool bayClicked = ImGui.InvisibleButton("##NetBay", new Vector2(cardW, cardH));
                 bool hovered = ImGui.IsItemHovered();
                 if (hovered && MsrUiRuntime.CursorVisible)
-                    MsrHardwareVisuals.SetHardwareSlotHint(ss, MsrUnitKind.Network1U);
+                    MsrHardwareVisuals.SetHardwareSlotHint(ss, unit.Kind);
                 ImGui.PopID();
 
                 bool occ = ss != null && ss.IsOccupied;
@@ -503,8 +543,10 @@ namespace ModularServerRack.UI
                 float innerRight = bMax.x - 8f;
                 float innerW = Mathf.Max(40f, innerRight - innerLeft);
 
+                bool isPrimaryFw = isFw && ((fwAppliance != null && fwAppliance.ReferenceId == primaryFwId) ||
+                                            (ss.FirewallRef != null && ss.FirewallRef.ReferenceId == primaryFwId));
                 string tagRight = isFw
-                    ? ((snap != null && ss.FirewallRef != null && ss.FirewallRef == snap.PrimaryFirewall) ? "PRIMARY FW" : "FW")
+                    ? (fwAppliance != null && fwAppliance.IsDedicated ? $"DED T{ss.InstalledTier}" : (isPrimaryFw ? $"PRI T{ss.InstalledTier}" : $"FW T{ss.InstalledTier}"))
                     : (occ ? $"T{ss.InstalledTier}" : "EMPTY");
                 Vector4 tagCol = isFw ? MsrImGuiStyle.StatusErr : (occ ? bayFill : MsrImGuiStyle.TextMuted);
                 float tagW = ImGui.CalcTextSize(tagRight).x;
@@ -515,12 +557,16 @@ namespace ModularServerRack.UI
 
                 if (isFw)
                 {
-                    string fwId = ss.FirewallRef != null ? ss.FirewallRef.MgmtNetworkId : "Firewall";
+                    MsrFirewallSpec fwSpec = MsrHardwareSpecs.GetFirewall(ss.InstalledTier);
+                    string fwId = fwAppliance != null ? fwAppliance.MgmtNetworkId
+                                : ss.FirewallRef != null ? ss.FirewallRef.MgmtNetworkId
+                                : "Firewall";
                     dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
-                        MsrImGuiWidgets.TruncateToWidth($"ID: {fwId}", innerW));
+                        MsrImGuiWidgets.TruncateToWidth(fwAppliance != null ? $"{fwSpec.InspectedGbps:F0}G DPI · {fwId}" : $"ID: {fwId}", innerW));
 
-                    string fwState = ss.FirewallRef != null
-                        ? $"PIN {(ss.FirewallRef.HasPin ? "ON" : "OFF")} · WiFi {(ss.FirewallRef.WirelessEnabled ? (ss.FirewallRef.HideNetworkId ? "HIDE" : "ON") : "OFF")}"
+                    IMsrFirewallEndpoint ep = (IMsrFirewallEndpoint)fwAppliance ?? ss.FirewallRef;
+                    string fwState = ep != null
+                        ? $"PIN {(ep.HasPin ? "ON" : "OFF")} · WiFi {(ep.WirelessEnabled ? (ep.HideNetworkId ? "HIDE" : "ON") : "OFF")}"
                         : "Security & Wireless";
                     dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary),
                         MsrImGuiWidgets.TruncateToWidth(fwState, innerW));
@@ -540,10 +586,27 @@ namespace ModularServerRack.UI
                 else if (ss != null && ss.InstalledKind == MsrComponentKind.LanModule)
                 {
                     MsrLanSpec lanSpec = MsrHardwareSpecs.GetLan(ss.InstalledTier);
-                    dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.UnitNetwork),
-                        MsrImGuiWidgets.TruncateToWidth("LAN Switch", innerW));
-                    dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
-                        MsrImGuiWidgets.TruncateToWidth($"+{lanSpec.MaxServers} Srv · {lanSpec.FabricGbps:F0} Gbps", innerW));
+                    if (unit.Kind == MsrUnitKind.CoreSwitch2U)
+                    {
+                        dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.UnitNetwork),
+                            MsrImGuiWidgets.TruncateToWidth("Core Spine Module", innerW));
+                        dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                            MsrImGuiWidgets.TruncateToWidth($"+{lanSpec.CoreTrunkPorts} Trunks · {lanSpec.CoreBackplaneGbps:F0}G", innerW));
+                    }
+                    else if (unit.Kind == MsrUnitKind.AccessSwitch1U)
+                    {
+                        dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.UnitNetwork),
+                            MsrImGuiWidgets.TruncateToWidth("Access Switch", innerW));
+                        dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                            MsrImGuiWidgets.TruncateToWidth($"+{lanSpec.AccessServerPorts} Ports · {lanSpec.AccessUplinkGbps:F0}G Up", innerW));
+                    }
+                    else
+                    {
+                        dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.UnitNetwork),
+                            MsrImGuiWidgets.TruncateToWidth("LAN Switch", innerW));
+                        dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
+                            MsrImGuiWidgets.TruncateToWidth($"+{lanSpec.MaxServers} Srv · {lanSpec.FabricGbps:F0} Gbps", innerW));
+                    }
                 }
                 else if (ss != null && ss.InstalledKind == MsrComponentKind.WanModule)
                 {
@@ -558,11 +621,11 @@ namespace ModularServerRack.UI
                     dl.AddText(new Vector2(innerLeft, bMin.y + 10f + lineH), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
                         MsrImGuiWidgets.TruncateToWidth("— Empty Bay —", innerW));
                     dl.AddText(new Vector2(innerLeft, bMin.y + 12f + lineH * 2f), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextMuted),
-                        MsrImGuiWidgets.TruncateToWidth("LAN / WAN / FW", innerW));
+                        MsrImGuiWidgets.TruncateToWidth(emptyAccepts, innerW));
                 }
             }
 
-            int rows = (MsrNetworkChassis.ModuleBayCount + cols - 1) / cols;
+            int rows = (bayCount + cols - 1) / cols;
             float totalH = rows * cardH + (rows - 1) * gap;
             ImGui.SetCursorScreenPos(new Vector2(origin.x, origin.y + totalH));
             ImGui.Dummy(Vector2.zero);

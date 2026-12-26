@@ -119,7 +119,7 @@ namespace ModularServerRack.UI
 
             bool is2U = unit.SpanU >= 2;
             bool isTall2U = is2U && blockH >= (lineH * 3.25f + 26f);
-            bool is2Row1U = !is2U && (unit.Kind == MsrUnitKind.Network1U || unit.Kind == MsrUnitKind.Compute1U) && blockH >= (lineH * 2.10f + 12f);
+            bool is2Row1U = !is2U && (unit.IsNetworkUnit || unit.Kind == MsrUnitKind.Compute1U) && blockH >= (lineH * 2.10f + 12f);
             float row1Y = isTall2U ? (boxMin.y + 5f)
                         : is2U ? (boxMin.y + Mathf.Floor((blockH - (lineH * 2f + 4f)) * 0.5f))
                         : is2Row1U ? (boxMin.y + 4f)
@@ -266,6 +266,63 @@ namespace ModularServerRack.UI
                                 MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), midFit);
                         }
                     }
+                    else if (unit.Kind == MsrUnitKind.CoreSwitch2U)
+                    {
+                        int bayCount = Mathf.Max(1, unit.TotalSlots > 0 ? unit.TotalSlots : 4);
+                        float pillGap = 4f;
+                        float pillW = Mathf.Clamp(Mathf.Floor((rowContentW * 0.56f - pillGap * (bayCount - 1)) / bayCount), 18f, 52f);
+                        float pillH = Mathf.Clamp(midAvailH, 10f, 16f);
+                        float pillY = Mathf.Floor(midTop + (midAvailH - pillH) * 0.5f);
+
+                        float px = textLeft;
+                        for (int b = 0; b < bayCount; b++)
+                        {
+                            MsrSlotSnapshot ss = b < unit.Slots.Count ? unit.Slots[b] : null;
+                            MsrHardwareVisuals.GetNetworkBayVisual(ss, out Vector4 bayAccent, out Vector4 bayFill, out string tagShort, out string tagCompact);
+                            Vector2 bMin = new Vector2(px, pillY);
+                            Vector2 bMax = new Vector2(px + pillW, pillY + pillH);
+                            if (ss != null && ss.IsOccupied)
+                            {
+                                dl.AddRectFilled(bMin, bMax, MsrImGuiStyle.WithAlpha(bayFill, rackOnline ? 0.24f : 0.12f), 2.5f);
+                                dl.AddRect(bMin, bMax, MsrImGuiStyle.WithAlpha(bayFill, rackOnline ? 0.85f : 0.45f), 2.5f, 1f);
+                                dl.AddRectFilled(bMin + new Vector2(1f, 2f), new Vector2(bMin.x + 3.5f, bMax.y - 2f),
+                                    MsrImGuiStyle.WithAlpha(bayAccent, rackOnline ? 0.95f : 0.50f), 1f);
+                            }
+                            else
+                            {
+                                dl.AddRectFilled(bMin, bMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.ChildBg), 2.5f);
+                                dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.BorderSubtle), 2.5f, 1f);
+                            }
+                            if (pillH >= lineH - 2f)
+                            {
+                                string lbl = ImGui.CalcTextSize(tagShort).x <= pillW - 6f ? tagShort : tagCompact;
+                                string fit = MsrImGuiWidgets.TruncateToWidth(lbl, Mathf.Max(8f, pillW - 6f));
+                                float fw = ImGui.CalcTextSize(fit).x;
+                                dl.AddText(new Vector2(bMin.x + Mathf.Max(4f, Mathf.Floor((pillW - fw) * 0.5f)),
+                                    bMin.y + Mathf.Floor((pillH - lineH) * 0.5f)),
+                                    MsrImGuiStyle.ToU32(ss != null && ss.IsOccupied ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextMuted), fit);
+                            }
+                            if (hovered && MsrUiRuntime.CursorVisible && MsrHardwareVisuals.IsMouseInRect(mousePos, bMin, bMax, 1.5f, 1.5f))
+                            {
+                                hoveredPreviewSlotIdx = b;
+                                dl.AddRect(bMin, bMax, MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary), 2.5f, 1f);
+                            }
+                            px += pillW + (b < bayCount - 1 ? pillGap : 0f);
+                        }
+
+                        float coreMidBudget = textRightEdge - (px + 8f);
+                        if (coreMidBudget >= 36f)
+                        {
+                            string coreMid = unit.Specs.CoreTrunkPorts > 0
+                                ? $"{unit.Specs.CoreTrunkPorts} Trunks · {unit.Specs.CoreBackplaneGbps:F0}G"
+                                : "Empty Bays";
+                            string coreFit = MsrImGuiWidgets.TruncateToWidth(coreMid, coreMidBudget);
+                            float coreFitW = ImGui.CalcTextSize(coreFit).x;
+                            float midTxtY = Mathf.Floor(midTop + (midAvailH - lineH) * 0.5f);
+                            dl.AddText(new Vector2(textRightEdge - coreFitW, midTxtY),
+                                MsrImGuiStyle.ToU32(MsrImGuiStyle.TextSecondary), coreFit);
+                        }
+                    }
                     else
                     {
                         float bayGap = 3f;
@@ -323,17 +380,29 @@ namespace ModularServerRack.UI
                     bool unitDedicated = !string.IsNullOrEmpty(unit.GroupName) &&
                                          snap != null &&
                                          MsrHypervisorEngine.FindDedicatedContractForGroup(snap, unit.GroupName) != null;
-                    string r3Left = !string.IsNullOrEmpty(unit.GroupName)
-                        ? (unitDedicated ? $"DED · {unit.GroupName}" : unit.GroupName)
-                        : "Unassigned";
+                    string r3Left = unit.Kind == MsrUnitKind.CoreSwitch2U
+                        ? "Core Spine Fabric"
+                        : (!string.IsNullOrEmpty(unit.GroupName)
+                            ? (unitDedicated ? $"DED · {unit.GroupName}" : unit.GroupName)
+                            : "Unassigned");
                     // Cluster names are plain secondary text (orange is reserved for "selected")
-                    Vector4 r3LeftCol = unitDedicated ? MsrImGuiStyle.GetTierVec(4)
+                    Vector4 r3LeftCol = unit.Kind == MsrUnitKind.CoreSwitch2U ? MsrImGuiStyle.UnitNetwork
+                                      : unitDedicated ? MsrImGuiStyle.GetTierVec(4)
                                       : !string.IsNullOrEmpty(unit.GroupName) ? MsrImGuiStyle.TextSecondary
                                       : MsrImGuiStyle.TextMuted;
 
                     string r3Right = string.Empty;
                     Vector4 r3RightCol = MsrImGuiStyle.TextMuted;
-                    if (unit.Kind == MsrUnitKind.Compute2U)
+                    if (unit.Kind == MsrUnitKind.CoreSwitch2U)
+                    {
+                        r3Right = !rackOnline ? (rackHalted ? "Halted" : "Offline")
+                                : unit.PopulatedSlots == 0 ? "NO MODULES"
+                                : $"{unit.PopulatedSlots}/{unit.TotalSlots} MOD";
+                        r3RightCol = !rackOnline ? (rackHalted ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.TextMuted)
+                                   : unit.PopulatedSlots == 0 ? MsrImGuiStyle.StatusWarn
+                                   : MsrImGuiStyle.StatusOk;
+                    }
+                    else if (unit.Kind == MsrUnitKind.Compute2U)
                     {
                         if (unit.IsDraining)
                         {
@@ -635,8 +704,9 @@ namespace ModularServerRack.UI
                     }
                 }
             }
-            else if (unit.Kind == MsrUnitKind.Network1U)
+            else if (unit.IsNetworkUnit)
             {
+                int netBayCount = Mathf.Max(1, unit.TotalSlots > 0 ? unit.TotalSlots : (unit.Slots.Count > 0 ? unit.Slots.Count : MsrNetworkChassis.ModuleBayCount));
                 if (is2Row1U)
                 {
                     dl.AddText(new Vector2(textLeft, row1Y), MsrImGuiStyle.ToU32(MsrImGuiStyle.TextPrimary),
@@ -646,10 +716,10 @@ namespace ModularServerRack.UI
                     float pillBot = boxMax.y - 4f;
                     float pillH = Mathf.Max(7f, pillBot - pillTop);
                     const float pillGap = 4f;
-                    float pillW = Mathf.Max(14f, Mathf.Floor((rowContentW - pillGap * 3f) / 4f));
+                    float pillW = Mathf.Max(14f, Mathf.Floor((rowContentW - pillGap * (netBayCount - 1)) / netBayCount));
                     bool drawTags = pillH >= (lineH - 1f);
 
-                    for (int b = 0; b < MsrNetworkChassis.ModuleBayCount; b++)
+                    for (int b = 0; b < netBayCount; b++)
                     {
                         MsrSlotSnapshot ss = b < unit.Slots.Count ? unit.Slots[b] : null;
                         MsrHardwareVisuals.GetNetworkBayVisual(ss, out Vector4 bayAccent, out Vector4 bayFill, out string tagShort, out string tagCompact);
@@ -695,7 +765,7 @@ namespace ModularServerRack.UI
                     const float miniPillW = 16f;
                     const float miniPillH = 10f;
                     const float miniGap = 3f;
-                    float miniBlockW = 4f * miniPillW + 3f * miniGap;
+                    float miniBlockW = netBayCount * miniPillW + Mathf.Max(0, netBayCount - 1) * miniGap;
                     float nameBudgetWithPills = pillsRightX - miniBlockW - 8f - textLeft;
 
                     if (nameBudgetWithPills >= 68f)
@@ -706,7 +776,7 @@ namespace ModularServerRack.UI
                         float pillsStartX = pillsRightX - miniBlockW;
                         float px = pillsStartX;
                         float py = boxMin.y + Mathf.Floor((blockH - miniPillH) * 0.5f);
-                        for (int b = 0; b < MsrNetworkChassis.ModuleBayCount; b++)
+                        for (int b = 0; b < netBayCount; b++)
                         {
                             MsrSlotSnapshot ss = b < unit.Slots.Count ? unit.Slots[b] : null;
                             MsrHardwareVisuals.GetNetworkBayVisual(ss, out Vector4 bayAccent, out _, out _, out _);

@@ -17,10 +17,52 @@
       </Recipe>
     </RecipeData>
     <RecipeData>
-      <PrefabName>ItemMsrKitServers</PrefabName>
+      <PrefabName>ItemMsrStorageServer2U</PrefabName>
       <Recipe>
         <Time>8</Time><Energy>800</Energy>
         <Iron>10</Iron><Copper>6</Copper><Silicon>6</Silicon>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrBlankingPlate1U</PrefabName>
+      <Recipe>
+        <Time>3</Time><Energy>250</Energy>
+        <Iron>2</Iron>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrNetworkChassis1U</PrefabName>
+      <Recipe>
+        <Time>7</Time><Energy>700</Energy>
+        <Iron>8</Iron><Copper>4</Copper><Silicon>4</Silicon>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrAccessSwitch1U</PrefabName>
+      <Recipe>
+        <Time>8</Time><Energy>800</Energy>
+        <Iron>8</Iron><Copper>6</Copper><Silicon>6</Silicon>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrCoreSwitch2U</PrefabName>
+      <Recipe>
+        <Time>12</Time><Energy>1300</Energy>
+        <Steel>14</Steel><Copper>10</Copper><Silicon>10</Silicon><Electrum>4</Electrum>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrWanRouter1U</PrefabName>
+      <Recipe>
+        <Time>9</Time><Energy>950</Energy>
+        <Iron>8</Iron><Copper>6</Copper><Silicon>8</Silicon><Gold>2</Gold>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrFirewallAppliance1U</PrefabName>
+      <Recipe>
+        <Time>9</Time><Energy>950</Energy>
+        <Iron>8</Iron><Copper>6</Copper><Silicon>8</Silicon><Gold>2</Gold>
       </Recipe>
     </RecipeData>
     <RecipeData>
@@ -65,12 +107,38 @@
         <Silicon>6</Silicon><Copper>4</Copper><Gold>2</Gold>
       </Recipe>
     </RecipeData>
+    <!-- ================================================================== -->
+    <!-- FIREWALL & CRYPTO MODULES (T1 Unlocked; T2-T4 via Network R&D)     -->
+    <!-- ================================================================== -->
     <RecipeData>
       <PrefabName>ItemMsrFirewallModule</PrefabName>
       <Recipe>
         <Time>10</Time><Energy>900</Energy>
         <Iron>4</Iron><Copper>6</Copper><Silicon>8</Silicon><Gold>4</Gold>
       </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrFirewallModuleT2</PrefabName>
+      <Recipe>
+        <Time>11</Time><Energy>1200</Energy>
+        <Steel>6</Steel><Copper>8</Copper><Silicon>12</Silicon><Gold>6</Gold><Electrum>4</Electrum>
+      </Recipe>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrFirewallModuleT3</PrefabName>
+      <Recipe>
+        <Time>13</Time><Energy>1600</Energy>
+        <Silicon>14</Silicon><Gold>8</Gold><Electrum>6</Electrum><Invar>4</Invar><Constantan>4</Constantan><Solder>4</Solder>
+      </Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
+    </RecipeData>
+    <RecipeData>
+      <PrefabName>ItemMsrFirewallModuleT4</PrefabName>
+      <Recipe>
+        <Time>16</Time><Energy>2400</Energy>
+        <Silicon>20</Silicon><Gold>10</Gold><Astroloy>6</Astroloy><Stellite>6</Stellite><Waspaloy>4</Waspaloy>
+      </Recipe>
+      <RecipeTier>TierTwo</RecipeTier>
     </RecipeData>
 
     <!-- ================================================================== -->

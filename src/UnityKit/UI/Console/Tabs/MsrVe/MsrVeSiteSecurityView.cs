@@ -25,6 +25,8 @@ namespace ModularServerRack.UI
         {
             public int ActiveFinancialContracts;
             public int ActiveBlackBoxContracts;
+            public int SharedActiveFinancialContracts;
+            public int SharedActiveBlackBoxContracts;
             public int NetworkChassisCount;
             public int OnlineFirewallCount;
             public int UnhardenedOnlineFirewallCount;
@@ -35,6 +37,7 @@ namespace ModularServerRack.UI
             public MsrUnitSnapshot OpenChassisUnit;
         }
 
+        private long _selectedFirewallId;
         private long _editFirewallId;
         private string _editNetworkId = MsrFirewallModuleItem.DefaultNetworkId;
         private string _editPin = string.Empty;
@@ -59,10 +62,12 @@ namespace ModularServerRack.UI
         private readonly List<MsrChecklistRow> _complianceRows = new List<MsrChecklistRow>(4);
         private readonly MsrVeVlansView _vlansView = new MsrVeVlansView();
         private readonly MsrVeSatelliteView _satelliteView = new MsrVeSatelliteView();
+        private readonly MsrVeNetworkFabricView _networkFabricView = new MsrVeNetworkFabricView();
         private MsrInlineConfirmState _confirm;
 
         public void Reset(MsrConsoleContext ctx)
         {
+            _selectedFirewallId = 0L;
             _editFirewallId = 0L;
             _editSiteScopeId = 0L;
             _editSiteName = string.Empty;
@@ -96,17 +101,48 @@ namespace ModularServerRack.UI
         public void SyncFirewallEditBuffer(MsrConsoleContext ctx)
         {
             MsrNetworkSnapshot snap = ctx?.GetSiteSnapshot(ctx.MsrVeSelection.SiteScopeId, allowPaused: true) ?? ctx?.Snapshot;
-            MsrFirewallModuleItem fw = snap?.PrimaryFirewall;
+            IMsrFirewallEndpoint fw = ResolveEditableFirewall(snap);
             if (fw == null)
             {
                 _editFirewallId = 0L;
-            _editSiteScopeId = 0L;
-            _editSiteName = string.Empty;
-            _editSiteLoadedName = string.Empty;
+                _editSiteScopeId = 0L;
+                _editSiteName = string.Empty;
+                _editSiteLoadedName = string.Empty;
                 return;
             }
-            if (_editFirewallId != fw.ReferenceId)
+            if (_editFirewallId != fw.FirewallRefId)
                 LoadBufferFromFirewall(fw);
+        }
+
+        private IMsrFirewallEndpoint ResolveEditableFirewall(MsrNetworkSnapshot snap)
+        {
+            if (snap == null) return null;
+            if (_selectedFirewallId != 0L)
+            {
+                for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
+                {
+                    MsrFirewallAppliance app = snap.InstalledFirewallAppliances[i];
+                    if (app != null && !app.IsBeingDestroyed && app.ReferenceId == _selectedFirewallId)
+                        return app;
+                }
+                for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+                {
+                    MsrFirewallModuleItem mod = snap.InstalledFirewalls[i];
+                    if (mod != null && !mod.IsBeingDestroyed && mod.ReferenceId == _selectedFirewallId)
+                        return mod;
+                }
+                _selectedFirewallId = 0L;
+            }
+            IMsrFirewallEndpoint prim = snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall;
+            if (prim != null) return prim;
+            // Dedicated-only sites (0 Shared Firewalls) still expose their Dedicated Firewall Appliances for policy editing
+            for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
+            {
+                MsrFirewallAppliance app = snap.InstalledFirewallAppliances[i];
+                if (app != null && !app.IsBeingDestroyed)
+                    return app;
+            }
+            return null;
         }
 
         public void Draw(
@@ -149,18 +185,30 @@ namespace ModularServerRack.UI
             DrawNetworkIdentityBar(ctx, snap, anchorRack, siteCfg, ref feedback);
             ImGui.Spacing();
 
-            DrawKpiStrip(ctx, snap, summary, siteCfg, isLocalSite);
+            DrawEnterprisePipelineStrip(ctx, snap, summary, siteCfg, isLocalSite);
             ImGui.Spacing();
+
+            if (snap.LiveEnterpriseFabric != null && snap.LiveEnterpriseFabric.IsLegacyStarterOnlySite)
+            {
+                MsrImGuiWidgets.InfoBox(
+                    "VeStarterLegacyBanner",
+                    "Legacy / Starter Network Wing (1U Starter Network Chassis)",
+                    "Starter Chassis supports T1 Shared contracts indefinitely and keeps pre-overhaul active T2–T4 contracts alive under Legacy Grace. " +
+                    "Deploy enterprise appliances (1U Access Switch, 1U WAN Edge Router, 1U Firewall Appliance, and 2U Core Switch on multi-switch sites) to accept new T2–T4 or VIP Dedicated-Firewall contracts.",
+                    MsrImGuiStyle.AccentOrange,
+                    badgeText: "STARTER / LEGACY");
+                ImGui.Spacing();
+            }
 
             if (snap.SdnDiagnostics.IsBridgedAirGapBroken ||
                 snap.SdnDiagnostics.HasConflictingNetworkIds ||
-                snap.SdnDiagnostics.HasMultipleOnlineFirewalls)
+                snap.SdnDiagnostics.HasUnexpectedMultipleFirewalls)
             {
                 DrawBridgedSdnDiagnosticsBanner(ctx, snap, summary, ref feedback);
                 ImGui.Spacing();
             }
 
-            // Sub-Tab Selector Bar (VLANs & Traffic Lanes | Firewall & Security | Multi-Site Tunnels)
+            // Sub-Tab Selector Bar (VLANs | Satellites | Firewalls | Core & Access | Multi-Site Tunnels)
             MsrSiteNetworkSubTab activeSub = ctx.SiteNetworkSubTab;
             if (!isLocalSite && activeSub == MsrSiteNetworkSubTab.MultiSiteTunnels)
             {
@@ -169,7 +217,7 @@ namespace ModularServerRack.UI
             }
 
             MsrNav.SubTabsBegin("##VeNetSubTabs");
-            if (MsrNav.SubTab($"VLANs & Traffic Lanes ({vlanCount})##VeNetSubVlan", activeSub == MsrSiteNetworkSubTab.VlansAndTraffic))
+            if (MsrNav.SubTab($"VLANs & Traffic ({vlanCount})##VeNetSubVlan", activeSub == MsrSiteNetworkSubTab.VlansAndTraffic))
             {
                 ctx.SiteNetworkSubTab = MsrSiteNetworkSubTab.VlansAndTraffic;
                 ctx.FocusSiteTunnels = false;
@@ -181,8 +229,8 @@ namespace ModularServerRack.UI
                             snap.RawWanCardBandwidthGbps > 0.01f &&
                             (satSum.ObstructedDishes > 0 || satSum.LockedDishes == 0 || satSum.DegradedOrWeakDishes > 0 || satSum.IsLegacyNoDishGrace);
             string satLbl = satAlert
-                ? $"Satellite Uplinks (!{satSum.LockedDishes}/{satSum.ClaimedDishes})##VeNetSubSat"
-                : $"Satellite Uplinks ({satSum.LockedDishes}/{satSum.ClaimedDishes})##VeNetSubSat";
+                ? $"Satellites (!{satSum.LockedDishes}/{satSum.ClaimedDishes})##VeNetSubSat"
+                : $"Satellites ({satSum.LockedDishes}/{satSum.ClaimedDishes})##VeNetSubSat";
             if (MsrNav.SubTab(satLbl, activeSub == MsrSiteNetworkSubTab.SatelliteUplinks))
             {
                 ctx.SiteNetworkSubTab = MsrSiteNetworkSubTab.SatelliteUplinks;
@@ -190,14 +238,25 @@ namespace ModularServerRack.UI
                 activeSub = MsrSiteNetworkSubTab.SatelliteUplinks;
             }
             ImGui.SameLine();
-            string fwLbl = snap.IsBridgedAirGapBroken
-                ? "Firewall & Security (!FAULT)##VeNetSubFw"
-                : "Firewall & Security##VeNetSubFw";
+            bool fwSat = snap.LiveEnterpriseFabric != null && snap.LiveEnterpriseFabric.Firewall.SharedInspectionSaturated;
+            string fwLbl = snap.IsBridgedAirGapBroken ? "Firewalls (!FAULT)##VeNetSubFw"
+                         : fwSat ? "Firewalls (!SAT)##VeNetSubFw"
+                         : "Firewalls & Security##VeNetSubFw";
             if (MsrNav.SubTab(fwLbl, activeSub == MsrSiteNetworkSubTab.FirewallAndSecurity))
             {
                 ctx.SiteNetworkSubTab = MsrSiteNetworkSubTab.FirewallAndSecurity;
                 ctx.FocusSiteTunnels = false;
                 activeSub = MsrSiteNetworkSubTab.FirewallAndSecurity;
+            }
+            ImGui.SameLine();
+            MsrSiteEnterpriseFabric fabTab = snap.LiveEnterpriseFabric;
+            bool switchFault = fabTab != null && (fabTab.Core.CoreRequiredMissing || fabTab.Core.TrunkShortfall || fabTab.Access.AnyPortShortfall || fabTab.Core.BackplaneSaturated || fabTab.Access.AnyUplinkSaturated);
+            string swLbl = switchFault ? "WAN, Core & Access (!FAULT)##VeNetSubSw" : "WAN, Core & Access##VeNetSubSw";
+            if (MsrNav.SubTab(swLbl, activeSub == MsrSiteNetworkSubTab.CoreAndAccess))
+            {
+                ctx.SiteNetworkSubTab = MsrSiteNetworkSubTab.CoreAndAccess;
+                ctx.FocusSiteTunnels = false;
+                activeSub = MsrSiteNetworkSubTab.CoreAndAccess;
             }
             if (isLocalSite)
             {
@@ -289,35 +348,52 @@ namespace ModularServerRack.UI
                 return;
             }
 
+            if (activeSub == MsrSiteNetworkSubTab.CoreAndAccess)
+            {
+                _networkFabricView.Draw(ctx, snap, anchorRack, ref feedback);
+                return;
+            }
+
             if (activeSub == MsrSiteNetworkSubTab.MultiSiteTunnels && isLocalSite)
             {
                 DrawMultiSiteTunnelsSection(ctx, snap, anchorRack, ref feedback);
                 return;
             }
 
-            // Firewall & Security sub-tab: 2-Column Policy & Compliance Layout (responsive)
+            // Firewall & Security sub-tab: Top 2-Column Policy & Compliance + Full-Width Firewall Hardware Table
             float availW = ImGui.GetContentRegionAvail().x;
             if (availW >= 820f)
             {
                 float gap = ImGui.GetStyle().ItemSpacing.x;
-                float leftW = Mathf.Floor((availW - gap) * 0.47f);
+                float leftW = Mathf.Floor((availW - gap) * 0.46f);
+                float rightW = Mathf.Max(200f, availW - leftW - gap);
 
-                if (ImGui.BeginChild("##VeSecLeftPane", new Vector2(leftW, 0f), false))
+                ImGuiTableFlags splitFlags = ImGuiTableFlags.None;
+                if (ImGui.BeginTable("##VeSecTopSplit", 2, splitFlags))
+                {
+                    ImGui.TableSetupColumn("##LeftPol", ImGuiTableColumnFlags.WidthFixed, leftW);
+                    ImGui.TableSetupColumn("##RightComp", ImGuiTableColumnFlags.WidthFixed, rightW);
+                    ImGui.TableNextRow();
+                    ImGui.TableSetColumnIndex(0);
                     DrawPolicyColumn(ctx, snap, anchorRack, summary, ref feedback);
-                ImGui.EndChild();
-
-                ImGui.SameLine();
-
-                if (ImGui.BeginChild("##VeSecRightPane", Vector2.zero, false))
-                    DrawPostureAndInventoryColumn(ctx, snap, summary);
-                ImGui.EndChild();
+                    ImGui.TableSetColumnIndex(1);
+                    DrawFirewallThroughputHaCard(snap);
+                    ImGui.Spacing();
+                    DrawHostingComplianceSection(ctx, snap, summary);
+                    ImGui.EndTable();
+                }
             }
             else
             {
                 DrawPolicyColumn(ctx, snap, anchorRack, summary, ref feedback);
                 ImGui.Spacing();
-                DrawPostureAndInventoryColumn(ctx, snap, summary);
+                DrawFirewallThroughputHaCard(snap);
+                ImGui.Spacing();
+                DrawHostingComplianceSection(ctx, snap, summary);
             }
+
+            ImGui.Spacing();
+            DrawFirewallHardwareSection(ctx, snap, summary, ref feedback);
         }
 
         private static void DrawPendingBridgeMergeBanner(MsrConsoleContext ctx, MsrNetworkSnapshot snap)
@@ -455,16 +531,6 @@ namespace ModularServerRack.UI
             }
         }
 
-        private void DrawPostureAndInventoryColumn(
-            MsrConsoleContext ctx,
-            MsrNetworkSnapshot snap,
-            SiteSecuritySummary summary)
-        {
-            DrawHostingComplianceSection(ctx, snap, summary);
-            ImGui.Spacing();
-            DrawFirewallHardwareSection(ctx, snap, summary);
-        }
-
         private void DrawBridgedSdnDiagnosticsBanner(
             MsrConsoleContext ctx,
             MsrNetworkSnapshot snap,
@@ -516,10 +582,11 @@ namespace ModularServerRack.UI
                             ctx.InspectRack(sdn.OffendingFirewallRackRefId);
                         ImGui.SameLine();
                     }
-                    if (!ctx.IsLaptop && !ctx.ViewOnly && snap.IsBridgedAirGapBroken && snap.PrimaryFirewall != null)
+                    IMsrFirewallEndpoint primFw = snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall;
+                    if (!ctx.IsLaptop && !ctx.ViewOnly && snap.IsBridgedAirGapBroken && primFw != null)
                     {
-                        if (ctx.ControlButton("Harden All Online Firewalls (PIN + WiFi OFF)##SdnHardenAll", MsrImGuiStyle.ToneOrange))
-                            HardenAllOnlineFirewalls(ctx, snap, snap.PrimaryFirewall, ref localFeedback);
+                        if (ctx.ControlButton("Harden All Shared Firewalls (PIN + WiFi OFF)##SdnHardenAll", MsrImGuiStyle.ToneOrange))
+                            HardenAllOnlineFirewalls(ctx, snap, primFw, ref localFeedback);
                     }
                 });
             feedback = localFeedback;
@@ -636,17 +703,32 @@ namespace ModularServerRack.UI
                         ImGui.SameLine();
 
                         long targetFwId = _selectedRemoteFwId;
+                        IMsrFirewallEndpoint localPrimaryFw = localSnap.PrimaryFirewallEndpoint ?? localSnap.PrimaryFirewall;
                         if (targetFwId == 0L && _manualStealthEntry && !string.IsNullOrWhiteSpace(_pairNetworkId))
                         {
                             string cleanStealth = MsrFirewallModuleItem.SanitizeNetworkId(_pairNetworkId);
-                            foreach (MsrFirewallModuleItem fwCand in MsrFirewallModuleItem.ActiveModules)
+                            foreach (MsrFirewallAppliance appCand in MsrFirewallAppliance.ActiveAppliances)
                             {
-                                if (fwCand != null && !fwCand.IsBeingDestroyed &&
-                                    string.Equals(fwCand.MgmtNetworkId, cleanStealth, StringComparison.OrdinalIgnoreCase) &&
-                                    (localSnap.PrimaryFirewall == null || fwCand.ReferenceId != localSnap.PrimaryFirewall.ReferenceId))
+                                if (appCand != null && !appCand.IsBeingDestroyed && !appCand.IsDedicated &&
+                                    string.Equals(appCand.MgmtNetworkId, cleanStealth, StringComparison.OrdinalIgnoreCase) &&
+                                    (localPrimaryFw == null || appCand.ReferenceId != localPrimaryFw.FirewallRefId))
                                 {
-                                    targetFwId = fwCand.ReferenceId;
+                                    targetFwId = appCand.ReferenceId;
                                     break;
+                                }
+                            }
+                            if (targetFwId == 0L)
+                            {
+                                foreach (MsrFirewallModuleItem fwCand in MsrFirewallModuleItem.ActiveModules)
+                                {
+                                    if (fwCand != null && !fwCand.IsBeingDestroyed &&
+                                        fwCand.IsFirewallOnline(out _) &&
+                                        string.Equals(fwCand.MgmtNetworkId, cleanStealth, StringComparison.OrdinalIgnoreCase) &&
+                                        (localPrimaryFw == null || fwCand.ReferenceId != localPrimaryFw.FirewallRefId))
+                                    {
+                                        targetFwId = fwCand.ReferenceId;
+                                        break;
+                                    }
                                 }
                             }
                         }
@@ -654,7 +736,7 @@ namespace ModularServerRack.UI
                         bool canSendPair = !ctx.ViewOnly && targetFwId != 0L && !string.IsNullOrEmpty(_pairPin);
                         if (ctx.ControlButton("Establish Tunnel##VePairBtn", MsrImGuiStyle.ToneOrange, disabled: !canSendPair))
                         {
-                            MsrFirewallModuleItem remoteFw = MsrSiteTunnelService.FindActiveFirewall(targetFwId);
+                            IMsrFirewallEndpoint remoteFw = MsrSiteTunnelService.FindActiveEndpoint(targetFwId);
                             if (remoteFw != null && !remoteFw.VerifyPin(_pairPin))
                             {
                                 localFeedback.Show("Incorrect Remote Access PIN.", 4.0f, MsrImGuiStyle.StatusErr);
@@ -778,26 +860,26 @@ namespace ModularServerRack.UI
             SiteSecuritySummary summary,
             ref MsrTimedBanner feedback)
         {
-            if (!snap.HasFirewall)
+            IMsrFirewallEndpoint fw = ResolveEditableFirewall(snap);
+            if (!snap.HasFirewall && fw == null)
             {
                 MsrImGuiWidgets.InfoBox(
                     "VeAirGappedBox",
-                    "No Hot-Swap Firewall & Mgmt Module installed on this site",
-                    "Without a Firewall Module, this datacenter network has no Access PIN protection, cannot pair multi-site tunnels, cannot host Financial Trading or Black-Box Defense contracts, and does not broadcast wirelessly to Laptops.\n\n" +
-                    "  1. Print a Hot-Swap Firewall & Mgmt Module in the Electronics Printer.\n" +
-                    "  2. Plug it into a 1U Network Chassis bay.\n" +
+                    "No Firewall Appliance or Module installed on this site",
+                    "Without a Firewall, this datacenter network has no Access PIN protection, cannot pair multi-site tunnels, cannot host Financial Trading or Black-Box Defense contracts, and does not broadcast wirelessly to Laptops.\n\n" +
+                    "  1. Mount a 1U Firewall Appliance (or 1U Starter Network Chassis) with a Firewall / Crypto Module (T1–T4).\n" +
+                    "  2. Power on the host 12U Server Rack.\n" +
                     "  3. Return to MSR-VE -> Network & SDN from a wired Desktop Computer.",
                     MsrImGuiStyle.StatusWarn,
                     badgeText: "AIR-GAPPED SITE",
                     drawFooter: summary.OpenChassisUnit != null ? (Action)(() =>
                     {
-                        if (MsrImGuiWidgets.Button($"Inspect 1U Chassis ({summary.OpenChassisUnit.DisplayName}) ->##VeOpenCh", MsrImGuiStyle.ToneOrange))
+                        if (MsrImGuiWidgets.Button($"Inspect Chassis ({summary.OpenChassisUnit.DisplayName}) ->##VeOpenCh", MsrImGuiStyle.ToneOrange))
                             ctx.InspectRack(summary.OpenChassisRack.ReferenceId, summary.OpenChassisUnit.ReferenceId);
                     }) : null);
                 return;
             }
 
-            MsrFirewallModuleItem fw = snap.PrimaryFirewall;
             if (fw == null)
             {
                 MsrImGuiWidgets.SectionHeader("ACTIVE FIREWALL POLICY", "Offline UI Preview (mock firewall state)", MsrImGuiStyle.AccentCyan);
@@ -809,17 +891,18 @@ namespace ModularServerRack.UI
                     new MsrKeyValueRow("Security Tier", MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel), MsrImGuiStyle.AccentCyan));
                 return;
             }
-            if (_editFirewallId != fw.ReferenceId)
+            if (_editFirewallId != fw.FirewallRefId)
                 LoadBufferFromFirewall(fw);
 
-            if (!snap.PrimaryFirewallRackOnline)
+            bool fwOnline = fw.IsFirewallOnline(out _);
+            if (!fwOnline)
             {
                 MsrImGuiWidgets.InfoBox(
                     "VeFwStandbyWarn",
-                    "Primary Firewall Host Rack is Standby / Offline",
-                    "Wireless beacons and hardened perimeter checks are paused until the host rack is powered ON.",
+                    $"Selected Firewall ({fw.FirewallDisplayName}) is Standby / Unpopulated",
+                    "Power on the host rack and ensure at least one Firewall / Crypto Module (T1–T4) is slotted.",
                     MsrImGuiStyle.StatusWarn,
-                    badgeText: "RACK STANDBY",
+                    badgeText: "OFFLINE / EMPTY",
                     drawFooter: summary.PrimaryFwRack != null ? (Action)(() =>
                     {
                         if (MsrImGuiWidgets.Button($"Inspect {summary.PrimaryFwRack.DisplayName} ->##VeJumpFwRack", MsrImGuiStyle.ToneOrange))
@@ -839,7 +922,7 @@ namespace ModularServerRack.UI
             DrawSessionCredentialsCard(ctx, fw, summary, ref feedback);
         }
 
-        private void DrawLaptopReadOnlyView(MsrConsoleContext ctx, MsrFirewallModuleItem fw, ref MsrTimedBanner feedback)
+        private void DrawLaptopReadOnlyView(MsrConsoleContext ctx, IMsrFirewallEndpoint fw, ref MsrTimedBanner feedback)
         {
             MsrImGuiWidgets.InfoBox(
                 "VeLaptopReadOnlySec",
@@ -849,11 +932,12 @@ namespace ModularServerRack.UI
                 badgeText: "READ-ONLY ON LAPTOP");
 
             ImGui.Spacing();
-            MsrImGuiWidgets.SectionHeader("ACTIVE FIREWALL POLICY", "Live synced state", MsrImGuiStyle.AccentCyan);
+            MsrImGuiWidgets.SectionHeader("ACTIVE FIREWALL POLICY", fw.IsDedicatedEnclave ? "Dedicated Enclave (Read-Only)" : "Live synced state", MsrImGuiStyle.AccentCyan);
             MsrImGuiWidgets.KeyValueTable("##VeLaptopSecSummary", 230f,
+                new MsrKeyValueRow("Endpoint", $"{fw.FirewallDisplayName} ({(fw.IsDedicatedEnclave ? "Dedicated" : "Shared")})", MsrImGuiStyle.TextPrimary),
                 new MsrKeyValueRow("Network ID", fw.MgmtNetworkId, MsrImGuiStyle.TextPrimary),
                 new MsrKeyValueRow("PIN Protection", fw.HasPin ? "Enabled (Authenticated)" : "Disabled (Open Network)", fw.HasPin ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.StatusWarn),
-                new MsrKeyValueRow("Wireless Mgmt (35 m)", fw.WirelessEnabled ? "Enabled" : "Disabled (Direct Tap only)", fw.WirelessEnabled ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted),
+                new MsrKeyValueRow("Wireless Mgmt (35 m)", fw.WirelessEnabled ? "Enabled" : "Disabled (Air-Gapped)", fw.WirelessEnabled ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted),
                 new MsrKeyValueRow("Stealth Mode (Hide ID)", fw.HideNetworkId ? "Hidden from scans" : "Visible in scans", MsrImGuiStyle.TextSecondary),
                 new MsrKeyValueRow("Auth Token Epoch", $"#{fw.AuthEpoch}", MsrImGuiStyle.AccentCyan));
 
@@ -905,7 +989,7 @@ namespace ModularServerRack.UI
         private void DrawWiredAdminPolicyCard(
             MsrConsoleContext ctx,
             MsrNetworkSnapshot snap,
-            MsrFirewallModuleItem fw,
+            IMsrFirewallEndpoint fw,
             SiteSecuritySummary summary,
             ref MsrTimedBanner feedback)
         {
@@ -917,17 +1001,36 @@ namespace ModularServerRack.UI
                          _editHideId != fw.HideNetworkId;
 
             bool pendingHasPin = !string.IsNullOrEmpty(cleanPin);
-            bool breaksBlackBox = summary.ActiveBlackBoxContracts > 0 && (!pendingHasPin || _editWireless);
-            bool breaksFinancial = summary.ActiveFinancialContracts > 0 && !pendingHasPin;
+            bool isDedicated = fw.IsDedicatedEnclave;
+            bool breaksBlackBox = false;
+            bool breaksFinancial = false;
+            if (isDedicated)
+            {
+                if (fw.BoundContractId > 0)
+                {
+                    MsrActiveContract boundCon = MsrHypervisorContext.FindActiveContract(fw.BoundContractId);
+                    if (boundCon != null)
+                    {
+                        breaksBlackBox = boundCon.RequiresBlackBoxL2 && (!pendingHasPin || _editWireless);
+                        breaksFinancial = boundCon.RequiresPinFirewall && !pendingHasPin;
+                    }
+                }
+            }
+            else
+            {
+                breaksBlackBox = summary.SharedActiveBlackBoxContracts > 0 && (!pendingHasPin || _editWireless);
+                breaksFinancial = summary.SharedActiveFinancialContracts > 0 && !pendingHasPin;
+            }
             bool riskySave = breaksBlackBox || breaksFinancial;
 
             Vector4 stripeCol = riskySave ? MsrImGuiStyle.StatusErr
+                              : isDedicated ? MsrImGuiStyle.GetTierVec(4)
                               : dirty ? MsrImGuiStyle.StatusWarn
                               : MsrImGuiStyle.AccentOrange;
             MsrTimedBanner localFeedback = feedback;
 
             MsrImGuiWidgets.FramedCard(
-                $"VeWiredAdminCard_{fw.ReferenceId}",
+                $"VeWiredAdminCard_{fw.FirewallRefId}",
                 MsrImGuiStyle.CardBg,
                 MsrImGuiStyle.Border,
                 stripeCol,
@@ -935,18 +1038,30 @@ namespace ModularServerRack.UI
                 padR =>
                 {
                     float availW = Mathf.Max(160f, ImGui.GetContentRegionAvail().x - padR);
+                    string roleBadge = isDedicated ? "DEDICATED ENCLAVE" : "SHARED POLICY";
+                    Vector4 roleCol = isDedicated ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.AccentOrange;
                     string stateBadge = riskySave ? "CONTRACT RISK!" : (dirty ? "UNSAVED CHANGES" : "SYNCED");
                     Vector4 stateCol = riskySave ? MsrImGuiStyle.StatusErr : (dirty ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk);
 
-                    MsrImGuiWidgets.Badge("WIRED ADMIN", MsrImGuiStyle.AccentOrange);
+                    MsrImGuiWidgets.Badge(roleBadge, roleCol);
                     ImGui.SameLine();
                     MsrImGuiWidgets.TextEllipsis(
                         MsrImGuiStyle.TextPrimary,
-                        "Network Identity & Access Policy",
-                        Mathf.Max(90f, availW - MsrImGuiWidgets.MeasureBadgeWidth("WIRED ADMIN") - MsrImGuiWidgets.MeasureBadgeWidth(stateBadge) - 24f));
+                        fw.FirewallDisplayName,
+                        Mathf.Max(90f, availW - MsrImGuiWidgets.MeasureBadgeWidth(roleBadge) - MsrImGuiWidgets.MeasureBadgeWidth(stateBadge) - 24f));
                     ImGui.SameLine();
                     MsrImGuiWidgets.AlignRight(MsrImGuiWidgets.MeasureBadgeWidth(stateBadge) + padR, minGap: 6f);
                     MsrImGuiWidgets.Badge(stateBadge, stateCol);
+
+                    if (isDedicated)
+                    {
+                        ImGui.Spacing();
+                        ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + availW);
+                        MsrImGuiWidgets.TextColored(
+                            MsrImGuiStyle.AccentCyan,
+                            "Per-Enclave Black-Box L2: Setting PIN ON + Wireless OFF here satisfies Black-Box L2 for this enclave's contract without disabling Wireless Laptop access on Shared Firewalls!");
+                        ImGui.PopTextWrapPos();
+                    }
 
                     ImGui.Spacing();
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Network ID (1-24 chars):");
@@ -969,14 +1084,19 @@ namespace ModularServerRack.UI
                     }
 
                     ImGui.Spacing();
-                    ImGui.Checkbox("Enable Wireless Laptop Management (35 m range)##VeWifiChk", ref _editWireless);
+                    ImGui.Checkbox(
+                        isDedicated ? "Enable Wireless Radio (OFF required for Black-Box L2)##VeWifiChk"
+                                    : "Enable Wireless Laptop Management (35 m range)##VeWifiChk",
+                        ref _editWireless);
                     if (!_editWireless)
                     {
                         ImGui.SameLine();
-                        MsrImGuiWidgets.Badge(snap.IsBridgedAirGapBroken ? "BRIDGED LEAK" : "AIR-GAPPED",
-                            snap.IsBridgedAirGapBroken ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk);
+                        bool leak = !isDedicated && snap.IsBridgedAirGapBroken;
+                        MsrImGuiWidgets.Badge(leak ? "BRIDGED LEAK" : "AIR-GAPPED L2",
+                            leak ? MsrImGuiStyle.StatusWarn : MsrImGuiStyle.StatusOk);
                     }
-                    ImGui.Checkbox("Hide Network ID (Stealth Mode)##VeStealthChk", ref _editHideId);
+                    if (!isDedicated)
+                        ImGui.Checkbox("Hide Network ID (Stealth Mode)##VeStealthChk", ref _editHideId);
 
                     if (riskySave)
                     {
@@ -1038,13 +1158,13 @@ namespace ModularServerRack.UI
 
         private void DrawSessionCredentialsCard(
             MsrConsoleContext ctx,
-            MsrFirewallModuleItem fw,
+            IMsrFirewallEndpoint fw,
             SiteSecuritySummary summary,
             ref MsrTimedBanner feedback)
         {
             MsrTimedBanner localFeedback = feedback;
             MsrImGuiWidgets.FramedCard(
-                $"VeSessionCredsCard_{fw.ReferenceId}",
+                $"VeSessionCredsCard_{fw.FirewallRefId}",
                 MsrImGuiStyle.CardBg,
                 MsrImGuiStyle.Border,
                 MsrImGuiStyle.AccentCyan,
@@ -1101,8 +1221,8 @@ namespace ModularServerRack.UI
                         {
                             _confirm.Clear();
                             _editPin = string.Empty;
-                            ctx.Motherboard.SendApplyFirewallConfig(fw, _editNetworkId, string.Empty, _editWireless, _editHideId, bumpEpoch: true);
-                            localFeedback.Show("Cleared Access PIN — site is now open access.", 4.5f, MsrImGuiStyle.StatusWarn);
+                            ctx.Motherboard.SendApplyFirewallEndpointConfig(fw, _editNetworkId, string.Empty, _editWireless, _editHideId, bumpEpoch: true);
+                            localFeedback.Show("Cleared Access PIN — endpoint is now open access.", 4.5f, MsrImGuiStyle.StatusWarn);
                             ctx.RequestRefresh();
                         }
                         ImGui.SameLine();
@@ -1127,11 +1247,80 @@ namespace ModularServerRack.UI
             feedback = localFeedback;
         }
 
+        private static void DrawFirewallThroughputHaCard(MsrNetworkSnapshot snap)
+        {
+            MsrSiteEnterpriseFabric fab = snap.LiveEnterpriseFabric;
+            if (fab == null || (fab.Firewall.OnlineSharedFirewalls == 0 && fab.Firewall.OnlineDedicatedFirewalls == 0))
+                return;
+
+            MsrFirewallFabricSummary fwSum = fab.Firewall;
+            Vector4 stripeCol = MsrVeNetworkFabricView.GetStageColor(fwSum.Health);
+            string haBadge = fwSum.SharedFirewallHaActive ? "SHARED HA PAIR"
+                           : fwSum.SharedFirewallSpof ? "SHARED SPOF"
+                           : fwSum.OnlineSharedFirewalls > 0 ? "SAME-RACK FWs"
+                           : "DEDICATED ONLY";
+            Vector4 haCol = fwSum.SharedFirewallHaActive ? MsrImGuiStyle.StatusOk
+                          : fwSum.SharedFirewallSpof ? MsrImGuiStyle.StatusWarn
+                          : MsrImGuiStyle.AccentCyan;
+
+            MsrImGuiWidgets.FramedCard(
+                "VeFwThroughputHaCard",
+                MsrImGuiStyle.CardBg,
+                MsrImGuiStyle.Border,
+                stripeCol,
+                4f,
+                padR =>
+                {
+                    float availW = Mathf.Max(180f, ImGui.GetContentRegionAvail().x - padR);
+                    MsrImGuiWidgets.Badge("LAYER 3 · INSPECTION & HA", stripeCol);
+                    ImGui.SameLine(0f, 6f);
+                    MsrImGuiWidgets.Badge(haBadge, haCol);
+                    ImGui.Spacing();
+
+                    if (fwSum.OnlineSharedFirewalls > 0)
+                    {
+                        float utilPct = fwSum.SharedUtilization01 * 100f;
+                        string latTag = fwSum.SharedInspectionLatencyMs > 0.1f ? $" · +{fwSum.SharedInspectionLatencyMs:F1} ms" : " · 0.0 ms";
+                        string thrTag = fwSum.SharedInspectionSaturated ? $" · THROTTLED ({fwSum.SharedWanThrottleScale * 100f:F0}%)" : string.Empty;
+                        MsrImGuiWidgets.UsageBar(
+                            fwSum.SharedUtilization01,
+                            $"Shared: {fwSum.SharedLiveLoadGbps:F1} / {MsrHardwareSpecs.FormatBandwidthGbps(fwSum.SharedInspectedGbps)} ({utilPct:F0}%){latTag}{thrTag}",
+                            stripeCol,
+                            height: 0f,
+                            rightInset: padR);
+                        ImGui.Spacing();
+                    }
+
+                    string dedStr = fwSum.OnlineDedicatedFirewalls > 0
+                        ? $"Dedicated Enclaves: {fwSum.OnlineDedicatedFirewalls} online ({fwSum.IdleDedicatedFirewalls} idle)"
+                        : "Dedicated Enclaves: 0 online";
+                    MsrImGuiWidgets.TextEllipsis(
+                        MsrImGuiStyle.TextSecondary,
+                        $"{dedStr}   ·   Crypto Overhead: {fwSum.SharedCryptoOverheadMult:F2}x   ·   Max {fwSum.SharedMaxVlans} VLAN / {fwSum.SharedMaxTunnels} Tun",
+                        availW);
+                });
+        }
+
         private void DrawHostingComplianceSection(MsrConsoleContext ctx, MsrNetworkSnapshot snap, SiteSecuritySummary summary)
         {
+            MsrSiteEnterpriseFabric fab = snap.LiveEnterpriseFabric;
+            bool hasHardenedDedEnclave = false;
+            int idleHardenedDed = 0;
+            if (fab != null)
+            {
+                for (int i = 0; i < fab.FirewallCount; i++)
+                {
+                    if (fab.Firewalls[i].IsDedicated && fab.Firewalls[i].IsHardenedL2)
+                    {
+                        hasHardenedDedEnclave = true;
+                        if (fab.Firewalls[i].BoundContractId <= 0) idleHardenedDed++;
+                    }
+                }
+            }
+
             MsrImGuiWidgets.BadgedSectionHeader(
                 "HOSTING POLICY COMPLIANCE",
-                "Site-wide contract security eligibility",
+                "Site-wide & per-enclave contract security eligibility",
                 snap.IsBridgedAirGapBroken ? "Air-Gap Broken" : MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel),
                 snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
                     : snap.IsBridgedAirGapBroken ? (summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn)
@@ -1145,28 +1334,30 @@ namespace ModularServerRack.UI
 
             bool fwOnline = snap.HasFirewall && snap.PrimaryFirewallRackOnline;
             bool finOk = fwOnline && snap.HasPin;
-            bool bbOk = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox;
+            bool bbOk = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox || hasHardenedDedEnclave;
 
             _complianceRows.Clear();
             _complianceRows.Add(MsrChecklistRow.Create(true, "OK", "Standard Hosting (6 Paths)", "No Firewall req.",
                 fwOnline ? "Encrypted Perimeter active" : "Allowed on Air-Gapped net"));
             _complianceRows.Add(MsrChecklistRow.Create(finOk,
                 finOk ? "OK" : (!snap.HasFirewall ? "NO FW" : !fwOnline ? "STANDBY" : "NO PIN"),
-                "5. Financial Trading", "Firewall + PIN ON",
+                "5. Financial Trading", "PIN ON (T3–T4: Ded FW)",
                 finOk
                     ? (summary.ActiveFinancialContracts > 0 ? $"Compliant · {summary.ActiveFinancialContracts} active" : "Eligible")
                     : (summary.ActiveFinancialContracts > 0 ? $"BREACH RISK ({summary.ActiveFinancialContracts} active)" : "Enable Access PIN"),
                 summary.ActiveFinancialContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn));
             _complianceRows.Add(MsrChecklistRow.Create(bbOk,
-                bbOk ? "OK" : (!snap.HasFirewall ? "NO FW" : !fwOnline ? "STANDBY" : snap.IsBridgedAirGapBroken ? "BRIDGED" : !snap.HasPin ? "NO PIN" : "WIFI ON"),
-                "8. Black-Box Defense", "PIN ON + WiFi OFF",
-                bbOk
-                    ? (summary.ActiveBlackBoxContracts > 0 ? $"Hardened · {summary.ActiveBlackBoxContracts} active" : "Eligible")
-                    : snap.IsBridgedAirGapBroken ? "Air-gap broken (bridged FW)" : (!snap.HasPin ? "Set PIN ON + WiFi OFF" : "Turn Wireless OFF"),
+                bbOk ? (hasHardenedDedEnclave ? "ENCLAVE" : "OK") : (!snap.HasFirewall ? "NO FW" : !fwOnline ? "STANDBY" : snap.IsBridgedAirGapBroken ? "BRIDGED" : !snap.HasPin ? "NO PIN" : "WIFI ON"),
+                "8. Black-Box Defense", "Ded FW (PIN ON + WiFi OFF)",
+                hasHardenedDedEnclave
+                    ? $"Per-Enclave L2 ready ({idleHardenedDed} idle) · Shared WiFi unaffected"
+                    : bbOk
+                        ? (summary.ActiveBlackBoxContracts > 0 ? $"Hardened · {summary.ActiveBlackBoxContracts} active" : "Eligible")
+                        : snap.IsBridgedAirGapBroken ? "Air-gap broken (bridged FW)" : "Set Dedicated FW PIN ON + WiFi OFF",
                 summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn));
 
             MsrImGuiWidgets.StatusChecklistTable("##VeSecComplianceTbl", _complianceRows,
-                requirementHeader: "Hosting Class", neededHeader: "Policy Required", actualHeader: "Live Status", widestBadgeHint: "STANDBY");
+                requirementHeader: "Hosting Class", neededHeader: "Policy Required", actualHeader: "Live Status", widestBadgeHint: "ENCLAVE");
             ImGui.Spacing();
             if (MsrImGuiWidgets.Button("Active Contracts ->##VeSecAct", MsrImGuiStyle.ToneDark))
                 ctx.OpenContracts(MsrContractsSubTab.Active);
@@ -1175,120 +1366,241 @@ namespace ModularServerRack.UI
                 ctx.OpenContracts(MsrContractsSubTab.Offers);
         }
 
-        private static void DrawFirewallHardwareSection(MsrConsoleContext ctx, MsrNetworkSnapshot snap, SiteSecuritySummary summary)
+        private void DrawFirewallHardwareSection(
+            MsrConsoleContext ctx,
+            MsrNetworkSnapshot snap,
+            SiteSecuritySummary summary,
+            ref MsrTimedBanner feedback)
         {
-            MsrImGuiWidgets.SectionHeader($"FIREWALL HARDWARE ({snap.TotalFirewallModules})",
+            int appCount = snap.InstalledFirewallAppliances.Count;
+            // Count mock preview FirewallAppliance1U units if live list is empty
+            int uiAppRows = 0;
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                for (int u = 0; u < snap.Racks[r].Units.Count; u++)
+                {
+                    if (snap.Racks[r].Units[u].Kind == MsrUnitKind.FirewallAppliance1U)
+                        uiAppRows++;
+                }
+            }
+            int totalFwCount = Math.Max(appCount, uiAppRows) + snap.InstalledFirewalls.Count;
+
+            MsrImGuiWidgets.SectionHeader($"FIREWALL HARDWARE ({Math.Max(totalFwCount, snap.TotalFirewallModules)})",
                 snap.IsBridgedAirGapBroken
-                    ? $"Air-gap broken · {summary.UnhardenedOnlineFirewallCount}/{summary.OnlineFirewallCount} online FW unhardened"
-                    : $"{snap.TotalFirewallModules} module(s) detected on site",
+                    ? $"Air-gap broken · {summary.UnhardenedOnlineFirewallCount}/{summary.OnlineFirewallCount} Shared FW unhardened"
+                    : $"{uiAppRows} Firewall Appliance(s) · {snap.TotalFirewallModules} module(s) installed",
                 MsrImGuiStyle.UnitNetwork);
             ImGui.Spacing();
 
-            if (snap.TotalFirewallModules == 0)
+            if (uiAppRows == 0 && snap.TotalFirewallModules == 0)
             {
-                MsrImGuiWidgets.InfoBox("VeNoFwHwBox", "No Firewall Modules Installed",
-                    "Mount a 1U Modular Network Chassis and plug in a Hot-Swap Firewall & Mgmt Module.",
+                MsrImGuiWidgets.InfoBox("VeNoFwHwBox", "No Firewall Hardware Installed",
+                    "Mount a 1U Firewall Appliance (or 1U Starter Network Chassis) and plug in a Hot-Swap Firewall / Crypto Module (T1–T4).",
                     MsrImGuiStyle.TextSecondary);
                 return;
             }
 
             ImGuiStylePtr st = ImGui.GetStyle();
-            float roleW = Mathf.Max(92f, MsrImGuiWidgets.MeasureBadgeWidth("SECONDARY") + st.CellPadding.x * 2f + 6f);
+            float roleW = Mathf.Max(98f, MsrImGuiWidgets.MeasureBadgeWidth("DEDICATED") + st.CellPadding.x * 2f + 6f);
             float stateW = Mathf.Max(94f, MsrImGuiWidgets.MeasureBadgeWidth("UNSECURED") + st.CellPadding.x * 2f + 6f);
-            float actW = MsrImGuiWidgets.MeasureButtonWidth("Inspect") + MsrImGuiWidgets.MeasureButtonWidth("Locate") + st.ItemSpacing.x + st.CellPadding.x * 2f + 12f;
+            float actW = MsrImGuiWidgets.MeasureButtonWidth("Dedicated") +
+                         MsrImGuiWidgets.MeasureButtonWidth("Policy") +
+                         MsrImGuiWidgets.MeasureButtonWidth("Inspect") +
+                         st.ItemSpacing.x * 2f + st.CellPadding.x * 2f + 12f;
 
             ImGuiTableFlags flags = ImGuiTableFlags.BordersInnerH | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.RowBg |
                                     ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.PadOuterX;
-            if (ImGui.BeginTable("##VeSecFwHwTbl", 4, flags))
+            if (!ImGui.BeginTable("##VeSecFwHwTbl", 4, flags)) return;
+
+            ImGui.TableSetupColumn("Mode / Role", ImGuiTableColumnFlags.WidthFixed, roleW);
+            ImGui.TableSetupColumn("Appliance, Throughput & Policy", ImGuiTableColumnFlags.WidthStretch, 1.45f);
+            ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stateW);
+            ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
+            MsrKit.TableHeaders();
+
+            long primaryId = (snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall)?.FirewallRefId ?? 0L;
+            MsrSiteEnterpriseFabric fab = snap.LiveEnterpriseFabric;
+            float rH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 8f);
+            int idx = 0;
+
+            for (int r = 0; r < snap.Racks.Count; r++)
             {
-                ImGui.TableSetupColumn("Role", ImGuiTableColumnFlags.WidthFixed, roleW);
-                ImGui.TableSetupColumn("Rack & Chassis", ImGuiTableColumnFlags.WidthStretch, 1.4f);
-                ImGui.TableSetupColumn("Status", ImGuiTableColumnFlags.WidthFixed, stateW);
-                ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actW);
-                MsrKit.TableHeaders();
+                MsrRackSnapshot rack = snap.Racks[r];
+                bool rackOnline = rack.IsOnline && !rack.IsHalted;
 
-                long primaryId = snap.PrimaryFirewall != null ? snap.PrimaryFirewall.ReferenceId : 0L;
-                float rH = Mathf.Ceil(MsrImGuiWidgets.FrameHeight + 8f);
-                int idx = 0;
-
-                for (int r = 0; r < snap.Racks.Count; r++)
+                for (int u = 0; u < rack.Units.Count; u++)
                 {
-                    MsrRackSnapshot rack = snap.Racks[r];
-                    for (int u = 0; u < rack.Units.Count; u++)
+                    MsrUnitSnapshot unit = rack.Units[u];
+
+                    // 1. Enterprise 1U Firewall Appliance
+                    if (unit.Kind == MsrUnitKind.FirewallAppliance1U)
                     {
-                        MsrUnitSnapshot unit = rack.Units[u];
-                        if (unit.Kind != MsrUnitKind.Network1U || unit.FirewallCount <= 0) continue;
+                        MsrFirewallAppliance app = unit.UnitRef as MsrFirewallAppliance;
+                        MsrFirewallNode fwNode = default;
+                        bool hasNode = fab != null && fab.TryGetFirewallNode(unit.ReferenceId, out fwNode);
+                        bool isDed = app != null ? app.IsDedicated : (hasNode && fwNode.IsDedicated);
+                        int boundConId = app != null ? app.BoundContractId : (hasNode ? fwNode.BoundContractId : 0);
+                        bool hasPin = app != null ? app.HasPin : (hasNode && fwNode.HasPin);
+                        bool wifiOn = app != null ? app.WirelessEnabled : (hasNode && fwNode.WirelessEnabled);
+                        bool hasMod = app != null ? app.HasAnyInstalledFirewallModule : (unit.FirewallCount > 0 || (hasNode && fwNode.HasInstalledModule));
+                        bool isPrimary = unit.ReferenceId == primaryId;
+                        bool isEditing = _editFirewallId == unit.ReferenceId;
+                        float capGbps = hasNode ? fwNode.InspectedGbps : unit.Specs.FirewallInspectedGbps;
+                        float liveGbps = hasNode ? fwNode.LiveInspectedLoadGbps : 0f;
 
-                        for (int sl = 0; sl < unit.Slots.Count; sl++)
+                        ImGui.PushID($"vefwapp_{idx++}_{unit.ReferenceId}");
+                        ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+
+                        ImGui.TableSetColumnIndex(0);
+                        string roleTxt = isDed ? (boundConId > 0 ? "DED BOUND" : "DEDICATED") : (isPrimary ? "SHARED PRI" : "SHARED HA");
+                        Vector4 roleCol = isDed ? MsrImGuiStyle.GetTierVec(4) : (isPrimary ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.AccentCyan);
+                        MsrImGuiWidgets.Badge(roleTxt, roleCol);
+
+                        ImGui.TableSetColumnIndex(1);
+                        string boundStr = string.Empty;
+                        if (isDed && boundConId > 0)
                         {
-                            MsrSlotSnapshot slot = unit.Slots[sl];
-                            if (!slot.IsOccupied || slot.InstalledKind != MsrComponentKind.FirewallModule || slot.FirewallRef == null)
-                                continue;
+                            MsrActiveContract bc = MsrHypervisorContext.FindActiveContract(boundConId);
+                            boundStr = bc != null ? $" -> {bc.Title}" : $" -> #{boundConId}";
+                        }
+                        string thrStr = hasMod ? $"{liveGbps:F1}/{capGbps:F0}G" : "Empty";
+                        string locTxt = $"{unit.DisplayName} ({rack.DisplayName}) · {thrStr} · PIN {(hasPin ? "ON" : "OFF")} · WiFi {(wifiOn ? "ON" : "OFF")}{boundStr}";
+                        MsrImGuiWidgets.TextEllipsis(isEditing ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextPrimary, locTxt);
 
-                            bool isPrimary = slot.FirewallRef.ReferenceId == primaryId;
-                            bool online = rack.IsOnline && !rack.IsHalted;
+                        ImGui.TableSetColumnIndex(2);
+                        bool hardened = hasPin && !wifiOn;
+                        if (!rackOnline)
+                        {
+                            (string rSt, Vector4 rCol) = MsrConsoleFormatters.GetRackStatus(rack);
+                            MsrImGuiWidgets.Badge(rSt, rCol);
+                        }
+                        else if (!hasMod)
+                        {
+                            MsrImGuiWidgets.Badge("EMPTY", MsrImGuiStyle.StatusWarn);
+                        }
+                        else if (hasNode && fwNode.WanThrottleScale > 0.001f && fwNode.WanThrottleScale < 0.995f)
+                        {
+                            MsrImGuiWidgets.Badge("SATURATED", MsrImGuiStyle.StatusErr);
+                        }
+                        else if (!isDed && snap.IsBridgedAirGapBroken && !hardened)
+                        {
+                            MsrImGuiWidgets.Badge("UNSECURED", summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn);
+                        }
+                        else
+                        {
+                            MsrImGuiWidgets.Badge(hardened ? "L2 HARDENED" : "ONLINE", MsrImGuiStyle.StatusOk);
+                        }
 
-                            ImGui.PushID($"vefwrow_{idx++}_{slot.FirewallRef.ReferenceId}");
-                            ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
-
-                            ImGui.TableSetColumnIndex(0);
-                            MsrImGuiWidgets.Badge(isPrimary ? "PRIMARY" : online ? "SECONDARY" : "STANDBY",
-                                isPrimary ? MsrImGuiStyle.StatusOk : online ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted);
-
-                            ImGui.TableSetColumnIndex(1);
-                            MsrFirewallModuleItem fwRef = slot.FirewallRef;
-                            string locTxt = $"{rack.DisplayName}  ·  {unit.DisplayName} ({slot.SlotLabel})  ·  PIN {(fwRef.HasPin ? "ON" : "OFF")} · WiFi {(fwRef.WirelessEnabled ? "ON" : "OFF")}";
-                            MsrImGuiWidgets.TextEllipsis(isPrimary ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextSecondary, locTxt);
-
-                            ImGui.TableSetColumnIndex(2);
-                            bool fwHardened = fwRef.HasPin && !fwRef.WirelessEnabled;
-                            if (!online)
+                        ImGui.TableSetColumnIndex(3);
+                        bool canToggleMode = !ctx.IsLaptop && !ctx.ViewOnly && boundConId <= 0;
+                        string modeBtnLbl = isDed ? "Shared##FwMode" : "Dedicated##FwMode";
+                        if (ctx.ControlButton(modeBtnLbl, isDed ? MsrImGuiStyle.ToneDark : MsrImGuiStyle.TonePrimary, disabled: !canToggleMode))
+                        {
+                            if (app != null && ctx.Motherboard != null && !MsrUiRuntime.IsPreviewMode)
                             {
-                                (string rSt, Vector4 rCol) = MsrConsoleFormatters.GetRackStatus(rack);
-                                MsrImGuiWidgets.Badge(rSt, rCol);
-                            }
-                            else if (snap.IsBridgedAirGapBroken && !fwHardened)
-                            {
-                                MsrImGuiWidgets.Badge("UNSECURED", summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn);
+                                ctx.Motherboard.SendSetFirewallDedicatedMode(app, !isDed);
+                                feedback.Show($"Switched {unit.DisplayName} to {(!isDed ? "Dedicated Enclave" : "Shared Perimeter")} mode.", 4.0f, MsrImGuiStyle.StatusOk);
+                                ctx.RequestRefresh();
                             }
                             else
                             {
-                                MsrImGuiWidgets.Badge(fwHardened ? "HARDENED" : "ONLINE", MsrImGuiStyle.StatusOk);
+                                ctx.GuardPreviewMutation("Toggle Firewall Shared/Dedicated Mode");
                             }
-
-                            ImGui.TableSetColumnIndex(3);
-                            if (MsrImGuiWidgets.Button("Inspect##VeFwInsp", MsrImGuiStyle.ToneDark))
-                                ctx.InspectRack(rack.ReferenceId, unit.ReferenceId);
-                            ImGui.SameLine();
-                            MsrLocateButton.DrawUnitButton("VeFwLoc", rack, unit);
-
-                            ImGui.PopID();
                         }
+                        if (ImGui.IsItemHovered())
+                            MsrImGuiWidgets.SetHoverHint(
+                                boundConId > 0
+                                    ? "Dedicated Firewall is bound to an active contract — terminates/releases automatically when the contract finishes."
+                                    : (isDed ? "Switch back to Shared site perimeter pool (supports Wireless Laptops & Multi-Site Tunnels)."
+                                             : "Switch to 1:1 Dedicated Customer Enclave (isolates Black-Box L2 air-gap without disabling Shared site Wireless)."),
+                                MsrHintTone.Info, "FIREWALL MODE");
+
+                        ImGui.SameLine();
+                        if (app != null)
+                        {
+                            if (MsrImGuiWidgets.Button(isEditing ? "Editing##FwEdit" : "Policy##FwEdit", isEditing ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                            {
+                                _selectedFirewallId = app.ReferenceId;
+                                LoadBufferFromFirewall(app);
+                            }
+                            ImGui.SameLine();
+                        }
+                        if (MsrImGuiWidgets.Button("Inspect##VeFwInsp", MsrImGuiStyle.ToneDark))
+                            ctx.InspectRack(rack.ReferenceId, unit.ReferenceId);
+
+                        ImGui.PopID();
+                        continue;
+                    }
+
+                    // 2. Legacy Firewall Module seated inside 1U Starter Network Chassis
+                    if (unit.Kind != MsrUnitKind.Network1U || unit.FirewallCount <= 0) continue;
+
+                    for (int sl = 0; sl < unit.Slots.Count; sl++)
+                    {
+                        MsrSlotSnapshot slot = unit.Slots[sl];
+                        if (!slot.IsOccupied || slot.InstalledKind != MsrComponentKind.FirewallModule || slot.FirewallRef == null)
+                            continue;
+
+                        bool isPrimary = slot.FirewallRef.ReferenceId == primaryId;
+                        bool isEditing = _editFirewallId == slot.FirewallRef.ReferenceId;
+
+                        ImGui.PushID($"vefwrow_{idx++}_{slot.FirewallRef.ReferenceId}");
+                        ImGui.TableNextRow(ImGuiTableRowFlags.None, rH);
+
+                        ImGui.TableSetColumnIndex(0);
+                        MsrImGuiWidgets.Badge(isPrimary ? "STARTER PRI" : rackOnline ? "STARTER FW" : "STANDBY",
+                            isPrimary ? MsrImGuiStyle.StatusOk : rackOnline ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextMuted);
+
+                        ImGui.TableSetColumnIndex(1);
+                        MsrFirewallModuleItem fwRef = slot.FirewallRef;
+                        string locTxt = $"{rack.DisplayName} · {unit.DisplayName} ({slot.SlotLabel}) · PIN {(fwRef.HasPin ? "ON" : "OFF")} · WiFi {(fwRef.WirelessEnabled ? "ON" : "OFF")}";
+                        MsrImGuiWidgets.TextEllipsis(isEditing ? MsrImGuiStyle.AccentOrange : (isPrimary ? MsrImGuiStyle.TextPrimary : MsrImGuiStyle.TextSecondary), locTxt);
+
+                        ImGui.TableSetColumnIndex(2);
+                        bool fwHardened = fwRef.HasPin && !fwRef.WirelessEnabled;
+                        if (!rackOnline)
+                        {
+                            (string rSt, Vector4 rCol) = MsrConsoleFormatters.GetRackStatus(rack);
+                            MsrImGuiWidgets.Badge(rSt, rCol);
+                        }
+                        else if (snap.IsBridgedAirGapBroken && !fwHardened)
+                        {
+                            MsrImGuiWidgets.Badge("UNSECURED", summary.ActiveBlackBoxContracts > 0 ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.StatusWarn);
+                        }
+                        else
+                        {
+                            MsrImGuiWidgets.Badge(fwHardened ? "HARDENED" : "ONLINE", MsrImGuiStyle.StatusOk);
+                        }
+
+                        ImGui.TableSetColumnIndex(3);
+                        if (MsrImGuiWidgets.Button(isEditing ? "Editing##VeFwEd" : "Policy##VeFwEd", isEditing ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                        {
+                            _selectedFirewallId = fwRef.ReferenceId;
+                            LoadBufferFromFirewall(fwRef);
+                        }
+                        ImGui.SameLine();
+                        if (MsrImGuiWidgets.Button("Inspect##VeFwInsp", MsrImGuiStyle.ToneDark))
+                            ctx.InspectRack(rack.ReferenceId, unit.ReferenceId);
+                        ImGui.SameLine();
+                        MsrLocateButton.DrawUnitButton("VeFwLoc", rack, unit);
+
+                        ImGui.PopID();
                     }
                 }
-
-                ImGui.EndTable();
             }
+
+            ImGui.EndTable();
         }
 
-        private static void DrawKpiStrip(
+        private static void DrawEnterprisePipelineStrip(
             MsrConsoleContext ctx,
             MsrNetworkSnapshot snap,
             SiteSecuritySummary summary,
             MsrSiteNetworkConfig siteCfg,
             bool isLocalSite)
         {
-            bool fwOnline = snap.HasFirewall && snap.PrimaryFirewallRackOnline;
-            int vlanCount = siteCfg != null && siteCfg.Vlans.Count > 0 ? siteCfg.Vlans.Count : 1;
-            int isolatedCount = 0;
-            if (siteCfg != null)
-            {
-                for (int i = 0; i < siteCfg.Vlans.Count; i++)
-                {
-                    if (siteCfg.Vlans[i].TenancyMode == MsrVlanTenancyMode.SingleClientIsolated)
-                        isolatedCount++;
-                }
-            }
+            MsrSiteEnterpriseFabric fab = snap.LiveEnterpriseFabric;
+            MsrSiteSatelliteSummary sat = snap.SatelliteSummary;
 
             float liveWan = 0f;
             List<MsrActiveContract> contracts = MsrHypervisorEngine.GetContractsForSnapshot(snap);
@@ -1299,69 +1611,175 @@ namespace ModularServerRack.UI
                     liveWan += Math.Max(0f, contracts[i].LastTransferRateGBps) * 8f;
             }
 
-            bool lanBad = snap.TotalLanMaxServers == 0 || snap.LanCapacityShortfall;
-            Vector4 lanCol = lanBad ? MsrImGuiStyle.StatusErr
-                           : snap.TotalLanMaxServers > 0 && snap.ManagedLanPorts >= snap.TotalLanMaxServers * 0.85f ? MsrImGuiStyle.StatusWarn
-                           : MsrImGuiStyle.AccentCyan;
-            string lanVal = snap.TotalLanMaxServers == 0
-                ? "NO SWITCH"
-                : $"{snap.ManagedLanPorts} / {snap.TotalLanMaxServers} ports";
-            string lanSub = snap.TotalLanMaxServers == 0
-                ? $"{snap.ManagedLanPorts} port(s) needed"
-                : $"{MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalLanFabricGbps)} · {snap.TotalLanModules} LAN mod";
+            // Stage 1: Satellite Dishes
+            bool dishEnf = MsrConfig.SatelliteDishMode == MsrSatelliteDishMode.Enforced;
+            MsrPipelineStageHealth satHealth =
+                !dishEnf ? MsrPipelineStageHealth.None
+                : (sat.ObstructedDishes > 0 || (snap.RawWanCardBandwidthGbps > 0.01f && sat.LockedDishes == 0 && !sat.IsLegacyNoDishGrace)) ? MsrPipelineStageHealth.Fault
+                : (sat.DegradedOrWeakDishes > 0 || sat.IsStormActive) ? MsrPipelineStageHealth.Degraded
+                : sat.IsLegacyNoDishGrace ? MsrPipelineStageHealth.SpofWarn
+                : sat.LockedDishes > 0 ? MsrPipelineStageHealth.Healthy : MsrPipelineStageHealth.None;
+            string satVal = dishEnf
+                ? $"{sat.LockedDishes}/{sat.ClaimedDishes} · {MsrHardwareSpecs.FormatBandwidthGbps(sat.TotalEffectiveDishGbps)}"
+                : "MONITOR / OFF";
+            string satSub = sat.IsLegacyNoDishGrace ? "Legacy Grace"
+                          : sat.IsStormActive ? $"Storm · {sat.WeightedSignal01 * 100f:F0}% RF"
+                          : sat.BestDishTier > 0 ? $"Best T{sat.BestDishTier} · {(sat.IsAlmanacSynced ? $"TLE {sat.AlmanacRemainingDays:F1}d" : "Cold Start")}"
+                          : "Aim at GEO/L1–L5";
 
-            bool wanBad = snap.TotalWanBandwidthGbps < 0.01f || liveWan >= snap.TotalWanBandwidthGbps * 0.98f;
-            Vector4 wanCol = wanBad ? MsrImGuiStyle.StatusErr
-                           : liveWan >= snap.TotalWanBandwidthGbps * 0.80f ? MsrImGuiStyle.StatusWarn
-                           : MsrImGuiStyle.StatusOk;
+            // Stage 2: WAN Edge Routers
+            MsrTieredWanResult tw = fab != null && fab.TieredWan.TotalCardGbps > 0.001f ? fab.TieredWan : sat.TieredWan;
+            MsrPipelineStageHealth wanHealth =
+                snap.TotalWanBandwidthGbps < 0.01f ? MsrPipelineStageHealth.Fault
+                : liveWan >= snap.TotalWanBandwidthGbps * 0.98f ? MsrPipelineStageHealth.Saturated
+                : liveWan >= snap.TotalWanBandwidthGbps * 0.80f ? MsrPipelineStageHealth.Degraded
+                : (fab != null && fab.IsLegacyStarterOnlySite) ? MsrPipelineStageHealth.SpofWarn
+                : MsrPipelineStageHealth.Healthy;
             string wanVal = snap.TotalWanBandwidthGbps > 0.01f
                 ? $"{liveWan:F1} / {MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalWanBandwidthGbps)}"
                 : "NO UPLINK";
-            string wanSub = snap.TotalWanModules > 0
-                ? $"{snap.TotalWanModules} WAN mod{(snap.TotalWanModules == 1 ? "" : "s")} · {snap.BestWanLatencyMs} ms ping"
-                : "Install WAN Uplink module";
+            string wanSub = tw.BestEffectiveTier > 0
+                ? $"T{tw.BestEffectiveTier} ({snap.BestWanLatencyMs}ms) · {(fab != null && fab.OnlineWanRouterCount > 0 ? $"{fab.OnlineWanRouterCount} Rtr" : $"{snap.TotalWanModules} Mod")}"
+                : "Install WAN Card";
 
-            string levelVal = snap.IsBridgedAirGapBroken ? "Air-Gap Broken" : MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel);
-            Vector4 levelCol = snap.SecurityLevel == MsrSecurityLevel.HardenedBlackBox ? MsrImGuiStyle.StatusOk
-                             : snap.IsBridgedAirGapBroken ? MsrImGuiStyle.StatusErr
-                             : (fwOnline && snap.HasPin) ? MsrImGuiStyle.AccentCyan
-                             : MsrImGuiStyle.StatusWarn;
-            string levelSub = snap.IsBridgedAirGapBroken
-                ? $"{summary.UnhardenedOnlineFirewallCount} bridged FW unhardened"
-                : !snap.HasFirewall ? "No Firewall Module"
-                : $"PIN {(snap.HasPin ? "ON" : "OFF")} · WiFi {(snap.WirelessEnabled ? "ON" : "OFF")}";
+            // Stage 3: Firewalls (Shared + Dedicated)
+            MsrFirewallFabricSummary fwSum = fab != null ? fab.Firewall : default;
+            MsrPipelineStageHealth fwHealth = fab != null
+                ? fwSum.Health
+                : (snap.IsBridgedAirGapBroken ? MsrPipelineStageHealth.Fault : snap.HasFirewall ? MsrPipelineStageHealth.Healthy : MsrPipelineStageHealth.None);
+            string fwVal = fab != null && (fwSum.OnlineSharedFirewalls > 0 || fwSum.OnlineDedicatedFirewalls > 0)
+                ? $"{fwSum.SharedLiveLoadGbps:F1} / {MsrHardwareSpecs.FormatBandwidthGbps(fwSum.SharedInspectedGbps)}"
+                : (snap.HasFirewall ? MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel) : "NO FIREWALL");
+            string fwSub = fab != null && (fwSum.OnlineSharedFirewalls > 0 || fwSum.OnlineDedicatedFirewalls > 0)
+                ? $"{(fwSum.SharedFirewallHaActive ? "HA" : fwSum.SharedFirewallSpof ? "SPOF" : "0 Sh")} · {fwSum.OnlineDedicatedFirewalls} Ded ({fwSum.IdleDedicatedFirewalls} idle)"
+                : (snap.HasFirewall ? $"PIN {(snap.HasPin ? "ON" : "OFF")} · WiFi {(snap.WirelessEnabled ? "ON" : "OFF")}" : "Optional for T1");
 
-            int tunCount = isLocalSite ? ctx.LinkedSites.Count : 0;
-            string sdnVal = tunCount > 0
-                ? $"{vlanCount} VLAN{(vlanCount == 1 ? "" : "s")} · {tunCount} Tun"
-                : $"{vlanCount} Site VLAN{(vlanCount == 1 ? "" : "s")}";
-            string sdnSub = isolatedCount > 0
-                ? $"{isolatedCount} Isolated · {(snap.SdnDiagnostics.HasBridgedFault ? "BRIDGED!" : "SDN OK")}"
-                : (snap.SdnDiagnostics.HasBridgedFault ? "BRIDGED FAULT!" : "Shared site switching");
-            Vector4 sdnCol = snap.SdnDiagnostics.HasBridgedFault ? MsrImGuiStyle.StatusErr
-                           : vlanCount > 1 ? MsrImGuiStyle.AccentCyan
-                           : MsrImGuiStyle.TextPrimary;
+            // Stage 4: Core Switches
+            MsrCoreFabricSummary coreSum = fab != null ? fab.Core : default;
+            MsrPipelineStageHealth coreHealth = fab != null ? coreSum.Health : MsrPipelineStageHealth.None;
+            string coreVal = fab == null || coreSum.StarterDirectLinkBypass ? "DIRECT BYPASS"
+                           : coreSum.CoreRequiredMissing ? "CORE REQUIRED!"
+                           : $"{coreSum.UsedTrunkPorts}/{coreSum.TotalTrunkPorts} Trunks";
+            string coreSub = fab == null || coreSum.StarterDirectLinkBypass ? "0 Core needed"
+                           : coreSum.CoreRequiredMissing ? "Add 2U Core Switch"
+                           : $"{coreSum.LiveBackplaneTrafficGbps:F0}/{coreSum.TotalBackplaneGbps:F0}G · {(coreSum.CoreHaActive ? "HA" : coreSum.CoreSpof ? "SPOF" : "OK")}";
 
-            MsrImGuiWidgets.KpiStrip(
-                new MsrKpiItem("LAN SWITCH FABRIC", lanVal, lanSub, lanCol),
-                new MsrKpiItem("WAN UPLINKS", wanVal, wanSub, wanCol),
-                new MsrKpiItem("FIREWALL PERIMETER", levelVal, levelSub, levelCol),
-                new MsrKpiItem("VLANs & TUNNELS", sdnVal, sdnSub, sdnCol));
+            // Stage 5: Access Switches
+            MsrAccessFabricSummary accSum = fab != null ? fab.Access : default;
+            MsrPipelineStageHealth accHealth = fab != null
+                ? accSum.Health
+                : (snap.TotalLanMaxServers == 0 || snap.LanCapacityShortfall ? MsrPipelineStageHealth.Fault : MsrPipelineStageHealth.Healthy);
+            string accVal = fab != null && accSum.TotalServerPorts > 0
+                ? $"{accSum.UsedServerPorts} / {accSum.TotalServerPorts} Ports"
+                : (snap.TotalLanMaxServers > 0 ? $"{snap.ManagedLanPorts} / {snap.TotalLanMaxServers} Ports" : "NO ACCESS");
+            string accSub = fab != null && accSum.OnlineAccessSwitchCount > 0
+                ? $"{accSum.OnlineAccessSwitchCount} SW · {accSum.SameRackAttachedServers} Local · {accSum.DualHomedActiveCount} HA"
+                : $"{snap.ManagedLanPorts} port(s) needed";
+
+            float availW = ImGui.GetContentRegionAvail().x;
+            const float arrowW = 14f;
+            float tileW = Mathf.Max(110f, Mathf.Floor((availW - arrowW * 4f - 8f) / 5f));
+            float tileH = Mathf.Ceil(MsrImGuiWidgets.LineHeight * 3.0f + 16f);
+
+            DrawPipelineStageTile(ctx, "##PipeSat", "1. SAT DISHES", satVal, satSub, satHealth,
+                ctx.SiteNetworkSubTab == MsrSiteNetworkSubTab.SatelliteUplinks, MsrSiteNetworkSubTab.SatelliteUplinks, tileW, tileH);
+            DrawPipelineArrow(arrowW, tileH);
+            DrawPipelineStageTile(ctx, "##PipeWan", "2. WAN ROUTERS", wanVal, wanSub, wanHealth,
+                ctx.SiteNetworkSubTab == MsrSiteNetworkSubTab.CoreAndAccess, MsrSiteNetworkSubTab.CoreAndAccess, tileW, tileH);
+            DrawPipelineArrow(arrowW, tileH);
+            DrawPipelineStageTile(ctx, "##PipeFw", "3. FIREWALLS", fwVal, fwSub, fwHealth,
+                ctx.SiteNetworkSubTab == MsrSiteNetworkSubTab.FirewallAndSecurity, MsrSiteNetworkSubTab.FirewallAndSecurity, tileW, tileH);
+            DrawPipelineArrow(arrowW, tileH);
+            DrawPipelineStageTile(ctx, "##PipeCore", "4. CORE SPINE", coreVal, coreSub, coreHealth,
+                ctx.SiteNetworkSubTab == MsrSiteNetworkSubTab.CoreAndAccess, MsrSiteNetworkSubTab.CoreAndAccess, tileW, tileH);
+            DrawPipelineArrow(arrowW, tileH);
+            DrawPipelineStageTile(ctx, "##PipeAcc", "5. ACCESS LEAF", accVal, accSub, accHealth,
+                ctx.SiteNetworkSubTab == MsrSiteNetworkSubTab.CoreAndAccess, MsrSiteNetworkSubTab.CoreAndAccess, tileW, tileH);
+        }
+
+        private static void DrawPipelineArrow(float arrowW, float tileH)
+        {
+            ImGui.SameLine(0f, 0f);
+            Vector2 pos = ImGui.GetCursorPos();
+            ImGui.SetCursorPos(new Vector2(pos.x + 2f, pos.y + (tileH - MsrImGuiWidgets.LineHeight) * 0.5f));
+            MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextMuted, ">");
+            ImGui.SameLine(0f, 2f);
+        }
+
+        private static void DrawPipelineStageTile(
+            MsrConsoleContext ctx,
+            string id,
+            string title,
+            string value,
+            string sub,
+            MsrPipelineStageHealth health,
+            bool isSelected,
+            MsrSiteNetworkSubTab targetTab,
+            float width,
+            float height)
+        {
+            Vector4 col = MsrVeNetworkFabricView.GetStageColor(health);
+            Vector2 p0 = ImGui.GetCursorScreenPos();
+            Vector2 p1 = new Vector2(p0.x + width, p0.y + height);
+            ImDrawListPtr dl = ImGui.GetWindowDrawList();
+
+            bool clicked = ImGui.InvisibleButton(id, new Vector2(width, height));
+            bool hovered = ImGui.IsItemHovered();
+
+            uint bg = ImGui.ColorConvertFloat4ToU32(hovered ? MsrImGuiStyle.CardHoverBg : MsrImGuiStyle.CardBg);
+            uint brd = ImGui.ColorConvertFloat4ToU32(isSelected ? col : (hovered ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.Border));
+            uint stripe = ImGui.ColorConvertFloat4ToU32(col);
+
+            dl.AddRectFilled(p0, p1, bg, 4f);
+            dl.AddRectFilled(p0, new Vector2(p0.x + 3.5f, p1.y), stripe, 4f);
+            dl.AddRect(p0, p1, brd, 4f, ImDrawFlags.None, isSelected ? 1.6f : 1.0f);
+
+            float textX = p0.x + 9f;
+            float maxTextW = Math.Max(40f, width - 14f);
+            float lh = MsrImGuiWidgets.LineHeight;
+            float y0 = p0.y + 5f;
+
+            ImGui.PushClipRect(new Vector2(textX, p0.y), new Vector2(p1.x - 4f, p1.y), true);
+            dl.AddText(new Vector2(textX, y0), ImGui.ColorConvertFloat4ToU32(MsrImGuiStyle.TextSecondary), title);
+            dl.AddText(new Vector2(textX, y0 + lh + 2f), ImGui.ColorConvertFloat4ToU32(col), value);
+            dl.AddText(new Vector2(textX, y0 + lh * 2f + 4f), ImGui.ColorConvertFloat4ToU32(MsrImGuiStyle.TextMuted), sub);
+            ImGui.PopClipRect();
+
+            if (hovered)
+                MsrImGuiWidgets.SetHoverHint($"Click to inspect {title} ({value} — {sub}).", MsrHintTone.Info, "PIPELINE");
+
+            if (clicked)
+            {
+                ctx.SiteNetworkSubTab = targetTab;
+                ctx.FocusSiteTunnels = targetTab == MsrSiteNetworkSubTab.MultiSiteTunnels;
+            }
         }
 
         private void HardenAllOnlineFirewalls(
             MsrConsoleContext ctx,
             MsrNetworkSnapshot snap,
-            MsrFirewallModuleItem primaryFw,
+            IMsrFirewallEndpoint primaryFw,
             ref MsrTimedBanner feedback)
         {
             string sharedPin = (primaryFw != null && primaryFw.HasPin) ? primaryFw.AccessPin : null;
             if (string.IsNullOrEmpty(sharedPin))
             {
+                for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
+                {
+                    MsrFirewallAppliance app = snap.InstalledFirewallAppliances[i];
+                    if (app != null && !app.IsBeingDestroyed && !app.IsDedicated && app.IsFirewallOnline(out _) && app.HasPin)
+                    {
+                        sharedPin = app.AccessPin;
+                        break;
+                    }
+                }
+            }
+            if (string.IsNullOrEmpty(sharedPin))
+            {
                 for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
                 {
                     MsrFirewallModuleItem cand = snap.InstalledFirewalls[i];
-                    if (cand != null && !cand.IsBeingDestroyed && cand.IsSeatedInOnlineRack(out _) && cand.HasPin)
+                    if (cand != null && !cand.IsBeingDestroyed && cand.IsFirewallOnline(out _) && cand.HasPin)
                     {
                         sharedPin = cand.AccessPin;
                         break;
@@ -1371,15 +1789,30 @@ namespace ModularServerRack.UI
             if (string.IsNullOrEmpty(sharedPin)) return;
 
             int hardenedCount = 0;
+            for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
+            {
+                MsrFirewallAppliance app = snap.InstalledFirewallAppliances[i];
+                if (app == null || app.IsBeingDestroyed || app.IsDedicated || !app.IsFirewallOnline(out _)) continue;
+                if (app.HasPin && !app.WirelessEnabled) continue;
+
+                string pinToUse = app.HasPin ? app.AccessPin : sharedPin;
+                ctx.Motherboard.SendApplyFirewallEndpointConfig(app, app.MgmtNetworkId, pinToUse, wirelessEnabled: false, app.HideNetworkId, bumpEpoch: false);
+                if (primaryFw != null && app.ReferenceId == primaryFw.FirewallRefId)
+                {
+                    _editPin = pinToUse;
+                    _editWireless = false;
+                }
+                hardenedCount++;
+            }
             for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
             {
                 MsrFirewallModuleItem cand = snap.InstalledFirewalls[i];
-                if (cand == null || cand.IsBeingDestroyed || !cand.IsSeatedInOnlineRack(out _)) continue;
+                if (cand == null || cand.IsBeingDestroyed || !cand.IsFirewallOnline(out _)) continue;
                 if (cand.HasPin && !cand.WirelessEnabled) continue;
 
                 string pinToUse = cand.HasPin ? cand.AccessPin : sharedPin;
-                ctx.Motherboard.SendApplyFirewallConfig(cand, cand.MgmtNetworkId, pinToUse, wirelessEnabled: false, cand.HideNetworkId, bumpEpoch: false);
-                if (primaryFw != null && cand.ReferenceId == primaryFw.ReferenceId)
+                ctx.Motherboard.SendApplyFirewallEndpointConfig(cand, cand.MgmtNetworkId, pinToUse, wirelessEnabled: false, cand.HideNetworkId, bumpEpoch: false);
+                if (primaryFw != null && cand.ReferenceId == primaryFw.FirewallRefId)
                 {
                     _editPin = pinToUse;
                     _editWireless = false;
@@ -1390,23 +1823,23 @@ namespace ModularServerRack.UI
             if (hardenedCount > 0)
             {
                 _confirm.Clear();
-                feedback.Show($"Hardened {hardenedCount} online Firewall module(s) (PIN ON + WiFi OFF).", 4.5f, MsrImGuiStyle.StatusOk);
+                feedback.Show($"Hardened {hardenedCount} Shared Firewall(s) (PIN ON + WiFi OFF).", 4.5f, MsrImGuiStyle.StatusOk);
                 ctx.RequestRefresh();
             }
         }
 
-        private void CommitPolicy(MsrConsoleContext ctx, MsrFirewallModuleItem fw, ref MsrTimedBanner feedback)
+        private void CommitPolicy(MsrConsoleContext ctx, IMsrFirewallEndpoint fw, ref MsrTimedBanner feedback)
         {
-            ctx.Motherboard.SendApplyFirewallConfig(fw, _editNetworkId, _editPin, _editWireless, _editHideId, bumpEpoch: false);
+            ctx.Motherboard.SendApplyFirewallEndpointConfig(fw, _editNetworkId, _editPin, _editWireless, _editHideId, bumpEpoch: false);
             _editNetworkId = MsrFirewallModuleItem.SanitizeNetworkId(_editNetworkId);
             _editPin = MsrFirewallModuleItem.SanitizePin(_editPin);
-            feedback.Show("Security policy saved to Firewall Module.", 4.5f, MsrImGuiStyle.StatusOk);
+            feedback.Show($"Security policy saved to {fw.FirewallDisplayName}.", 4.5f, MsrImGuiStyle.StatusOk);
             ctx.RequestRefresh();
         }
 
-        private void LoadBufferFromFirewall(MsrFirewallModuleItem fw)
+        private void LoadBufferFromFirewall(IMsrFirewallEndpoint fw)
         {
-            _editFirewallId = fw.ReferenceId;
+            _editFirewallId = fw.FirewallRefId;
             _editNetworkId = fw.MgmtNetworkId ?? MsrFirewallModuleItem.DefaultNetworkId;
             _editPin = fw.AccessPin ?? string.Empty;
             _editWireless = fw.WirelessEnabled;
@@ -1419,17 +1852,49 @@ namespace ModularServerRack.UI
             List<MsrActiveContract> contracts = MsrHypervisorEngine.GetContractsForSnapshot(snap);
             for (int i = 0; i < contracts.Count; i++)
             {
-                if (contracts[i].RequiresPinFirewall) s.ActiveFinancialContracts++;
-                if (contracts[i].RequiresBlackBoxL2) s.ActiveBlackBoxContracts++;
+                MsrActiveContract c = contracts[i];
+                if (c.RequiresPinFirewall)
+                {
+                    s.ActiveFinancialContracts++;
+                    if (c.DedicatedFirewallRefId == 0L) s.SharedActiveFinancialContracts++;
+                }
+                if (c.RequiresBlackBoxL2)
+                {
+                    s.ActiveBlackBoxContracts++;
+                    if (c.DedicatedFirewallRefId == 0L) s.SharedActiveBlackBoxContracts++;
+                }
             }
 
-            long primaryId = snap.PrimaryFirewall != null ? snap.PrimaryFirewall.ReferenceId : 0L;
+            long primaryId = (snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall)?.FirewallRefId ?? 0L;
             for (int r = 0; r < snap.Racks.Count; r++)
             {
                 MsrRackSnapshot rack = snap.Racks[r];
                 for (int u = 0; u < rack.Units.Count; u++)
                 {
                     MsrUnitSnapshot unit = rack.Units[u];
+                    if (unit.Kind == MsrUnitKind.FirewallAppliance1U)
+                    {
+                        s.NetworkChassisCount++;
+                        MsrFirewallAppliance app = unit.UnitRef as MsrFirewallAppliance;
+                        bool isDed = app != null && app.IsDedicated;
+                        if (unit.PopulatedSlots < unit.TotalSlots && s.OpenChassisUnit == null)
+                        {
+                            s.OpenChassisRack = rack;
+                            s.OpenChassisUnit = unit;
+                        }
+                        if (app != null && !isDed && app.HasAnyInstalledFirewallModule && rack.IsOnline && !rack.IsHalted)
+                        {
+                            s.OnlineFirewallCount++;
+                            if (!app.HasPin || app.WirelessEnabled) s.UnhardenedOnlineFirewallCount++;
+                            if (app.WirelessEnabled) s.WirelessOnlineFirewallCount++;
+                        }
+                        if (primaryId != 0L && unit.ReferenceId == primaryId)
+                        {
+                            s.PrimaryFwRack = rack;
+                            s.PrimaryFwUnit = unit;
+                        }
+                        continue;
+                    }
                     if (unit.Kind != MsrUnitKind.Network1U) continue;
                     s.NetworkChassisCount++;
                     bool hasEmpty = false;

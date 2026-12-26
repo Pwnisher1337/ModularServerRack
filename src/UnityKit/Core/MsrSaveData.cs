@@ -43,6 +43,31 @@ namespace ModularServerRack
 
         [XmlElement]
         public PlacementBoardHostSaveData HostedBoard;
+
+        // Optional chassis-level Enterprise Firewall Appliance security & enclave fields
+        [XmlElement]
+        public bool HasFirewallConfig;
+
+        [XmlElement]
+        public string FwNetworkId;
+
+        [XmlElement]
+        public string FwAccessPin;
+
+        [XmlElement]
+        public bool FwWirelessEnabled;
+
+        [XmlElement]
+        public bool FwHideNetworkId;
+
+        [XmlElement]
+        public int FwAuthEpoch;
+
+        [XmlElement]
+        public bool FwIsDedicated;
+
+        [XmlElement]
+        public int FwBoundContractId;
     }
 
     [XmlInclude(typeof(MsrPortableServerSaveData))]

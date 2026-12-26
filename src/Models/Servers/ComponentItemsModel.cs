@@ -560,17 +560,19 @@ namespace ModularServerRack.Models
         }
 
         /// <summary>
-        /// Hot-Swap Firewall &amp; Management Security Module (fits any of the 4 universal bays of 1U Network Chassis).
-        /// Features a matte AccentRed security ejector &amp; top bar, amber pilot lamp, shielded MGMT/Console RJ45 port,
-        /// machined physical key-lock cylinder, and an armored RF/crypto faceplate with dual power-driven status pips.
+        /// Hot-Swap Firewall &amp; Crypto Security Module (T1..T4, fits 1U Starter Network Chassis &amp; 1U Firewall Appliance).
+        /// Tier 1 keeps the iconic crimson ejector for legacy/starter clarity while T2..T4 adopt our unified
+        /// metal tier language (T2 Gray, T3 Copper, T4 Gold) paired with the crimson DMZ keying badge &amp; crypto vents.
         /// </summary>
-        public static MeshData BuildFirewallModule(bool activeLed = true)
+        public static MeshData BuildFirewallModule(bool activeLed = true, int tier = 1)
         {
-            var mesh = new MeshData("ItemNetworkFirewall");
+            string name = tier <= 1 ? "ItemNetworkFirewall" : $"ItemNetworkFirewall_T{tier}";
+            var mesh = new MeshData(name);
             MaterialRole greenPip = activeLed ? MaterialRole.LedGreen : MaterialRole.RecessedDark;
             MaterialRole amberPip = activeLed ? MaterialRole.LedAmber : MaterialRole.RecessedDark;
+            MaterialRole tierMat = tier <= 1 ? MaterialRole.AccentRed : TierMaterial(tier);
 
-            BuildNetworkModuleShell(mesh, MaterialRole.AccentRed, activeLed, MaterialRole.LedAmber, keyingBadgeMat: MaterialRole.AccentRed);
+            BuildNetworkModuleShell(mesh, tierMat, activeLed, MaterialRole.LedAmber, keyingBadgeMat: MaterialRole.AccentRed);
 
             // Left: Shielded Console / Management RJ45 port + upper amber activity bar
             AddRj45Port(mesh, -0.032f, -0.0085f, 0.0165f, 0.0165f);
@@ -579,25 +581,31 @@ namespace ModularServerRack.Models
             // Center-Left: Machined physical hardware key-lock cylinder (visual cue for PIN / Security lock)
             AddCylinder(mesh, MaterialRole.BrushedMetal, new Vec3(-0.011f, -0.0065f, -0.0076f), 0.0080f, 0.0052f, Axis3.Z, 10);
             AddCylinder(mesh, MaterialRole.DarkMetal,    new Vec3(-0.011f, -0.0065f, -0.0094f), 0.0052f, 0.0032f, Axis3.Z, 10);
-            AddBox(mesh, MaterialRole.GoldContact,       new Vec3(-0.011f, -0.0065f, -0.0113f), new Vec3(0.0022f, 0.0064f, 0.0014f));
+            AddBox(mesh, tier >= 3 ? tierMat : MaterialRole.GoldContact, new Vec3(-0.011f, -0.0065f, -0.0113f), new Vec3(0.0022f, 0.0064f, 0.0014f));
 
-            // Right: Armored encryption & wireless transceiver shield plate (proud of -0.0056 cavity)
+            // Right: Armored encryption & crypto accelerator shield plate (proud of -0.0056 cavity)
             AddChamferedBox(mesh, MaterialRole.StationSlate,
                 new Vec3(0.0195f, -0.0065f, -0.0074f), new Vec3(0.0385f, 0.0325f, 0.0052f), 0.0014f);
 
-            // Triple vertical RF waveguide vent slots
-            for (int v = 0; v < 3; v++)
+            // Progressive RF / crypto heatsink slots (3 on T1-T2, 4 tighter machined slots on T3-T4)
+            int vents = tier >= 3 ? 4 : 3;
+            for (int v = 0; v < vents; v++)
             {
-                float vx = 0.0080f + v * 0.0072f;
-                AddBox(mesh, MaterialRole.DarkMetal, new Vec3(vx, 0.0005f, -0.0106f), new Vec3(0.0036f, 0.0115f, 0.0018f));
+                float vx = vents == 3 ? (0.0080f + v * 0.0072f) : (0.0065f + v * 0.0056f);
+                AddBox(mesh, tier >= 4 ? MaterialRole.GoldContact : MaterialRole.DarkMetal,
+                    new Vec3(vx, 0.0005f, -0.0106f), new Vec3(vents == 3 ? 0.0036f : 0.0028f, 0.0115f, 0.0018f));
             }
 
             // Dual power-driven crypto / wireless status pips on upper right of shield plate
             AddBox(mesh, greenPip, new Vec3(0.0315f,  0.0040f, -0.0106f), new Vec3(0.0046f, 0.0030f, 0.0018f));
             AddBox(mesh, amberPip, new Vec3(0.0315f, -0.0020f, -0.0106f), new Vec3(0.0046f, 0.0030f, 0.0018f));
 
-            // Crisp crimson security accent stripe across lower shield plate
+            // Lower security stripe (crimson core + tier accent pip on T2..T4)
             AddBox(mesh, MaterialRole.AccentRed, new Vec3(0.0195f, -0.0135f, -0.0106f), new Vec3(0.0295f, 0.0046f, 0.0018f));
+            if (tier >= 2)
+            {
+                AddBox(mesh, tierMat, new Vec3(0.0195f, 0.0075f, -0.0106f), new Vec3(0.0295f, 0.0024f, 0.0016f));
+            }
 
             return mesh;
         }

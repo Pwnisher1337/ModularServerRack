@@ -320,6 +320,8 @@ namespace ModularServerRack.Simulation
         public bool RequiresPinFirewall;
         public bool RequiresBlackBoxL2;
         public bool StrictZeroThrottle;
+        public bool RequiresDedicatedFirewall =>
+            MsrNetworkFabricMath.DoesContractRequireDedicatedFirewall(Path, Tier, Size, RequiresBlackBoxL2);
 
         // WAN-calibrated transfers & checkpointed Batch campaign metadata
         public float InitialDownloadGb = 4f;
@@ -404,6 +406,12 @@ namespace ModularServerRack.Simulation
         public string GroupName = string.Empty;
         public long AnchorRackRefId;
         public bool AutoApproveScaling;
+
+        // Phase 2 Enterprise Security: optional 1:1 Dedicated 1U Firewall Appliance enclave binding & soft legacy grace
+        public long DedicatedFirewallRefId;
+        public bool IsLegacyNetworkGrace;
+        public bool RequiresDedicatedFirewall =>
+            MsrNetworkFabricMath.DoesContractRequireDedicatedFirewall(Path, Tier, Size, RequiresBlackBoxL2);
 
         // Scaling envelope
         public int MinVms = 1;

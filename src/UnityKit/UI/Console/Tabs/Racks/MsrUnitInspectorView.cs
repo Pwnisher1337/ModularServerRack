@@ -389,7 +389,7 @@ namespace ModularServerRack.UI
                     : $"{unit.SpanU}U · {posStr}";
                 float posBadgeW = MsrImGuiWidgets.MeasureBadgeWidth(posBadge);
 
-                bool showNetSecBtn = unit.Kind == MsrUnitKind.Network1U;
+                bool showNetSecBtn = unit.IsNetworkUnit;
                 const string secBtnLbl = "Network & SDN ->##NetUnitJumpSec";
                 float secBtnW = showNetSecBtn ? MsrImGuiWidgets.MeasureButtonWidth(secBtnLbl) : 0f;
 
@@ -453,9 +453,13 @@ namespace ModularServerRack.UI
                     {
                         if (MsrImGuiWidgets.Button(secBtnLbl, MsrImGuiStyle.TonePrimary))
                         {
-                            ctx.OpenSiteNetwork(
-                                snap != null ? snap.ScopeId : 0L,
-                                unit.FirewallCount > 0 ? MsrSiteNetworkSubTab.FirewallAndSecurity : MsrSiteNetworkSubTab.VlansAndTraffic);
+                            MsrSiteNetworkSubTab netSub =
+                                (unit.Kind == MsrUnitKind.FirewallAppliance1U || unit.FirewallCount > 0)
+                                    ? MsrSiteNetworkSubTab.FirewallAndSecurity
+                                    : (unit.Kind == MsrUnitKind.AccessSwitch1U || unit.Kind == MsrUnitKind.CoreSwitch2U || unit.Kind == MsrUnitKind.WanRouter1U)
+                                        ? MsrSiteNetworkSubTab.CoreAndAccess
+                                        : MsrSiteNetworkSubTab.VlansAndTraffic;
+                            ctx.OpenSiteNetwork(snap != null ? snap.ScopeId : 0L, netSub);
                         }
                         drewRight = true;
                     }
@@ -495,7 +499,7 @@ namespace ModularServerRack.UI
             {
                 DrawStorageServerInspector(ctx, snap, parentRack, unit);
             }
-            else if (unit.Kind == MsrUnitKind.Network1U)
+            else if (unit.IsNetworkUnit)
             {
                 DrawNetworkChassisInspector(ctx, snap, parentRack, unit);
             }
@@ -1245,15 +1249,71 @@ namespace ModularServerRack.UI
                               : snap.HasFirewall ? MsrImGuiStyle.AccentCyan
                               : MsrImGuiStyle.StatusErr;
 
-            MsrImGuiWidgets.KpiStrip(
-                new MsrKpiItem("LAN SWITCH FABRIC", lanVal, lanSub,
-                    (zeroLanFault || snap.LanCapacityShortfall) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitNetwork),
-                new MsrKpiItem("WAN EXTERNAL UPLINK", wanCardVal, wanCardSub, MsrImGuiStyle.AccentCyan),
-                new MsrKpiItem("FIREWALL & SECURITY", MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel), secSub, secAccent),
-                new MsrKpiItem("POWER DRAW",
-                    unitActive ? $"{MsrHardwareSpecs.FormatPower(liveWatts)} live" : $"{MsrHardwareSpecs.FormatPower(unit.Specs.IdleWatts)} idle",
-                    $"Idle {MsrHardwareSpecs.FormatPower(unit.Specs.IdleWatts)} · Peak {MsrHardwareSpecs.FormatPower(unit.Specs.PeakLoadWatts)}",
-                    unitActive ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted));
+            MsrKpiItem kpi1;
+            MsrKpiItem kpi2;
+            MsrKpiItem kpi3;
+            MsrKpiItem kpi4 = new MsrKpiItem(
+                "POWER DRAW",
+                unitActive ? $"{MsrHardwareSpecs.FormatPower(liveWatts)} live" : $"{MsrHardwareSpecs.FormatPower(unit.Specs.IdleWatts)} idle",
+                $"Idle {MsrHardwareSpecs.FormatPower(unit.Specs.IdleWatts)} · Peak {MsrHardwareSpecs.FormatPower(unit.Specs.PeakLoadWatts)}",
+                unitActive ? MsrImGuiStyle.StatusOk : MsrImGuiStyle.TextMuted);
+
+            if (unit.Kind == MsrUnitKind.CoreSwitch2U)
+            {
+                MsrCoreFabricSummary coreSum = snap.LiveEnterpriseFabric != null ? snap.LiveEnterpriseFabric.Core : default;
+                kpi1 = new MsrKpiItem(
+                    "CORE SPINE SWITCH",
+                    unit.Specs.CoreTrunkPorts > 0 ? $"{unit.Specs.CoreTrunkPorts} Trunks · {MsrHardwareSpecs.FormatBandwidthGbps(unit.Specs.CoreBackplaneGbps)}" : "No Switch Modules",
+                    $"Site {coreSum.UsedTrunkPorts}/{coreSum.TotalTrunkPorts} Trunks · {coreSum.LiveBackplaneTrafficGbps:F1}/{coreSum.TotalBackplaneGbps:F0}G",
+                    (coreSum.TrunkShortfall || coreSum.BackplaneSaturated) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitNetwork);
+                kpi2 = new MsrKpiItem("ACCESS FABRIC", $"{snap.ManagedServers}/{snap.TotalLanMaxServers} Ports", lanSub,
+                    (zeroLanFault || snap.LanCapacityShortfall) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentCyan);
+                kpi3 = new MsrKpiItem("FIREWALL & SECURITY", MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel), secSub, secAccent);
+            }
+            else if (unit.Kind == MsrUnitKind.AccessSwitch1U)
+            {
+                kpi1 = new MsrKpiItem("ACCESS SWITCH PORTS",
+                    unit.Specs.LanMaxServers > 0 ? $"+{unit.Specs.LanMaxServers} Ports · {MsrHardwareSpecs.FormatBandwidthGbps(unit.Specs.LanFabricGbps)} Up" : "No Switch Modules",
+                    lanSub, (zeroLanFault || snap.LanCapacityShortfall) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitNetwork);
+                kpi2 = new MsrKpiItem("SITE WAN UPLINK", MsrHardwareSpecs.FormatBandwidthGbps(snap.TotalWanBandwidthGbps), wanCardSub, MsrImGuiStyle.AccentCyan);
+                kpi3 = new MsrKpiItem("FIREWALL & SECURITY", MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel), secSub, secAccent);
+            }
+            else if (unit.Kind == MsrUnitKind.WanRouter1U)
+            {
+                kpi1 = new MsrKpiItem("WAN EDGE ROUTER", wanCardVal, wanCardSub,
+                    unit.Specs.WanBandwidthGbps > 0.01f ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.StatusWarn);
+                kpi2 = new MsrKpiItem("LAN ACCESS FABRIC", $"{snap.ManagedServers}/{snap.TotalLanMaxServers} Ports", lanSub,
+                    (zeroLanFault || snap.LanCapacityShortfall) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitNetwork);
+                kpi3 = new MsrKpiItem("FIREWALL & SECURITY", MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel), secSub, secAccent);
+            }
+            else if (unit.Kind == MsrUnitKind.FirewallAppliance1U)
+            {
+                MsrFirewallAppliance fwApp = unit.UnitRef as MsrFirewallAppliance;
+                bool isDed = fwApp != null && fwApp.IsDedicated;
+                string modeTag = isDed
+                    ? (fwApp.BoundContractId > 0 ? $"Dedicated (Contract #{fwApp.BoundContractId})" : "Dedicated Enclave (Idle)")
+                    : "Shared Site Perimeter";
+                string fwPolSub = fwApp != null
+                    ? $"ID '{fwApp.MgmtNetworkId}' · PIN {(fwApp.HasPin ? "ON" : "OFF")} · WiFi {(fwApp.WirelessEnabled ? "ON" : "OFF")}"
+                    : secSub;
+                kpi1 = new MsrKpiItem("FIREWALL DPI CAPACITY",
+                    unit.Specs.FirewallInspectedGbps > 0.01f ? $"{MsrHardwareSpecs.FormatBandwidthGbps(unit.Specs.FirewallInspectedGbps)} DPI" : "No Firewall Cards",
+                    modeTag,
+                    unit.Specs.FirewallCount > 0 ? (isDed ? MsrImGuiStyle.GetTierVec(4) : MsrImGuiStyle.StatusOk) : MsrImGuiStyle.StatusWarn);
+                kpi2 = new MsrKpiItem("VLAN / TUNNEL LIMIT",
+                    unit.Specs.FirewallCount > 0 ? $"{unit.Specs.FirewallMaxVlans} VLAN · {unit.Specs.FirewallMaxTunnels} Tun" : "0 VLAN · 0 Tun",
+                    fwPolSub, MsrImGuiStyle.AccentCyan);
+                kpi3 = new MsrKpiItem("SITE SECURITY", MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel), secSub, secAccent);
+            }
+            else
+            {
+                kpi1 = new MsrKpiItem("LAN SWITCH FABRIC", lanVal, lanSub,
+                    (zeroLanFault || snap.LanCapacityShortfall) ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.UnitNetwork);
+                kpi2 = new MsrKpiItem("WAN EXTERNAL UPLINK", wanCardVal, wanCardSub, MsrImGuiStyle.AccentCyan);
+                kpi3 = new MsrKpiItem("FIREWALL & SECURITY", MsrHardwareSpecs.FormatSecurityLevelShort(snap.SecurityLevel), secSub, secAccent);
+            }
+
+            MsrImGuiWidgets.KpiStrip(kpi1, kpi2, kpi3, kpi4);
 
             ImGui.Spacing();
             MsrServerBaySchematics.DrawNetworkModuleBays(ctx, unit);

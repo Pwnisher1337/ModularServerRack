@@ -211,6 +211,59 @@ namespace ModularServerRack.Simulation
         /// </summary>
         public double AlmanacExpiresAtCalendarSec;
 
+        /// <summary>
+        /// Optional player-configured server -> Access Switch pin map (<c>serverRefId -&gt; accessSwitchRefId</c>).
+        /// Persisted via <c>APIN|</c>.
+        /// </summary>
+        public readonly Dictionary<long, long> ServerAccessPinByUnitId = new Dictionary<long, long>();
+
+        /// <summary>
+        /// Servers with Dual-Homed Access HA enabled (2 ports across 2 distinct Access Switches for 0 s switch failover).
+        /// Persisted via <c>ADHA|</c>.
+        /// </summary>
+        public readonly HashSet<long> DualHomedServerIds = new HashSet<long>();
+
+        public long GetServerAccessPin(long serverRefId)
+        {
+            return serverRefId != 0L && ServerAccessPinByUnitId.TryGetValue(serverRefId, out long swId) ? swId : 0L;
+        }
+
+        public bool SetServerAccessPin(long serverRefId, long accessSwitchRefId)
+        {
+            if (serverRefId == 0L) return false;
+            if (accessSwitchRefId == 0L)
+                return ServerAccessPinByUnitId.Remove(serverRefId);
+            if (ServerAccessPinByUnitId.TryGetValue(serverRefId, out long prev) && prev == accessSwitchRefId)
+                return false;
+            ServerAccessPinByUnitId[serverRefId] = accessSwitchRefId;
+            return true;
+        }
+
+        public bool IsServerDualHomed(long serverRefId)
+        {
+            return serverRefId != 0L && DualHomedServerIds.Contains(serverRefId);
+        }
+
+        public bool SetServerDualHomed(long serverRefId, bool dualHomed)
+        {
+            if (serverRefId == 0L) return false;
+            return dualHomed ? DualHomedServerIds.Add(serverRefId) : DualHomedServerIds.Remove(serverRefId);
+        }
+
+        public void MergeAccessTopologyPrefsFrom(MsrSiteNetworkConfig other)
+        {
+            if (other == null) return;
+            foreach (var kv in other.ServerAccessPinByUnitId)
+            {
+                if (kv.Key != 0L && kv.Value != 0L && !ServerAccessPinByUnitId.ContainsKey(kv.Key))
+                    ServerAccessPinByUnitId[kv.Key] = kv.Value;
+            }
+            foreach (long id in other.DualHomedServerIds)
+            {
+                if (id != 0L) DualHomedServerIds.Add(id);
+            }
+        }
+
         public bool IsSatelliteDishIgnored(long dishRefId)
         {
             if (dishRefId == 0L || IgnoredSatelliteDishRefIds.Count == 0) return false;

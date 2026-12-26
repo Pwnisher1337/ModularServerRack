@@ -59,6 +59,7 @@ namespace ModularServerRack.Simulation
         public float SignalQuality01;
         public bool IsLinkUp;
         public bool IsLegacyNoDishGrace;
+        public MsrTieredWanResult TieredWan;
         public string StatusNote;
     }
 
@@ -162,17 +163,28 @@ namespace ModularServerRack.Simulation
         public int BestWanTier => WanFabric.BestTier;
 
         public MsrFirewallModuleItem PrimaryFirewall;
+        public IMsrFirewallEndpoint PrimaryFirewallEndpoint;
         public bool PrimaryFirewallOnline;
         public int OnlineFirewallCount;
+        public int PinnedOnlineFirewallCount;
         public int HardenedOnlineFirewallCount;
+        public bool AllOnlineSharedFirewallsPinned => OnlineFirewallCount > 0 && PinnedOnlineFirewallCount == OnlineFirewallCount;
         public bool IsBridgedAirGapBroken;
         public MsrSecurityLevel SecurityLevel;
+
+        private readonly MsrSiteEnterpriseFabric _unscopedFabric = new MsrSiteEnterpriseFabric();
+        public MsrSiteEnterpriseFabric Fabric;
+
+        public MsrNetworkBucket()
+        {
+            Fabric = _unscopedFabric;
+        }
 
         public float ActiveWanTrafficGBps;
         public float ActiveLanTrafficGBps;
         public float LiveSanReplicationLanGBps;
         public float LiveSyncHaReplicationLanGBps;
-        public bool LanShortfall => ManagedServers > 0 && ManagedServers > TotalLanMaxServers;
+        public bool LanShortfall => Fabric.Access.AnyPortShortfall || (ManagedServers > 0 && ManagedServers > TotalLanMaxServers);
 
         public readonly List<long> BridgedEstablishedScopes = new List<long>(4);
         public bool HasPendingBridgeMerge => BridgedEstablishedScopes.Count >= 2;
@@ -237,11 +249,17 @@ namespace ModularServerRack.Simulation
             TotalLanFabricGbps = 0f;
             WanFabric = default;
             PrimaryFirewall = null;
+            PrimaryFirewallEndpoint = null;
             PrimaryFirewallOnline = false;
             OnlineFirewallCount = 0;
+            PinnedOnlineFirewallCount = 0;
             HardenedOnlineFirewallCount = 0;
             IsBridgedAirGapBroken = false;
             SecurityLevel = MsrSecurityLevel.AirGappedUnprotected;
+            // Detach scope-owned Fabric before recycling this bucket onto the LIFO pool so two sites
+            // never swap live MsrSiteEnterpriseFabric instances or previous-tick throttle/latency state.
+            Fabric = _unscopedFabric;
+            _unscopedFabric.FullReset();
             ActiveWanTrafficGBps = 0f;
             ActiveLanTrafficGBps = 0f;
             LiveSanReplicationLanGBps = 0f;
@@ -260,6 +278,8 @@ namespace ModularServerRack.Simulation
     internal static class MsrHypervisorNetworkTopology
     {
         private static readonly Stack<MsrNetworkBucket> _bucketPool = new Stack<MsrNetworkBucket>(8);
+        private static readonly Dictionary<long, MsrSiteEnterpriseFabric> _fabricByScopeId = new Dictionary<long, MsrSiteEnterpriseFabric>(8);
+        private static readonly List<long> _staleFabricScopesScratch = new List<long>(8);
         private static readonly Stack<MsrComputeHostSlot> _slotPool = new Stack<MsrComputeHostSlot>(256);
         private static readonly Stack<List<MsrComputeHostSlot>> _slotListPool = new Stack<List<MsrComputeHostSlot>>(32);
         private static readonly Stack<List<IMsrStorageHost>> _storListPool = new Stack<List<IMsrStorageHost>>(32);
@@ -274,6 +294,24 @@ namespace ModularServerRack.Simulation
         /// </summary>
         public static List<MsrNetworkBucket> LastBuckets => _allBuckets;
 
+        public static bool TryGetFabricForScope(long scopeId, out MsrSiteEnterpriseFabric fabric)
+        {
+            if (scopeId > 0L && _fabricByScopeId.TryGetValue(scopeId, out fabric) && fabric != null)
+                return true;
+            fabric = null;
+            return false;
+        }
+
+        private static MsrSiteEnterpriseFabric GetOrCreateFabricForScope(long scopeId)
+        {
+            if (!_fabricByScopeId.TryGetValue(scopeId, out MsrSiteEnterpriseFabric fab) || fab == null)
+            {
+                fab = new MsrSiteEnterpriseFabric();
+                _fabricByScopeId[scopeId] = fab;
+            }
+            return fab;
+        }
+
         public static void ResetCache()
         {
             for (int i = 0; i < _allBuckets.Count; i++)
@@ -282,6 +320,10 @@ namespace ModularServerRack.Simulation
                 if (prev != null)
                     prev.Reset(_slotPool, _slotListPool, _storListPool);
             }
+            foreach (var kv in _fabricByScopeId)
+                kv.Value?.FullReset();
+            _fabricByScopeId.Clear();
+            _staleFabricScopesScratch.Clear();
             _allBuckets.Clear();
             _byCable.Clear();
             MsrSatelliteDishService.BeginTopologyPass();
@@ -346,6 +388,39 @@ namespace ModularServerRack.Simulation
                 bucket.RackIds.Add(rack.ReferenceId);
                 if (rack.ReferenceId > 0L && (bucket.ScopeId == 0L || rack.ReferenceId < bucket.ScopeId))
                     bucket.ScopeId = rack.ReferenceId;
+            }
+
+            // Bind each bucket to its dedicated ScopeId-owned MsrSiteEnterpriseFabric AFTER ScopeId is finalized,
+            // so previous-tick latencies/throttles and UI snapshots stay strictly pinned to their own site (0 cross-site aliasing!).
+            for (int bi = 0; bi < all.Count; bi++)
+            {
+                MsrNetworkBucket b = all[bi];
+                if (b.ScopeId > 0L)
+                {
+                    MsrSiteEnterpriseFabric scopeFab = GetOrCreateFabricForScope(b.ScopeId);
+                    scopeFab.ResetForTick();
+                    b.Fabric = scopeFab;
+                }
+                else
+                {
+                    b.Fabric.FullReset();
+                }
+            }
+            if (_fabricByScopeId.Count > all.Count)
+            {
+                _staleFabricScopesScratch.Clear();
+                foreach (long sc in _fabricByScopeId.Keys)
+                {
+                    bool alive = false;
+                    for (int bi = 0; bi < all.Count; bi++)
+                    {
+                        if (all[bi].ScopeId == sc) { alive = true; break; }
+                    }
+                    if (!alive) _staleFabricScopesScratch.Add(sc);
+                }
+                for (int si = 0; si < _staleFabricScopesScratch.Count; si++)
+                    _fabricByScopeId.Remove(_staleFabricScopesScratch[si]);
+                _staleFabricScopesScratch.Clear();
             }
 
             // Pass 1.5: Evaluate Bridge Hold (2+ established networks on one wire stay non-destructively preserved;
@@ -468,8 +543,11 @@ namespace ModularServerRack.Simulation
             {
                 MsrNetworkBucket bucket = all[bi];
                 _rackHostCountsScratch.Clear();
-                float rawWanGbps = 0f;
-                int bestWanTier = 0;
+                float wanCardT1 = 0f, wanCardT2 = 0f, wanCardT3 = 0f, wanCardT4 = 0f;
+                int legacyBladeLanDemand = 0;
+                MsrSiteNetworkConfig bucketSiteCfg = bucket.ScopeId > 0L
+                    ? MsrHypervisorContext.FindSiteNetworkConfig(bucket.ScopeId)
+                    : null;
 
                 // Deterministic PWR-A / PWR-B / PWR-C ordering by Site RackOrder (then ascending ReferenceId):
                 // cutting a cable mints a new CableNetwork instance, so deterministic rack order prevents PWR-A/B flips!
@@ -493,6 +571,14 @@ namespace ModularServerRack.Simulation
                             MsrUnitCapacity cap = compHost.ComputeHostCapacity();
                             bucket.UnitCapByRefId[compHost.HostRefId] = cap;
                             bucket.ManagedServers++;
+                            bucket.Fabric.AddManagedServer(new MsrServerAccessInput
+                            {
+                                UnitRefId = compHost.HostRefId,
+                                RackRefId = rack.ReferenceId,
+                                PinnedSwitchRefId = bucketSiteCfg != null ? bucketSiteCfg.GetServerAccessPin(compHost.HostRefId) : 0L,
+                                DualHomedRequested = bucketSiteCfg != null && bucketSiteCfg.IsServerDualHomed(compHost.HostRefId),
+                                IsOnline = rackActive
+                            });
                             RegisterComputeHostInBucket(bucket, rack, rackActive, compHost, cap);
                         }
                         else if (unit is IMsrComputeHostContainer container)
@@ -502,7 +588,9 @@ namespace ModularServerRack.Simulation
                             int seatedCount = _bladeScratch.Count;
                             if (seatedCount > 0)
                             {
-                                bucket.ManagedServers += (unit is MsrBladeChassis4U) ? 4 : container.LanPortDemand;
+                                legacyBladeLanDemand += (unit is MsrBladeChassis4U) ? 4 : container.LanPortDemand;
+                                if (rackActive)
+                                    bucket.Fabric.PopulatedBladeEnclosureCount++;
                                 var encCap = new MsrUnitCapacity
                                 {
                                     IdleWatts = MsrHardwareSpecs.BladeChassis4UIdleWatts,
@@ -543,6 +631,14 @@ namespace ModularServerRack.Simulation
                             MsrUnitCapacity cap = storHost.ComputeHostCapacity();
                             bucket.UnitCapByRefId[storHost.HostRefId] = cap;
                             bucket.ManagedServers++;
+                            bucket.Fabric.AddManagedServer(new MsrServerAccessInput
+                            {
+                                UnitRefId = storHost.HostRefId,
+                                RackRefId = rack.ReferenceId,
+                                PinnedSwitchRefId = bucketSiteCfg != null ? bucketSiteCfg.GetServerAccessPin(storHost.HostRefId) : 0L,
+                                DualHomedRequested = bucketSiteCfg != null && bucketSiteCfg.IsServerDualHomed(storHost.HostRefId),
+                                IsOnline = rackActive
+                            });
                             string g = MsrServerGroups.SanitizeGroupName(storHost.HostGroupName);
                             if (!string.IsNullOrEmpty(g))
                             {
@@ -563,16 +659,128 @@ namespace ModularServerRack.Simulation
                                 }
                             }
                         }
-                        else if (unit is MsrNetworkChassis netChassis)
+                        else if (unit is MsrAccessSwitch accSw)
                         {
+                            MsrUnitCapacity cap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+                            bucket.UnitCapByRefId[unit.ReferenceId] = cap;
+                            bucket.Fabric.AddAccessSwitch(new MsrAccessSwitchNode
+                            {
+                                UnitRefId = accSw.ReferenceId,
+                                RackRefId = rack.ReferenceId,
+                                PowerFeedIndex = rackPowerFeed,
+                                TotalPorts = cap.LanMaxServers,
+                                UplinkGbps = cap.LanFabricGbps,
+                                IsOnline = rackActive,
+                                IsStarterChassis = false
+                            });
                             if (rackActive)
                             {
-                                MsrUnitCapacity cap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
-                                bucket.UnitCapByRefId[unit.ReferenceId] = cap;
                                 bucket.TotalLanMaxServers += cap.LanMaxServers;
                                 bucket.TotalLanFabricGbps += cap.LanFabricGbps;
-                                rawWanGbps += cap.WanBandwidthGbps;
-                                if (cap.BestWanTier > bestWanTier) bestWanTier = cap.BestWanTier;
+                            }
+                        }
+                        else if (unit is MsrCoreSwitch coreSw)
+                        {
+                            MsrUnitCapacity cap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+                            bucket.UnitCapByRefId[unit.ReferenceId] = cap;
+                            bucket.Fabric.AddCoreSwitch(new MsrCoreSwitchNode
+                            {
+                                UnitRefId = coreSw.ReferenceId,
+                                RackRefId = rack.ReferenceId,
+                                PowerFeedIndex = rackPowerFeed,
+                                TrunkPorts = cap.CoreTrunkPorts,
+                                BackplaneGbps = cap.CoreBackplaneGbps,
+                                IsOnline = rackActive
+                            });
+                            if (rackActive)
+                                bucket.TotalLanFabricGbps += cap.CoreBackplaneGbps;
+                        }
+                        else if (unit is MsrWanRouter wanRtr)
+                        {
+                            MsrUnitCapacity cap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+                            bucket.UnitCapByRefId[unit.ReferenceId] = cap;
+                            bucket.Fabric.WanRouterCount++;
+                            if (rackActive)
+                            {
+                                bucket.Fabric.OnlineWanRouterCount++;
+                                AccumulateUnitWanTiers(wanRtr, MsrWanRouter.ModuleBayCount, ref wanCardT1, ref wanCardT2, ref wanCardT3, ref wanCardT4);
+                            }
+                        }
+                        else if (unit is MsrFirewallAppliance fwApp)
+                        {
+                            MsrUnitCapacity cap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+                            bucket.UnitCapByRefId[unit.ReferenceId] = cap;
+
+                            // Auto-release Dedicated Firewall binding if its bound contract finished/failed/disappeared
+                            if (fwApp.IsDedicated && fwApp.BoundContractId > 0)
+                            {
+                                MsrActiveContract boundCon = MsrHypervisorContext.FindActiveContract(fwApp.BoundContractId);
+                                if (boundCon == null || boundCon.Phase == MsrContractPhase.Completed || boundCon.Phase == MsrContractPhase.Failed)
+                                    fwApp.SetDedicatedMode(isDedicated: true, boundContractId: 0);
+                            }
+
+                            ComputeFirewallCryptoWeightedOverhead(fwApp, MsrFirewallAppliance.ModuleBayCount, out float avgMult);
+                            bool hasMod = cap.FirewallCount > 0;
+                            bool fwOnline = rackActive && hasMod;
+                            bucket.Fabric.AddFirewall(new MsrFirewallNode
+                            {
+                                UnitRefId = fwApp.ReferenceId,
+                                RackRefId = rack.ReferenceId,
+                                PowerFeedIndex = rackPowerFeed,
+                                InspectedGbps = cap.FirewallInspectedGbps,
+                                MaxVlans = cap.FirewallMaxVlans,
+                                MaxTunnels = cap.FirewallMaxTunnels,
+                                CryptoOverheadMult = avgMult,
+                                BestTier = cap.BestFirewallTier,
+                                IsOnline = rackActive,
+                                HasInstalledModule = hasMod,
+                                IsStarterLegacyModule = false,
+                                HasPin = fwApp.HasPin,
+                                WirelessEnabled = fwApp.WirelessEnabled,
+                                IsDedicated = fwApp.IsDedicated,
+                                BoundContractId = fwApp.BoundContractId,
+                                WanThrottleScale = 1.0f
+                            });
+
+                            // Shared Firewall Appliances participate in site Primary Firewall & Wireless/Tunnel management
+                            if (!fwApp.IsDedicated)
+                            {
+                                if (fwOnline)
+                                {
+                                    bucket.OnlineFirewallCount++;
+                                    if (fwApp.HasPin)
+                                        bucket.PinnedOnlineFirewallCount++;
+                                    if (fwApp.HasPin && !fwApp.WirelessEnabled)
+                                        bucket.HardenedOnlineFirewallCount++;
+                                }
+                                SelectPreferredPrimaryFirewall(bucket, fwApp, fwOnline);
+                            }
+                        }
+                        else if (unit is MsrNetworkChassis netChassis)
+                        {
+                            MsrUnitCapacity cap = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+                            bucket.UnitCapByRefId[unit.ReferenceId] = cap;
+                            bucket.Fabric.StarterChassisCount++;
+                            if (rackActive)
+                            {
+                                bucket.Fabric.OnlineStarterChassisCount++;
+                                bucket.TotalLanMaxServers += cap.LanMaxServers;
+                                bucket.TotalLanFabricGbps += cap.LanFabricGbps;
+                                AccumulateUnitWanTiers(netChassis, MsrNetworkChassis.ModuleBayCount, ref wanCardT1, ref wanCardT2, ref wanCardT3, ref wanCardT4);
+                            }
+
+                            if (cap.LanMaxServers > 0)
+                            {
+                                bucket.Fabric.AddAccessSwitch(new MsrAccessSwitchNode
+                                {
+                                    UnitRefId = netChassis.ReferenceId,
+                                    RackRefId = rack.ReferenceId,
+                                    PowerFeedIndex = rackPowerFeed,
+                                    TotalPorts = cap.LanMaxServers,
+                                    UplinkGbps = cap.LanFabricGbps,
+                                    IsOnline = rackActive,
+                                    IsStarterChassis = true
+                                });
                             }
 
                             if (netChassis.Slots != null)
@@ -582,19 +790,35 @@ namespace ModularServerRack.Simulation
                                     if (netChassis.Slots[s]?.Get() is MsrFirewallModuleItem fw && !fw.IsBeingDestroyed)
                                     {
                                         bool fwOnline = rackActive;
+                                        var fSpec = MsrHardwareSpecs.GetFirewall(fw.Tier);
+                                        bucket.Fabric.AddFirewall(new MsrFirewallNode
+                                        {
+                                            UnitRefId = fw.ReferenceId,
+                                            RackRefId = rack.ReferenceId,
+                                            PowerFeedIndex = rackPowerFeed,
+                                            InspectedGbps = fSpec.InspectedGbps,
+                                            MaxVlans = fSpec.MaxVlans,
+                                            MaxTunnels = fSpec.MaxTunnels,
+                                            CryptoOverheadMult = fSpec.CryptoOverheadMult,
+                                            BestTier = fSpec.Tier,
+                                            IsOnline = rackActive,
+                                            HasInstalledModule = true,
+                                            IsStarterLegacyModule = true,
+                                            HasPin = fw.HasPin,
+                                            WirelessEnabled = fw.WirelessEnabled,
+                                            IsDedicated = false,
+                                            BoundContractId = 0,
+                                            WanThrottleScale = 1.0f
+                                        });
                                         if (fwOnline)
                                         {
                                             bucket.OnlineFirewallCount++;
+                                            if (fw.HasPin)
+                                                bucket.PinnedOnlineFirewallCount++;
                                             if (fw.HasPin && !fw.WirelessEnabled)
                                                 bucket.HardenedOnlineFirewallCount++;
                                         }
-                                        if (bucket.PrimaryFirewall == null ||
-                                            (fwOnline && !bucket.PrimaryFirewallOnline) ||
-                                            (fwOnline == bucket.PrimaryFirewallOnline && fw.ReferenceId < bucket.PrimaryFirewall.ReferenceId))
-                                        {
-                                            bucket.PrimaryFirewall = fw;
-                                            bucket.PrimaryFirewallOnline = fwOnline;
-                                        }
+                                        SelectPreferredPrimaryFirewall(bucket, fw, fwOnline);
                                     }
                                 }
                             }
@@ -602,19 +826,119 @@ namespace ModularServerRack.Simulation
                     }
                 }
 
-                MsrSatelliteDishService.EvaluateBucketDishes(bucket, rawWanGbps, bestWanTier);
+                // Legacy Starter-only sites keep 4U Blade Enclosure's 4-port Starter LAN accounting;
+                // Enterprise sites trunk 4U Blade Enclosures directly to the 2U Core Switch (0 Access Switch ports!).
+                if (!bucket.Fabric.HasEnterpriseAppliances && legacyBladeLanDemand > 0)
+                    bucket.ManagedServers += legacyBladeLanDemand;
 
-                bucket.SecurityLevel = MsrHardwareSpecs.EvaluateNetworkSecurityLevel(
-                    bucket.PrimaryFirewall,
-                    bucket.PrimaryFirewallOnline,
-                    bucket.OnlineFirewallCount,
-                    bucket.HardenedOnlineFirewallCount,
-                    out bucket.IsBridgedAirGapBroken);
+                // Layer 1 (Satellite Dishes) -> Layer 2 (Per-Tier WAN Edge Routers)
+                MsrSatelliteDishService.EvaluateBucketDishes(bucket, wanCardT1, wanCardT2, wanCardT3, wanCardT4);
+
+                // Layer 5 (Access Switch Auto-Plug + Pinning + Dual-Homed HA)
+                bucket.Fabric.Access = MsrNetworkFabricMath.EvaluateAccessSwitching(
+                    bucket.Fabric.AccessSwitches,
+                    bucket.Fabric.AccessSwitchCount,
+                    bucket.Fabric.ServerInputs,
+                    bucket.Fabric.ServerCount,
+                    bucket.Fabric.ServerAssignments);
+
+                // Layer 4 (Spine-Leaf Core Switch initial topology check; live backplane load finalized after Pass 1C)
+                bucket.Fabric.Core = MsrNetworkFabricMath.EvaluateCoreBackbone(
+                    bucket.Fabric.CoreSwitches,
+                    bucket.Fabric.CoreSwitchCount,
+                    bucket.Fabric.Access.EnterpriseAccessCount,
+                    bucket.Fabric.OnlineStarterChassisCount,
+                    bucket.Fabric.PopulatedBladeEnclosureCount,
+                    bucket.Fabric.CountOnlineEnterpriseFirewalls(),
+                    crossSwitchAndNorthSouthGbps: 0f);
+
+                // Layer 3 (Shared Firewalls initial security state — Dedicated Enclaves excluded from site air-gap!)
+                bucket.Fabric.Firewall = MsrNetworkFabricMath.EvaluateSharedFirewalls(
+                    bucket.Fabric.Firewalls,
+                    bucket.Fabric.FirewallCount,
+                    sharedNorthSouthWanGbps: 0f,
+                    sharedEncryptedOrTunnelGbps: 0f);
+
+                bucket.SecurityLevel = bucket.Fabric.Firewall.SharedSecurityLevel;
+                bucket.IsBridgedAirGapBroken = bucket.Fabric.Firewall.SharedBridgedAirGapBroken;
 
                 FinalizeBucketQuorumRackDistribution(bucket);
             }
 
             return all;
+        }
+
+        private static void AccumulateUnitWanTiers(
+            MsrRackUnit unit, int maxBays,
+            ref float t1, ref float t2, ref float t3, ref float t4)
+        {
+            if (unit?.Slots == null) return;
+            int cnt = Math.Min(unit.Slots.Count, maxBays);
+            for (int i = 0; i < cnt; i++)
+            {
+                if (unit.Slots[i]?.Get() is MsrComponentItem comp && comp.Kind == MsrComponentKind.WanModule)
+                {
+                    var s = MsrHardwareSpecs.GetWan(comp.Tier);
+                    if (s.Tier >= 4) t4 += s.BandwidthGbps;
+                    else if (s.Tier == 3) t3 += s.BandwidthGbps;
+                    else if (s.Tier == 2) t2 += s.BandwidthGbps;
+                    else t1 += s.BandwidthGbps;
+                }
+            }
+        }
+
+        private static void ComputeFirewallCryptoWeightedOverhead(MsrRackUnit unit, int maxBays, out float avgMult)
+        {
+            avgMult = 1.40f;
+            if (unit?.Slots == null) return;
+            float wSum = 0f, bwSum = 0f;
+            int cnt = Math.Min(unit.Slots.Count, maxBays);
+            for (int i = 0; i < cnt; i++)
+            {
+                if (unit.Slots[i]?.Get() is MsrComponentItem comp && comp.Kind == MsrComponentKind.FirewallModule)
+                {
+                    var s = MsrHardwareSpecs.GetFirewall(comp.Tier);
+                    wSum += s.CryptoOverheadMult * s.InspectedGbps;
+                    bwSum += s.InspectedGbps;
+                }
+            }
+            if (bwSum > 0.01f)
+                avgMult = wSum / bwSum;
+        }
+
+        private static void SelectPreferredPrimaryFirewall(MsrNetworkBucket bucket, IMsrFirewallEndpoint cand, bool candOnline)
+        {
+            if (cand == null) return;
+            // Maintain legacy PrimaryFirewall pointer whenever a MsrFirewallModuleItem exists
+            if (cand is MsrFirewallModuleItem legacyMod)
+            {
+                bool prevLegacyOnline = bucket.PrimaryFirewall != null && bucket.PrimaryFirewall.IsFirewallOnline(out _);
+                if (bucket.PrimaryFirewall == null ||
+                    (candOnline && !prevLegacyOnline) ||
+                    (candOnline == prevLegacyOnline && legacyMod.ReferenceId < bucket.PrimaryFirewall.ReferenceId))
+                {
+                    bucket.PrimaryFirewall = legacyMod;
+                }
+            }
+
+            // Enterprise Shared MsrFirewallAppliance takes precedence over legacy starter card when online
+            IMsrFirewallEndpoint cur = bucket.PrimaryFirewallEndpoint;
+            if (cur == null)
+            {
+                bucket.PrimaryFirewallEndpoint = cand;
+                bucket.PrimaryFirewallOnline = candOnline;
+                return;
+            }
+            bool candIsAppliance = cand is MsrFirewallAppliance;
+            bool curIsAppliance = cur is MsrFirewallAppliance;
+            bool prefer = (candOnline && !bucket.PrimaryFirewallOnline) ||
+                          (candOnline == bucket.PrimaryFirewallOnline && candIsAppliance && !curIsAppliance) ||
+                          (candOnline == bucket.PrimaryFirewallOnline && candIsAppliance == curIsAppliance && cand.FirewallRefId < cur.FirewallRefId);
+            if (prefer)
+            {
+                bucket.PrimaryFirewallEndpoint = cand;
+                bucket.PrimaryFirewallOnline = candOnline;
+            }
         }
 
         private static void ComputeBucketRackPowerFeeds(MsrNetworkBucket bucket)

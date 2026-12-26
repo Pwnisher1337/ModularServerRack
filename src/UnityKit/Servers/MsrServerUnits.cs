@@ -1025,7 +1025,7 @@ namespace ModularServerRack
         {
             return comp != null && (comp.Kind == MsrComponentKind.LanModule ||
                                     comp.Kind == MsrComponentKind.WanModule ||
-                                    comp.Kind == MsrComponentKind.FirewallModule);
+                                    comp is MsrFirewallModuleItem);
         }
 
         protected override void OnSingleComponentInstalled(MsrComponentItem spawned)
@@ -1369,7 +1369,7 @@ namespace ModularServerRack
     // =========================================================================
     // 5B. HOT-SWAP FIREWALL & MANAGEMENT MODULE (Network ID + PIN + 35m Wireless)
     // =========================================================================
-    public class MsrFirewallModuleItem : MsrComponentItem
+    public class MsrFirewallModuleItem : MsrComponentItem, IMsrFirewallEndpoint
     {
         public const string DefaultNetworkId = "MSR-NET";
         public static readonly HashSet<MsrFirewallModuleItem> ActiveModules = new HashSet<MsrFirewallModuleItem>();
@@ -1380,7 +1380,25 @@ namespace ModularServerRack
         public bool HideNetworkId = false;
         public int AuthEpoch = 1;
 
+        public long FirewallRefId => ReferenceId;
+        public string FirewallDisplayName => DisplayName;
+        string IMsrFirewallEndpoint.MgmtNetworkId => MgmtNetworkId;
+        string IMsrFirewallEndpoint.AccessPin => AccessPin;
         public bool HasPin => !string.IsNullOrEmpty(AccessPin);
+        bool IMsrFirewallEndpoint.WirelessEnabled => WirelessEnabled;
+        bool IMsrFirewallEndpoint.HideNetworkId => HideNetworkId;
+        int IMsrFirewallEndpoint.AuthEpoch => AuthEpoch;
+        public bool IsDedicatedEnclave => false;
+        public int BoundContractId => 0;
+        public bool IsEndpointDestroyed => IsBeingDestroyed;
+
+        public bool IsFirewallOnline(out MsrRack12U rack)
+        {
+            rack = GetParentRack();
+            // When seated inside a dedicated MsrFirewallAppliance, the appliance chassis is the active endpoint instead
+            if (ParentSlot?.Parent is MsrFirewallAppliance) return false;
+            return rack != null && !rack.IsBeingDestroyed && rack.IsEffectivelyOnline;
+        }
 
         public override void Awake()
         {
@@ -1406,8 +1424,9 @@ namespace ModularServerRack
 
         public MsrRack12U GetParentRack()
         {
-            if (ParentSlot?.Parent is MsrNetworkChassis net &&
-                net.Board is RackRailBoard railBoard &&
+            if (ParentSlot?.Parent is MsrRackUnit unit &&
+                (unit is MsrNetworkChassis || unit is MsrFirewallAppliance) &&
+                unit.Board is RackRailBoard railBoard &&
                 railBoard.Origin != null)
             {
                 return railBoard.Origin.GetComponentInParent<MsrRack12U>();

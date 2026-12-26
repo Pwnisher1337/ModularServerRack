@@ -199,18 +199,19 @@ namespace ModularServerRack.UI
             ImGui.Spacing();
 
             // 2. Site VLANs Header + Create Button
+            MsrSiteTunnelService.ComputeSiteFirewallLimits(snap, out int maxSiteVlans, out _);
             MsrImGuiWidgets.BadgedSectionHeader(
-                $"SITE VLANs & WAN QOS LANES ({vlanCount} / {MsrSiteNetworkConfig.MaxVlansPerSite})",
+                $"SITE VLANs & WAN QOS LANES ({vlanCount} / {maxSiteVlans})",
                 "Site-wide 802.1Q segments shared across all clusters — isolate tenants & cap bulk traffic to protect SLA pipes",
-                vlanCount > 1 ? "SEGMENTED" : "DEFAULT VLAN 1",
-                vlanCount > 1 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextSecondary,
+                vlanCount >= maxSiteVlans ? "AT FW LIMIT" : (vlanCount > 1 ? "SEGMENTED" : "DEFAULT VLAN 1"),
+                vlanCount >= maxSiteVlans ? MsrImGuiStyle.StatusWarn : (vlanCount > 1 ? MsrImGuiStyle.AccentCyan : MsrImGuiStyle.TextSecondary),
                 null,
                 MsrImGuiStyle.AccentCyan,
                 helpCtx: ctx,
                 helpTopic: MsrGuideTopicId.NetVlansAndQos);
             ImGui.Spacing();
 
-            if (!ctx.ViewOnly && vlanCount < MsrSiteNetworkConfig.MaxVlansPerSite)
+            if (!ctx.ViewOnly && vlanCount < maxSiteVlans)
             {
                 if (MsrImGuiWidgets.Button(_addingNew ? "Cancel New VLAN##VlNewCanc" : "+ Add Site VLAN##VlAddNew",
                         _addingNew ? MsrImGuiStyle.ToneDark : MsrImGuiStyle.ToneOk))

@@ -148,14 +148,14 @@ namespace ModularServerRack.UI
                 "Racks & 4U Blades",
                 "Blind-mate rack backplanes, 1U/2U servers vs high-density hot-swap Compute Blades",
                 "rack 12u 1u 2u 4u blade workbench enclosure psu holdup backplane s1 g1 h2",
-                "A 12U Server Rack mounts any mix of 1U Compute, 2U Compute, 2U Storage (VDEV), 1U Network, and 4U Blade Enclosures on standardized U-rails. Power and Data wire only to the rack cabinet itself and feed every server automatically through the rear blind-mate backplane.",
+                "A 12U Server Rack mounts any mix of 1U Compute, 2U Compute, 2U Storage (VDEV), 4U Blade Enclosures, 1U Starter Network Chassis, and Enterprise Network Appliances (1U Access Switch, 2U Core Switch, 1U WAN Edge Router, 1U Firewall Appliance) on standardized U-rails. Power and Data wire only to the rack cabinet itself and feed every server automatically through the rear blind-mate backplane.",
                 "Real datacenters avoid rat's nests of individual power cords by routing redundant rack PDUs and blade midplanes directly into slide-in rails. Blade enclosures pack 8 independent server nodes into 4U by sharing cooling fans, PSUs, and an integrated switch — trading GPU expansion for extreme CPU/RAM rack density.",
                 new[]
                 {
                     new MsrGuideSpecRow("Rack Footprint", "12U rails (0.98 x 0.98 x 1.852 m) — clears 1.87 m ceilings"),
                     new MsrGuideSpecRow("PSU Hold-Up", "3.0 s capacitor ride-through prevents crashes on cable-edit blips"),
                     new MsrGuideSpecRow("1U / 2U Compute", "1U: 1 CPU, 4 RAM · 2U: 2 CPU, 8 RAM, 4 GPU (built on Workbench)"),
-                    new MsrGuideSpecRow("4U Blade Density", "8 hot-swap bays/enclosure (up to 24 nodes/rack), shared 4-port LAN"),
+                    new MsrGuideSpecRow("4U Blade Density", "8 hot-swap bays/enclosure (up to 24 nodes/rack), trunks directly to Core Switch"),
                     new MsrGuideSpecRow("Blade Classes", "S1 (1C/8R) · G1 (1C/4R/1G riser) · H2 (2C/16R tandem dual-socket)")
                 },
                 "Keep 4U Blades for dense CPU/RAM or single-GPU workloads, and reserve 2U Compute Servers for quad-GPU AI/rendering rigs. Use a Screwdriver (0.65 s hold) to unlatch blades cleanly after draining them.",
@@ -194,8 +194,8 @@ namespace ModularServerRack.UI
                 {
                     new MsrGuideSpecRow("Rack IC10 Mode", "0=OK · 1=Off/NoPwr · 2=NoAir · 3=Throttling · 4=Overheat · 5=SLA Fault"),
                     new MsrGuideSpecRow("Rack IC10 Pins", "On (R/W) · Power · Temperature · Ratio (load) · Error · Setting (min SLA %)"),
-                    new MsrGuideSpecRow("Tablet Cartridge", "Aim at any Rack, Server, or Blade bay B1-B8 for live floor vitals"),
-                    new MsrGuideSpecRow("Wireless Laptop", "Direct tap or 35 m wireless via Firewall (requires PIN if enabled)")
+                    new MsrGuideSpecRow("Tablet Cartridge", "Aim at any Rack, Server, Blade bay B1-B8, or Enterprise Network Appliance"),
+                    new MsrGuideSpecRow("Wireless Laptop", "Direct tap or 35 m wireless via any Shared Firewall (requires PIN if enabled)")
                 },
                 "Wire an IC10 script reading Rack Mode >= 3 or Temperature > 50 C to kick on extra Wall Coolers and Klaxons before a Batch heat soak trips thermal throttling.",
                 new[] { MsrGuideTopicId.CoolingThermal, MsrGuideTopicId.TradingOrbitalFreight, MsrGuideTopicId.NetFirewallsTunnels }),
@@ -448,21 +448,23 @@ namespace ModularServerRack.UI
             new MsrGuideTopic(
                 MsrGuideTopicId.NetLanWanBridge,
                 MsrGuideCategory.NetworkingAndSdn,
-                "LAN Fabric, WAN Uplinks & Bridge Hold",
-                "LAN, WAN & Bridge Hold",
-                "East-west cluster fabric, external WAN bandwidth, and lossless cable-bridge safety",
-                "lan wan switch uplink fabric bridge hold merge network net-01 wire cable",
-                "LAN Switch modules carry internal east-west traffic (Storage vMotion, ZFS transfers, VM migration) and enforce max-server port capacity. WAN Uplink modules carry external north-south traffic (contract ingest/uploads, client users, R&D downloads). Accidentally wiring two established datacenter networks together triggers a non-destructive Bridged Network Hold.",
-                "Real datacenter networks split high-speed East-West server-to-storage fabrics from metered North-South Internet WAN uplinks. Accidentally patching two independent production zones together can cause routing loops and security leaks — so enterprise fabrics quarantine the bridge until an engineer either snips the wire or explicitly merges the zones.",
+                "5-Layer Enterprise Fabric: Access, Core & WAN",
+                "Access, Core & WAN Fabric",
+                "End-of-Row Access Switching, Spine-Leaf Core HA, Per-Tier WAN Routers & Bridge Hold",
+                "lan wan access switch core spine leaf router dual homed pinning starter chassis bypass bridge hold merge net-01",
+                "Enterprise datacenter networking forms a 5-layer pipeline: Satellite Dishes -> 1U WAN Edge Routers -> 1U Firewall Appliances -> 2U Core Switches -> 1U Access Switches. Every appliance is a dedicated stackable chassis that reuses your T1–T4 Hot-Swap LAN, WAN, and Firewall modules. Small wings stay effortless with Starter Direct-Link Bypass (0 Core Switches needed), while multi-switch and 4U Blade wings scale cleanly through Active/Active Spine-Leaf Cores.",
+                "Real datacenters separate top-of-rack/end-of-row Access switches from high-backplane Spine-Leaf Core switches so local rack-to-rack SAN traffic stays off the core while cross-rack migrations, HA mirroring, and north-south WAN traffic scale horizontally without single points of failure. Matching WAN Router cards per tier against locked satellite dishes prevents cheap T1 cards from faking 2 ms T4 capacity.",
                 new[]
                 {
-                    new MsrGuideSpecRow("LAN Fabric", "Handles SAN/ZVOL moves, live VM migration & connected-server port count"),
-                    new MsrGuideSpecRow("WAN Uplinks", "Drives client traffic, Batch ingest/upload speeds & external RTT latency"),
-                    new MsrGuideSpecRow("Auto-ID Zones", "Each Data Cable network gets a persistent ID (NET-01, NET-02, ...)"),
-                    new MsrGuideSpecRow("Bridge Hold", "Touching 2 established nets pauses cleanly — snip wire or Merge Networks...")
+                    new MsrGuideSpecRow("1U Access Switch", "2 LAN bays (12–48 ports, 20–300G uplink) · auto-plugs same-rack first + Pin & Dual-Homed HA"),
+                    new MsrGuideSpecRow("2U Core Switch", "4 LAN Trunk bays (16–48 trunks, 160G–3.2 Tbps) · required at 2+ Access, 2+ FW, or Blade+Access"),
+                    new MsrGuideSpecRow("Starter Bypass", "1U Starter Chassis or <=1 Access + <=1 FW needs 0 Core Switches (T1 Shared forever; old saves kept in Grace)"),
+                    new MsrGuideSpecRow("1U WAN Router", "2 WAN bays (T1–T4) matched per-tier against locked Satellite Dishes (no T1 padding for T2+ contracts)"),
+                    new MsrGuideSpecRow("WAN Latency Tiers", "T1: 40ms · T2: 20ms · T3: 8ms · T4: 2ms (Financial Trading requires T2+ WAN even at Tier 1)"),
+                    new MsrGuideSpecRow("Bridge Hold", "Touching 2 established Data Cable nets pauses cleanly — cut rogue wire or Merge Networks...")
                 },
-                "If a cable edit accidentally bridges two wings, simply cut the rogue cable to restore both sites 100% intact — or click 'Merge Networks...' if you truly want to combine them.",
-                new[] { MsrGuideTopicId.NetVlansAndQos, MsrGuideTopicId.NetFirewallsTunnels, MsrGuideTopicId.HardwareOverview }),
+                "Put Compute and Storage servers of the same cluster on the same 1U Access Switch to keep SAN traffic local (0 Core backplane load), and place two 2U Core Switches in separate racks on separate power feeds for 0 s Active/Active HA.",
+                new[] { MsrGuideTopicId.NetSatelliteDishes, MsrGuideTopicId.NetFirewallsTunnels, MsrGuideTopicId.NetVlansAndQos }),
 
             new MsrGuideTopic(
                 MsrGuideTopicId.NetVlansAndQos,
@@ -471,10 +473,11 @@ namespace ModularServerRack.UI
                 "VLANs, Tenancy & QoS",
                 "Logical network isolation, single-client compliance, and bandwidth shaping",
                 "vlan 802.1q qos tenancy isolated shared routing public pin airgap san-only retag",
-                "Each Site supports up to 16 Site-wide 802.1Q VLANs shared across its clusters. Every VLAN defines a Routing Mode (Public WAN, Firewall PIN, Air-Gap, or SAN-Only), a Tenancy policy (Shared Multi-Tenant vs Single-Client Isolated), and an optional WAN QoS bandwidth cap (%).",
+                "Each Site supports up to 16 Site-wide 802.1Q VLANs shared across its clusters (active VLAN count scales with online Shared Firewall capacity: 4/8/12/16 per T1–T4 Firewall card). Every VLAN defines a Routing Mode (Public WAN, Firewall PIN, Air-Gap, or SAN-Only), a Tenancy policy (Shared Multi-Tenant vs Single-Client Isolated), and an optional WAN QoS bandwidth cap (%).",
                 "VLANs let one physical datacenter safely host rival banks, public web portals, and classified defense systems over the same copper/fiber without rewiring racks. QoS traffic shaping prevents a single massive batch download from starving latency-critical financial or medical packets sharing the same WAN pipe.",
                 new[]
                 {
+                    new MsrGuideSpecRow("Firewall VLAN Cap", "T1: 4 · T2: 8 · T3: 12 · T4: 16 VLANs per online Shared Firewall card (up to 16/site)"),
                     new MsrGuideSpecRow("Routing Modes", "Public WAN · Firewall PIN · Air-Gap Enclave · Internal SAN-Only"),
                     new MsrGuideSpecRow("Isolated Tenancy", "Strict Defense/Enterprise clients require Single-Client Isolated VLANs"),
                     new MsrGuideSpecRow("WAN QoS Cap (%)", "Caps bulk/batch VLANs (e.g. 40% WAN) to protect priority SLA traffic"),
@@ -489,7 +492,7 @@ namespace ModularServerRack.UI
                 "Satellite Dishes, Multi-Planet Orbits & IC10 Tracking",
                 "Satellite Dishes & RF",
                 "Vanilla Dishes (Aperture vs. Agility), Planet-Specific GEO/Lagrange Relays, Inclined Walker(8/2/1) LEO & Raw IC10 Ephemeris",
-                "satellite dish small medium large geo alpha igso optic figure 8 lagrange l1 l2 l4 l5 mars vulcan moon europa mimas venus walker leo handoff transponder signal storm watt ic10 signalid stack get horizontal vertical radar sky",
+                "satellite dish small medium large geo alpha igso optic figure 8 lagrange l1 l2 l4 l5 mars vulcan moon europa mimas venus walker leo handoff transponder signal storm watt ic10 signalid stack get horizontal vertical radar sky celestial scanner lenses glasses",
                 "Wire native Stationeers Satellite Dishes outdoors onto your datacenter Data Cable. Any dish size can lock any visible orbit — real dish motor speed & aperture separate their roles: Small/Medium slew 5x faster than Large for agile T4 Walker LEO handoffs (earning a 2x close-range LEO bandwidth bonus), while Large Dishes act as heavy 100 Gbps deep-space bulk trunks. Transponder lock hysteresis keeps locked dishes from being hijacked when passing satellites cross their line of sight.",
                 "Orbital mechanics adapt physically to each world! Mars supports fixed GEO-ALPHA + 20m IGSO figure-8. Tidally locked moons (Moon, Europa, Mimas) cannot hold a GEO inside their parent's Hill sphere, so they use fixed L1/L4/L5 Lagrange anchors around Earth/Jupiter/Saturn. Vulcan (cramped Janus Hill sphere) and Venus (retrograde spin + 18° sulfuric cloud cutoff) have no fixed GEO at all — using 4 moving day/night Lagrange relays (L1/L2/L4/L5). Every world pairs its deep network with an inclined 2-plane Walker(8/2/1) T4 LEO constellation tuned below high-latitude zenith keyholes for zero-gap 2-dish handoffs.",
                 new[]
@@ -500,29 +503,32 @@ namespace ModularServerRack.UI
                     new MsrGuideSpecRow("Vulcan & Venus (Hard/HC)", "No GEO! Moving L1/L2/L4/L5 day/night relays (T1–T3, 8° Vulcan / 18° Venus mask) · #5..#12 Walker(8/2/1) (T4)"),
                     new MsrGuideSpecRow("RF Signal & TX Power", ">=85% LOCKED · 55-85% DEGRADED · 25-55% WEAK · Ceilings: Small 200 W · Medium 1.5 kW · Large 4 kW (+14% storm margin)"),
                     new MsrGuideSpecRow("Cold-Start TLE Sync", "Public anchors (GEO / Lagrange L1–L5) are always known; lock any dish for 4 s to cache the 7-day TLE Almanac (IGSO & LEO)"),
-                    new MsrGuideSpecRow("IC10 Raw Ephemeris", "12U Rack: write SignalID (1..N) -> H/V/SignalStrength; or 16-slot LogicStack Internal Memory (`get` 0..13 + `ext`, see F1 Stationpedia)")
+                    new MsrGuideSpecRow("Celestial Scanner AR", "Wear powered Sensor Lenses with a Celestial Scanner chip to spot live orbital relays, H/V degrees & pass arcs in the sky"),
+                    new MsrGuideSpecRow("IC10 Raw Ephemeris", "12U Rack / WAN Router: write SignalID (1..N) -> H/V/SignalStrength; or 16-slot LogicStack (`get` 0..13 + `ext`, see F1 Stationpedia)")
                 },
-                "Start by aiming a Small Dish at a public anchor (GEO-ALPHA on Mars or Lagrange L1–L5 on Moons/Vulcan/Venus) for 4 seconds to download the 7-day TLE Almanac — any active dish continuously tops up the 7-day cache so storms or brief outages never interrupt IC10. Check each dish's 'IC10 Yaw' column (0°/90°/180°/270°) and subtract it from World H in IC10!",
+                "Wear powered Celestial Scanner glasses outside to spot every orbital relay and its live H/V coordinates directly in the sky! Start by locking any Small Dish onto a public anchor (GEO-ALPHA on Mars or Lagrange L1–L5 on Moons/Vulcan/Venus) for 4 s to cache the 7-day TLE Almanac, then subtract each dish's 'IC10 Yaw' (0°/90°/180°/270°) from World H in IC10.",
                 new[] { MsrGuideTopicId.NetLanWanBridge, MsrGuideTopicId.NetVlansAndQos, MsrGuideTopicId.WallboardsAndIc10 }),
 
             new MsrGuideTopic(
                 MsrGuideTopicId.NetFirewallsTunnels,
                 MsrGuideCategory.NetworkingAndSdn,
-                "Firewalls, Black-Box L2 & Multi-Site Tunnels",
+                "Firewalls (T1–T4), Dedicated L2 & Tunnels",
                 "Firewalls & WAN Tunnels",
-                "Hardened security tiers and encrypted cross-wing datacenter federation",
-                "firewall pin wireless blackbox l1 l2 tunnel multi-site cross-site migrate auth epoch",
-                "Slotting a Hot-Swap Firewall & Mgmt Module into a 1U Network Chassis secures a site with PIN authentication and wireless access control. Two separate Data Cable wings can link over encrypted Firewall-to-Firewall WAN Tunnels into one unified Console.",
-                "High-security enclaves ('Black-Box' / SCIF vaults) forbid wireless management radios completely to prevent RF eavesdropping or unauthorized laptop access. Site-to-site IPsec/WireGuard WAN tunnels let separate physical buildings share a single management plane and live-migrate workloads without bridging Layer-2 broadcast domains.",
+                "Inspection throughput, Shared HA Pairs, Dedicated 1:1 Black-Box Enclaves & Multi-Site Tunnels",
+                "firewall appliance dedicated shared enclave pin wireless blackbox l1 l2 inspection crypto tunnel multi-site ha",
+                "Mount 1U Firewall Appliances (2 Firewall/Crypto Module bays, T1–T4) to inspect North-South WAN traffic, enforce PIN & Black-Box L2 policies, and terminate Multi-Site Tunnels. Each appliance runs in either Shared Perimeter mode (serving general contracts, Wireless Laptops, and Tunnels) or Dedicated 1:1 Enclave mode (exclusively bound to one VIP Black-Box Defense, T3–T4 Financial Trading, or Dedicated Group contract).",
+                "Deep-packet inspection and L2/IPsec encryption consume real ASIC throughput — overloading a firewall past 75% adds inspection latency, and exceeding 100% throttles WAN bandwidth. Isolating classified clients onto their own physical Dedicated Firewall lets you lock Wireless OFF (Hardened L2 Air-Gap) for that enclave without turning off Wireless Laptop management for the rest of your datacenter!",
                 new[]
                 {
-                    new MsrGuideSpecRow("Standard L1 PIN", "Firewall + PIN enabled (allows 35 m PIN-protected Laptop access)"),
-                    new MsrGuideSpecRow("Hardened Black-Box L2", "Firewall + PIN ON + Wireless OFF (required by classified L2 contracts)"),
-                    new MsrGuideSpecRow("Multi-Site Tunnels", "Pair separate wings via Network ID + PIN (L1<->L1 or L2<->L2)"),
-                    new MsrGuideSpecRow("Weakest-Link Rule", "Pairing a Wireless-ON site with an L2 vault is blocked until Wireless is OFF")
+                    new MsrGuideSpecRow("Modules (T1–T4)", "T1: 4G (1.40x) · T2: 15G (1.30x) · T3: 50G (1.20x) · T4: 160G (1.10x crypto overhead)"),
+                    new MsrGuideSpecRow("VLAN / Tunnel Caps", "Per card: T1 4V/1T · T2 8V/2T · T3 12V/4T · T4 16V/8T (sums across Shared HA pairs)"),
+                    new MsrGuideSpecRow("Shared HA Pair", "2+ Shared Firewalls across separate Racks form an Active/Active HA Pair (0s failover incl. Tunnels)"),
+                    new MsrGuideSpecRow("Dedicated Enclave", "1:1 physical binding for Black-Box / T3–T4 HFT / Dedicated Group; per-enclave L2 air-gap"),
+                    new MsrGuideSpecRow("Inspection Curve", "0 ms <= 75% · smooth ramp to 22 ms at 100% · throttles WAN above 100%"),
+                    new MsrGuideSpecRow("Multi-Site Tunnels", "Pair Shared Firewalls across separate wings via Network ID + PIN (L1<->L1 or L2<->L2)")
                 },
-                "Build a separate Data Cable wing for Black-Box L2 vaults (Wireless OFF), then pair it via a Multi-Site Tunnel so you can still manage and live-migrate workloads from your main NOC desk.",
-                new[] { MsrGuideTopicId.NetVlansAndQos, MsrGuideTopicId.NetLanWanBridge, MsrGuideTopicId.WallboardsAndIc10 }),
+                "Keep 2 Shared 1U Firewall Appliances with Wireless ON for easy Laptop roaming across your wing, and mount dedicated 1U Firewall Appliances (switched to Dedicated mode with PIN ON + Wireless OFF) for Black-Box Defense contracts!",
+                new[] { MsrGuideTopicId.NetLanWanBridge, MsrGuideTopicId.NetVlansAndQos, MsrGuideTopicId.WallboardsAndIc10 }),
 
             // =================================================================
             // 5. CONTRACTS, SLAS & MARKET ECONOMY

@@ -54,7 +54,7 @@ namespace ModularServerRack.UI
                 {
                     if (s.InstalledTier > primaryTier) primaryTier = s.InstalledTier;
                 }
-                else if (unit.Kind == MsrUnitKind.Network1U &&
+                else if (unit.IsNetworkUnit &&
                          (s.InstalledKind == MsrComponentKind.LanModule ||
                           s.InstalledKind == MsrComponentKind.WanModule ||
                           s.InstalledKind == MsrComponentKind.FirewallModule))
@@ -254,6 +254,14 @@ namespace ModularServerRack.UI
                     return "SAN";
                 case MsrUnitKind.Network1U:
                     return "NET";
+                case MsrUnitKind.AccessSwitch1U:
+                    return "ACC";
+                case MsrUnitKind.CoreSwitch2U:
+                    return "CORE";
+                case MsrUnitKind.WanRouter1U:
+                    return "WAN";
+                case MsrUnitKind.FirewallAppliance1U:
+                    return "FW";
                 default:
                     return (tagGpuHosts && HasGpuHardware(unit)) ? "GPU" : "SRV";
             }

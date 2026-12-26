@@ -144,7 +144,7 @@ namespace ModularServerRack.UI
         private readonly List<MsrActiveContract> _contractScratch = new List<MsrActiveContract>(16);
         private readonly List<MsrSiteTunnelRecord> _tunnelScratch = new List<MsrSiteTunnelRecord>(8);
         private readonly List<MsrRack12U> _netRacksScratch = new List<MsrRack12U>(16);
-        private readonly List<MsrFirewallModuleItem> _netFwScratch = new List<MsrFirewallModuleItem>(8);
+        private readonly List<IMsrFirewallEndpoint> _netFwScratch = new List<IMsrFirewallEndpoint>(8);
         private readonly List<MsrWirelessEndpoint> _wifiScratch = new List<MsrWirelessEndpoint>(8);
         private readonly List<string> _poolKeysScratch = new List<string>(8);
         private readonly int[] _tierCountA = new int[5];
@@ -1263,17 +1263,23 @@ namespace ModularServerRack.UI
         }
 
         // =====================================================================
-        // TARGET 4: 1U MODULAR NETWORK CHASSIS
+        // TARGET 4: NETWORK CHASSIS & ENTERPRISE NETWORK APPLIANCES
         // =====================================================================
         private void RenderNetworkChassis(in MsrTabletDiagTarget target, int pageIndex)
         {
-            MsrNetworkChassis net = target.UnitRef as MsrNetworkChassis;
+            MsrRackUnit net = target.UnitRef;
+            if (net == null) return;
             MsrRack12U rack = target.RackRef;
             ResolveRackAndUnitStatus(rack, net.ReferenceId, out bool online, out bool halted,
                 out string statusTxt, out Color statusBg, out Color statusCol, out _);
             bool located = MsrLocateBeacon.IsTargetUnit(net.ReferenceId) || (rack != null && MsrLocateBeacon.IsTargetRack(rack.ReferenceId));
             Color stripeCol = located && MsrLocateBeacon.IsBlinkPhaseOn ? MsrUiTheme.AccentOrange : MsrUiTheme.UnitNetworkAccent;
-            SetChrome("1U NET", MsrUiTheme.StatusOkBg, MsrUiTheme.UnitNetworkAccent,
+            string typeTag = net is MsrAccessSwitch ? "1U ACC"
+                           : net is MsrCoreSwitch ? "2U CORE"
+                           : net is MsrWanRouter ? "1U WAN"
+                           : net is MsrFirewallAppliance ? "1U FW"
+                           : "1U NET";
+            SetChrome(typeTag, MsrUiTheme.StatusOkBg, MsrUiTheme.UnitNetworkAccent,
                 net.DisplayName, located ? "LOCATE" : statusTxt, statusBg, statusCol, stripeCol);
 
             int u0 = ResolveUnitBottomU(net);
@@ -1281,7 +1287,7 @@ namespace ModularServerRack.UI
             CollectCableNetworkSummary(rack,
                 out int managedSrv, out int lanMaxSrv, out float lanGbps,
                 out float wanGbps, out int bestWanTier, out int bestWanLat,
-                out MsrSecurityLevel secLevel, out MsrFirewallModuleItem primaryFw, out bool bridgedBroken,
+                out MsrSecurityLevel secLevel, out IMsrFirewallEndpoint primaryFw, out bool bridgedBroken,
                 out float liveLanGbps, out float liveWanGbps, out int activeXfers, out bool primaryFwOnline);
             string fwName = primaryFw != null ? MsrFirewallModuleItem.SanitizeNetworkId(primaryFw.MgmtNetworkId) : "Shared Net";
             ApplyHoldSubHeader(in target, $"{rackName} · U{u0 + 1:D2}  |  {fwName} · {MsrHardwareSpecs.FormatSecurityLevelShort(secLevel)}");
@@ -1293,9 +1299,12 @@ namespace ModularServerRack.UI
             {
                 bool lanOver = managedSrv > 0 && (lanMaxSrv == 0 || managedSrv > lanMaxSrv);
                 float lanFrac = lanMaxSrv > 0 ? (float)managedSrv / lanMaxSrv : (managedSrv > 0 ? 1f : 0f);
-                SetVitalRow(ref _vitalRows[0], "LAN",
+                string lanRight = net is MsrCoreSwitch
+                    ? $"+{unitCap.CoreTrunkPorts} Trunks · {unitCap.CoreBackplaneGbps:F0}G"
+                    : lanOver ? "OVER CAPACITY" : $"+{unitCap.LanMaxServers} Srv Local";
+                SetVitalRow(ref _vitalRows[0], net is MsrCoreSwitch ? "CORE" : "LAN",
                     $"{managedSrv}/{lanMaxSrv} Servers · Live {liveLanGbps:F1}/{lanGbps:F0} Gbps",
-                    lanOver ? "OVER CAPACITY" : $"+{unitCap.LanMaxServers} Srv Local",
+                    lanRight,
                     lanFrac, lanOver ? MsrUiTheme.StatusErr : MsrUiTheme.UnitNetworkAccent);
 
                 float wanFrac = wanGbps > 0.01f ? liveWanGbps / wanGbps : 0f;
@@ -1306,15 +1315,29 @@ namespace ModularServerRack.UI
                 SetVitalRow(ref _vitalRows[1], "WAN", wanMid, wanRight, wanFrac,
                     wanGbps > 0.01f ? (wanFrac > 0.90f ? MsrUiTheme.StatusWarn : MsrUiTheme.AccentCyan) : MsrUiTheme.StatusWarn);
 
-                Color secCol = secLevel == MsrSecurityLevel.HardenedBlackBox ? MsrUiTheme.StatusOk
-                             : bridgedBroken ? MsrUiTheme.StatusErr
-                             : primaryFw != null ? MsrUiTheme.AccentCyan : MsrUiTheme.StatusWarn;
-                string secMid = primaryFw != null
-                    ? $"{MsrHardwareSpecs.FormatSecurityLevelShort(secLevel)} · ID '{fwName}' · PIN {(primaryFw.HasPin ? "ON" : "OFF")}"
-                    : "L0 Unprotected — No Firewall Module on Network";
-                SetVitalRow(ref _vitalRows[2], "SECURITY", secMid,
-                    $"{_tunnelScratch.Count} Tunnel{(_tunnelScratch.Count == 1 ? "" : "s")}",
-                    primaryFw != null ? (secLevel == MsrSecurityLevel.HardenedBlackBox ? 1f : 0.65f) : 0.1f, secCol);
+                if (net is MsrFirewallAppliance fwAppSelf && fwAppSelf.IsDedicated)
+                {
+                    bool dedL2 = fwAppSelf.HasPin && !fwAppSelf.WirelessEnabled;
+                    Color dedCol = !fwAppSelf.HasAnyInstalledFirewallModule ? MsrUiTheme.StatusErr
+                                 : dedL2 ? MsrUiTheme.StatusOk : MsrUiTheme.AccentCyan;
+                    string dedState = fwAppSelf.BoundContractId > 0 ? $"Bound #{fwAppSelf.BoundContractId}" : "Dedicated Idle";
+                    SetVitalRow(ref _vitalRows[2], "ENCLAVE",
+                        $"{dedState} · {unitCap.FirewallInspectedGbps:F0}G DPI · PIN {(fwAppSelf.HasPin ? "ON" : "OFF")}",
+                        dedL2 ? "L2 HARD" : (fwAppSelf.HasPin ? "L1 PIN" : "OPEN"),
+                        fwAppSelf.HasAnyInstalledFirewallModule ? (dedL2 ? 1f : 0.65f) : 0.1f, dedCol);
+                }
+                else
+                {
+                    Color secCol = secLevel == MsrSecurityLevel.HardenedBlackBox ? MsrUiTheme.StatusOk
+                                 : bridgedBroken ? MsrUiTheme.StatusErr
+                                 : primaryFw != null ? MsrUiTheme.AccentCyan : MsrUiTheme.StatusWarn;
+                    string secMid = primaryFw != null
+                        ? $"{MsrHardwareSpecs.FormatSecurityLevelShort(secLevel)} · ID '{fwName}' · PIN {(primaryFw.HasPin ? "ON" : "OFF")}"
+                        : "L0 Unprotected — No Firewall on Network";
+                    SetVitalRow(ref _vitalRows[2], "SECURITY", secMid,
+                        $"{_tunnelScratch.Count} Tunnel{(_tunnelScratch.Count == 1 ? "" : "s")}",
+                        primaryFw != null ? (secLevel == MsrSecurityLevel.HardenedBlackBox ? 1f : 0.65f) : 0.1f, secCol);
+                }
 
                 float uLoad = (online && !halted) ? MsrHypervisorEngine.GetUnitLoad(net.ReferenceId) : 0f;
                 float estWatts = (online && !halted) ? Mathf.Lerp(unitCap.IdleWatts, unitCap.PeakLoadWatts, Mathf.Clamp01(uLoad)) : (online ? unitCap.IdleWatts : 0f);
@@ -1324,11 +1347,11 @@ namespace ModularServerRack.UI
                     unitCap.PeakLoadWatts > 1f ? estWatts / unitCap.PeakLoadWatts : 0f,
                     halted ? MsrUiTheme.StatusErr : MsrUiTheme.StatusOk);
 
-                string line1 = $"Site Net: {_netRacksScratch.Count} Rack(s) · {_netFwScratch.Count} Firewall(s) · {activeXfers} Active WAN Transfer(s)";
+                string line1 = $"Site Net: {_netRacksScratch.Count} Rack(s) · {_netFwScratch.Count} Shared FW · {activeXfers} Active WAN Transfer(s)";
                 string line2 = halted
                     ? $"FAULT: Rack Halted ({statusTxt})"
                     : lanOver
-                        ? $"FAULT: LAN OVER-SUBSCRIBED ({managedSrv}/{lanMaxSrv} servers) — Add LAN Switch Modules!"
+                        ? $"FAULT: LAN OVER-SUBSCRIBED ({managedSrv}/{lanMaxSrv} servers) — Add Access Switches!"
                         : bridgedBroken
                             ? "WARNING: AIR-GAP BROKEN — Mixed Wireless / Unsecured Firewall on bridged cable!"
                             : (wanGbps <= 0.01f
@@ -1366,31 +1389,36 @@ namespace ModularServerRack.UI
                 for (int t = 0; t < _tunnelScratch.Count && row < MaxListRows; t++)
                 {
                     MsrSiteTunnelRecord rec = _tunnelScratch[t];
-                    MsrFirewallModuleItem localFw = null;
-                    MsrFirewallModuleItem peerFw = null;
+                    IMsrFirewallEndpoint localFw = null;
+                    IMsrFirewallEndpoint peerFw = null;
+                    long matchedLocalId = 0L;
+                    long matchedPeerId = 0L;
                     for (int f = 0; f < _netFwScratch.Count; f++)
                     {
-                        if (rec.Involves(_netFwScratch[f].ReferenceId))
+                        if (rec.Involves(_netFwScratch[f].FirewallRefId))
                         {
                             localFw = _netFwScratch[f];
-                            peerFw = MsrSiteTunnelService.FindActiveFirewall(rec.GetPeerRefId(localFw.ReferenceId));
+                            matchedLocalId = localFw.FirewallRefId;
+                            matchedPeerId = rec.GetPeerRefId(matchedLocalId);
+                            peerFw = MsrSiteTunnelService.FindActiveEndpoint(matchedPeerId);
                             break;
                         }
                     }
                     MsrTunnelStatus tStat = MsrTunnelStatus.PausedFirewallOrWanDown;
                     string tReason = "Remote Firewall offline";
-                    if (localFw != null && peerFw != null)
+                    IMsrFirewallEndpoint activeLocal = primaryFw ?? localFw;
+                    if (activeLocal != null && peerFw != null)
                     {
                         MsrRack12U peerRack = peerFw.GetParentRack();
                         if (peerRack != null && !peerRack.IsBeingDestroyed)
                         {
                             CollectPeerSecurityAndWan(peerRack, peerFw,
-                                out bool peerOnline, out MsrSecurityLevel peerSec, out bool peerBridged, out float peerWan);
+                                out IMsrFirewallEndpoint peerActive, out bool peerOnline, out MsrSecurityLevel peerSec, out bool peerBridged, out float peerWan);
                             MsrSiteTunnelService.EvaluateTunnel(
                                 rec,
-                                localFw, primaryFwOnline, secLevel, bridgedBroken, wanGbps,
-                                peerFw, peerOnline, peerSec, peerBridged, peerWan,
-                                out tStat, out tReason);
+                                activeLocal, primaryFwOnline, secLevel, bridgedBroken, wanGbps,
+                                peerActive ?? peerFw, peerOnline, peerSec, peerBridged, peerWan,
+                                out tStat, out tReason, matchedLocalId, matchedPeerId);
                         }
                     }
                     bool up = MsrSiteTunnelService.IsTunnelUp(tStat);
@@ -1416,28 +1444,52 @@ namespace ModularServerRack.UI
             }
             else
             {
+                int bayCount = net is MsrNetworkApplianceBase appBays ? appBays.BayCount : MsrNetworkChassis.ModuleBayCount;
                 int popMods = 0;
-                for (int b = 0; b < MsrNetworkChassis.ModuleBayCount; b++)
+                for (int b = 0; b < bayCount; b++)
                     if (net.Slots != null && b < net.Slots.Count && net.Slots[b]?.Get() != null) popMods++;
-                SetText(_hardwareHeaderLeft, $"UNIVERSAL MODULE BAYS ({popMods}/4)", MsrUiTheme.AccentCyan);
-                SetText(_hardwareHeaderRight, $"+{unitCap.LanMaxServers} Srv · +{unitCap.WanBandwidthGbps:F0}G WAN", MsrUiTheme.TextSecondary);
+                string bayTitle = net is MsrAccessSwitch ? $"ACCESS SWITCH BAYS ({popMods}/{bayCount})"
+                                : net is MsrCoreSwitch ? $"CORE SPINE BAYS ({popMods}/{bayCount})"
+                                : net is MsrWanRouter ? $"WAN EDGE BAYS ({popMods}/{bayCount})"
+                                : net is MsrFirewallAppliance ? $"FIREWALL MODULE BAYS ({popMods}/{bayCount})"
+                                : $"UNIVERSAL MODULE BAYS ({popMods}/{bayCount})";
+                string bayRight = net is MsrCoreSwitch ? $"+{unitCap.CoreTrunkPorts} Trunks · {unitCap.CoreBackplaneGbps:F0}G"
+                                : net is MsrFirewallAppliance ? $"{unitCap.FirewallInspectedGbps:F0}G DPI · {unitCap.FirewallMaxVlans}V/{unitCap.FirewallMaxTunnels}T"
+                                : $"+{unitCap.LanMaxServers} Srv · +{unitCap.WanBandwidthGbps:F0}G WAN";
+                string emptyHint = net is MsrAccessSwitch ? "LAN Switch (T1–T4)"
+                                 : net is MsrCoreSwitch ? "LAN Switch (Core)"
+                                 : net is MsrWanRouter ? "WAN Uplink (T1–T4)"
+                                 : net is MsrFirewallAppliance ? "Firewall Mod (T1–T4)"
+                                 : "LAN / WAN / FW";
+                SetText(_hardwareHeaderLeft, bayTitle, MsrUiTheme.AccentCyan);
+                SetText(_hardwareHeaderRight, bayRight, MsrUiTheme.TextSecondary);
 
                 for (int b = 0; b < MaxListRows; b++)
                 {
-                    if (b < MsrNetworkChassis.ModuleBayCount)
+                    if (b < bayCount)
                     {
                         DynamicThing item = (net.Slots != null && b < net.Slots.Count) ? net.Slots[b]?.Get() : null;
-                        if (item is MsrFirewallModuleItem fw)
+                        if (item is MsrComponentItem fcomp && fcomp.Kind == MsrComponentKind.FirewallModule)
                         {
-                            string state = $"PIN {(fw.HasPin ? "ON" : "OFF")} · WiFi {(fw.WirelessEnabled ? "ON" : "OFF")}";
+                            MsrFirewallSpec fs = MsrHardwareSpecs.GetFirewall(fcomp.Tier);
+                            IMsrFirewallEndpoint ep = (net as IMsrFirewallEndpoint) ?? (item as IMsrFirewallEndpoint);
+                            string state = ep != null
+                                ? $"{fs.InspectedGbps:F0}G · PIN {(ep.HasPin ? "ON" : "OFF")} · WiFi {(ep.WirelessEnabled ? "ON" : "OFF")}"
+                                : $"{fs.InspectedGbps:F0}G DPI · {fs.MaxVlans}V/{fs.MaxTunnels}T";
+                            string fwIdTag = ep != null ? MsrFirewallModuleItem.SanitizeNetworkId(ep.MgmtNetworkId) : "Firewall";
                             SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.StatusErr,
-                                $"MOD {b + 1}", $"[FW] {MsrFirewallModuleItem.SanitizeNetworkId(fw.MgmtNetworkId)}", state);
+                                $"MOD {b + 1}", $"[T{fcomp.Tier} FW] {fwIdTag}", state);
                         }
                         else if (item is MsrComponentItem comp && comp.Kind == MsrComponentKind.LanModule)
                         {
                             MsrLanSpec ls = MsrHardwareSpecs.GetLan(comp.Tier);
+                            string lanDesc = net is MsrCoreSwitch
+                                ? $"+{ls.CoreTrunkPorts} Trunks · {ls.CoreBackplaneGbps:F0}G"
+                                : net is MsrAccessSwitch
+                                    ? $"+{ls.AccessServerPorts} Ports · {ls.AccessUplinkGbps:F0}G Up"
+                                    : $"+{ls.MaxServers} Srv · {ls.FabricGbps:F0} Gbps";
                             SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.GetTierColor(comp.Tier),
-                                $"MOD {b + 1}", $"[T{comp.Tier} LAN] Switch Module", $"+{ls.MaxServers} Srv · {ls.FabricGbps:F0} Gbps");
+                                $"MOD {b + 1}", net is MsrCoreSwitch ? $"[T{comp.Tier} CORE] Spine Module" : $"[T{comp.Tier} LAN] Switch Module", lanDesc);
                         }
                         else if (item is MsrComponentItem wcomp && wcomp.Kind == MsrComponentKind.WanModule)
                         {
@@ -1448,7 +1500,7 @@ namespace ModularServerRack.UI
                         else
                         {
                             SetHardwareRow(ref _hardwareRows[b], true, MsrUiTheme.TextMuted,
-                                $"MOD {b + 1}", "— Empty Bay —", "LAN / WAN / FW");
+                                $"MOD {b + 1}", "— Empty Bay —", emptyHint);
                         }
                     }
                     else
@@ -1554,7 +1606,7 @@ namespace ModularServerRack.UI
                     {
                         if (_unitScratch.Count == 0 && r == 0)
                             SetCompactRow(ref _workloadRows[0], true, MsrUiTheme.TextMuted,
-                                "Empty 12U Rack", "Mount 1U/2U/4U Servers from Kit (Rack Servers)", "12 U Free", MsrUiTheme.TextMuted);
+                                "Empty 12U Rack", "Mount 1U/2U/4U Servers or Appliances", "12 U Free", MsrUiTheme.TextMuted);
                         else
                             SetCompactRow(ref _workloadRows[r], false, MsrUiTheme.TextMuted, string.Empty, string.Empty, string.Empty, MsrUiTheme.TextMuted);
                     }
@@ -2128,7 +2180,7 @@ namespace ModularServerRack.UI
             MsrRack12U targetRack,
             out int managedSrv, out int lanMaxSrv, out float lanGbps,
             out float wanGbps, out int bestWanTier, out int bestWanLat,
-            out MsrSecurityLevel secLevel, out MsrFirewallModuleItem primaryFw, out bool bridgedBroken,
+            out MsrSecurityLevel secLevel, out IMsrFirewallEndpoint primaryFw, out bool bridgedBroken,
             out float liveLanGbps, out float liveWanGbps, out int activeXfers, out bool primaryFwOnline)
         {
             managedSrv = 0; lanMaxSrv = 0; lanGbps = 0f;
@@ -2137,6 +2189,8 @@ namespace ModularServerRack.UI
             liveLanGbps = 0f; liveWanGbps = 0f; activeXfers = 0;
             int onlineFwCount = 0, hardenedFwCount = 0;
             primaryFwOnline = false;
+            bool hasEnterpriseAppliances = false;
+            int legacyBladePorts = 0;
 
             _netFwScratch.Clear();
             CollectRacksOnSameNetwork(targetRack, _netRacksScratch);
@@ -2150,7 +2204,42 @@ namespace ModularServerRack.UI
                 {
                     if (!(structs[i] is MsrRackUnit u) || u.IsBeingDestroyed) continue;
                     if (u is IMsrComputeHost || u is IMsrStorageHost) managedSrv++;
-                    else if (u is IMsrComputeHostContainer cont) managedSrv += Math.Max(0, cont.LanPortDemand);
+                    else if (u is IMsrComputeHostContainer cont) legacyBladePorts += Math.Max(0, cont.LanPortDemand);
+                    else if (u is MsrNetworkApplianceBase app)
+                    {
+                        hasEnterpriseAppliances = true;
+                        if (rkActive)
+                        {
+                            MsrUnitCapacity uc = MsrHardwareSpecs.ComputeUnitCapacity(app);
+                            lanMaxSrv += uc.LanMaxServers;
+                            lanGbps += uc.LanFabricGbps;
+                            wanGbps += uc.WanBandwidthGbps;
+                            if (uc.BestWanTier > bestWanTier)
+                            {
+                                bestWanTier = uc.BestWanTier;
+                                bestWanLat = uc.BestWanLatencyMs;
+                            }
+                        }
+                        if (app is MsrFirewallAppliance fwApp && !fwApp.IsDedicated && fwApp.HasAnyInstalledFirewallModule)
+                        {
+                            _netFwScratch.Add(fwApp);
+                            bool fwOn = rkActive;
+                            if (fwOn)
+                            {
+                                onlineFwCount++;
+                                if (fwApp.HasPin && !fwApp.WirelessEnabled) hardenedFwCount++;
+                            }
+                            bool prefer = primaryFw == null ||
+                                          (fwOn && !primaryFwOnline) ||
+                                          (fwOn == primaryFwOnline && !(primaryFw is MsrFirewallAppliance)) ||
+                                          (fwOn == primaryFwOnline && primaryFw is MsrFirewallAppliance && fwApp.ReferenceId < primaryFw.FirewallRefId);
+                            if (prefer)
+                            {
+                                primaryFw = fwApp;
+                                primaryFwOnline = fwOn;
+                            }
+                        }
+                    }
                     else if (u is MsrNetworkChassis nc)
                     {
                         if (rkActive)
@@ -2177,9 +2266,10 @@ namespace ModularServerRack.UI
                                         onlineFwCount++;
                                         if (fw.HasPin && !fw.WirelessEnabled) hardenedFwCount++;
                                     }
-                                    if (primaryFw == null ||
-                                        (rkActive && !primaryFwOnline) ||
-                                        (rkActive == primaryFwOnline && fw.ReferenceId < primaryFw.ReferenceId))
+                                    bool prefer = primaryFw == null ||
+                                                  (rkActive && !primaryFwOnline) ||
+                                                  (rkActive == primaryFwOnline && !(primaryFw is MsrFirewallAppliance) && fw.ReferenceId < primaryFw.FirewallRefId);
+                                    if (prefer)
                                     {
                                         primaryFw = fw;
                                         primaryFwOnline = rkActive;
@@ -2190,6 +2280,9 @@ namespace ModularServerRack.UI
                     }
                 }
             }
+
+            if (!hasEnterpriseAppliances && legacyBladePorts > 0)
+                managedSrv += legacyBladePorts;
 
             secLevel = MsrHardwareSpecs.EvaluateNetworkSecurityLevel(
                 primaryFw, primaryFwOnline, onlineFwCount, hardenedFwCount, out bridgedBroken);
@@ -2225,7 +2318,7 @@ namespace ModularServerRack.UI
                 MsrSiteTunnelRecord rec = all[i];
                 for (int f = 0; f < _netFwScratch.Count; f++)
                 {
-                    if (rec.Involves(_netFwScratch[f].ReferenceId))
+                    if (rec.Involves(_netFwScratch[f].FirewallRefId))
                     {
                         outTunnels.Add(rec);
                         break;
@@ -2235,9 +2328,10 @@ namespace ModularServerRack.UI
         }
 
         private static void CollectPeerSecurityAndWan(
-            MsrRack12U peerRack, MsrFirewallModuleItem peerFw,
-            out bool peerOnline, out MsrSecurityLevel peerSec, out bool peerBridged, out float peerWanGbps)
+            MsrRack12U peerRack, IMsrFirewallEndpoint peerFw,
+            out IMsrFirewallEndpoint peerActiveFw, out bool peerOnline, out MsrSecurityLevel peerSec, out bool peerBridged, out float peerWanGbps)
         {
+            peerActiveFw = null;
             peerOnline = false;
             peerWanGbps = 0f;
             int onlineFw = 0, hardenedFw = 0;
@@ -2252,24 +2346,40 @@ namespace ModularServerRack.UI
                 if (!rkActive || structs == null) continue;
                 for (int i = 0; i < structs.Count; i++)
                 {
-                    if (!(structs[i] is MsrNetworkChassis nc) || nc.IsBeingDestroyed) continue;
-                    peerWanGbps += MsrHardwareSpecs.ComputeUnitCapacity(nc).WanBandwidthGbps;
-                    if (nc.Slots != null)
+                    if (structs[i] is MsrNetworkApplianceBase app && !app.IsBeingDestroyed)
                     {
-                        for (int s = 0; s < nc.Slots.Count; s++)
+                        if (app is MsrWanRouter)
+                            peerWanGbps += MsrHardwareSpecs.ComputeUnitCapacity(app).WanBandwidthGbps;
+                        else if (app is MsrFirewallAppliance fwApp && !fwApp.IsDedicated && fwApp.HasAnyInstalledFirewallModule)
                         {
-                            if (nc.Slots[s]?.Get() is MsrFirewallModuleItem fw && !fw.IsBeingDestroyed)
+                            onlineFw++;
+                            if (fwApp.HasPin && !fwApp.WirelessEnabled) hardenedFw++;
+                            peerOnline = true;
+                            if (peerActiveFw == null || !(peerActiveFw is MsrFirewallAppliance) || fwApp.ReferenceId < peerActiveFw.FirewallRefId)
+                                peerActiveFw = fwApp;
+                        }
+                    }
+                    else if (structs[i] is MsrNetworkChassis nc && !nc.IsBeingDestroyed)
+                    {
+                        peerWanGbps += MsrHardwareSpecs.ComputeUnitCapacity(nc).WanBandwidthGbps;
+                        if (nc.Slots != null)
+                        {
+                            for (int s = 0; s < nc.Slots.Count; s++)
                             {
-                                onlineFw++;
-                                if (fw.HasPin && !fw.WirelessEnabled) hardenedFw++;
-                                if (peerFw != null && fw.ReferenceId == peerFw.ReferenceId)
+                                if (nc.Slots[s]?.Get() is MsrFirewallModuleItem fw && !fw.IsBeingDestroyed)
+                                {
+                                    onlineFw++;
+                                    if (fw.HasPin && !fw.WirelessEnabled) hardenedFw++;
                                     peerOnline = true;
+                                    if (peerActiveFw == null || (!(peerActiveFw is MsrFirewallAppliance) && fw.ReferenceId < peerActiveFw.FirewallRefId))
+                                        peerActiveFw = fw;
+                                }
                             }
                         }
                     }
                 }
             }
-            peerSec = MsrHardwareSpecs.EvaluateNetworkSecurityLevel(peerFw, peerOnline, onlineFw, hardenedFw, out peerBridged);
+            peerSec = MsrHardwareSpecs.EvaluateNetworkSecurityLevel(peerActiveFw ?? peerFw, peerOnline, onlineFw, hardenedFw, out peerBridged);
         }
 
         private static void CollectRacksOnSameNetwork(MsrRack12U rack, List<MsrRack12U> outRacks)
@@ -2407,6 +2517,39 @@ namespace ModularServerRack.UI
                     : (uc.WarnDriveCount > 0
                         ? $"{uc.StorageTb:F0} TB · {uc.WarnDriveCount}W"
                         : $"{uc.StorageTb:F0} TB");
+                return;
+            }
+            if (u is MsrAccessSwitch acc)
+            {
+                MsrUnitCapacity uc = MsrHardwareSpecs.ComputeUnitCapacity(acc);
+                col = !rackOnline || rackHalted ? MsrUiTheme.StatusErr : MsrUiTheme.UnitNetworkAccent;
+                mid = $"Access Switch · +{uc.LanMaxServers} Ports · {uc.LanFabricGbps:F0}G Up";
+                right = "ACCESS";
+                return;
+            }
+            if (u is MsrCoreSwitch core)
+            {
+                MsrUnitCapacity uc = MsrHardwareSpecs.ComputeUnitCapacity(core);
+                col = !rackOnline || rackHalted ? MsrUiTheme.StatusErr : MsrUiTheme.UnitNetworkAccent;
+                mid = $"Core Spine · {uc.CoreTrunkPorts} Trunks · {uc.CoreBackplaneGbps:F0}G";
+                right = "CORE";
+                return;
+            }
+            if (u is MsrWanRouter wanRtr)
+            {
+                MsrUnitCapacity uc = MsrHardwareSpecs.ComputeUnitCapacity(wanRtr);
+                col = !rackOnline || rackHalted ? MsrUiTheme.StatusErr : MsrUiTheme.AccentCyan;
+                mid = uc.WanBandwidthGbps > 0.01f ? $"WAN Router · +{uc.WanBandwidthGbps:F0}G ({uc.BestWanLatencyMs}ms)" : "WAN Router (Empty)";
+                right = "WAN";
+                return;
+            }
+            if (u is MsrFirewallAppliance fwApp)
+            {
+                MsrUnitCapacity uc = MsrHardwareSpecs.ComputeUnitCapacity(fwApp);
+                col = !rackOnline || rackHalted ? MsrUiTheme.StatusErr : MsrUiTheme.StatusWarn;
+                string mode = fwApp.IsDedicated ? (fwApp.BoundContractId > 0 ? $"DED #{fwApp.BoundContractId}" : "DED IDLE") : "SHARED";
+                mid = $"Firewall · {uc.FirewallInspectedGbps:F0}G DPI · {mode}";
+                right = fwApp.HasPin ? "PIN" : "FW";
                 return;
             }
             if (u is MsrNetworkChassis nc)

@@ -105,6 +105,8 @@ namespace ModularServerRack.UI
         private const int CmdBatchStorageAction      = 1058;
         private const int CmdStoragePoolAction       = 1059;
         private const int CmdSetSatelliteDishIgnored = 1060;
+        private const int CmdSetServerAccessConfig   = 1061;
+        private const int CmdSetFirewallDedicatedMode = 1062;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -124,7 +126,7 @@ namespace ModularServerRack.UI
         // Live Laptop connection state (transient; re-bound on Tap or Wireless Connect)
         internal MsrLaptopLinkMode ActiveLaptopMode { get; private set; }
         internal MsrRack12U DirectTapRack { get; private set; }
-        internal MsrFirewallModuleItem WirelessFirewall { get; private set; }
+        internal IMsrFirewallEndpoint WirelessFirewall { get; private set; }
         internal float LastWirelessDistance { get; private set; }
         internal bool IsWirelessOutOfRange { get; private set; }
         internal string LaptopLinkWarning { get; private set; } = string.Empty;
@@ -183,9 +185,9 @@ namespace ModularServerRack.UI
             RefreshMonitorNow(force: true);
         }
 
-        internal void BindWireless(MsrFirewallModuleItem firewall)
+        internal void BindWireless(IMsrFirewallEndpoint firewall)
         {
-            if (firewall == null || firewall.IsBeingDestroyed)
+            if (firewall == null || firewall.IsEndpointDestroyed || firewall.IsDedicatedEnclave)
             {
                 DisconnectLaptop();
                 return;
@@ -255,12 +257,12 @@ namespace ModularServerRack.UI
         /// Wired Desktop Computers are physically cabled admin consoles and always have full access.
         /// Laptops require PIN authentication whenever a Firewall Module with an Access PIN is present on the network.
         /// </summary>
-        internal bool IsAuthorizedFor(MsrFirewallModuleItem firewall)
+        internal bool IsAuthorizedFor(IMsrFirewallEndpoint firewall)
         {
             if (!IsLaptopHost) return true;
-            if (firewall == null || firewall.IsBeingDestroyed || !firewall.HasPin) return true;
+            if (firewall == null || firewall.IsEndpointDestroyed || !firewall.HasPin) return true;
 
-            if (_savedTokens.TryGetValue(firewall.ReferenceId, out MsrSavedFirewallToken tok))
+            if (_savedTokens.TryGetValue(firewall.FirewallRefId, out MsrSavedFirewallToken tok))
                 return firewall.VerifyCredential(tok.Pin, tok.AuthEpoch);
 
             return false;
@@ -279,10 +281,11 @@ namespace ModularServerRack.UI
                 return false;
 
             MsrNetworkSnapshot localSnap = CaptureSnapshot();
-            if (localSnap?.PrimaryFirewall == null || !localSnap.PrimaryFirewallRackOnline)
+            IMsrFirewallEndpoint localFw = localSnap?.PrimaryFirewallEndpoint ?? localSnap?.PrimaryFirewall;
+            if (localFw == null || !localSnap.PrimaryFirewallRackOnline)
                 return false;
 
-            return MsrSiteTunnelService.IsScopeReachableViaUpTunnel(localSnap.PrimaryFirewall.ReferenceId, targetScope);
+            return MsrSiteTunnelService.IsScopeReachableViaUpTunnel(localFw.FirewallRefId, targetScope);
         }
 
         private bool IsRackOnLocalComputerNetwork(MsrRack12U targetRack)
@@ -307,7 +310,8 @@ namespace ModularServerRack.UI
             }
 
             if (ActiveLaptopMode == MsrLaptopLinkMode.Wireless && WirelessFirewall != null &&
-                WirelessFirewall.IsSeatedInOnlineRack(out MsrRack12U fwRack))
+                !WirelessFirewall.IsDedicatedEnclave &&
+                WirelessFirewall.IsFirewallOnline(out MsrRack12U fwRack))
             {
                 if (fwRack == targetRack) return true;
                 return fwRack.DataCableNetwork != null && fwRack.DataCableNetwork == targetRack.DataCableNetwork;
@@ -407,14 +411,14 @@ namespace ModularServerRack.UI
             return count;
         }
 
-        internal bool TryAuthenticateLaptop(MsrFirewallModuleItem firewall, string enteredPin)
+        internal bool TryAuthenticateLaptop(IMsrFirewallEndpoint firewall, string enteredPin)
         {
-            if (firewall == null || firewall.IsBeingDestroyed) return true;
+            if (firewall == null || firewall.IsEndpointDestroyed) return true;
             if (!firewall.HasPin) return true;
             if (!firewall.VerifyPin(enteredPin)) return false;
 
             string payload = $"{MsrFirewallModuleItem.SanitizeNetworkId(firewall.MgmtNetworkId)}|{enteredPin}";
-            UseComputer(CmdSaveLaptopCredential, ReferenceId, firewall.ReferenceId, firewall.AuthEpoch, sendToAll: true, text: payload);
+            UseComputer(CmdSaveLaptopCredential, ReferenceId, firewall.FirewallRefId, firewall.AuthEpoch, sendToAll: true, text: payload);
             return true;
         }
 
@@ -431,21 +435,46 @@ namespace ModularServerRack.UI
             bool hideNetworkId,
             bool bumpEpoch = false)
         {
-            if (firewall == null || firewall.IsBeingDestroyed || !CanControl(out _)) return;
+            SendApplyFirewallEndpointConfig(firewall, networkId, accessPin, wirelessEnabled, hideNetworkId, bumpEpoch);
+        }
+
+        internal void SendApplyFirewallEndpointConfig(
+            IMsrFirewallEndpoint firewall,
+            string networkId,
+            string accessPin,
+            bool wirelessEnabled,
+            bool hideNetworkId,
+            bool bumpEpoch = false)
+        {
+            if (firewall == null || firewall.IsEndpointDestroyed || !CanControl(out _)) return;
             string cleanId = MsrFirewallModuleItem.SanitizeNetworkId(networkId);
             string cleanPin = MsrFirewallModuleItem.SanitizePin(accessPin);
             int flags = (wirelessEnabled ? 1 : 0) | (hideNetworkId ? 2 : 0);
             int epoch = firewall.NextAuthEpoch(cleanId, cleanPin, bumpEpoch);
-            UseComputer(CmdApplyFirewallConfig, ReferenceId, firewall.ReferenceId, flags, sendToAll: true, text: $"{epoch}|{cleanId}|{cleanPin}");
+            UseComputer(CmdApplyFirewallConfig, ReferenceId, firewall.FirewallRefId, flags, sendToAll: true, text: $"{epoch}|{cleanId}|{cleanPin}");
         }
 
-        internal void SendRevokeAllLaptops(MsrFirewallModuleItem firewall, string optionalNewPin = null)
+        internal void SendRevokeAllLaptops(IMsrFirewallEndpoint firewall, string optionalNewPin = null)
         {
-            if (firewall == null || firewall.IsBeingDestroyed || !CanControl(out _)) return;
+            if (firewall == null || firewall.IsEndpointDestroyed || !CanControl(out _)) return;
             bool replacePin = optionalNewPin != null;
             string newPin = replacePin ? MsrFirewallModuleItem.SanitizePin(optionalNewPin) : string.Empty;
             int epoch = firewall.NextAuthEpoch(firewall.MgmtNetworkId, replacePin ? newPin : firewall.AccessPin, forceRevoke: true);
-            UseComputer(CmdRevokeFirewall, ReferenceId, firewall.ReferenceId, replacePin ? 1 : 0, sendToAll: true, text: $"{epoch}|{newPin}");
+            UseComputer(CmdRevokeFirewall, ReferenceId, firewall.FirewallRefId, replacePin ? 1 : 0, sendToAll: true, text: $"{epoch}|{newPin}");
+        }
+
+        internal void SendSetFirewallDedicatedMode(MsrFirewallAppliance firewall, bool isDedicated)
+        {
+            if (firewall == null || firewall.IsBeingDestroyed || !CanControl(out _)) return;
+            UseComputer(CmdSetFirewallDedicatedMode, ReferenceId, firewall.ReferenceId, isDedicated ? 1 : 0, sendToAll: true, text: string.Empty);
+        }
+
+        internal void SendSetServerAccessConfig(MsrRack12U anchorRack, long serverRefId, long pinnedSwitchRefId, bool dualHomed)
+        {
+            if (serverRefId == 0L || !CanControl(out _)) return;
+            long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
+            string payload = $"{serverRefId}|{pinnedSwitchRefId}";
+            UseComputer(CmdSetServerAccessConfig, ReferenceId, anchorId, dualHomed ? 1 : 0, sendToAll: true, text: payload);
         }
 
         internal void SendToggleRackPower(MsrRack12U rack, int targetState)
@@ -514,13 +543,14 @@ namespace ModularServerRack.UI
             bool autoCreateIsolatedVlan,
             Dictionary<int, long> initialVmHosts,
             Dictionary<int, bool> initialVmPins,
-            string preferredPoolName = null)
+            string preferredPoolName = null,
+            long dedicatedFirewallRefId = 0L)
         {
             if (!CanControl(out _)) return;
             string clean = MsrServerGroups.SanitizeGroupName(groupName);
             if (offerId == 0 || string.IsNullOrEmpty(clean)) return;
 
-            var sb = new System.Text.StringBuilder(112);
+            var sb = new System.Text.StringBuilder(128);
             sb.Append(clean);
             sb.Append('|');
             sb.Append((vlanId <= 1 ? 1 : vlanId).ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -544,6 +574,11 @@ namespace ModularServerRack.UI
             }
             sb.Append('|');
             sb.Append(MsrStorageArrayMath.NormalizePreferredPoolStored(preferredPoolName));
+            if (dedicatedFirewallRefId != 0L)
+            {
+                sb.Append('|');
+                sb.Append(dedicatedFirewallRefId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
 
             long anchorId = anchorRack != null && !anchorRack.IsBeingDestroyed ? anchorRack.ReferenceId : 0L;
             UseComputer(CmdAcceptContract, ReferenceId, anchorId, offerId, sendToAll: true, text: sb.ToString());
@@ -1127,7 +1162,7 @@ namespace ModularServerRack.UI
             switch (command)
             {
                 case CmdApplyFirewallConfig:
-                    if (reference is MsrFirewallModuleItem fwCfg)
+                    if (reference is IMsrFirewallEndpoint fwCfg)
                     {
                         MsrRack12U fwRack = fwCfg.GetParentRack();
                         if (fwRack != null && !IsAuthorizedTargetRack(fwRack)) return;
@@ -1142,7 +1177,7 @@ namespace ModularServerRack.UI
                     return;
 
                 case CmdRevokeFirewall:
-                    if (reference is MsrFirewallModuleItem fwRev)
+                    if (reference is IMsrFirewallEndpoint fwRev)
                     {
                         MsrRack12U fwRack = fwRev.GetParentRack();
                         if (fwRack != null && !IsAuthorizedTargetRack(fwRack)) return;
@@ -1310,7 +1345,8 @@ namespace ModularServerRack.UI
                                 }
                             }
                             string prefPool = parts.Length > 4 ? MsrStorageArrayMath.NormalizePreferredPoolStored(parts[4]) : null;
-                            MsrHypervisorEngine.AcceptOffer(snap, referenceInt, cluster, vlanId, autoIso, initHosts, initPins, out _, prefPool);
+                            long dedFwId = parts.Length > 5 && long.TryParse(parts[5], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long dfw) ? dfw : 0L;
+                            MsrHypervisorEngine.AcceptOffer(snap, referenceInt, cluster, vlanId, autoIso, initHosts, initPins, out _, prefPool, dedFwId);
                         }
                         else
                         {
@@ -1684,9 +1720,10 @@ namespace ModularServerRack.UI
                             long.TryParse(parts[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long remoteFwRefId))
                         {
                             MsrNetworkSnapshot localSnap = CaptureSnapshotForCommand(localAnchor);
-                            MsrFirewallModuleItem remoteFw = MsrSiteTunnelService.FindActiveFirewall(remoteFwRefId);
+                            IMsrFirewallEndpoint localEp = localSnap?.PrimaryFirewallEndpoint ?? localSnap?.PrimaryFirewall;
+                            IMsrFirewallEndpoint remoteFw = MsrSiteTunnelService.FindActiveEndpoint(remoteFwRefId);
                             MsrRack12U remoteRack = remoteFw != null ? remoteFw.GetParentRack() : null;
-                            bool remoteOnline = remoteFw != null && remoteFw.IsSeatedInOnlineRack(out _);
+                            bool remoteOnline = remoteFw != null && remoteFw.IsFirewallOnline(out _);
                             float remoteWan = 0f;
                             if (remoteRack != null)
                             {
@@ -1696,7 +1733,7 @@ namespace ModularServerRack.UI
                                 remoteWan = remoteSnap.TotalWanBandwidthGbps;
                             }
                             if (MsrSiteTunnelService.TryPairTunnel(
-                                localSnap.PrimaryFirewall, localSnap.PrimaryFirewallRackOnline, localSnap.TotalWanBandwidthGbps,
+                                localEp, localSnap.PrimaryFirewallRackOnline, localSnap.TotalWanBandwidthGbps,
                                 remoteFw, remoteOnline, remoteWan, parts[1], parts[2], out _))
                             {
                                 MsrHypervisorEngine.RequestImmediateNetworkSync();
@@ -1764,10 +1801,20 @@ namespace ModularServerRack.UI
                                     return;
                                 }
                                 MsrSiteNetworkConfig siteCfg = MsrHypervisorEngine.GetOrCreateSiteNetworkConfig(scopeId);
-                                if (siteCfg != null && siteCfg.UpsertVlan(cleanVlan, parts[1], routing, tenancy, qosPct) != null)
+                                if (siteCfg != null)
                                 {
-                                    MsrHypervisorContext.StateRevision++;
-                                    MsrHypervisorEngine.RequestImmediateNetworkSync();
+                                    if (siteCfg.FindVlan(cleanVlan) == null)
+                                    {
+                                        MsrNetworkSnapshot vlanSnap = CaptureSnapshotForCommand(reference as MsrRack12U);
+                                        MsrSiteTunnelService.ComputeSiteFirewallLimits(vlanSnap, out int maxVlans, out _);
+                                        if (siteCfg.Vlans.Count >= maxVlans)
+                                            return;
+                                    }
+                                    if (siteCfg.UpsertVlan(cleanVlan, parts[1], routing, tenancy, qosPct) != null)
+                                    {
+                                        MsrHypervisorContext.StateRevision++;
+                                        MsrHypervisorEngine.RequestImmediateNetworkSync();
+                                    }
                                 }
                             }
                         }
@@ -2242,6 +2289,45 @@ namespace ModularServerRack.UI
                     RefreshMonitorNow(force: true);
                     return;
                 }
+
+                case CmdSetServerAccessConfig:
+                {
+                    if (reference is MsrRack12U anchor && !IsAuthorizedTargetRack(anchor)) return;
+                    if (GameManager.RunSimulation && !string.IsNullOrEmpty(text))
+                    {
+                        SplitTwo(text, out string srvStr, out string swStr);
+                        if (long.TryParse(srvStr, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long srvId) &&
+                            long.TryParse(swStr, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long swId) &&
+                            srvId != 0L)
+                        {
+                            ResolveScopeAndRackIds(reference as MsrRack12U, out long scopeId, out _);
+                            MsrHypervisorEngine.SetServerAccessSwitchPin(scopeId, srvId, swId);
+                            MsrHypervisorEngine.SetServerDualHomedHa(scopeId, srvId, referenceInt != 0);
+                        }
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdSetFirewallDedicatedMode:
+                {
+                    if (reference is MsrFirewallAppliance fwApp)
+                    {
+                        MsrRack12U fwRack = fwApp.GetParentRack();
+                        if (fwRack != null && !IsAuthorizedTargetRack(fwRack)) return;
+                        bool wantDedicated = referenceInt != 0;
+                        // Prevent flipping a currently bound Dedicated Firewall back to Shared mid-contract!
+                        if (!wantDedicated && fwApp.IsDedicated && fwApp.BoundContractId > 0)
+                        {
+                            MsrActiveContract bound = MsrHypervisorContext.FindActiveContract(fwApp.BoundContractId);
+                            if (bound != null && bound.Phase != MsrContractPhase.Completed && bound.Phase != MsrContractPhase.Failed)
+                                return;
+                        }
+                        fwApp.SetDedicatedMode(wantDedicated, boundContractId: wantDedicated ? fwApp.BoundContractId : 0);
+                        RefreshMonitorNow(force: true);
+                    }
+                    return;
+                }
             }
 
             base.MotherboardCommand(command, reference, referenceInt, text);
@@ -2678,10 +2764,10 @@ namespace ModularServerRack.UI
 
             if (ActiveLaptopMode == MsrLaptopLinkMode.Wireless)
             {
-                if (WirelessFirewall == null || WirelessFirewall.IsBeingDestroyed)
+                if (WirelessFirewall == null || WirelessFirewall.IsEndpointDestroyed)
                 {
                     IsWirelessOutOfRange = true;
-                    LaptopLinkWarning = "Firewall module was removed or destroyed.";
+                    LaptopLinkWarning = "Firewall endpoint was removed or destroyed.";
                     return MsrNetworkSnapshot.CaptureEmpty("WIRELESS // LOST");
                 }
 
@@ -2694,7 +2780,9 @@ namespace ModularServerRack.UI
                 if (!ok)
                 {
                     IsWirelessOutOfRange = true;
-                    if (!WirelessFirewall.WirelessEnabled)
+                    if (WirelessFirewall.IsDedicatedEnclave)
+                        LaptopLinkWarning = "Firewall was switched to Dedicated Enclave mode (shared wireless roaming disabled).";
+                    else if (!WirelessFirewall.WirelessEnabled)
                         LaptopLinkWarning = "Wireless management was disabled on this Firewall.";
                     else if (hostRack == null || !hostRack.IsEffectivelyPowered)
                         LaptopLinkWarning = "Firewall host rack is offline or unpowered.";
@@ -2730,7 +2818,7 @@ namespace ModularServerRack.UI
             if (!_screenBuilt || _monitorRoot == null || _wallboardView == null) return;
 
             MsrNetworkSnapshot snap = preCaptured ?? CaptureSnapshot(includeDetailedSlots: false);
-            bool authorized = IsAuthorizedFor(snap.PrimaryFirewall);
+            bool authorized = IsAuthorizedFor(snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall);
             int nearbyCount = IsLaptopHost && ActiveLaptopMode == MsrLaptopLinkMode.None
                 ? MsrLaptopBridge.DiscoverWirelessNetworks(GetHostWorldPosition()).Count
                 : 0;

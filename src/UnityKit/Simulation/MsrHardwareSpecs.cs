@@ -5,13 +5,6 @@ using UnityEngine;
 
 namespace ModularServerRack.Simulation
 {
-    public enum MsrSecurityLevel
-    {
-        AirGappedUnprotected = 0, // L0: No Firewall Module installed
-        EncryptedPerimeter   = 1, // L1: Online Firewall Module installed
-        HardenedBlackBox     = 2  // L2: Online Firewall Module + PIN enabled + Wireless OFF (Air-Gapped)
-    }
-
     public readonly struct MsrCpuSpec
     {
         public readonly int Tier;
@@ -94,16 +87,62 @@ namespace ModularServerRack.Simulation
     public readonly struct MsrLanSpec
     {
         public readonly int Tier;
-        public readonly int MaxServers;
-        public readonly float FabricGbps;
+        public readonly int MaxServers;        // Legacy Starter Chassis / generic server port count
+        public readonly float FabricGbps;      // Legacy Starter Chassis / generic fabric Gbps
+        public readonly int AccessServerPorts; // Dual-role: server ports when seated in 1U Access Switch
+        public readonly float AccessUplinkGbps;// Dual-role: uplink Gbps when seated in 1U Access Switch
+        public readonly int CoreTrunkPorts;    // Dual-role: trunk ports when seated in 2U Core Switch
+        public readonly float CoreBackplaneGbps;// Dual-role: spine backplane Gbps when seated in 2U Core Switch
         public readonly float IdleWatts;
         public readonly float LoadWatts;
 
-        public MsrLanSpec(int tier, int maxServers, float fabricGbps, float idleWatts, float loadWatts)
+        public MsrLanSpec(
+            int tier,
+            int maxServers,
+            float fabricGbps,
+            int accessServerPorts,
+            float accessUplinkGbps,
+            int coreTrunkPorts,
+            float coreBackplaneGbps,
+            float idleWatts,
+            float loadWatts)
         {
             Tier = tier;
             MaxServers = maxServers;
             FabricGbps = fabricGbps;
+            AccessServerPorts = accessServerPorts;
+            AccessUplinkGbps = accessUplinkGbps;
+            CoreTrunkPorts = coreTrunkPorts;
+            CoreBackplaneGbps = coreBackplaneGbps;
+            IdleWatts = idleWatts;
+            LoadWatts = loadWatts;
+        }
+    }
+
+    public readonly struct MsrFirewallSpec
+    {
+        public readonly int Tier;
+        public readonly float InspectedGbps;
+        public readonly int MaxVlans;
+        public readonly int MaxTunnels;
+        public readonly float CryptoOverheadMult;
+        public readonly float IdleWatts;
+        public readonly float LoadWatts;
+
+        public MsrFirewallSpec(
+            int tier,
+            float inspectedGbps,
+            int maxVlans,
+            int maxTunnels,
+            float cryptoOverheadMult,
+            float idleWatts,
+            float loadWatts)
+        {
+            Tier = tier;
+            InspectedGbps = inspectedGbps;
+            MaxVlans = maxVlans;
+            MaxTunnels = maxTunnels;
+            CryptoOverheadMult = cryptoOverheadMult;
             IdleWatts = idleWatts;
             LoadWatts = loadWatts;
         }
@@ -155,6 +194,8 @@ namespace ModularServerRack.Simulation
 
         public int LanMaxServers;
         public float LanFabricGbps;
+        public int CoreTrunkPorts;
+        public float CoreBackplaneGbps;
 
         public float WanBandwidthGbps;
         public int WanMaxUplinks;
@@ -162,6 +203,10 @@ namespace ModularServerRack.Simulation
         public int BestWanTier;
 
         public int FirewallCount;
+        public float FirewallInspectedGbps;
+        public int FirewallMaxVlans;
+        public int FirewallMaxTunnels;
+        public int BestFirewallTier;
 
         public float IdleWatts;
         public float PeakLoadWatts;
@@ -203,6 +248,8 @@ namespace ModularServerRack.Simulation
 
         public int LanMaxServers;
         public float LanFabricGbps;
+        public int CoreTrunkPorts;
+        public float CoreBackplaneGbps;
 
         public float WanBandwidthGbps;
         public int WanMaxUplinks;
@@ -210,6 +257,7 @@ namespace ModularServerRack.Simulation
         public int BestWanTier;
 
         public int FirewallCount;
+        public float FirewallInspectedGbps;
 
         public float IdleWatts;
         public float PeakLoadWatts;
@@ -233,11 +281,15 @@ namespace ModularServerRack.Simulation
         public const float Compute1UChassisIdleWatts = 10f;
         public const float ComputeChassisIdleWatts   = 15f;
         public const float BladeChassis4UIdleWatts   = 40f;
-        public const float StorageChassisIdleWatts   = 12f;
-        public const float NetworkChassisIdleWatts   = 10f;
-        public const float BlankingPlateIdleWatts    = 0f;
+        public const float StorageChassisIdleWatts      = 12f;
+        public const float NetworkChassisIdleWatts      = 10f;
+        public const float AccessSwitch1UIdleWatts      = 12f;
+        public const float CoreSwitch2UIdleWatts        = 28f;
+        public const float WanRouter1UIdleWatts         = 14f;
+        public const float FirewallAppliance1UIdleWatts = 14f;
+        public const float BlankingPlateIdleWatts       = 0f;
 
-        // Hot-Swap Firewall & Mgmt Module power draw
+        // Tier 1 Hot-Swap Firewall & Mgmt Module baseline draw (also accessible via GetFirewall(1..4))
         public const float FirewallIdleWatts = 8f;
         public const float FirewallLoadWatts = 18f;
 
@@ -281,16 +333,16 @@ namespace ModularServerRack.Simulation
             new MsrDriveSpec(4, 80f, 14.0f, 5_000_000f, 5f, 14f),
         };
 
-        // Hot-Swap LAN Switch Modules (4 universal bays per 1U Network Chassis)
+        // Hot-Swap LAN Switch Modules (dual-role across 1U Access Switch, 2U Core Switch, and 1U Starter Chassis)
         private static readonly MsrLanSpec[] LanTiers =
         {
-            new MsrLanSpec(1,  6,  20f,  5f, 12f),
-            new MsrLanSpec(2, 14,  80f,  8f, 20f),
-            new MsrLanSpec(3, 30, 250f, 12f, 32f),
-            new MsrLanSpec(4, 64, 800f, 18f, 50f),
+            new MsrLanSpec(1,  6,  20f,  6,  10f,  4,  40f,  5f, 12f),
+            new MsrLanSpec(2, 14,  80f, 10,  25f,  6, 120f,  8f, 20f),
+            new MsrLanSpec(3, 30, 250f, 16,  60f,  8, 320f, 12f, 32f),
+            new MsrLanSpec(4, 64, 800f, 24, 150f, 12, 800f, 18f, 50f),
         };
 
-        // Hot-Swap WAN Uplink Modules (4 universal bays per 1U Network Chassis)
+        // Hot-Swap WAN Uplink Modules (2 bays per 1U WAN Edge Router; also accepted by 1U Starter Chassis)
         private static readonly MsrWanSpec[] WanTiers =
         {
             new MsrWanSpec(1,  1f,  2, 40, "Standard",     5f, 14f),
@@ -299,14 +351,24 @@ namespace ModularServerRack.Simulation
             new MsrWanSpec(4, 80f, 40,  2, "Quantum-Sync",22f, 65f),
         };
 
+        // Hot-Swap Firewall & Crypto Modules (2 bays per 1U Firewall Appliance; T1 also fits 1U Starter Chassis)
+        private static readonly MsrFirewallSpec[] FirewallTiers =
+        {
+            new MsrFirewallSpec(1,   4f,  4, 1, 1.40f,  8f, 18f),
+            new MsrFirewallSpec(2,  15f,  8, 2, 1.30f, 12f, 28f),
+            new MsrFirewallSpec(3,  50f, 12, 4, 1.20f, 18f, 44f),
+            new MsrFirewallSpec(4, 160f, 16, 8, 1.10f, 26f, 68f),
+        };
+
         private static int ClampTierIndex(int tier) => Mathf.Clamp(tier, 1, 4) - 1;
 
-        public static MsrCpuSpec   GetCpu(int tier)   => CpuTiers[ClampTierIndex(tier)];
-        public static MsrRamSpec   GetRam(int tier)   => RamTiers[ClampTierIndex(tier)];
-        public static MsrGpuSpec   GetGpu(int tier)   => GpuTiers[ClampTierIndex(tier)];
-        public static MsrDriveSpec GetDrive(int tier) => DriveTiers[ClampTierIndex(tier)];
-        public static MsrLanSpec   GetLan(int tier)   => LanTiers[ClampTierIndex(tier)];
-        public static MsrWanSpec   GetWan(int tier)   => WanTiers[ClampTierIndex(tier)];
+        public static MsrCpuSpec      GetCpu(int tier)      => CpuTiers[ClampTierIndex(tier)];
+        public static MsrRamSpec      GetRam(int tier)      => RamTiers[ClampTierIndex(tier)];
+        public static MsrGpuSpec      GetGpu(int tier)      => GpuTiers[ClampTierIndex(tier)];
+        public static MsrDriveSpec    GetDrive(int tier)    => DriveTiers[ClampTierIndex(tier)];
+        public static MsrLanSpec      GetLan(int tier)      => LanTiers[ClampTierIndex(tier)];
+        public static MsrWanSpec      GetWan(int tier)      => WanTiers[ClampTierIndex(tier)];
+        public static MsrFirewallSpec GetFirewall(int tier) => FirewallTiers[ClampTierIndex(tier)];
 
         public static MsrUnitCapacity ComputeBladeCapacity(MsrComputeBladeItem blade)
         {
@@ -580,11 +642,104 @@ namespace ModularServerRack.Simulation
                         }
                         else if (comp.Kind == MsrComponentKind.FirewallModule)
                         {
+                            var s = GetFirewall(comp.Tier);
                             cap.FirewallCount++;
-                            cap.IdleWatts += FirewallIdleWatts;
-                            cap.PeakLoadWatts += FirewallLoadWatts;
-                            cap.FirewallDeltaWatts += FirewallLoadWatts - FirewallIdleWatts;
+                            cap.FirewallInspectedGbps += s.InspectedGbps;
+                            cap.FirewallMaxVlans += s.MaxVlans;
+                            cap.FirewallMaxTunnels += s.MaxTunnels;
+                            if (s.Tier > cap.BestFirewallTier) cap.BestFirewallTier = s.Tier;
+                            cap.IdleWatts += s.IdleWatts;
+                            cap.PeakLoadWatts += s.LoadWatts;
+                            cap.FirewallDeltaWatts += s.LoadWatts - s.IdleWatts;
                         }
+                    }
+                }
+            }
+            else if (unit is MsrAccessSwitch accSw)
+            {
+                cap.IdleWatts = AccessSwitch1UIdleWatts;
+                cap.PeakLoadWatts = AccessSwitch1UIdleWatts;
+                if (accSw.Slots != null)
+                {
+                    int count = Math.Min(accSw.Slots.Count, MsrAccessSwitch.ModuleBayCount);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (!(accSw.Slots[i]?.Get() is MsrComponentItem comp) || comp.Kind != MsrComponentKind.LanModule)
+                            continue;
+                        var s = GetLan(comp.Tier);
+                        cap.LanMaxServers += s.AccessServerPorts;
+                        cap.LanFabricGbps += s.AccessUplinkGbps;
+                        cap.IdleWatts += s.IdleWatts;
+                        cap.PeakLoadWatts += s.LoadWatts;
+                        cap.LanDeltaWatts += s.LoadWatts - s.IdleWatts;
+                    }
+                }
+            }
+            else if (unit is MsrCoreSwitch coreSw)
+            {
+                cap.IdleWatts = CoreSwitch2UIdleWatts;
+                cap.PeakLoadWatts = CoreSwitch2UIdleWatts;
+                if (coreSw.Slots != null)
+                {
+                    int count = Math.Min(coreSw.Slots.Count, MsrCoreSwitch.ModuleBayCount);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (!(coreSw.Slots[i]?.Get() is MsrComponentItem comp) || comp.Kind != MsrComponentKind.LanModule)
+                            continue;
+                        var s = GetLan(comp.Tier);
+                        cap.CoreTrunkPorts += s.CoreTrunkPorts;
+                        cap.CoreBackplaneGbps += s.CoreBackplaneGbps;
+                        cap.IdleWatts += s.IdleWatts;
+                        cap.PeakLoadWatts += s.LoadWatts;
+                        cap.LanDeltaWatts += s.LoadWatts - s.IdleWatts;
+                    }
+                }
+            }
+            else if (unit is MsrWanRouter wanRtr)
+            {
+                cap.IdleWatts = WanRouter1UIdleWatts;
+                cap.PeakLoadWatts = WanRouter1UIdleWatts;
+                if (wanRtr.Slots != null)
+                {
+                    int count = Math.Min(wanRtr.Slots.Count, MsrWanRouter.ModuleBayCount);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (!(wanRtr.Slots[i]?.Get() is MsrComponentItem comp) || comp.Kind != MsrComponentKind.WanModule)
+                            continue;
+                        var s = GetWan(comp.Tier);
+                        cap.WanBandwidthGbps += s.BandwidthGbps;
+                        cap.WanMaxUplinks += s.MaxUplinks;
+                        if (cap.BestWanTier == 0 || s.Tier > cap.BestWanTier)
+                        {
+                            cap.BestWanTier = s.Tier;
+                            cap.BestWanLatencyMs = s.LatencyMs;
+                        }
+                        cap.IdleWatts += s.IdleWatts;
+                        cap.PeakLoadWatts += s.LoadWatts;
+                        cap.WanDeltaWatts += s.LoadWatts - s.IdleWatts;
+                    }
+                }
+            }
+            else if (unit is MsrFirewallAppliance fwApp)
+            {
+                cap.IdleWatts = FirewallAppliance1UIdleWatts;
+                cap.PeakLoadWatts = FirewallAppliance1UIdleWatts;
+                if (fwApp.Slots != null)
+                {
+                    int count = Math.Min(fwApp.Slots.Count, MsrFirewallAppliance.ModuleBayCount);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (!(fwApp.Slots[i]?.Get() is MsrComponentItem comp) || comp.Kind != MsrComponentKind.FirewallModule)
+                            continue;
+                        var s = GetFirewall(comp.Tier);
+                        cap.FirewallCount++;
+                        cap.FirewallInspectedGbps += s.InspectedGbps;
+                        cap.FirewallMaxVlans += s.MaxVlans;
+                        cap.FirewallMaxTunnels += s.MaxTunnels;
+                        if (s.Tier > cap.BestFirewallTier) cap.BestFirewallTier = s.Tier;
+                        cap.IdleWatts += s.IdleWatts;
+                        cap.PeakLoadWatts += s.LoadWatts;
+                        cap.FirewallDeltaWatts += s.LoadWatts - s.IdleWatts;
                     }
                 }
             }
@@ -612,7 +767,7 @@ namespace ModularServerRack.Simulation
                 if (unit is MsrComputeServer) total.ComputeServerCount++;
                 else if (unit is IMsrComputeHostContainer container) total.ComputeServerCount += container.LanPortDemand;
                 else if (unit is MsrStorageServer) total.StorageServerCount++;
-                else if (unit is MsrNetworkChassis) total.NetworkChassisCount++;
+                else if (unit is MsrNetworkChassis || unit is MsrNetworkApplianceBase) total.NetworkChassisCount++;
 
                 MsrUnitCapacity u = ComputeUnitCapacity(unit);
                 total.CpuCores += u.CpuCores;
@@ -629,6 +784,8 @@ namespace ModularServerRack.Simulation
                 total.FailedDriveCount += u.FailedDriveCount;
                 total.LanMaxServers += u.LanMaxServers;
                 total.LanFabricGbps += u.LanFabricGbps;
+                total.CoreTrunkPorts += u.CoreTrunkPorts;
+                total.CoreBackplaneGbps += u.CoreBackplaneGbps;
                 total.WanBandwidthGbps += u.WanBandwidthGbps;
                 total.WanMaxUplinks += u.WanMaxUplinks;
                 if (u.BestWanTier > total.BestWanTier)
@@ -637,6 +794,7 @@ namespace ModularServerRack.Simulation
                     total.BestWanLatencyMs = u.BestWanLatencyMs;
                 }
                 total.FirewallCount += u.FirewallCount;
+                total.FirewallInspectedGbps += u.FirewallInspectedGbps;
                 total.IdleWatts += u.IdleWatts;
                 total.PeakLoadWatts += u.PeakLoadWatts;
             }
@@ -657,14 +815,14 @@ namespace ModularServerRack.Simulation
         }
 
         public static MsrSecurityLevel EvaluateNetworkSecurityLevel(
-            MsrFirewallModuleItem primaryFw,
+            IMsrFirewallEndpoint primaryFw,
             bool primaryOnline,
             int onlineFirewallCount,
             int hardenedOnlineFirewallCount,
             out bool isBridgedAirGapBroken)
         {
             isBridgedAirGapBroken = false;
-            if (primaryFw == null || primaryFw.IsBeingDestroyed || !primaryOnline || onlineFirewallCount <= 0)
+            if (primaryFw == null || primaryFw.IsEndpointDestroyed || !primaryOnline || onlineFirewallCount <= 0)
                 return MsrSecurityLevel.AirGappedUnprotected;
 
             int unhardenedOnlineCount = onlineFirewallCount - hardenedOnlineFirewallCount;
@@ -780,7 +938,10 @@ namespace ModularServerRack.Simulation
                     return $"{s.BandwidthGbps:F0} Gbps · {s.MaxUplinks} Up · {s.LatencyMs}ms";
                 }
                 case MsrComponentKind.FirewallModule:
-                    return $"{FirewallIdleWatts:F0}-{FirewallLoadWatts:F0} W · Security/Mgmt";
+                {
+                    var s = GetFirewall(tier);
+                    return $"{s.InspectedGbps:F0} Gbps · {s.MaxVlans} VLAN · {s.MaxTunnels} Tun";
+                }
                 default:
                     return string.Empty;
             }

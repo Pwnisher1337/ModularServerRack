@@ -35,15 +35,50 @@ namespace ModularServerRack
             out MultiConstructor kitServers,
             out Thing rackMobo)
         {
-            // 1. Server Module Kits, Portable Compute Servers & Hot-Swap Blades
+            // 1. Server Module Kits, Individual Stackable Rack-Direct Parts, Portable Servers & Hot-Swap Blades
             MultiConstructor kitWorkbench = BuildKit(MsrPrefabNames.KitWorkbench,
                 KitModels.BuildHardwareKit("ItemKitWorkbench", MaterialRole.AccentRed, KitVariant.WorkbenchChest), tplKitBattery);
             MultiConstructor kitBladeWorkbench = BuildKit(MsrPrefabNames.KitBladeWorkbench,
                 KitModels.BuildHardwareKit("ItemKitBladeWorkbench", MaterialRole.AccentBlue, KitVariant.WorkbenchChest), tplKitBattery);
+            // Sunset legacy ItemMsrKitServers: kept registered in memory (hidden/unprintable) for 100% old-save safety!
             kitServers = BuildKit(MsrPrefabNames.KitServers,
                 KitModels.BuildHardwareKit("ItemKitServers", MaterialRole.AccentBlue, KitVariant.ServerFlightCase), tplKitBattery);
             MultiConstructor kitBladeChassis = BuildKit(MsrPrefabNames.KitBladeChassis4U,
                 KitModels.BuildHardwareKit("ItemKitBladeChassis4U", MaterialRole.AccentBlue, KitVariant.RackCrate), tplKitBattery);
+
+            // Individual Stackable Rack-Direct Hardware (real 3D chassis in hand, single shared MeshData per pair!)
+            MeshData storageEmptyData = StorageServerModel.Build(populatedDrives: false);
+            MeshData netChassisEmptyData = NetworkChassisModel.Build(populatedModules: false);
+            MeshData accessSwitchEmptyData = EnterpriseNetworkingModels.BuildAccessSwitch(populatedModules: false);
+            MeshData coreSwitchEmptyData = EnterpriseNetworkingModels.BuildCoreSwitch(populatedModules: false);
+            MeshData wanRouterEmptyData = EnterpriseNetworkingModels.BuildWanRouter(populatedModules: false);
+            MeshData firewallAppEmptyData = EnterpriseNetworkingModels.BuildFirewallAppliance(populatedModules: false);
+
+            MultiConstructor itemStorageServer = BuildStackableRackUnitItem(
+                MsrPrefabNames.ItemStorageServer2U, storageEmptyData,
+                maxQuantity: 4, invScale: 0.45f, mass: 11f, handOffset: new Vector3(0f, -0.04f, 0.08f), tplKitBattery,
+                badgeText: "STORAGE 2U", badgePos: new Vector3(-0.220f, 0.110f, -0.0058f), badgeSize: new Vector2(0.15f, 0.013f));
+            MultiConstructor itemNetworkChassis = BuildStackableRackUnitItem(
+                MsrPrefabNames.ItemNetworkChassis1U, netChassisEmptyData,
+                maxQuantity: 4, invScale: 0.45f, mass: 6.5f, handOffset: new Vector3(0f, -0.02f, 0.08f), tplKitBattery,
+                badgeText: "STARTER NET", badgePos: new Vector3(-0.220f, 0.050f, -0.0056f), badgeSize: new Vector2(0.15f, 0.0115f));
+            MultiConstructor itemAccessSwitch = BuildStackableRackUnitItem(
+                MsrPrefabNames.ItemAccessSwitch1U, accessSwitchEmptyData,
+                maxQuantity: 4, invScale: 0.45f, mass: 6.5f, handOffset: new Vector3(0f, -0.02f, 0.08f), tplKitBattery,
+                badgeText: "ACCESS SW 1U", badgePos: new Vector3(-0.220f, 0.050f, -0.0056f), badgeSize: new Vector2(0.15f, 0.0115f));
+            MultiConstructor itemCoreSwitch = BuildStackableRackUnitItem(
+                MsrPrefabNames.ItemCoreSwitch2U, coreSwitchEmptyData,
+                maxQuantity: 4, invScale: 0.45f, mass: 12f, handOffset: new Vector3(0f, -0.04f, 0.08f), tplKitBattery,
+                badgeText: "CORE SW 2U", badgePos: new Vector3(-0.220f, 0.112f, -0.0058f), badgeSize: new Vector2(0.15f, 0.013f));
+            MultiConstructor itemWanRouter = BuildStackableRackUnitItem(
+                MsrPrefabNames.ItemWanRouter1U, wanRouterEmptyData,
+                maxQuantity: 4, invScale: 0.45f, mass: 6.8f, handOffset: new Vector3(0f, -0.02f, 0.08f), tplKitBattery,
+                badgeText: "WAN RTR 1U", badgePos: new Vector3(-0.220f, 0.050f, -0.0056f), badgeSize: new Vector2(0.15f, 0.0115f));
+            MultiConstructor itemFirewallAppliance = BuildStackableRackUnitItem(
+                MsrPrefabNames.ItemFirewallAppliance1U, firewallAppEmptyData,
+                maxQuantity: 4, invScale: 0.45f, mass: 7.0f, handOffset: new Vector3(0f, -0.02f, 0.08f), tplKitBattery,
+                badgeText: "FIREWALL 1U", badgePos: new Vector3(-0.220f, 0.050f, -0.0056f), badgeSize: new Vector2(0.15f, 0.0115f));
+
             MsrPortableComputeServer portableCompute = BuildPortableComputeServer(tplKitBattery);
             MsrPortableComputeServer1U portableCompute1U = BuildPortableComputeServer1U(tplKitBattery);
             MsrComputeBladeItem bladeS1 = BuildComputeBladeItem(BladeModelKind.Standard, tplKitBattery);
@@ -56,7 +91,7 @@ namespace ModularServerRack
             MsrBladeWorkbench bladeWorkbench = BuildBladeWorkbench(kitBladeWorkbench, angleGrinder ?? wrench, tplLocker);
             kitBladeWorkbench.Constructables.Add(bladeWorkbench);
 
-            // 3. Rack-Mounted Datacenter Servers (1U/2U Compute, 4U Blade Enclosure, 2U Storage, 1U Network) & Open-Lid Blade Units
+            // 3. Rack-Mounted Datacenter Servers & Enterprise Networking Appliances
             MsrComputeServer1U computeServer1U = BuildComputeServer1U(portableCompute1U, wrench, tplCircuit);
             MsrComputeServer computeServer = BuildComputeServer(portableCompute, wrench, tplCircuit);
             Item bladeTool = screwdriver ?? wrench;
@@ -64,9 +99,27 @@ namespace ModularServerRack
             MsrBladeAssemblyUnit bladeAsmS1 = BuildBladeAssemblyUnit(BladeModelKind.Standard, bladeS1, bladeTool, tplCircuit);
             MsrBladeAssemblyUnit bladeAsmH2 = BuildBladeAssemblyUnit(BladeModelKind.Heavy, bladeH2, bladeTool, tplCircuit);
             MsrBladeAssemblyUnit bladeAsmG1 = BuildBladeAssemblyUnit(BladeModelKind.Gpu, bladeG1, bladeTool, tplCircuit);
-            MsrStorageServer storageServer = BuildStorageServer(kitServers, wrench, tplCircuit);
-            MsrNetworkChassis netChassis = BuildNetworkChassis(kitServers, wrench, tplCircuit);
+            // Deconstructing StorageServer2U & NetworkChassis1U now drops their new individual stackable items!
+            MsrStorageServer storageServer = BuildStorageServer(storageEmptyData, itemStorageServer, wrench, tplCircuit);
+            MsrNetworkChassis netChassis = BuildNetworkChassis(netChassisEmptyData, itemNetworkChassis, wrench, tplCircuit);
+            MsrAccessSwitch accessSwitch = BuildEnterprise1UAppliance<MsrAccessSwitch>(
+                MsrPrefabNames.AccessSwitch1U, accessSwitchEmptyData,
+                "ACCESS SW 1U", itemAccessSwitch, wrench, tplCircuit);
+            MsrCoreSwitch coreSwitch = BuildCoreSwitch(coreSwitchEmptyData, itemCoreSwitch, wrench, tplCircuit);
+            MsrWanRouter wanRouter = BuildEnterprise1UAppliance<MsrWanRouter>(
+                MsrPrefabNames.WanRouter1U, wanRouterEmptyData,
+                "WAN RTR 1U", itemWanRouter, wrench, tplCircuit);
+            MsrFirewallAppliance firewallAppliance = BuildEnterprise1UAppliance<MsrFirewallAppliance>(
+                MsrPrefabNames.FirewallAppliance1U, firewallAppEmptyData,
+                "FIREWALL 1U", itemFirewallAppliance, wrench, tplCircuit);
 
+            itemStorageServer.Constructables.Add(storageServer);
+            itemNetworkChassis.Constructables.Add(netChassis);
+            itemAccessSwitch.Constructables.Add(accessSwitch);
+            itemCoreSwitch.Constructables.Add(coreSwitch);
+            itemWanRouter.Constructables.Add(wanRouter);
+            itemFirewallAppliance.Constructables.Add(firewallAppliance);
+            // Keep legacy ItemMsrKitServers constructables intact so old saves with leftover kits work cleanly
             kitServers.Constructables.Add(storageServer);
             kitServers.Constructables.Add(netChassis);
             kitBladeChassis.Constructables.Add(bladeChassis4U);
@@ -80,6 +133,12 @@ namespace ModularServerRack
             allPrefabs.Add(kitBladeWorkbench);
             allPrefabs.Add(kitServers);
             allPrefabs.Add(kitBladeChassis);
+            allPrefabs.Add(itemStorageServer);
+            allPrefabs.Add(itemNetworkChassis);
+            allPrefabs.Add(itemAccessSwitch);
+            allPrefabs.Add(itemCoreSwitch);
+            allPrefabs.Add(itemWanRouter);
+            allPrefabs.Add(itemFirewallAppliance);
             allPrefabs.Add(portableCompute);
             allPrefabs.Add(portableCompute1U);
             allPrefabs.Add(bladeS1);
@@ -95,6 +154,10 @@ namespace ModularServerRack
             allPrefabs.Add(bladeAsmG1);
             allPrefabs.Add(storageServer);
             allPrefabs.Add(netChassis);
+            allPrefabs.Add(accessSwitch);
+            allPrefabs.Add(coreSwitch);
+            allPrefabs.Add(wanRouter);
+            allPrefabs.Add(firewallAppliance);
 
             // 4. Handheld Hardware Components (CPU / RAM / GPU / SSD / LAN / WAN — Tiers 1..4)
             for (int tier = 1; tier <= 4; tier++)
@@ -113,8 +176,14 @@ namespace ModularServerRack
                     ComponentItemsModel.BuildWanModule(true, tier), invScale: 0.65f, mass: 1.2f, tplMotherboard));
             }
 
-            // 4B. Hot-Swap Firewall & Management Security Module (unique configurable module, MaxQuantity = 1)
-            allPrefabs.Add(BuildFirewallModuleItem(ComponentItemsModel.BuildFirewallModule(true), tplMotherboard));
+            // 4B. Hot-Swap Firewall & Crypto Modules (T1 keeps unique legacy MsrFirewallModuleItem for Starter Chassis;
+            //     T2-T4 are stackable up to 4 for dedicated 1U Firewall Appliances!)
+            allPrefabs.Add(BuildFirewallModuleItem(ComponentItemsModel.BuildFirewallModule(true, tier: 1), tplMotherboard));
+            for (int tier = 2; tier <= 4; tier++)
+            {
+                allPrefabs.Add(BuildComponentItem(MsrPrefabNames.FirewallModuleTier(tier), MsrComponentKind.FirewallModule, tier,
+                    ComponentItemsModel.BuildFirewallModule(true, tier), invScale: 0.65f, mass: 1.3f, tplMotherboard));
+            }
 
             // 5. NOC Wallboard & Control Motherboards (ItemMsrRackControlMotherboard keeps its exact PrefabHash!)
             rackMobo = BuildRackControlMotherboard(tplMotherboard);
@@ -804,10 +873,8 @@ namespace ModularServerRack
         // =====================================================================
         // BUILDER: 2U ALL-FLASH STORAGE SERVER (8 Vertical Front Hot-Swap SSD Bays!)
         // =====================================================================
-        private static MsrStorageServer BuildStorageServer(MultiConstructor kit, Item wrench, Thing tplAudio)
+        private static MsrStorageServer BuildStorageServer(MeshData emptyData, MultiConstructor kit, Item wrench, Thing tplAudio)
         {
-            MeshData emptyData = StorageServerModel.Build(populatedDrives: false);
-
             var go = CreatePrefabGo(MsrPrefabNames.StorageServer2U, tplAudio);
             var srv = go.AddComponent<MsrStorageServer>();
             srv.SpanUnits = 2;
@@ -870,10 +937,8 @@ namespace ModularServerRack
         // =====================================================================
         // BUILDER: 1U MODULAR NETWORK CHASSIS (4 Universal Front Hot-Swap Bays!)
         // =====================================================================
-        private static MsrNetworkChassis BuildNetworkChassis(MultiConstructor kit, Item wrench, Thing tplAudio)
+        private static MsrNetworkChassis BuildNetworkChassis(MeshData emptyData, MultiConstructor kit, Item wrench, Thing tplAudio)
         {
-            MeshData emptyData = NetworkChassisModel.Build(populatedModules: false);
-
             var go = CreatePrefabGo(MsrPrefabNames.NetworkChassis1U, tplAudio);
             var net = go.AddComponent<MsrNetworkChassis>();
             net.SpanUnits = 1;
@@ -889,7 +954,7 @@ namespace ModularServerRack
 
             // Live Labeller-reactive nameplate on recessed LabelPlate inside top front rail (aligned with 2U servers!)
             GameObject badgeGo = DiegeticLabelKit.AttachLabellerNameplate(
-                net, go.transform, "ModelBadge", "NETWORK 1U",
+                net, go.transform, "ModelBadge", "STARTER NET",
                 new Vector3(-0.220f, 0.050f, -0.0056f),
                 Quaternion.identity, 0.15f, 0.0115f, Color.black, emissiveInk: false);
 
@@ -930,6 +995,132 @@ namespace ModularServerRack
             Bounds visualBounds = UnityMeshBridge.ToUnityBounds(emptyData.ComputeBounds(), Vector3.zero);
             net.Blueprint = DynamicVisualKit.BuildMergedBlueprint(MsrPrefabNames.NetworkChassis1U, go, visualBounds, mesh, _prefabRoot.transform);
             return net;
+        }
+
+        // =====================================================================
+        // BUILDERS: 4 DEDICATED ENTERPRISE NETWORKING & SECURITY APPLIANCES
+        // =====================================================================
+        private static T BuildEnterprise1UAppliance<T>(
+            string prefabName,
+            MeshData emptyData,
+            string defaultBadge,
+            MultiConstructor kit,
+            Item wrench,
+            Thing tplAudio)
+            where T : MsrNetworkApplianceBase
+        {
+            var go = CreatePrefabGo(prefabName, tplAudio);
+            var app = go.AddComponent<T>();
+            app.SpanUnits = 1;
+
+            Bounds libBounds = new Bounds(Vector3.zero, new Vector3(0.08f, RackSpecs.UnitPitch * 0.78f, 0.08f));
+            InitCommonThing(app, prefabName, libBounds, tplAudio);
+            InitRackUnitDefaults(app);
+
+            MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
+                go, emptyData, Vector3.zero, out Mesh mesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
+            app.LedGroup = ledGroup;
+
+            GameObject badgeGo = DiegeticLabelKit.AttachLabellerNameplate(
+                app, go.transform, "ModelBadge", defaultBadge,
+                new Vector3(-0.220f, 0.050f, -0.0056f),
+                Quaternion.identity, 0.15f, 0.0115f, Color.black, emissiveInk: false);
+
+            var colliders = new List<Collider>();
+            // Left ear + right faceplate/ear + top/bottom bezel over left 2 bays + rear body,
+            // leaving both left hot-swap bays (X in [-0.316, -0.004], Y in [-0.046, +0.038]) 100% unobstructed!
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColLeftEar",
+                new Vector3(-0.351f, 0f, 0.010f), new Vector3(0.070f, RackSpecs.Unit1UHeight, 0.044f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColRightFace",
+                new Vector3(0.193f, 0f, 0.010f), new Vector3(0.386f, RackSpecs.Unit1UHeight, 0.044f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColTopBezel",
+                new Vector3(-0.158f, 0.050f, 0.017f), new Vector3(0.316f, 0.024f, 0.034f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColBottomBezel",
+                new Vector3(-0.158f, -0.054f, 0.017f), new Vector3(0.316f, 0.016f, 0.034f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColRearBody",
+                new Vector3(0f, 0f, 0.244f + (RackSpecs.NetworkUnitDepth - 0.244f) * 0.5f),
+                new Vector3(RackSpecs.ServerBodyWidth, RackSpecs.Unit1UHeight, RackSpecs.NetworkUnitDepth - 0.244f)));
+
+            var slotInteractables = new List<Interactable>(RackSpecs.Enterprise1UModuleBayCount);
+            for (int bay = 0; bay < RackSpecs.Enterprise1UModuleBayCount; bay++)
+            {
+                Vec3 bayPos = RackSpecs.GetEnterprise1UModuleBayLocalPos(bay);
+                AddHardwareSlot(app, slotInteractables, bay,
+                    $"ModuleBay{bay + 1}", $"Module Bay {bay + 1}",
+                    new Vector3(bayPos.X, bayPos.Y, 0.002f),
+                    new Vector3(0.146f, 0.078f, 0.140f),
+                    new Vector3(0f, 0f, 0.055f),
+                    startOpen: true);
+            }
+
+            BuildState bs = UnityMeshBridge.CreateSafeBuildState(mr, colliders, kit, wrench);
+            bs.Interactables.AddRange(slotInteractables);
+            if (ledGroup != null) bs.LinkedGameObjects.Add(ledGroup.gameObject);
+            if (badgeGo != null) bs.LinkedGameObjects.Add(badgeGo);
+            app.BuildStates.Add(bs);
+
+            Bounds visualBounds = UnityMeshBridge.ToUnityBounds(emptyData.ComputeBounds(), Vector3.zero);
+            app.Blueprint = DynamicVisualKit.BuildMergedBlueprint(prefabName, go, visualBounds, mesh, _prefabRoot.transform);
+            return app;
+        }
+
+        private static MsrCoreSwitch BuildCoreSwitch(MeshData emptyData, MultiConstructor kit, Item wrench, Thing tplAudio)
+        {
+            var go = CreatePrefabGo(MsrPrefabNames.CoreSwitch2U, tplAudio);
+            var core = go.AddComponent<MsrCoreSwitch>();
+            core.SpanUnits = 2;
+
+            Bounds libBounds = new Bounds(new Vector3(0f, Unit2UOffset.y, 0f), new Vector3(0.08f, RackSpecs.UnitPitch * 1.80f, 0.08f));
+            InitCommonThing(core, MsrPrefabNames.CoreSwitch2U, libBounds, tplAudio);
+            InitRackUnitDefaults(core);
+
+            MeshRenderer mr = UnityMeshBridge.AttachModelWithDynamicLeds(
+                go, emptyData, Unit2UOffset, out Mesh mesh, out MsrDynamicLedGroup ledGroup,
+                initialLit: false, bodyShadowMode: ShadowCastingMode.Off);
+            core.LedGroup = ledGroup;
+
+            GameObject badgeGo = DiegeticLabelKit.AttachLabellerNameplate(
+                core, go.transform, "ModelBadge", "CORE SW 2U",
+                new Vector3(-0.220f, Unit2UOffset.y + 0.112f, -0.0058f),
+                Quaternion.identity, 0.15f, 0.013f, Color.black, emissiveInk: false);
+
+            var colliders = new List<Collider>();
+            // Left handle/ear + right Spine Supervisor/handle + top/bottom bezel over left 2x2 trunk bays + rear body,
+            // leaving all 4 front trunk bays (X in [-0.316, -0.004]) 100% unobstructed for aiming!
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColLeftHandle",
+                new Vector3(-0.351f, Unit2UOffset.y, -0.002f), new Vector3(0.070f, RackSpecs.Unit2UHeight, 0.084f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColRightFace",
+                new Vector3(0.193f, Unit2UOffset.y, -0.002f), new Vector3(0.386f, RackSpecs.Unit2UHeight, 0.084f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColTopBezel",
+                new Vector3(-0.158f, Unit2UOffset.y + 0.112f, 0.018f), new Vector3(0.316f, 0.030f, 0.036f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColBottomBezel",
+                new Vector3(-0.158f, Unit2UOffset.y - 0.117f, 0.018f), new Vector3(0.316f, 0.020f, 0.036f)));
+            colliders.Add(UnityMeshBridge.AddBoxCollider(go, "ColRearBody",
+                new Vector3(0f, Unit2UOffset.y, 0.244f + (RackSpecs.NetworkUnitDepth - 0.244f) * 0.5f),
+                new Vector3(RackSpecs.ServerBodyWidth, RackSpecs.Unit2UHeight, RackSpecs.NetworkUnitDepth - 0.244f)));
+
+            var slotInteractables = new List<Interactable>(MsrCoreSwitch.ModuleBayCount);
+            for (int bay = 0; bay < MsrCoreSwitch.ModuleBayCount; bay++)
+            {
+                Vec3 bayPos = RackSpecs.GetCoreSwitchBayLocalPos(bay);
+                AddHardwareSlot(core, slotInteractables, bay,
+                    $"ModuleBay{bay + 1}", $"Module Bay {bay + 1}",
+                    new Vector3(bayPos.X, bayPos.Y + Unit2UOffset.y, 0.002f),
+                    new Vector3(0.146f, 0.078f, 0.140f),
+                    new Vector3(0f, 0f, 0.055f),
+                    startOpen: true);
+            }
+
+            BuildState bs = UnityMeshBridge.CreateSafeBuildState(mr, colliders, kit, wrench);
+            bs.Interactables.AddRange(slotInteractables);
+            if (ledGroup != null) bs.LinkedGameObjects.Add(ledGroup.gameObject);
+            if (badgeGo != null) bs.LinkedGameObjects.Add(badgeGo);
+            core.BuildStates.Add(bs);
+
+            Bounds visualBounds = UnityMeshBridge.ToUnityBounds(emptyData.ComputeBounds(), Unit2UOffset);
+            core.Blueprint = DynamicVisualKit.BuildMergedBlueprint(MsrPrefabNames.CoreSwitch2U, go, visualBounds, mesh, _prefabRoot.transform);
+            return core;
         }
 
         // =====================================================================
@@ -1009,12 +1200,16 @@ namespace ModularServerRack
             item.PaintableMaterial = null; // Hardware parts use locked T1-T4 metal/enamel colors (not Spray Can paintable)
             item.SlotType = Slot.Class.None;
             item.InventoryScale = invScale;
-            item.MaxQuantity = (kind == MsrComponentKind.Ram || kind == MsrComponentKind.Drive) ? 16 : 8;
+            item.MaxQuantity = (kind == MsrComponentKind.Ram || kind == MsrComponentKind.Drive) ? 16
+                             : (kind == MsrComponentKind.FirewallModule ? 4 : 8);
             item.StackedGeneCollections = new List<GeneCollection>();
             AddStackSplitInteractables(item);
 
             Mesh mesh;
-            if (kind == MsrComponentKind.Drive || kind == MsrComponentKind.LanModule || kind == MsrComponentKind.WanModule)
+            if (kind == MsrComponentKind.Drive ||
+                kind == MsrComponentKind.LanModule ||
+                kind == MsrComponentKind.WanModule ||
+                kind == MsrComponentKind.FirewallModule)
             {
                 // Power-driven hot-swap module/SSD activity LEDs: strictly unlit in-hand & unpowered,
                 // light up automatically when slotted into a powered Storage Server or Network Chassis!
@@ -1101,7 +1296,16 @@ namespace ModularServerRack
                 if (!(thing is MsrComponentItem comp) ||
                     (comp.Kind != MsrComponentKind.LanModule &&
                      comp.Kind != MsrComponentKind.WanModule &&
-                     comp.Kind != MsrComponentKind.FirewallModule))
+                     !(comp is MsrFirewallModuleItem)))
+                    return false;
+                if (!allowMultiStack && comp.Quantity > 1)
+                    return false;
+                return true;
+            }
+
+            if (destinationSlot.Parent is MsrNetworkApplianceBase appliance)
+            {
+                if (!(thing is MsrComponentItem comp) || comp.Kind != appliance.AcceptedComponentKind)
                     return false;
                 if (!allowMultiStack && comp.Quantity > 1)
                     return false;

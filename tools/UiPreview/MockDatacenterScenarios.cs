@@ -72,7 +72,16 @@ namespace ModularServerRack.UiPreview
     /// </summary>
     internal static class MockDatacenterScenarios
     {
+        private struct PreviewFirewallMeta
+        {
+            public bool IsDedicated;
+            public bool HasPin;
+            public bool WirelessEnabled;
+            public int BoundContractId;
+        }
+
         private static long _nextRefId = 10_000L;
+        private static readonly Dictionary<long, PreviewFirewallMeta> _previewFwMeta = new Dictionary<long, PreviewFirewallMeta>();
 
         public static string GetScenarioName(PreviewScenarioKind kind)
         {
@@ -111,6 +120,7 @@ namespace ModularServerRack.UiPreview
         public static PreviewScenarioState LoadScenario(PreviewScenarioKind kind, MsrTelemetrySampler telemetry)
         {
             _nextRefId = 10_000L;
+            _previewFwMeta.Clear();
             MsrHypervisorContext.ResetStateInternal(preservePrevLedsAndBeacon: false);
             MsrResearchEngine.ResetForNetworkSync();
             telemetry?.Clear();
@@ -290,39 +300,40 @@ namespace ModularServerRack.UiPreview
             localSnap.SdnDiagnostics.OnlineFirewallCount = 1;
             localSnap.SdnDiagnostics.ConnectedConsoleCount = 1;
 
-            // RACK-A1: Core Production Compute + SAN + Network
+            // RACK-A1 (PWR-A): Core Spine #1 + Access Leaf + WAN Edge + Shared FW #1 + Production Compute/SAN
             var rackA1 = CreateRack(localScopeId, "RACK-A1", tempC: 24.4f, ambientC: 19.2f, kpa: 101.4f, MsrThermalStatus.Nominal);
             rackA1.PaintColorIndex = 15; // Metallic Gold
-            AddUnit(rackA1, BuildNetwork1U("NET-CORE-01", 11, lanTiers: new[] { 3, 2 }, wanTiers: new[] { 3 }, hasFirewall: true));
-            var sanProd01 = BuildStorage2U("SAN-PROD-01", 9, "COM-NOGPU", ssdTier: 2, ssdCount: 8,
+            rackA1.PowerFeedIndex = 1; // PWR-A
+            var accA1 = BuildAccessSwitch1U("ACC-A1-01", 11, lanTiers: new[] { 3, 2 });
+            AddUnit(rackA1, accA1);
+            AddUnit(rackA1, BuildWanRouter1U("WAN-EDGE-01", 10, wanTiers: new[] { 4, 3 }));
+            var sanProd01 = BuildStorage2U("SAN-PROD-01", 8, "COM-NOGPU", ssdTier: 2, ssdCount: 8,
                 smartHealthPcts: new byte[] { 86, 0, 82, 79, 88, 91, 99, 100 });
             sanProd01.PaintColorIndex = 15; // Metallic Gold
             AddUnit(rackA1, sanProd01);
-            var srvApp01 = BuildCompute2U("SRV-APP-01", 7, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2, affinity: MsrHostAffinityRole.ControlAndLatency);
+            var srvApp01 = BuildCompute2U("SRV-APP-01", 6, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2, affinity: MsrHostAffinityRole.ControlAndLatency);
             srvApp01.PaintColorIndex = 15; // Metallic Gold
-            var srvApp02 = BuildCompute2U("SRV-APP-02", 5, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2, affinity: MsrHostAffinityRole.DataAndDb);
+            var srvApp02 = BuildCompute2U("SRV-APP-02", 4, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2, affinity: MsrHostAffinityRole.DataAndDb);
             srvApp02.PaintColorIndex = 0;  // Blue
-            var srvApp03 = BuildCompute2U("SRV-APP-03", 3, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 1, affinity: MsrHostAffinityRole.ComputeAndBatch);
+            var srvApp03 = BuildCompute2U("SRV-APP-03", 2, "COM-NOGPU", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 1, affinity: MsrHostAffinityRole.ComputeAndBatch);
             srvApp03.PaintColorIndex = 4;  // Red
-            var srvEdge01 = BuildCompute1U("SRV-EDGE-01", 2, "msr-01", cpuTier: 2, ramTier: 2, ramCount: 4);
-            srvEdge01.PaintColorIndex = 7; // Black
             AddUnit(rackA1, srvApp01);
             AddUnit(rackA1, srvApp02);
             AddUnit(rackA1, srvApp03);
-            AddUnit(rackA1, srvEdge01);
-            AddUnit(rackA1, BuildBlanking1U("Blanking Plate", 1));
-            AddUnit(rackA1, BuildBlanking1U("Blanking Plate", 0));
+            AddUnit(rackA1, BuildCoreSwitch2U("CORE-SPINE-01", 0, lanTiers: new[] { 3, 3 }));
             FinalizeRackTotals(rackA1, loadFactor: 0.56f);
             localSnap.Racks.Add(rackA1);
 
-            // RACK-A2: 4U Blade Enclosure (Research-Lab) + SAN + Compute
+            // RACK-A2 (PWR-B): Core Spine #2 (Dual-Spine HA) + Access Leaf + Shared FW HA + Dedicated Black-Box FW + 4U Blades
             var rackA2 = CreateRack(localScopeId + 1, "RACK-A2", tempC: 27.6f, ambientC: 19.8f, kpa: 101.2f, MsrThermalStatus.Nominal);
             rackA2.PaintColorIndex = 0; // Blue
-            AddUnit(rackA2, BuildNetwork1U("NET-CORE-02", 11, lanTiers: new[] { 3 }, wanTiers: new[] { 2 }, hasFirewall: false));
-            var sanProd02 = BuildStorage2U("SAN-PROD-02", 9, "COM-NOGPU", ssdTier: 2, ssdCount: 7,
+            rackA2.PowerFeedIndex = 2; // PWR-B
+            AddUnit(rackA2, BuildAccessSwitch1U("ACC-A2-01", 11, lanTiers: new[] { 3, 2 }));
+            AddUnit(rackA2, BuildFirewallAppliance1U("FW-SHARED-02", 10, fwTiers: new[] { 3 }, isDedicated: false, hasPin: true, wirelessEnabled: true));
+            var sanProd02 = BuildStorage2U("SAN-PROD-02", 8, "COM-NOGPU", ssdTier: 2, ssdCount: 7,
                 smartHealthPcts: new byte[] { 92, 90, 94, 88, 91, 89, 100 });
             AddUnit(rackA2, sanProd02);
-            var blEnc01 = BuildBladeEnclosure4U("4U Twin-Node Blade Enclosure", 5);
+            var blEnc01 = BuildBladeEnclosure4U("4U Twin-Node Blade Enclosure", 4);
             blEnc01.PaintColorIndex = 13; // Metallic Silver
             var blRd1 = SeatBlade(blEnc01, 0, "SRV-BL-01", BladeModelKind.Heavy, "Research-Lab", cpuTier: 2, ramTier: 2, gpuTier: 0, MsrHostAffinityRole.ControlAndLatency);
             blRd1.PaintColorIndex = 0;  // Blue
@@ -335,36 +346,49 @@ namespace ModularServerRack.UiPreview
             var blRd6 = SeatBlade(blEnc01, 5, "SRV-BL-06", BladeModelKind.Gpu, "Research-Lab", cpuTier: 2, ramTier: 2, gpuTier: 2, MsrHostAffinityRole.ComputeAndBatch);
             blRd6.PaintColorIndex = 14; // Metallic Bronze
             AddUnit(rackA2, blEnc01);
-            AddUnit(rackA2, BuildStorage2U("SAN-RD-01", 3, "Research-Lab", ssdTier: 3, ssdCount: 8));
-            var srvRd01 = BuildCompute2U("SRV-RD-01", 1, "Research-Lab", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2);
-            AddUnit(rackA2, srvRd01);
-            AddUnit(rackA2, BuildBlanking1U("Blanking Plate", 0));
+            AddUnit(rackA2, BuildStorage2U("SAN-RD-01", 2, "Research-Lab", ssdTier: 3, ssdCount: 8));
+            AddUnit(rackA2, BuildCoreSwitch2U("CORE-SPINE-02", 0, lanTiers: new[] { 3, 3 }));
             FinalizeRackTotals(rackA2, loadFactor: 0.68f);
             localSnap.Racks.Add(rackA2);
 
-            // RACK-B1: Second Blade Enclosure (COM-NOGPU) + Research SAN + Edge SAN
+            // RACK-B1 (PWR-A): Shared FW #1 + Dedicated Black-Box L2 FW Enclave + Second Blade Enclosure + Edge Compute/SAN
             var rackB1 = CreateRack(localScopeId + 2, "RACK-B1", tempC: 23.1f, ambientC: 19.0f, kpa: 101.5f, MsrThermalStatus.Nominal);
             rackB1.PaintColorIndex = 14; // Metallic Bronze
-            var blEnc02 = BuildBladeEnclosure4U("4U Twin-Node Blade Enclosure", 8);
+            rackB1.PowerFeedIndex = 1; // PWR-A
+            AddUnit(rackB1, BuildFirewallAppliance1U("FW-SHARED-01", 11, fwTiers: new[] { 3 }, isDedicated: false, hasPin: true, wirelessEnabled: true));
+            AddUnit(rackB1, BuildFirewallAppliance1U("FW-DED-VAULT", 10, fwTiers: new[] { 4 }, isDedicated: true, hasPin: true, wirelessEnabled: false));
+            var blEnc02 = BuildBladeEnclosure4U("4U Twin-Node Blade Enclosure", 6);
             var blProd1 = SeatBlade(blEnc02, 0, "SRV-BL-07", BladeModelKind.Standard, "COM-NOGPU", cpuTier: 2, ramTier: 2, gpuTier: 0);
             var blProd2 = SeatBlade(blEnc02, 1, "SRV-BL-08", BladeModelKind.Standard, "COM-NOGPU", cpuTier: 2, ramTier: 2, gpuTier: 0);
             var blProd3 = SeatBlade(blEnc02, 2, "SRV-BL-09", BladeModelKind.Gpu, "COM-NOGPU", cpuTier: 2, ramTier: 2, gpuTier: 2);
             var blProd4 = SeatBlade(blEnc02, 3, "SRV-BL-10", BladeModelKind.Gpu, "COM-NOGPU", cpuTier: 2, ramTier: 2, gpuTier: 2);
             AddUnit(rackB1, blEnc02);
-            AddUnit(rackB1, BuildStorage2U("SAN-RD-02", 6, "Research-Lab", ssdTier: 2, ssdCount: 8));
-            AddUnit(rackB1, BuildStorage2U("SAN-EDGE-01", 4, "msr-01", ssdTier: 2, ssdCount: 4));
-            var srvRd02 = BuildCompute2U("SRV-RD-02", 2, "Research-Lab", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2);
-            AddUnit(rackB1, srvRd02);
+            AddUnit(rackB1, BuildStorage2U("SAN-RD-02", 4, "Research-Lab", ssdTier: 2, ssdCount: 8));
+            AddUnit(rackB1, BuildStorage2U("SAN-EDGE-01", 2, "msr-01", ssdTier: 2, ssdCount: 4));
+            var srvRd01 = BuildCompute2U("SRV-RD-01", 0, "Research-Lab", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2);
+            AddUnit(rackB1, srvRd01);
             FinalizeRackTotals(rackB1, loadFactor: 0.49f);
             localSnap.Racks.Add(rackB1);
 
-            // RACK-B2: Expansion / Unassigned Hardware
+            // RACK-B2 (PWR-B): Expansion Access Switch + Edge Compute + Spare Hardware
             var rackB2 = CreateRack(localScopeId + 3, "RACK-B2", tempC: 21.8f, ambientC: 19.0f, kpa: 101.5f, MsrThermalStatus.Nominal);
-            AddUnit(rackB2, BuildNetwork1U("NET-EXP-01", 11, lanTiers: new[] { 2 }, wanTiers: new int[0], hasFirewall: false));
-            AddUnit(rackB2, BuildCompute2U("SRV-SPARE-01", 9, "", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 6, gpuTier: 0, gpuCount: 0));
-            AddUnit(rackB2, BuildStorage2U("SAN-SPARE-01", 7, "", ssdTier: 2, ssdCount: 4));
-            FinalizeRackTotals(rackB2, loadFactor: 0.14f);
+            rackB2.PowerFeedIndex = 2; // PWR-B
+            AddUnit(rackB2, BuildAccessSwitch1U("ACC-B2-01", 11, lanTiers: new[] { 2 }));
+            var srvEdge01 = BuildCompute1U("SRV-EDGE-01", 10, "msr-01", cpuTier: 2, ramTier: 2, ramCount: 4);
+            srvEdge01.PaintColorIndex = 7; // Black
+            AddUnit(rackB2, srvEdge01);
+            var srvRd02 = BuildCompute2U("SRV-RD-02", 8, "Research-Lab", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 2, gpuCount: 2);
+            AddUnit(rackB2, srvRd02);
+            AddUnit(rackB2, BuildCompute2U("SRV-SPARE-01", 6, "", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 6, gpuTier: 0, gpuCount: 0));
+            AddUnit(rackB2, BuildStorage2U("SAN-SPARE-01", 4, "", ssdTier: 2, ssdCount: 4));
+            AddUnit(rackB2, BuildBlanking1U("Blanking Plate", 3));
+            FinalizeRackTotals(rackB2, loadFactor: 0.24f);
             localSnap.Racks.Add(rackB2);
+
+            // Showcase Access Pinning & Dual-Homed HA in Mid-Game Scenario!
+            localNetCfg.SetServerDualHomed(sanProd01.ReferenceId, true);
+            localNetCfg.SetServerDualHomed(srvApp01.ReferenceId, true);
+            localNetCfg.SetServerAccessPin(srvEdge01.ReferenceId, accA1.ReferenceId);
 
             // Build Remote Federated Site (VAULT-NORTH)
             var remoteSnap = new MsrNetworkSnapshot
@@ -830,18 +854,21 @@ namespace ModularServerRack.UiPreview
             };
             snap.SdnDiagnostics.OnlineFirewallCount = 1;
 
-            // Overheating throttling rack
+            // Overheating throttling rack (2x Access Switches with 0 Core Switches -> CORE REQUIRED fault + T1 FW saturation!)
             var rackHot = CreateRack(scopeId, "RACK-HOT-01", tempC: 68.4f, ambientC: 44.2f, kpa: 92.0f, MsrThermalStatus.Throttling);
             rackHot.PerformanceScale = 0.61f;
-            AddUnit(rackHot, BuildNetwork1U("NET-EDGE-01", 11, lanTiers: new[] { 1 }, wanTiers: new[] { 2 }, hasFirewall: true));
-            var sanTight01 = BuildStorage2U("SAN-TIGHT-01", 9, "PROD-HOT", ssdTier: 1, ssdCount: 7,
+            AddUnit(rackHot, BuildAccessSwitch1U("ACC-HOT-01", 11, lanTiers: new[] { 1 }));
+            AddUnit(rackHot, BuildAccessSwitch1U("ACC-HOT-02", 10, lanTiers: new[] { 1 }));
+            AddUnit(rackHot, BuildWanRouter1U("WAN-HOT-01", 9, wanTiers: new[] { 2 }));
+            AddUnit(rackHot, BuildFirewallAppliance1U("FW-OVERLOAD-01", 8, fwTiers: new[] { 1 }, isDedicated: false, hasPin: true, wirelessEnabled: true));
+            var sanTight01 = BuildStorage2U("SAN-TIGHT-01", 6, "PROD-HOT", ssdTier: 1, ssdCount: 7,
                 smartHealthPcts: new byte[] { 88, 74, 42, 22, 12, 7, 0 }); // 6 healthy T1 = 24 TB physical + 1 failed
             AddUnit(rackHot, sanTight01);
-            var srvOver = BuildCompute2U("SRV-OVERCOMMIT", 7, "PROD-HOT", cpuTier: 1, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 1, gpuCount: 2);
-            var srvSplit1 = BuildCompute2U("SRV-HA-01", 5, "SPLIT-HA", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 6, gpuTier: 0, gpuCount: 0);
+            var srvOver = BuildCompute2U("SRV-OVERCOMMIT", 4, "PROD-HOT", cpuTier: 1, cpuCount: 2, ramTier: 2, ramCount: 8, gpuTier: 1, gpuCount: 2);
+            var srvSplit1 = BuildCompute2U("SRV-HA-01", 2, "SPLIT-HA", cpuTier: 2, cpuCount: 2, ramTier: 2, ramCount: 6, gpuTier: 0, gpuCount: 0);
             AddUnit(rackHot, srvOver);
             AddUnit(rackHot, srvSplit1);
-            var sanHa01 = BuildStorage2U("SAN-HA-01", 3, "SPLIT-HA", ssdTier: 2, ssdCount: 4,
+            var sanHa01 = BuildStorage2U("SAN-HA-01", 0, "SPLIT-HA", ssdTier: 2, ssdCount: 4,
                 smartHealthPcts: new byte[] { 96, 82, 64, 14 });
             AddUnit(rackHot, sanHa01);
             FinalizeRackTotals(rackHot, loadFactor: 0.96f);
@@ -1837,6 +1864,167 @@ namespace ModularServerRack.UiPreview
             return u;
         }
 
+        private static MsrUnitSnapshot BuildAccessSwitch1U(string name, int bottomU, int[] lanTiers)
+        {
+            var u = new MsrUnitSnapshot
+            {
+                ReferenceId = NextId(),
+                Kind = MsrUnitKind.AccessSwitch1U,
+                DisplayName = name,
+                BottomU = bottomU,
+                SpanU = 1,
+                TotalSlots = 2
+            };
+            var cap = new MsrUnitCapacity
+            {
+                IdleWatts = MsrHardwareSpecs.AccessSwitch1UIdleWatts,
+                PeakLoadWatts = MsrHardwareSpecs.AccessSwitch1UIdleWatts
+            };
+            int slotIdx = 0;
+            if (lanTiers != null)
+            {
+                for (int i = 0; i < lanTiers.Length && slotIdx < 2; i++)
+                {
+                    MsrLanSpec ls = MsrHardwareSpecs.GetLan(lanTiers[i]);
+                    u.Slots.Add(MakeSlot(slotIdx++, $"LAN {slotIdx}", MsrComponentKind.LanModule, MsrComponentKind.LanModule, lanTiers[i], $"LAN Switch T{lanTiers[i]}"));
+                    cap.LanMaxServers += ls.MaxServers;
+                    cap.LanFabricGbps += ls.FabricGbps;
+                    cap.IdleWatts += ls.IdleWatts;
+                    cap.PeakLoadWatts += ls.LoadWatts;
+                    u.LanCount++;
+                    u.PopulatedSlots++;
+                }
+            }
+            while (slotIdx < 2)
+                u.Slots.Add(MakeSlot(slotIdx++, $"LAN {slotIdx}", MsrComponentKind.LanModule, MsrComponentKind.None, 0, null));
+            u.Specs = cap;
+            return u;
+        }
+
+        private static MsrUnitSnapshot BuildCoreSwitch2U(string name, int bottomU, int[] lanTiers)
+        {
+            var u = new MsrUnitSnapshot
+            {
+                ReferenceId = NextId(),
+                Kind = MsrUnitKind.CoreSwitch2U,
+                DisplayName = name,
+                BottomU = bottomU,
+                SpanU = 2,
+                TotalSlots = 4
+            };
+            var cap = new MsrUnitCapacity
+            {
+                IdleWatts = MsrHardwareSpecs.CoreSwitch2UIdleWatts,
+                PeakLoadWatts = MsrHardwareSpecs.CoreSwitch2UIdleWatts
+            };
+            int slotIdx = 0;
+            if (lanTiers != null)
+            {
+                for (int i = 0; i < lanTiers.Length && slotIdx < 4; i++)
+                {
+                    MsrLanSpec ls = MsrHardwareSpecs.GetLan(lanTiers[i]);
+                    u.Slots.Add(MakeSlot(slotIdx++, $"TRK {slotIdx}", MsrComponentKind.LanModule, MsrComponentKind.LanModule, lanTiers[i], $"LAN Switch T{lanTiers[i]}"));
+                    cap.CoreTrunkPorts += ls.CoreTrunkPorts;
+                    cap.CoreBackplaneGbps += ls.CoreBackplaneGbps;
+                    cap.IdleWatts += ls.IdleWatts;
+                    cap.PeakLoadWatts += ls.LoadWatts;
+                    u.LanCount++;
+                    u.PopulatedSlots++;
+                }
+            }
+            while (slotIdx < 4)
+                u.Slots.Add(MakeSlot(slotIdx++, $"TRK {slotIdx}", MsrComponentKind.LanModule, MsrComponentKind.None, 0, null));
+            u.Specs = cap;
+            return u;
+        }
+
+        private static MsrUnitSnapshot BuildWanRouter1U(string name, int bottomU, int[] wanTiers)
+        {
+            var u = new MsrUnitSnapshot
+            {
+                ReferenceId = NextId(),
+                Kind = MsrUnitKind.WanRouter1U,
+                DisplayName = name,
+                BottomU = bottomU,
+                SpanU = 1,
+                TotalSlots = 2
+            };
+            var cap = new MsrUnitCapacity
+            {
+                IdleWatts = MsrHardwareSpecs.WanRouter1UIdleWatts,
+                PeakLoadWatts = MsrHardwareSpecs.WanRouter1UIdleWatts
+            };
+            int slotIdx = 0;
+            if (wanTiers != null)
+            {
+                for (int i = 0; i < wanTiers.Length && slotIdx < 2; i++)
+                {
+                    MsrWanSpec ws = MsrHardwareSpecs.GetWan(wanTiers[i]);
+                    u.Slots.Add(MakeSlot(slotIdx++, $"WAN {slotIdx}", MsrComponentKind.WanModule, MsrComponentKind.WanModule, wanTiers[i], $"WAN Uplink T{wanTiers[i]}"));
+                    cap.WanBandwidthGbps += ws.BandwidthGbps;
+                    cap.WanMaxUplinks += ws.MaxUplinks;
+                    if (wanTiers[i] > cap.BestWanTier)
+                    {
+                        cap.BestWanTier = wanTiers[i];
+                        cap.BestWanLatencyMs = ws.LatencyMs;
+                    }
+                    cap.IdleWatts += ws.IdleWatts;
+                    cap.PeakLoadWatts += ws.LoadWatts;
+                    u.WanCount++;
+                    u.PopulatedSlots++;
+                }
+            }
+            while (slotIdx < 2)
+                u.Slots.Add(MakeSlot(slotIdx++, $"WAN {slotIdx}", MsrComponentKind.WanModule, MsrComponentKind.None, 0, null));
+            u.Specs = cap;
+            return u;
+        }
+
+        private static MsrUnitSnapshot BuildFirewallAppliance1U(
+            string name, int bottomU, int[] fwTiers, bool isDedicated, bool hasPin, bool wirelessEnabled, int boundContractId = 0)
+        {
+            var u = new MsrUnitSnapshot
+            {
+                ReferenceId = NextId(),
+                Kind = MsrUnitKind.FirewallAppliance1U,
+                DisplayName = name,
+                BottomU = bottomU,
+                SpanU = 1,
+                TotalSlots = 2
+            };
+            var cap = new MsrUnitCapacity
+            {
+                IdleWatts = MsrHardwareSpecs.FirewallAppliance1UIdleWatts,
+                PeakLoadWatts = MsrHardwareSpecs.FirewallAppliance1UIdleWatts
+            };
+            int slotIdx = 0;
+            if (fwTiers != null)
+            {
+                for (int i = 0; i < fwTiers.Length && slotIdx < 2; i++)
+                {
+                    MsrFirewallSpec fs = MsrHardwareSpecs.GetFirewall(fwTiers[i]);
+                    u.Slots.Add(MakeSlot(slotIdx++, $"FW {slotIdx}", MsrComponentKind.FirewallModule, MsrComponentKind.FirewallModule, fwTiers[i], $"Firewall / Crypto T{fwTiers[i]}"));
+                    cap.FirewallCount++;
+                    cap.FirewallInspectedGbps += fs.InspectedGbps;
+                    cap.IdleWatts += fs.IdleWatts;
+                    cap.PeakLoadWatts += fs.LoadWatts;
+                    u.FirewallCount++;
+                    u.PopulatedSlots++;
+                }
+            }
+            while (slotIdx < 2)
+                u.Slots.Add(MakeSlot(slotIdx++, $"FW {slotIdx}", MsrComponentKind.FirewallModule, MsrComponentKind.None, 0, null));
+            u.Specs = cap;
+            _previewFwMeta[u.ReferenceId] = new PreviewFirewallMeta
+            {
+                IsDedicated = isDedicated,
+                HasPin = hasPin,
+                WirelessEnabled = wirelessEnabled,
+                BoundContractId = boundContractId
+            };
+            return u;
+        }
+
         private static MsrUnitSnapshot BuildBlanking1U(string name, int bottomU)
         {
             return new MsrUnitSnapshot
@@ -2592,10 +2780,40 @@ namespace ModularServerRack.UiPreview
                     snap.SatelliteDishes.Add(info);
                 }
 
+                float c1 = 0f, c2 = 0f, c3 = 0f, c4 = 0f;
+                for (int r = 0; r < snap.Racks.Count; r++)
+                {
+                    MsrRackSnapshot rk = snap.Racks[r];
+                    if (!rk.IsOnline || rk.IsHalted) continue;
+                    for (int u = 0; u < rk.Units.Count; u++)
+                    {
+                        MsrUnitSnapshot un = rk.Units[u];
+                        if (un.Kind != MsrUnitKind.WanRouter1U && un.Kind != MsrUnitKind.Network1U) continue;
+                        for (int sl = 0; sl < un.Slots.Count; sl++)
+                        {
+                            MsrSlotSnapshot ss = un.Slots[sl];
+                            if (ss.IsOccupied && ss.InstalledKind == MsrComponentKind.WanModule)
+                            {
+                                MsrWanSpec ws = MsrHardwareSpecs.GetWan(ss.InstalledTier);
+                                if (ws.Tier >= 4) c4 += ws.BandwidthGbps;
+                                else if (ws.Tier == 3) c3 += ws.BandwidthGbps;
+                                else if (ws.Tier == 2) c2 += ws.BandwidthGbps;
+                                else c1 += ws.BandwidthGbps;
+                            }
+                        }
+                    }
+                }
+                if (c1 + c2 + c3 + c4 <= 0.001f && site.RawWanCardGbps > 0.001f)
+                {
+                    if (site.RawWanCardTier >= 4) c4 = site.RawWanCardGbps;
+                    else if (site.RawWanCardTier == 3) c3 = site.RawWanCardGbps;
+                    else if (site.RawWanCardTier == 2) c2 = site.RawWanCardGbps;
+                    else c1 = site.RawWanCardGbps;
+                }
+
                 MsrSiteSatelliteSummary summary = MsrSatelliteOrbitalMath.AggregateSiteWanWithDishes(
                     MsrSatelliteDishMode.Enforced,
-                    site.RawWanCardGbps,
-                    site.RawWanCardTier,
+                    c1, c2, c3, c4,
                     hasExistingActiveContracts: true,
                     siteEverHadClaimedDish: count > 0,
                     site.EnvPropagation01,
@@ -2607,13 +2825,184 @@ namespace ModularServerRack.UiPreview
                 summary.AlmanacRemainingDays = (float)MsrSatelliteOrbitalMath.AlmanacCacheDays;
                 summary.AlmanacSyncProgress01 = 1f;
 
-                snap.RawWanCardBandwidthGbps = site.RawWanCardGbps;
+                snap.RawWanCardBandwidthGbps = c1 + c2 + c3 + c4;
                 snap.SatelliteSummary = summary;
                 snap.WanRfJitterMs = summary.AverageRfJitterMs;
                 snap.TotalWanBandwidthGbps = summary.EffectiveWanBandwidthGbps;
                 snap.BestWanTier = summary.EffectiveWanTier;
                 snap.BestWanLatencyMs = summary.EffectiveWanLatencyMs;
+
+                PopulatePreviewEnterpriseFabric(snap, in summary.TieredWan);
             }
+        }
+
+        private static void PopulatePreviewEnterpriseFabric(MsrNetworkSnapshot snap, in MsrTieredWanResult tieredWan)
+        {
+            if (snap == null) return;
+            MsrSiteEnterpriseFabric fab = snap.LiveEnterpriseFabric ?? new MsrSiteEnterpriseFabric();
+            fab.ResetForTick();
+            fab.TieredWan = tieredWan;
+
+            MsrSiteNetworkConfig siteCfg = MsrHypervisorEngine.FindSiteNetworkConfig(snap.ScopeId);
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                MsrRackSnapshot rk = snap.Racks[r];
+                bool rackOnline = rk.IsOnline && !rk.IsHalted;
+                for (int u = 0; u < rk.Units.Count; u++)
+                {
+                    MsrUnitSnapshot un = rk.Units[u];
+                    switch (un.Kind)
+                    {
+                        case MsrUnitKind.AccessSwitch1U:
+                            fab.AddAccessSwitch(new MsrAccessSwitchNode
+                            {
+                                UnitRefId = un.ReferenceId,
+                                RackRefId = rk.ReferenceId,
+                                PowerFeedIndex = rk.PowerFeedIndex,
+                                TotalPorts = un.Specs.LanMaxServers,
+                                UplinkGbps = un.Specs.LanFabricGbps,
+                                IsOnline = rackOnline && un.Specs.LanMaxServers > 0,
+                                IsStarterChassis = false
+                            });
+                            break;
+
+                        case MsrUnitKind.Network1U:
+                            fab.StarterChassisCount++;
+                            if (rackOnline) fab.OnlineStarterChassisCount++;
+                            if (un.Specs.LanMaxServers > 0)
+                            {
+                                fab.AddAccessSwitch(new MsrAccessSwitchNode
+                                {
+                                    UnitRefId = un.ReferenceId,
+                                    RackRefId = rk.ReferenceId,
+                                    PowerFeedIndex = rk.PowerFeedIndex,
+                                    TotalPorts = un.Specs.LanMaxServers,
+                                    UplinkGbps = un.Specs.LanFabricGbps,
+                                    IsOnline = rackOnline,
+                                    IsStarterChassis = true
+                                });
+                            }
+                            if (un.FirewallCount > 0)
+                            {
+                                MsrFirewallSpec fs = MsrHardwareSpecs.GetFirewall(1);
+                                fab.AddFirewall(new MsrFirewallNode
+                                {
+                                    UnitRefId = un.ReferenceId,
+                                    RackRefId = rk.ReferenceId,
+                                    PowerFeedIndex = rk.PowerFeedIndex,
+                                    InspectedGbps = fs.InspectedGbps * un.FirewallCount,
+                                    MaxVlans = fs.MaxVlans * un.FirewallCount,
+                                    MaxTunnels = fs.MaxTunnels * un.FirewallCount,
+                                    CryptoOverheadMult = fs.CryptoOverheadMult,
+                                    BestTier = 1,
+                                    IsOnline = rackOnline,
+                                    HasInstalledModule = true,
+                                    IsStarterLegacyModule = true,
+                                    HasPin = snap.HasPin,
+                                    WirelessEnabled = snap.WirelessEnabled
+                                });
+                            }
+                            break;
+
+                        case MsrUnitKind.CoreSwitch2U:
+                            fab.AddCoreSwitch(new MsrCoreSwitchNode
+                            {
+                                UnitRefId = un.ReferenceId,
+                                RackRefId = rk.ReferenceId,
+                                PowerFeedIndex = rk.PowerFeedIndex,
+                                TrunkPorts = un.Specs.CoreTrunkPorts,
+                                BackplaneGbps = un.Specs.CoreBackplaneGbps,
+                                IsOnline = rackOnline && un.Specs.CoreTrunkPorts > 0
+                            });
+                            break;
+
+                        case MsrUnitKind.WanRouter1U:
+                            fab.WanRouterCount++;
+                            if (rackOnline && un.WanCount > 0) fab.OnlineWanRouterCount++;
+                            break;
+
+                        case MsrUnitKind.FirewallAppliance1U:
+                            _previewFwMeta.TryGetValue(un.ReferenceId, out PreviewFirewallMeta meta);
+                            float fwGbps = 0f;
+                            int fwVlans = 0, fwTuns = 0, bestT = 0;
+                            float bestOh = 1.40f;
+                            for (int sl = 0; sl < un.Slots.Count; sl++)
+                            {
+                                if (un.Slots[sl].IsOccupied && un.Slots[sl].InstalledKind == MsrComponentKind.FirewallModule)
+                                {
+                                    MsrFirewallSpec fs = MsrHardwareSpecs.GetFirewall(un.Slots[sl].InstalledTier);
+                                    fwGbps += fs.InspectedGbps;
+                                    fwVlans += fs.MaxVlans;
+                                    fwTuns += fs.MaxTunnels;
+                                    if (fs.Tier > bestT) { bestT = fs.Tier; bestOh = fs.CryptoOverheadMult; }
+                                }
+                            }
+                            fab.AddFirewall(new MsrFirewallNode
+                            {
+                                UnitRefId = un.ReferenceId,
+                                RackRefId = rk.ReferenceId,
+                                PowerFeedIndex = rk.PowerFeedIndex,
+                                InspectedGbps = fwGbps,
+                                MaxVlans = fwVlans,
+                                MaxTunnels = fwTuns,
+                                CryptoOverheadMult = bestOh,
+                                BestTier = bestT,
+                                IsOnline = rackOnline,
+                                HasInstalledModule = un.FirewallCount > 0,
+                                IsStarterLegacyModule = false,
+                                HasPin = meta.HasPin,
+                                WirelessEnabled = meta.WirelessEnabled,
+                                IsDedicated = meta.IsDedicated,
+                                BoundContractId = meta.BoundContractId
+                            });
+                            break;
+
+                        case MsrUnitKind.BladeChassis4U:
+                            if (rackOnline && un.SeatedBladeCount > 0)
+                                fab.PopulatedBladeEnclosureCount++;
+                            break;
+
+                        case MsrUnitKind.Compute1U:
+                        case MsrUnitKind.Compute2U:
+                        case MsrUnitKind.Storage2U:
+                            fab.AddManagedServer(new MsrServerAccessInput
+                            {
+                                UnitRefId = un.ReferenceId,
+                                RackRefId = rk.ReferenceId,
+                                PinnedSwitchRefId = siteCfg != null ? siteCfg.GetServerAccessPin(un.ReferenceId) : 0L,
+                                DualHomedRequested = siteCfg != null && siteCfg.IsServerDualHomed(un.ReferenceId),
+                                IsOnline = rackOnline
+                            });
+                            break;
+                    }
+                }
+            }
+
+            fab.Access = MsrNetworkFabricMath.EvaluateAccessSwitching(
+                fab.AccessSwitches, fab.AccessSwitchCount,
+                fab.ServerInputs, fab.ServerCount,
+                fab.ServerAssignments);
+
+            float siteWan = 0f, siteEncWan = 0f, crossLan = 0f;
+            List<MsrActiveContract> cons = MsrHypervisorEngine.GetContractsForSnapshot(snap);
+            for (int i = 0; i < cons.Count; i++)
+            {
+                MsrActiveContract c = cons[i];
+                float w = Math.Max(0.4f, c.TotalLiveWanGbps);
+                siteWan += w;
+                if (c.RequiresPinFirewall || c.RequiresBlackBoxL2) siteEncWan += w;
+                crossLan += Math.Max(1.5f, c.TotalLiveStorageIoGbps * 4f);
+            }
+            fab.CrossSwitchLanGbps = crossLan;
+            fab.NorthSouthSharedWanGbps = siteWan;
+            fab.NorthSouthSharedEncryptedGbps = siteEncWan;
+            for (int s = 0; s < fab.AccessSwitchCount; s++)
+            {
+                if (fab.AccessSwitches[s].IsOnline && fab.AccessSwitches[s].AttachedServerCount > 0)
+                    fab.AccessSwitches[s].LiveUplinkTrafficGbps = Math.Min(fab.AccessSwitches[s].UplinkGbps * 0.45f, fab.AccessSwitches[s].AttachedServerCount * 2.4f);
+            }
+            fab.FinalizeLiveTrafficPhysics(siteWan, siteEncWan);
+            snap.LiveEnterpriseFabric = fab;
         }
     }
 }

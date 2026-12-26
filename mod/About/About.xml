@@ -3,10 +3,10 @@
   <Name>Modular Server Rack</Name>
   <Author>Pwnisher1337</Author>
   <ModID>ModularServerRack</ModID>
-  <Version>0.10.0</Version>
+  <Version>0.11.0</Version>
   <WorkshopHandle>3855871126</WorkshopHandle>
   <ModSide>Both</ModSide>
-  <Description>[h1]Modular Server Rack — Early Alpha (v0.10.0)[/h1]
+  <Description>[h1]Modular Server Rack — Early Alpha (v0.11.0)[/h1]
 [i]Active Early Alpha — feedback and screenshots are always welcome![/i]
 
 Give your power grids, cooling loops, and landing pads a new purpose. [b]Modular Server Rack[/b] lets you assemble, wire, cool, and operate living off-world datacenters in Stationeers — scaling from a single starter rack into full multi-screen control rooms and orbital supply networks.
@@ -31,7 +31,7 @@ Connect your datacenter directly to your base's [b]Landing Pads, Hangars, Vendin
 [list]
 [*][b]1U &amp; 2U Compute Servers[/b] — Starter 1U hosts and dual-CPU, quad-GPU 2U workhorses.
 [*][b]2U Storage Server[/b] — 8-bay hot-swap Enterprise SSD VDEV organized into cluster [b]OpenZFS Storage Pools[/b] ([b]RAIDZ1 / RAIDZ2 / Mirrors / Stripe[/b]), standby Hot Spares, online resilvering, Stage 2 [b]ZFS Snapshots &amp; Replication[/b], Stage 3 [b]Multi-Host HA (RF=2 / RF=3)[/b] across racks &amp; power feeds, and write-driven SMART endurance LEDs.
-[*][b]1U Modular Network Chassis &amp; Blanking Plate[/b] — 4-bay chassis for LAN, WAN, and Firewall modules.
+[*][b]Enterprise Networking &amp; Security Appliances[/b] — Individual stackable [b]1U Access Switch[/b], [b]2U Core Switch[/b] (Spine-Leaf HA), [b]1U WAN Edge Router[/b], [b]1U Firewall Appliance[/b] (Shared HA &amp; Dedicated 1:1 Black-Box L2 Enclaves), [b]1U Starter Network Chassis[/b], and [b]1U Blanking Plate[/b].
 [*][b]4U Blade Enclosure &amp; Compute Blades[/b] [i](R&amp;D Unlock)[/i] — High-density 8-bay enclosures (up to 24 nodes per rack) with hot-swap S1, G1, and H2 blades.
 [/list]
 
@@ -39,7 +39,7 @@ Connect your datacenter directly to your base's [b]Landing Pads, Hangars, Vendin
 [img]https://raw.githubusercontent.com/Pwnisher1337/ModularServerRack/main/docs/images/banner_tiered_parts.png[/img]
 Unlock higher hardware tiers live in the Electronics Printer through R&amp;D ([b]T1 Black → T2 Gray → T3 Copper → T4 Gold[/b]):
 [list]
-[*][b]Parts:[/b] Server CPUs, ECC RAM, Compute GPUs, Enterprise SSDs, LAN Switches, WAN Uplinks, and Firewall Modules.
+[*][b]Parts:[/b] Server CPUs, ECC RAM, Compute GPUs, Enterprise SSDs, dual-role LAN Switches, WAN Uplinks, and tiered Firewall / Crypto Modules (T1–T4).
 [*][b]3-Motherboard Control Room Suite:[/b] Mount dedicated [b]Rack Control[/b], [b]Datacenter Monitoring[/b], and [b]Operations &amp; R&amp;D[/b] motherboards in Computers or wireless Laptops to build live multi-screen wallboards and open the Datacenter Console.
 [*][b]Server Diagnostic Cartridge:[/b] Handheld Tablet cartridge to aim-inspect racks, servers, and individual blades right on the floor.
 [/list]
@@ -47,15 +47,15 @@ Unlock higher hardware tiers live in the Electronics Printer through R&amp;D ([b
 [h2]Core Gameplay[/h2]
 [list]
 [*][b]12 Stationeers Factions, Living Workloads &amp; Story Contracts:[/b] Take on live faction tenders, multi-stage Story Arcs, continuous SLAs, and compute batch campaigns across 8 hosting specialties with coherent multi-phase workload behavior, SAN [b]iowait[/b], Hardware Fit Scorecards, and Craftsmanship Loyalty Renewals. Players can even add custom XML contract packs.
-[*][b]Real Stationeers Engineering:[/b] Pressurized cooling rooms (Power = Heat), real CPU/GPU clock scaling, OpenZFS Read/Write &amp; TXG storage physics, 3-bin Silicon Lottery Enterprise SSD SMART endurance (configurable in Mod Config), 3D server room acoustics, IC10 pins, and native World Difficulty scaling.
-[*][b]Virtualization, Storage HA &amp; Living R&amp;D Labs:[/b] Group hardware into [b]MSR-VE[/b] clusters with VLANs, WAN QoS, 3-node compute HA, ZFS Replication &amp; Multi-Host HA Storage, live VM migration workbench, Maintenance Mode, multi-site tunnels, a built-in searchable [b]Datacenter Handbook ([?])[/b] — or dedicate clusters as [b]R&amp;D Labs[/b] to unlock new firmware and Tier 2–4 hardware.
+[*][b]Real Stationeers Engineering &amp; Satellite Uplinks:[/b] Pressurized cooling rooms (Power = Heat), real CPU/GPU clock scaling, OpenZFS Read/Write &amp; TXG storage physics, 3-bin Silicon Lottery Enterprise SSD SMART endurance, outdoor vanilla [b]Satellite Dish[/b] WAN uplinks tracking real multi-planet GEO / Lagrange / Walker LEO orbits via IC10 [b]LogicStack[/b] memory, Polar Sky Radar &amp; [b]Celestial Scanner[/b] glasses AR sky overlay, 5-layer Access/Core/WAN/Firewall networking, 3D server room acoustics, and native World Difficulty scaling.
+[*][b]Virtualization, Storage HA &amp; Living R&amp;D Labs:[/b] Group hardware into [b]MSR-VE[/b] clusters with VLANs, WAN QoS, interactive 5-layer network pipeline, 3-node compute HA, ZFS Replication &amp; Multi-Host HA Storage, live VM migration workbench, Maintenance Mode, multi-site tunnels, a built-in searchable [b]Datacenter Handbook ([?])[/b] — or dedicate clusters as [b]R&amp;D Labs[/b] to unlock new firmware and Tier 2–4 hardware.
 [*][b]Solo &amp; Multiplayer Ready:[/b] Full Multiplayer support and persistent world saves.
 [/list]
 
 [h2]Quick Start[/h2]
 [olist]
 [*][b]Pressurize &amp; Wire:[/b] Place a [b]12U Server Rack[/b] in a sealed room, wire Power &amp; Data, and switch it ON.
-[*][b]Assemble &amp; Rack:[/b] Build a Compute Server on the Workbench and add a [b]2U Storage Server[/b] + [b]1U Network Chassis[/b].
+[*][b]Assemble &amp; Rack:[/b] Build a Compute Server on the Workbench and add a [b]2U Storage Server[/b] + [b]1U Starter Network Chassis[/b] (or enterprise [b]Access Switch[/b], [b]WAN Router[/b] &amp; [b]Firewall Appliance[/b]).
 [*][b]Open the Console:[/b] Insert a [b]Rack Control Motherboard[/b] into a wired Computer or Laptop and follow the Overview Checklist.
 [*][b]Grow Your Datacenter:[/b] Host faction contracts, run R&amp;D Labs for higher tiers, and commission orbital freight routes to supply your base.
 [/olist]
@@ -76,7 +76,7 @@ To cleanly remove this mod from an existing save without XML errors:
 [*]Load your save with the mod enabled, press [b]F3[/b], and run [b]msr_uninstall[/b] to scan for any remaining mod items (or [b]msr_uninstall confirm[/b] to delete all mod hardware, items, and simulation data automatically).
 [*]Save your game, exit to the main menu, and disable the mod.
 [/olist]</Description>
-  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.10.0)</color></b>
+  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.11.0)</color></b>
 <i>Active Early Alpha — feedback and screenshots are always welcome!</i>
 
 Turn a sealed wing of your base into a living off-world datacenter — hosting faction contracts, running R&D labs, and operating orbital freight shuttles straight to your landing pads.
@@ -85,7 +85,8 @@ Turn a sealed wing of your base into a living off-world datacenter — hosting f
 • <b>Orbital Freight & Faction Trading:</b> Earn trade clearances on your servers and dispatch automated cargo shuttles directly to your Landing Pads, Vending Machines, and Pad Gas Pipes with optional Hangar Control & IC10 gates.
 • <b>OpenZFS Storage Pools & Host-Level HA:</b> Configure RAIDZ1/RAIDZ2/Mirrors/Stripe VDEVs, Hot Spares, online resilvering, ZFS Snapshots & Replication, Multi-Host HA (RF=2/RF=3) across racks & power feeds, and Silicon Lottery SSD SMART wear.
 • <b>Living Workloads, 12 Factions & Story Contracts:</b> Coherent 9-phase workloads with SAN iowait, Hardware Fit Scorecards, Craftsmanship Renewals, dynamic faction tenders, multi-stage Story Arcs, native World Difficulty scaling, and custom XML contract packs.
-• <b>Modular Hardware, Handbook & Control Rooms:</b> Build 1U/2U servers, storage VDEVs, network chassis, 4U blade enclosures, 3-Motherboard NOC wallboards, a handheld Diagnostic Tablet Cartridge, and a 23-topic in-console Datacenter Handbook.
+• <b>5-Layer Networking & Satellite Dishes:</b> Stackable 1U Access, 2U Core Spine-Leaf, 1U WAN Router & 1U Firewall Appliances (T1–T4, Shared HA & Dedicated Black-Box L2), plus outdoor vanilla Satellite Dishes tracking real multi-planet GEO / Lagrange / Walker LEO orbits with IC10 LogicStack, Polar Sky Radar & Celestial Scanner glasses AR.
+• <b>Modular Hardware, Handbook & Control Rooms:</b> Build 1U/2U servers, storage VDEVs, enterprise networking appliances, 4U blade enclosures, 3-Motherboard NOC wallboards, a handheld Diagnostic Tablet Cartridge, and a 24-topic in-console Datacenter Handbook.
 • <b>Real Engineering & MSR-VE:</b> Pressurized room cooling (Power = Heat), 3D rack acoustics, Site VLANs, 3-node HA, live VM migration workbench, multi-site tunnels, and Living R&D Lab clusters unlocking Tier 2–4 parts & Firmware.
 • <b>Multiplayer Ready:</b> Persistent world saves, Multiplayer sync, live Mod Config tuning, and clean <b>msr_uninstall</b> save removal.
 

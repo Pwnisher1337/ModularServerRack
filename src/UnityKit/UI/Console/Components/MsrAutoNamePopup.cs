@@ -627,6 +627,18 @@ namespace ModularServerRack.UI
                 case MsrUnitKind.Network1U:
                     tag = "NET 1U";
                     break;
+                case MsrUnitKind.AccessSwitch1U:
+                    tag = "ACC 1U";
+                    break;
+                case MsrUnitKind.CoreSwitch2U:
+                    tag = "CORE 2U";
+                    break;
+                case MsrUnitKind.WanRouter1U:
+                    tag = "WAN 1U";
+                    break;
+                case MsrUnitKind.FirewallAppliance1U:
+                    tag = "FW 1U";
+                    break;
                 case MsrUnitKind.Compute1U:
                     tag = "1U COMP";
                     break;

@@ -91,6 +91,8 @@ namespace ModularServerRack.Simulation
         private static int _relaysEvaluatedSeed = int.MinValue;
         private static double _lastObservedCalendar = -1.0;
         private static double _subTickVisualSec;
+        private static int _lastVisualClockFrame = -1;
+        private static double _cachedVisualCalSec;
 
         private static readonly Dictionary<long, DishRuntimeCache> _dishCache = new Dictionary<long, DishRuntimeCache>(32);
         private static readonly Dictionary<long, float> _claimedDishTransmitWatts = new Dictionary<long, float>(32);
@@ -116,10 +118,18 @@ namespace ModularServerRack.Simulation
         private static MsrSatelliteDishEval[] _evalScratch = new MsrSatelliteDishEval[16];
 
         // Lightweight procedural night-sky beacons (up to 12 unlit star-glint quads, zero shadows, zero colliders)
+        private static readonly int PropTintColor = Shader.PropertyToID("_TintColor");
+        private static readonly int PropColor = Shader.PropertyToID("_Color");
+        private static readonly int PropEmissionColor = Shader.PropertyToID("_EmissionColor");
+
         private static GameObject _skyRoot;
         private static readonly GameObject[] _beaconObjects = new GameObject[MsrSatelliteOrbitalMath.MaxRelayCount];
         private static readonly MeshRenderer[] _beaconRenderers = new MeshRenderer[MsrSatelliteOrbitalMath.MaxRelayCount];
         private static readonly Material[] _beaconMaterials = new Material[MsrSatelliteOrbitalMath.MaxRelayCount];
+        private static readonly bool[] _beaconHasTint = new bool[MsrSatelliteOrbitalMath.MaxRelayCount];
+        private static readonly bool[] _beaconHasColor = new bool[MsrSatelliteOrbitalMath.MaxRelayCount];
+        private static readonly bool[] _beaconHasEmission = new bool[MsrSatelliteOrbitalMath.MaxRelayCount];
+        private static readonly float[] _beaconLastAlpha = new float[MsrSatelliteOrbitalMath.MaxRelayCount];
         private static Mesh _beaconQuadMesh;
         private static Texture2D _beaconGlowTex;
         private static float _cachedAmbientPressureKpa;
@@ -165,6 +175,8 @@ namespace ModularServerRack.Simulation
             _relaysEvaluatedSeed = int.MinValue;
             _lastObservedCalendar = -1.0;
             _subTickVisualSec = 0.0;
+            _lastVisualClockFrame = -1;
+            _cachedVisualCalSec = 0.0;
             _dishCache.Clear();
             _claimedDishTransmitWatts.Clear();
             _claimedDishIds.Clear();
@@ -521,8 +533,7 @@ namespace ModularServerRack.Simulation
             for (int bi = 0; bi < usedBuckets; bi++)
             {
                 MsrNetworkBucket b = _clientBucketsScratch[bi];
-                float rawWanGbps = 0f;
-                int bestWanTier = 0;
+                float w1 = 0f, w2 = 0f, w3 = 0f, w4 = 0f;
                 for (int ri = 0; ri < b.Racks.Count; ri++)
                 {
                     MsrRack12U rk = b.Racks[ri];
@@ -531,23 +542,49 @@ namespace ModularServerRack.Simulation
                     if (units == null) continue;
                     for (int ui = 0; ui < units.Count; ui++)
                     {
-                        if (units[ui] is MsrNetworkChassis netUnit && !netUnit.IsBeingDestroyed)
+                        if (units[ui] is MsrRackUnit netUnit && !netUnit.IsBeingDestroyed &&
+                            (netUnit is MsrNetworkChassis || netUnit is MsrWanRouter) &&
+                            netUnit.Slots != null)
                         {
-                            MsrUnitCapacity cap = netUnit.GetCachedCapacity();
-                            rawWanGbps += cap.WanBandwidthGbps;
-                            if (cap.BestWanTier > bestWanTier) bestWanTier = cap.BestWanTier;
+                            int maxBays = netUnit is MsrWanRouter ? MsrWanRouter.ModuleBayCount : MsrNetworkChassis.ModuleBayCount;
+                            int cnt = Math.Min(netUnit.Slots.Count, maxBays);
+                            for (int si = 0; si < cnt; si++)
+                            {
+                                if (netUnit.Slots[si]?.Get() is MsrComponentItem comp && comp.Kind == MsrComponentKind.WanModule)
+                                {
+                                    var ws = MsrHardwareSpecs.GetWan(comp.Tier);
+                                    if (ws.Tier >= 4) w4 += ws.BandwidthGbps;
+                                    else if (ws.Tier == 3) w3 += ws.BandwidthGbps;
+                                    else if (ws.Tier == 2) w2 += ws.BandwidthGbps;
+                                    else w1 += ws.BandwidthGbps;
+                                }
+                            }
                         }
                     }
                 }
-                EvaluateBucketDishes(b, rawWanGbps, bestWanTier);
+                EvaluateBucketDishes(b, w1, w2, w3, w4);
             }
+        }
+
+        public static void EvaluateBucketDishes(MsrNetworkBucket bucket, float rawWanCardGbps, int bestWanCardTier)
+        {
+            float w1 = bestWanCardTier == 1 ? rawWanCardGbps : 0f;
+            float w2 = bestWanCardTier == 2 ? rawWanCardGbps : 0f;
+            float w3 = bestWanCardTier == 3 ? rawWanCardGbps : 0f;
+            float w4 = bestWanCardTier >= 4 ? rawWanCardGbps : 0f;
+            EvaluateBucketDishes(bucket, w1, w2, w3, w4);
         }
 
         /// <summary>
         /// Scans all vanilla <see cref="SatelliteDish"/> devices wired onto <paramref name="bucket"/>'s Data Cable(s),
-        /// evaluates RF signal strength, and updates <c>bucket.WanFabric</c> in-place.
+        /// evaluates RF signal strength, and updates <c>bucket.WanFabric</c> with exact per-tier WAN ceilings.
         /// </summary>
-        public static void EvaluateBucketDishes(MsrNetworkBucket bucket, float rawWanCardGbps, int bestWanCardTier)
+        public static void EvaluateBucketDishes(
+            MsrNetworkBucket bucket,
+            float wanCardT1Gbps,
+            float wanCardT2Gbps,
+            float wanCardT3Gbps,
+            float wanCardT4Gbps)
         {
             if (bucket == null) return;
             EnsureRelaysCurrent();
@@ -644,10 +681,11 @@ namespace ModularServerRack.Simulation
 
                 if (!_dishCache.TryGetValue(dish.ReferenceId, out var cache))
                 {
-                    // All 3 vanilla Stationeers dishes (Small, Medium, Large) tilt along -transform.forward at H=0 deg!
+                    // All 3 vanilla Stationeers dishes tilt toward local -Z at H=0 deg, which IS Stationeers North (0 deg)
+                    // when transform.eulerAngles.y == 0 deg — so initial yaw offset equals dish.transform.eulerAngles.y directly!
                     cache = new DishRuntimeCache
                     {
-                        CalibratedAzOffsetDeg = MsrSatelliteOrbitalMath.Wrap360(dish.transform.eulerAngles.y + 180f),
+                        CalibratedAzOffsetDeg = MsrSatelliteOrbitalMath.Wrap360(dish.transform.eulerAngles.y),
                         HasCalibratedOffset = false
                     };
                     _dishCache[dish.ReferenceId] = cache;
@@ -665,7 +703,7 @@ namespace ModularServerRack.Simulation
                 }
                 else if (!cache.HasCalibratedOffset)
                 {
-                    float rawOff = MsrSatelliteOrbitalMath.Wrap360(dish.transform.eulerAngles.y + 180f);
+                    float rawOff = MsrSatelliteOrbitalMath.Wrap360(dish.transform.eulerAngles.y);
                     float snapped = MsrSatelliteOrbitalMath.Wrap360(Mathf.Round(rawOff / 90f) * 90f);
                     cache.CalibratedAzOffsetDeg = Mathf.Abs(Mathf.DeltaAngle(rawOff, snapped)) <= 3.0f ? snapped : rawOff;
                 }
@@ -791,8 +829,10 @@ namespace ModularServerRack.Simulation
 
             MsrSiteSatelliteSummary summary = MsrSatelliteOrbitalMath.AggregateSiteWanWithDishes(
                 mode,
-                rawWanCardGbps,
-                bestWanCardTier,
+                wanCardT1Gbps,
+                wanCardT2Gbps,
+                wanCardT3Gbps,
+                wanCardT4Gbps,
                 hasActiveContracts,
                 everHadDish,
                 envProp,
@@ -876,6 +916,7 @@ namespace ModularServerRack.Simulation
             _siteSummaryByScope[scopeId] = summary;
 
             bool linkUp = summary.EffectiveWanBandwidthGbps > 0.01f;
+            float rawWanCardGbps = summary.TieredWan.TotalCardGbps;
             bucket.WanFabric = new MsrWanFabricState
             {
                 RawBandwidthGbps = rawWanCardGbps,
@@ -889,8 +930,10 @@ namespace ModularServerRack.Simulation
                     : (summary.IsLegacyNoDishGrace ? 1f : summary.WeightedSignal01),
                 IsLinkUp = linkUp,
                 IsLegacyNoDishGrace = summary.IsLegacyNoDishGrace,
+                TieredWan = summary.TieredWan,
                 StatusNote = summary.StatusNote
             };
+            bucket.Fabric.TieredWan = summary.TieredWan;
         }
 
         private static bool HasAnyActiveContractsOnBucket(MsrNetworkBucket bucket)
@@ -1037,13 +1080,6 @@ namespace ModularServerRack.Simulation
 
         private sealed class MsrSkyBeaconLifecycle : MonoBehaviour
         {
-            private void LateUpdate()
-            {
-                Camera cam = CameraController.CurrentCamera;
-                if (cam != null)
-                    UpdateBeaconsForCamera(cam);
-            }
-
             private void OnDestroy()
             {
                 UnregisterPreCull();
@@ -1072,7 +1108,59 @@ namespace ModularServerRack.Simulation
                 SetBeaconsVisible(false);
                 return;
             }
-            EnsureSkyBeaconsCreated();
+            if (_skyRoot == null)
+                EnsureSkyBeaconsCreated();
+        }
+
+        private static double ComputeContinuousVisualCalendarSec()
+        {
+            int frame = Time.frameCount;
+            if (frame == _lastVisualClockFrame)
+                return _cachedVisualCalSec;
+            _lastVisualClockFrame = frame;
+
+            // Exact frame-continuous orbital clock:
+            // On host/singleplayer, WorldCalendarSeconds + TickAccumulator is C0-continuous across every 0.5 s sim tick
+            // (zero 2 Hz stepping and zero overshoot snapback). On multiplayer clients, smoothly extrapolate sub-tick delta.
+            double calSec = MsrGlobalMarketEngine.WorldCalendarSeconds;
+            if (GameManager.RunSimulation)
+            {
+                _lastObservedCalendar = calSec;
+                _subTickVisualSec = 0.0;
+                _cachedVisualCalSec = calSec + (double)Mathf.Clamp(MsrHypervisorContext.TickAccumulator, 0f, 1.0f);
+                return _cachedVisualCalSec;
+            }
+
+            if (Math.Abs(calSec - _lastObservedCalendar) > 0.0001)
+            {
+                _lastObservedCalendar = calSec;
+                _subTickVisualSec = 0.0;
+            }
+            else if (Time.timeScale > 0.001f)
+            {
+                _subTickVisualSec = Math.Min(1.5, _subTickVisualSec + (double)Time.deltaTime);
+            }
+            _cachedVisualCalSec = calSec + _subTickVisualSec;
+            return _cachedVisualCalSec;
+        }
+
+        /// <summary>
+        /// Evaluates all orbital relays at the exact continuous visual clock used by the 3D night-sky star glints,
+        /// so Stationeers' Celestial Scanner (<c>SPUCelestialScanner</c>) AR reticles align dead-center with zero jitter.
+        /// </summary>
+        internal static int EvaluateVisualRelaysForScanner(
+            MsrSatelliteRelayState[] dst,
+            out MsrPlanetOrbitalProfile profile,
+            out double visualCalSec,
+            out int worldSeed)
+        {
+            EnsurePlanetProfileResolved();
+            profile = _activePlanetProfile;
+            worldSeed = MsrGlobalMarketEngine.WorldMarketSeed;
+            visualCalSec = ComputeContinuousVisualCalendarSec();
+            if (dst == null || dst.Length < MsrSatelliteOrbitalMath.MaxRelayCount)
+                return 0;
+            return MsrSatelliteOrbitalMath.EvaluateRelays(in _activePlanetProfile, worldSeed, visualCalSec, dst);
         }
 
         private static void OnCameraPreCull(Camera cam)
@@ -1094,31 +1182,7 @@ namespace ModularServerRack.Simulation
             if (cam == null || _skyRoot == null)
                 return;
 
-            // Exact frame-continuous orbital clock:
-            // On host/singleplayer, WorldCalendarSeconds + TickAccumulator is C0-continuous across every 0.5 s sim tick
-            // (zero 2 Hz stepping and zero overshoot snapback). On multiplayer clients, smoothly extrapolate sub-tick delta.
-            double calSec = MsrGlobalMarketEngine.WorldCalendarSeconds;
-            double visualCalSec;
-            if (GameManager.RunSimulation)
-            {
-                visualCalSec = calSec + (double)Mathf.Clamp(MsrHypervisorContext.TickAccumulator, 0f, 1.0f);
-                _lastObservedCalendar = calSec;
-                _subTickVisualSec = 0.0;
-            }
-            else
-            {
-                if (Math.Abs(calSec - _lastObservedCalendar) > 0.0001)
-                {
-                    _lastObservedCalendar = calSec;
-                    _subTickVisualSec = 0.0;
-                }
-                else if (Time.timeScale > 0.001f)
-                {
-                    _subTickVisualSec = Math.Min(1.5, _subTickVisualSec + (double)Time.deltaTime);
-                }
-                visualCalSec = calSec + _subTickVisualSec;
-            }
-
+            double visualCalSec = ComputeContinuousVisualCalendarSec();
             EnsurePlanetProfileResolved();
             int seed = MsrGlobalMarketEngine.WorldMarketSeed;
             int visualCount = MsrSatelliteOrbitalMath.EvaluateRelays(in _activePlanetProfile, seed, visualCalSec, _visualRelays);
@@ -1194,10 +1258,14 @@ namespace ModularServerRack.Simulation
                 tr.localScale = new Vector3(angSize, angSize, 1f);
 
                 float alpha = Mathf.Clamp01(daylightVis * horizonVis);
-                Color finalCol = new Color(baseCol.r * 1.05f * alpha, baseCol.g * 1.05f * alpha, baseCol.b * 1.05f * alpha, alpha);
-                if (mat.HasProperty("_TintColor")) mat.SetColor("_TintColor", finalCol);
-                if (mat.HasProperty("_Color")) mat.SetColor("_Color", finalCol);
-                if (mat.HasProperty("_EmissionColor")) mat.SetColor("_EmissionColor", finalCol);
+                if (Mathf.Abs(alpha - _beaconLastAlpha[i]) > 0.002f)
+                {
+                    _beaconLastAlpha[i] = alpha;
+                    Color finalCol = new Color(baseCol.r * 1.05f * alpha, baseCol.g * 1.05f * alpha, baseCol.b * 1.05f * alpha, alpha);
+                    if (_beaconHasTint[i]) mat.SetColor(PropTintColor, finalCol);
+                    if (_beaconHasColor[i]) mat.SetColor(PropColor, finalCol);
+                    if (_beaconHasEmission[i]) mat.SetColor(PropEmissionColor, finalCol);
+                }
             }
         }
 
@@ -1282,6 +1350,10 @@ namespace ModularServerRack.Simulation
                 _beaconObjects[i] = go;
                 _beaconRenderers[i] = mr;
                 _beaconMaterials[i] = mat;
+                _beaconHasTint[i] = mat.HasProperty(PropTintColor);
+                _beaconHasColor[i] = mat.HasProperty(PropColor);
+                _beaconHasEmission[i] = mat.HasProperty(PropEmissionColor);
+                _beaconLastAlpha[i] = -1f;
             }
         }
 

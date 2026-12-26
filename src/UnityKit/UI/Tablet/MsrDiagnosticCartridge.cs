@@ -341,16 +341,17 @@ namespace ModularServerRack.UI
                 };
             }
 
-            // 5. 1U Modular Network Chassis
-            if (cursorThing is MsrNetworkChassis net)
+            // 5. 1U Modular Network Chassis & Enterprise Network Appliances (Access / Core / WAN / Firewall)
+            if (cursorThing is MsrNetworkChassis || cursorThing is MsrNetworkApplianceBase)
             {
+                MsrRackUnit netUnit = (MsrRackUnit)cursorThing;
                 return new MsrTabletDiagTarget
                 {
                     Kind = MsrTabletTargetKind.NetworkChassis1U,
-                    RackRef = GetMountedRack(net),
-                    UnitRef = net,
+                    RackRef = GetMountedRack(netUnit),
+                    UnitRef = netUnit,
                     BladeBayIndex = -1,
-                    TargetRefId = net.ReferenceId
+                    TargetRefId = netUnit.ReferenceId
                 };
             }
 

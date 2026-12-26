@@ -22,7 +22,11 @@ namespace ModularServerRack.UI
         Blanking1U = 4,
         Compute1U = 5,
         BladeChassis4U = 6,
-        BladeCompute = 7
+        BladeCompute = 7,
+        AccessSwitch1U = 8,
+        CoreSwitch2U = 9,
+        WanRouter1U = 10,
+        FirewallAppliance1U = 11
     }
 
     internal sealed class MsrSlotSnapshot
@@ -68,6 +72,11 @@ namespace ModularServerRack.UI
         public int LanPortDemand;
 
         public bool IsCompute => Kind == MsrUnitKind.Compute2U || Kind == MsrUnitKind.Compute1U || Kind == MsrUnitKind.BladeCompute;
+        public bool IsNetworkUnit => Kind == MsrUnitKind.Network1U ||
+                                     Kind == MsrUnitKind.AccessSwitch1U ||
+                                     Kind == MsrUnitKind.CoreSwitch2U ||
+                                     Kind == MsrUnitKind.WanRouter1U ||
+                                     Kind == MsrUnitKind.FirewallAppliance1U;
 
         // Quick summary badges for Compute / Storage / Network
         public int CpuCount, RamCount, GpuCount, SsdCount, LanCount, WanCount, FirewallCount;
@@ -273,9 +282,11 @@ namespace ModularServerRack.UI
         public string BridgedNetworksSummary = string.Empty;
 
         public bool HasPendingBridgeMerge => BridgedEstablishedScopes.Count >= 2;
+        public bool HasEnterpriseSharedFirewall;
         public bool HasMultipleOnlineFirewalls => OnlineFirewallCount > 1;
+        public bool HasUnexpectedMultipleFirewalls => !HasEnterpriseSharedFirewall && OnlineFirewallCount > 1;
         public bool HasBridgedFault =>
-            HasPendingBridgeMerge || IsBridgedAirGapBroken || HasConflictingNetworkIds || HasMultipleOnlineFirewalls;
+            HasPendingBridgeMerge || IsBridgedAirGapBroken || HasConflictingNetworkIds || HasUnexpectedMultipleFirewalls;
     }
 
     internal sealed class MsrNetworkSnapshot
@@ -354,8 +365,11 @@ namespace ModularServerRack.UI
         public readonly List<MsrSatelliteDishLiveInfo> SatelliteDishes = new List<MsrSatelliteDishLiveInfo>();
         public MsrSecurityLevel SecurityLevel;
         public bool IsBridgedAirGapBroken;
+        internal MsrSiteEnterpriseFabric LiveEnterpriseFabric;
 
-        public bool LanCapacityShortfall => ManagedServers > 0 && ManagedServers > TotalLanMaxServers;
+        public bool LanCapacityShortfall => LiveEnterpriseFabric != null
+            ? LiveEnterpriseFabric.Access.AnyPortShortfall
+            : (ManagedServers > 0 && ManagedServers > TotalLanMaxServers);
 
         // Server Groups (Pooled Compute + Storage Clusters) on this Data Cable Network
         public readonly List<MsrGroupSnapshot> Groups = new List<MsrGroupSnapshot>();
@@ -370,7 +384,9 @@ namespace ModularServerRack.UI
 
         // Hot-Swap Firewall & Management Security state detected on this network
         public readonly List<MsrFirewallModuleItem> InstalledFirewalls = new List<MsrFirewallModuleItem>();
+        public readonly List<MsrFirewallAppliance> InstalledFirewallAppliances = new List<MsrFirewallAppliance>();
         public MsrFirewallModuleItem PrimaryFirewall;
+        public IMsrFirewallEndpoint PrimaryFirewallEndpoint;
         public MsrRack12U PrimaryFirewallRack;
         public bool PrimaryFirewallRackOnline;
 
@@ -384,13 +400,17 @@ namespace ModularServerRack.UI
         internal bool? PreviewWirelessEnabled;
         internal bool? PreviewHideNetworkId;
 
-        public bool HasFirewall => PreviewHasFirewall ?? (PrimaryFirewall != null);
+        public bool HasFirewall => PreviewHasFirewall ?? (PrimaryFirewallEndpoint != null || PrimaryFirewall != null);
         public string SecurityNetworkId => !string.IsNullOrEmpty(PreviewSecurityNetworkId)
             ? PreviewSecurityNetworkId
-            : (PrimaryFirewall != null ? PrimaryFirewall.MgmtNetworkId : string.Empty);
-        public bool HasPin => PreviewHasPin ?? (PrimaryFirewall != null && PrimaryFirewall.HasPin);
-        public bool WirelessEnabled => PreviewWirelessEnabled ?? (PrimaryFirewall != null && PrimaryFirewall.WirelessEnabled);
-        public bool HideNetworkId => PreviewHideNetworkId ?? (PrimaryFirewall != null && PrimaryFirewall.HideNetworkId);
+            : (PrimaryFirewallEndpoint != null ? PrimaryFirewallEndpoint.MgmtNetworkId
+                : (PrimaryFirewall != null ? PrimaryFirewall.MgmtNetworkId : string.Empty));
+        public bool HasPin => PreviewHasPin ?? (PrimaryFirewallEndpoint != null ? PrimaryFirewallEndpoint.HasPin
+            : (PrimaryFirewall != null && PrimaryFirewall.HasPin));
+        public bool WirelessEnabled => PreviewWirelessEnabled ?? (PrimaryFirewallEndpoint != null ? PrimaryFirewallEndpoint.WirelessEnabled
+            : (PrimaryFirewall != null && PrimaryFirewall.WirelessEnabled));
+        public bool HideNetworkId => PreviewHideNetworkId ?? (PrimaryFirewallEndpoint != null ? PrimaryFirewallEndpoint.HideNetworkId
+            : (PrimaryFirewall != null && PrimaryFirewall.HideNetworkId));
 
         /// <summary>
         /// Deterministic hash of all visible racks, power states, mounted units, installed parts, and Firewall config.
@@ -568,6 +588,10 @@ namespace ModularServerRack.UI
                             snap.ManagedLanPorts++;
                             break;
                         case MsrUnitKind.Network1U:
+                        case MsrUnitKind.AccessSwitch1U:
+                        case MsrUnitKind.CoreSwitch2U:
+                        case MsrUnitKind.WanRouter1U:
+                        case MsrUnitKind.FirewallAppliance1U:
                             snap.NetworkChassis++;
                             break;
                         case MsrUnitKind.Blanking1U:
@@ -977,31 +1001,40 @@ namespace ModularServerRack.UI
         {
             snap.Racks.Sort(CompareRacksNatural);
 
-            // Pick deterministic PrimaryFirewall (prefer online seated Firewall with lowest ReferenceId)
-            MsrFirewallModuleItem bestOnline = null;
-            MsrRack12U bestOnlineRack = null;
-            MsrFirewallModuleItem bestAny = null;
-            MsrRack12U bestAnyRack = null;
-            MsrFirewallModuleItem offendingFw = null;
+            // Pick deterministic Primary Shared Firewall Endpoint (Shared 1U Firewall Appliance preferred over legacy
+            // Starter Chassis Firewall card; Dedicated Customer Enclave Firewalls are excluded from site air-gap!).
+            MsrFirewallModuleItem bestOnlineLegacy = null;
+            MsrRack12U bestOnlineLegacyRack = null;
+            MsrFirewallModuleItem bestAnyLegacy = null;
+            MsrRack12U bestAnyLegacyRack = null;
+            IMsrFirewallEndpoint bestOnlineEp = null;
+            MsrRack12U bestOnlineEpRack = null;
+            IMsrFirewallEndpoint bestAnyEp = null;
+            MsrRack12U bestAnyEpRack = null;
+            IMsrFirewallEndpoint offendingEp = null;
             MsrRack12U offendingRack = null;
             int onlineFwCount = 0;
             int hardenedOnlineFwCount = 0;
+            bool hasEnterpriseSharedFw = false;
 
             snap.SdnDiagnostics.OnlineFirewalls.Clear();
             snap.SdnDiagnostics.DistinctNetworkIds.Clear();
 
-            for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+            void ConsiderSharedEndpoint(IMsrFirewallEndpoint ep)
             {
-                MsrFirewallModuleItem fw = snap.InstalledFirewalls[i];
-                if (fw == null || fw.IsBeingDestroyed) continue;
-                bool online = fw.IsSeatedInOnlineRack(out MsrRack12U fwRack);
+                if (ep == null || ep.IsEndpointDestroyed || ep.IsDedicatedEnclave) return;
+                bool online = ep.IsFirewallOnline(out MsrRack12U fwRack);
+                bool isAppliance = ep is MsrFirewallAppliance;
                 if (online)
                 {
                     onlineFwCount++;
-                    snap.SdnDiagnostics.OnlineFirewalls.Add(fw);
-                    string netId = string.IsNullOrWhiteSpace(fw.MgmtNetworkId)
+                    if (isAppliance) hasEnterpriseSharedFw = true;
+                    if (ep is MsrFirewallModuleItem legacyMod)
+                        snap.SdnDiagnostics.OnlineFirewalls.Add(legacyMod);
+
+                    string netId = string.IsNullOrWhiteSpace(ep.MgmtNetworkId)
                         ? MsrFirewallModuleItem.DefaultNetworkId
-                        : fw.MgmtNetworkId.Trim();
+                        : ep.MgmtNetworkId.Trim();
                     bool seenNetId = false;
                     for (int n = 0; n < snap.SdnDiagnostics.DistinctNetworkIds.Count; n++)
                     {
@@ -1014,48 +1047,83 @@ namespace ModularServerRack.UI
                     if (!seenNetId)
                         snap.SdnDiagnostics.DistinctNetworkIds.Add(netId);
 
-                    if (fw.HasPin && !fw.WirelessEnabled)
+                    if (ep.HasPin && !ep.WirelessEnabled)
                     {
                         hardenedOnlineFwCount++;
                     }
-                    else if (offendingFw == null || fw.ReferenceId < offendingFw.ReferenceId)
+                    else if (offendingEp == null || ep.FirewallRefId < offendingEp.FirewallRefId)
                     {
-                        offendingFw = fw;
+                        offendingEp = ep;
                         offendingRack = fwRack;
                     }
 
-                    if (bestOnline == null || fw.ReferenceId < bestOnline.ReferenceId)
+                    bool preferOnline = bestOnlineEp == null ||
+                                        (isAppliance && !(bestOnlineEp is MsrFirewallAppliance)) ||
+                                        (isAppliance == (bestOnlineEp is MsrFirewallAppliance) && ep.FirewallRefId < bestOnlineEp.FirewallRefId);
+                    if (preferOnline)
                     {
-                        bestOnline = fw;
-                        bestOnlineRack = fwRack;
+                        bestOnlineEp = ep;
+                        bestOnlineEpRack = fwRack;
+                    }
+                    if (ep is MsrFirewallModuleItem lm && (bestOnlineLegacy == null || lm.ReferenceId < bestOnlineLegacy.ReferenceId))
+                    {
+                        bestOnlineLegacy = lm;
+                        bestOnlineLegacyRack = fwRack;
                     }
                 }
-                if (bestAny == null || fw.ReferenceId < bestAny.ReferenceId)
+                bool preferAny = bestAnyEp == null ||
+                                 (isAppliance && !(bestAnyEp is MsrFirewallAppliance)) ||
+                                 (isAppliance == (bestAnyEp is MsrFirewallAppliance) && ep.FirewallRefId < bestAnyEp.FirewallRefId);
+                if (preferAny)
                 {
-                    bestAny = fw;
-                    bestAnyRack = fwRack;
+                    bestAnyEp = ep;
+                    bestAnyEpRack = fwRack;
+                }
+                if (ep is MsrFirewallModuleItem lmAny && (bestAnyLegacy == null || lmAny.ReferenceId < bestAnyLegacy.ReferenceId))
+                {
+                    bestAnyLegacy = lmAny;
+                    bestAnyLegacyRack = fwRack;
                 }
             }
 
-            if (bestOnline != null)
+            for (int i = 0; i < snap.InstalledFirewallAppliances.Count; i++)
+                ConsiderSharedEndpoint(snap.InstalledFirewallAppliances[i]);
+            for (int i = 0; i < snap.InstalledFirewalls.Count; i++)
+                ConsiderSharedEndpoint(snap.InstalledFirewalls[i]);
+
+            snap.PrimaryFirewall = bestOnlineLegacy ?? bestAnyLegacy;
+            if (bestOnlineEp != null)
             {
-                snap.PrimaryFirewall = bestOnline;
-                snap.PrimaryFirewallRack = bestOnlineRack;
+                snap.PrimaryFirewallEndpoint = bestOnlineEp;
+                snap.PrimaryFirewallRack = bestOnlineEpRack;
                 snap.PrimaryFirewallRackOnline = true;
             }
-            else if (bestAny != null)
+            else if (bestAnyEp != null)
             {
-                snap.PrimaryFirewall = bestAny;
-                snap.PrimaryFirewallRack = bestAnyRack;
+                snap.PrimaryFirewallEndpoint = bestAnyEp;
+                snap.PrimaryFirewallRack = bestAnyEpRack;
                 snap.PrimaryFirewallRackOnline = false;
             }
 
-            snap.SecurityLevel = MsrHardwareSpecs.EvaluateNetworkSecurityLevel(
-                snap.PrimaryFirewall,
-                snap.PrimaryFirewallRackOnline,
-                onlineFwCount,
-                hardenedOnlineFwCount,
-                out snap.IsBridgedAirGapBroken);
+            if (snap.PrimaryFirewallEndpoint != null && snap.PrimaryFirewallRackOnline && onlineFwCount > 0)
+            {
+                int unhardened = onlineFwCount - hardenedOnlineFwCount;
+                if (hardenedOnlineFwCount > 0 && unhardened == 0)
+                {
+                    snap.SecurityLevel = MsrSecurityLevel.HardenedBlackBox;
+                    snap.IsBridgedAirGapBroken = false;
+                }
+                else
+                {
+                    snap.SecurityLevel = MsrSecurityLevel.EncryptedPerimeter;
+                    snap.IsBridgedAirGapBroken = hardenedOnlineFwCount > 0 && unhardened > 0;
+                }
+            }
+            else
+            {
+                snap.SecurityLevel = MsrSecurityLevel.AirGappedUnprotected;
+                snap.IsBridgedAirGapBroken = false;
+            }
 
             MsrRack12U firstRack = snap.Racks.Count > 0 ? snap.Racks[0].RackRef : null;
             if (snap.CableNetworkId <= 0L && snap.SourceCableNetwork != null)
@@ -1066,12 +1134,39 @@ namespace ModularServerRack.UI
             snap.ScopeId = MsrHypervisorContext.GetNetworkScopeId(snap.SourceCableNetwork, firstRack);
             if (snap.ScopeId == 0L)
                 snap.ScopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            if (snap.ScopeId > 0L && MsrHypervisorEngine.TryGetLiveSiteFabric(snap.ScopeId, out MsrSiteEnterpriseFabric liveFab))
+                snap.LiveEnterpriseFabric = liveFab;
             SortSnapshotRacks(snap);
+
+            // Match MsrHypervisorNetworkTopology: Enterprise sites trunk 4U Blade Enclosures directly to the 2U Core Switch
+            // (0 Access Switch ports consumed), whereas legacy Starter-only sites keep the 4-port Starter LAN accounting.
+            bool snapHasEnterpriseAppliances = false;
+            int legacyBladePortsInSnap = 0;
+            for (int ri = 0; ri < snap.Racks.Count; ri++)
+            {
+                var uList = snap.Racks[ri].Units;
+                for (int ui = 0; ui < uList.Count; ui++)
+                {
+                    MsrUnitSnapshot un = uList[ui];
+                    if (un.Kind == MsrUnitKind.AccessSwitch1U || un.Kind == MsrUnitKind.CoreSwitch2U ||
+                        un.Kind == MsrUnitKind.WanRouter1U || un.Kind == MsrUnitKind.FirewallAppliance1U)
+                    {
+                        snapHasEnterpriseAppliances = true;
+                    }
+                    else if (un.Kind == MsrUnitKind.BladeChassis4U)
+                    {
+                        legacyBladePortsInSnap += un.LanPortDemand;
+                    }
+                }
+            }
+            if (snapHasEnterpriseAppliances && legacyBladePortsInSnap > 0)
+                snap.ManagedLanPorts = Math.Max(0, snap.ManagedLanPorts - legacyBladePortsInSnap);
 
             MsrNetworkBridgeMergeService.CollectBridgedEstablishedScopesFromSnapshot(snap, snap.SdnDiagnostics.BridgedEstablishedScopes);
             snap.SdnDiagnostics.BridgedNetworksSummary = MsrNetworkBridgeMergeService.BuildBridgedSummaryString(
                 snap.SdnDiagnostics.BridgedEstablishedScopes, snap);
 
+            IMsrFirewallEndpoint primFwForName = snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall;
             if (snap.SdnDiagnostics.HasPendingBridgeMerge)
             {
                 // Bridge Hold active: display the primary (lowest SiteNumber) bridged network without allocating a new ID
@@ -1079,8 +1174,8 @@ namespace ModularServerRack.UI
                 MsrSiteNetworkConfig leadCfg = MsrHypervisorContext.FindSiteNetworkConfig(leadScope);
                 snap.SiteNumber = leadCfg != null ? leadCfg.SiteNumber : 1;
                 snap.CustomSiteName = leadCfg != null ? (leadCfg.CustomSiteName ?? string.Empty) : string.Empty;
-                string fwCustom = preferFirewallName && snap.PrimaryFirewall != null
-                    ? snap.PrimaryFirewall.MgmtNetworkId
+                string fwCustom = preferFirewallName && primFwForName != null
+                    ? primFwForName.MgmtNetworkId
                     : null;
                 snap.NetworkName = leadCfg != null
                     ? leadCfg.GetDisplayName(fwCustom)
@@ -1093,8 +1188,8 @@ namespace ModularServerRack.UI
                 MsrSiteNetworkConfig siteCfg = MsrHypervisorContext.FindSiteNetworkConfig(snap.ScopeId);
                 snap.SiteNumber = siteCfg != null ? siteCfg.SiteNumber : 0;
                 snap.CustomSiteName = siteCfg != null ? (siteCfg.CustomSiteName ?? string.Empty) : string.Empty;
-                string fwCustom = preferFirewallName && snap.PrimaryFirewall != null
-                    ? snap.PrimaryFirewall.MgmtNetworkId
+                string fwCustom = preferFirewallName && primFwForName != null
+                    ? primFwForName.MgmtNetworkId
                     : null;
                 snap.NetworkName = siteCfg != null
                     ? siteCfg.GetDisplayName(fwCustom)
@@ -1103,11 +1198,11 @@ namespace ModularServerRack.UI
                         ? fwCustom
                         : MsrSiteNetworkConfig.FormatDefaultNetworkCode(1));
             }
-            else if (preferFirewallName && snap.PrimaryFirewall != null &&
-                     !string.IsNullOrWhiteSpace(snap.PrimaryFirewall.MgmtNetworkId) &&
-                     !string.Equals(snap.PrimaryFirewall.MgmtNetworkId, MsrFirewallModuleItem.DefaultNetworkId, StringComparison.OrdinalIgnoreCase))
+            else if (preferFirewallName && primFwForName != null &&
+                     !string.IsNullOrWhiteSpace(primFwForName.MgmtNetworkId) &&
+                     !string.Equals(primFwForName.MgmtNetworkId, MsrFirewallModuleItem.DefaultNetworkId, StringComparison.OrdinalIgnoreCase))
             {
-                snap.NetworkName = snap.PrimaryFirewall.MgmtNetworkId;
+                snap.NetworkName = primFwForName.MgmtNetworkId;
             }
             else
             {
@@ -1137,19 +1232,20 @@ namespace ModularServerRack.UI
             MsrSdnDiagnostics sdn = snap.SdnDiagnostics;
             sdn.OnlineFirewallCount = onlineFwCount;
             sdn.HardenedOnlineFirewallCount = hardenedOnlineFwCount;
+            sdn.HasEnterpriseSharedFirewall = hasEnterpriseSharedFw;
             sdn.HasConflictingNetworkIds = sdn.DistinctNetworkIds.Count > 1;
             sdn.ConflictingNetworkIdsSummary = sdn.DistinctNetworkIds.Count > 1
                 ? string.Join(" / ", sdn.DistinctNetworkIds)
                 : string.Empty;
             sdn.IsBridgedAirGapBroken = snap.IsBridgedAirGapBroken;
             sdn.ConnectedConsoleCount = consoleCount;
-            if (offendingFw != null)
+            if (offendingEp != null)
             {
-                sdn.OffendingFirewallRefId = offendingFw.ReferenceId;
+                sdn.OffendingFirewallRefId = offendingEp.FirewallRefId;
                 sdn.OffendingFirewallRackRefId = offendingRack != null ? offendingRack.ReferenceId : 0L;
-                sdn.OffendingFirewallDisplayName = string.IsNullOrWhiteSpace(offendingFw.MgmtNetworkId)
-                    ? offendingFw.DisplayName
-                    : $"{offendingFw.MgmtNetworkId} ({offendingFw.DisplayName})";
+                sdn.OffendingFirewallDisplayName = string.IsNullOrWhiteSpace(offendingEp.MgmtNetworkId)
+                    ? offendingEp.FirewallDisplayName
+                    : $"{offendingEp.MgmtNetworkId} ({offendingEp.FirewallDisplayName})";
             }
 
             BuildServerGroupSnapshots(snap, extraDefinedGroups);
@@ -1187,7 +1283,215 @@ namespace ModularServerRack.UI
             {
                 snap.RawWanCardBandwidthGbps = snap.TotalWanBandwidthGbps;
             }
+
+            // Multiplayer Client / pre-tick fallback: rebuild the 5-layer Enterprise Fabric deterministically
+            // from local rack topology + Host-synced traffic telemetry (FTEL|/FUTL|/FDTL|) so MP clients see
+            // exact Access port attachment, Core trunks/backplane, Dedicated Firewalls, and triage alerts!
+            if (snap.LiveEnterpriseFabric == null && snap.Racks.Count > 0)
+                snap.LiveEnterpriseFabric = BuildClientEnterpriseFabricFromSnapshot(snap);
+
             snap.ComputeFingerprint();
+        }
+
+        private static MsrSiteEnterpriseFabric BuildClientEnterpriseFabricFromSnapshot(MsrNetworkSnapshot snap)
+        {
+            var fab = new MsrSiteEnterpriseFabric();
+            if (snap == null) return fab;
+
+            MsrSiteNetworkConfig siteCfg = snap.ScopeId > 0L
+                ? MsrHypervisorContext.FindSiteNetworkConfig(snap.ScopeId)
+                : null;
+
+            for (int r = 0; r < snap.Racks.Count; r++)
+            {
+                MsrRackSnapshot rk = snap.Racks[r];
+                if (rk == null) continue;
+                bool rackActive = rk.IsOnline && !rk.IsHalted;
+                int pFeed = rk.PowerFeedIndex;
+
+                for (int u = 0; u < rk.Units.Count; u++)
+                {
+                    MsrUnitSnapshot un = rk.Units[u];
+                    if (un == null) continue;
+                    MsrUnitCapacity cap = un.Specs;
+
+                    if (un.Kind == MsrUnitKind.Compute1U || un.Kind == MsrUnitKind.Compute2U || un.Kind == MsrUnitKind.Storage2U)
+                    {
+                        long pinSw = siteCfg != null ? siteCfg.GetServerAccessPin(un.ReferenceId) : 0L;
+                        bool dualHomed = siteCfg != null && siteCfg.IsServerDualHomed(un.ReferenceId);
+                        fab.AddManagedServer(new MsrServerAccessInput
+                        {
+                            UnitRefId = un.ReferenceId,
+                            RackRefId = rk.ReferenceId,
+                            PinnedSwitchRefId = pinSw,
+                            DualHomedRequested = dualHomed,
+                            IsOnline = rackActive
+                        });
+                    }
+                    else if (un.Kind == MsrUnitKind.BladeChassis4U)
+                    {
+                        if (un.SeatedBladeCount > 0)
+                            fab.PopulatedBladeEnclosureCount++;
+                    }
+                    else if (un.Kind == MsrUnitKind.AccessSwitch1U)
+                    {
+                        fab.AddAccessSwitch(new MsrAccessSwitchNode
+                        {
+                            UnitRefId = un.ReferenceId,
+                            RackRefId = rk.ReferenceId,
+                            PowerFeedIndex = pFeed,
+                            TotalPorts = cap.LanMaxServers,
+                            UplinkGbps = cap.LanFabricGbps,
+                            IsOnline = rackActive,
+                            IsStarterChassis = false
+                        });
+                    }
+                    else if (un.Kind == MsrUnitKind.CoreSwitch2U)
+                    {
+                        fab.AddCoreSwitch(new MsrCoreSwitchNode
+                        {
+                            UnitRefId = un.ReferenceId,
+                            RackRefId = rk.ReferenceId,
+                            PowerFeedIndex = pFeed,
+                            TrunkPorts = cap.CoreTrunkPorts,
+                            BackplaneGbps = cap.CoreBackplaneGbps,
+                            IsOnline = rackActive
+                        });
+                    }
+                    else if (un.Kind == MsrUnitKind.WanRouter1U)
+                    {
+                        fab.WanRouterCount++;
+                        if (rackActive) fab.OnlineWanRouterCount++;
+                    }
+                    else if (un.Kind == MsrUnitKind.FirewallAppliance1U)
+                    {
+                        MsrFirewallAppliance fwApp = un.UnitRef as MsrFirewallAppliance;
+                        bool hasMod = cap.FirewallCount > 0;
+                        float avgMult = ComputeSnapshotUnitCryptoOverhead(un);
+                        fab.AddFirewall(new MsrFirewallNode
+                        {
+                            UnitRefId = un.ReferenceId,
+                            RackRefId = rk.ReferenceId,
+                            PowerFeedIndex = pFeed,
+                            InspectedGbps = cap.FirewallInspectedGbps,
+                            MaxVlans = cap.FirewallMaxVlans,
+                            MaxTunnels = cap.FirewallMaxTunnels,
+                            CryptoOverheadMult = avgMult,
+                            BestTier = cap.BestFirewallTier,
+                            IsOnline = rackActive,
+                            HasInstalledModule = hasMod,
+                            IsStarterLegacyModule = false,
+                            HasPin = fwApp != null && fwApp.HasPin,
+                            WirelessEnabled = fwApp != null && fwApp.WirelessEnabled,
+                            IsDedicated = fwApp != null && fwApp.IsDedicated,
+                            BoundContractId = fwApp != null ? fwApp.BoundContractId : 0,
+                            WanThrottleScale = 1.0f
+                        });
+                    }
+                    else if (un.Kind == MsrUnitKind.Network1U)
+                    {
+                        fab.StarterChassisCount++;
+                        if (rackActive) fab.OnlineStarterChassisCount++;
+                        if (cap.LanMaxServers > 0)
+                        {
+                            fab.AddAccessSwitch(new MsrAccessSwitchNode
+                            {
+                                UnitRefId = un.ReferenceId,
+                                RackRefId = rk.ReferenceId,
+                                PowerFeedIndex = pFeed,
+                                TotalPorts = cap.LanMaxServers,
+                                UplinkGbps = cap.LanFabricGbps,
+                                IsOnline = rackActive,
+                                IsStarterChassis = true
+                            });
+                        }
+                        for (int sl = 0; sl < un.Slots.Count; sl++)
+                        {
+                            MsrSlotSnapshot ss = un.Slots[sl];
+                            if (ss != null && ss.IsOccupied && ss.InstalledKind == MsrComponentKind.FirewallModule && ss.FirewallRef != null)
+                            {
+                                MsrFirewallModuleItem fw = ss.FirewallRef;
+                                MsrFirewallSpec fSpec = MsrHardwareSpecs.GetFirewall(fw.Tier);
+                                fab.AddFirewall(new MsrFirewallNode
+                                {
+                                    UnitRefId = fw.ReferenceId,
+                                    RackRefId = rk.ReferenceId,
+                                    PowerFeedIndex = pFeed,
+                                    InspectedGbps = fSpec.InspectedGbps,
+                                    MaxVlans = fSpec.MaxVlans,
+                                    MaxTunnels = fSpec.MaxTunnels,
+                                    CryptoOverheadMult = fSpec.CryptoOverheadMult,
+                                    BestTier = fSpec.Tier,
+                                    IsOnline = rackActive,
+                                    HasInstalledModule = true,
+                                    IsStarterLegacyModule = true,
+                                    HasPin = fw.HasPin,
+                                    WirelessEnabled = fw.WirelessEnabled,
+                                    IsDedicated = false,
+                                    BoundContractId = 0,
+                                    WanThrottleScale = 1.0f
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+
+            fab.Access = MsrNetworkFabricMath.EvaluateAccessSwitching(
+                fab.AccessSwitches, fab.AccessSwitchCount, fab.ServerInputs, fab.ServerCount, fab.ServerAssignments);
+
+            float totalSiteWanGbps = 0f;
+            float totalSiteEncGbps = 0f;
+            if (snap.ScopeId > 0L &&
+                MsrHypervisorContext.SyncedFabricTelemetryByScopeId.TryGetValue(snap.ScopeId, out var tel) &&
+                tel != null)
+            {
+                fab.TieredWan = tel.TieredWan;
+                fab.CrossSwitchLanGbps = tel.CrossSwitchLanGbps;
+                fab.NorthSouthSharedWanGbps = tel.NorthSouthSharedWanGbps;
+                fab.NorthSouthSharedEncryptedGbps = tel.NorthSouthSharedEncryptedGbps;
+                fab.TransferSharedWanGbps = tel.TransferSharedWanGbps;
+                fab.TransferSharedEncryptedGbps = tel.TransferSharedEncryptedGbps;
+                totalSiteWanGbps = tel.TotalSiteWanTrafficGbps;
+                totalSiteEncGbps = tel.NorthSouthSharedEncryptedGbps + tel.TransferSharedEncryptedGbps;
+
+                foreach (var kv in tel.AccessUplinkTrafficBySwitchId)
+                    fab.RecordAccessSwitchUplinkTraffic(kv.Key, kv.Value);
+                foreach (var kv in tel.DedicatedFwWanByRefId)
+                {
+                    float enc = tel.DedicatedFwEncByRefId.TryGetValue(kv.Key, out float eVal) ? eVal : 0f;
+                    if (kv.Value > 0.001f)
+                    {
+                        fab.DedicatedFwLiveWanGbps[kv.Key] = kv.Value;
+                        if (enc > 0.001f) fab.DedicatedFwLiveEncGbps[kv.Key] = enc;
+                    }
+                }
+            }
+            else if (snap.SatelliteSummary.TieredWan.TotalCardGbps > 0.001f)
+            {
+                fab.TieredWan = snap.SatelliteSummary.TieredWan;
+            }
+
+            fab.FinalizeLiveTrafficPhysics(totalSiteWanGbps, totalSiteEncGbps);
+            return fab;
+        }
+
+        private static float ComputeSnapshotUnitCryptoOverhead(MsrUnitSnapshot un)
+        {
+            if (un?.Slots == null || un.Slots.Count == 0)
+                return un != null && un.Specs.BestFirewallTier > 0 ? MsrHardwareSpecs.GetFirewall(un.Specs.BestFirewallTier).CryptoOverheadMult : 1.40f;
+            float wSum = 0f, bwSum = 0f;
+            for (int i = 0; i < un.Slots.Count; i++)
+            {
+                MsrSlotSnapshot ss = un.Slots[i];
+                if (ss != null && ss.IsOccupied && ss.InstalledKind == MsrComponentKind.FirewallModule && ss.InstalledTier > 0)
+                {
+                    MsrFirewallSpec sp = MsrHardwareSpecs.GetFirewall(ss.InstalledTier);
+                    wSum += sp.CryptoOverheadMult * sp.InspectedGbps;
+                    bwSum += sp.InspectedGbps;
+                }
+            }
+            return bwSum > 0.01f ? (wSum / bwSum) : 1.40f;
         }
 
         private static readonly Dictionary<CableNetwork, int> _snapPowerFeedScratch = new Dictionary<CableNetwork, int>(8);
@@ -1564,6 +1868,16 @@ namespace ModularServerRack.UI
                     h = h * 31 + ((int)gs.Role * 16 + (int)gs.HaPolicy * 8 + (int)gs.DrsMode * 4 + (gs.HasQuorum ? 2 : 0) + (gs.IsSplitQuorumFault ? 1 : 0));
                     h = h * 31 + (gs.HasSingleRackQuorumRisk ? 64 : 0) + gs.PlannedMaintComputeHosts + gs.PlannedMaintStorageCount * 32 + (gs.ClusterColorIndex + 2) * 1024;
                 }
+                for (int i = 0; i < InstalledFirewallAppliances.Count; i++)
+                {
+                    MsrFirewallAppliance app = InstalledFirewallAppliances[i];
+                    if (app == null || app.IsBeingDestroyed) continue;
+                    h = h * 31 + app.ReferenceId.GetHashCode();
+                    h = h * 31 + (app.MgmtNetworkId != null ? StringComparer.Ordinal.GetHashCode(app.MgmtNetworkId) : 0);
+                    h = h * 31 + (app.AccessPin != null ? StringComparer.Ordinal.GetHashCode(app.AccessPin) : 0);
+                    h = h * 31 + ((app.WirelessEnabled ? 8 : 0) | (app.HideNetworkId ? 4 : 0) | (app.IsDedicated ? 2 : 0));
+                    h = h * 31 + app.BoundContractId * 17 + app.AuthEpoch;
+                }
                 for (int i = 0; i < InstalledFirewalls.Count; i++)
                 {
                     MsrFirewallModuleItem fw = InstalledFirewalls[i];
@@ -1574,7 +1888,8 @@ namespace ModularServerRack.UI
                     h = h * 31 + ((fw.WirelessEnabled ? 4 : 0) | (fw.HideNetworkId ? 2 : 0));
                     h = h * 31 + fw.AuthEpoch;
                 }
-                h = h * 31 + (PrimaryFirewall != null ? PrimaryFirewall.ReferenceId.GetHashCode() : 0);
+                IMsrFirewallEndpoint primFp = PrimaryFirewallEndpoint ?? PrimaryFirewall;
+                h = h * 31 + (primFp != null ? primFp.FirewallRefId.GetHashCode() : 0);
                 h = h * 31 + (PrimaryFirewallRackOnline ? 1 : 0);
                 h = h * 31 + (int)SecurityLevel * 16;
                 h = h * 31 + (IsBridgedAirGapBroken ? 8 : 0);
@@ -1686,7 +2001,7 @@ namespace ModularServerRack.UI
                     if (unit is MsrComputeServer) rackCap.ComputeServerCount++;
                     else if (unit is IMsrComputeHostContainer) rackCap.ComputeServerCount += us.LanPortDemand;
                     else if (unit is MsrStorageServer) rackCap.StorageServerCount++;
-                    else if (unit is MsrNetworkChassis) rackCap.NetworkChassisCount++;
+                    else if (unit is MsrNetworkChassis || unit is MsrNetworkApplianceBase) rackCap.NetworkChassisCount++;
 
                     MsrUnitCapacity u = us.Specs;
                     rackCap.CpuCores += u.CpuCores;
@@ -1703,6 +2018,8 @@ namespace ModularServerRack.UI
                     rackCap.FailedDriveCount += u.FailedDriveCount;
                     rackCap.LanMaxServers += u.LanMaxServers;
                     rackCap.LanFabricGbps += u.LanFabricGbps;
+                    rackCap.CoreTrunkPorts += u.CoreTrunkPorts;
+                    rackCap.CoreBackplaneGbps += u.CoreBackplaneGbps;
                     rackCap.WanBandwidthGbps += u.WanBandwidthGbps;
                     rackCap.WanMaxUplinks += u.WanMaxUplinks;
                     if (u.BestWanTier > rackCap.BestWanTier)
@@ -1711,6 +2028,7 @@ namespace ModularServerRack.UI
                         rackCap.BestWanLatencyMs = u.BestWanLatencyMs;
                     }
                     rackCap.FirewallCount += u.FirewallCount;
+                    rackCap.FirewallInspectedGbps += u.FirewallInspectedGbps;
                     rackCap.IdleWatts += u.IdleWatts;
                     rackCap.PeakLoadWatts += u.PeakLoadWatts;
 
@@ -1819,6 +2137,19 @@ namespace ModularServerRack.UI
                 agg.NetworkChassis++;
                 us.TotalSlots = MsrNetworkChassis.ModuleBayCount;
                 CaptureNetworkSlots(net, us, agg, includeDetailedSlots);
+                us.Specs = MsrHardwareSpecs.ComputeUnitCapacity(unit);
+            }
+            else if (unit is MsrNetworkApplianceBase app)
+            {
+                us.Kind = app is MsrAccessSwitch ? MsrUnitKind.AccessSwitch1U
+                        : app is MsrCoreSwitch   ? MsrUnitKind.CoreSwitch2U
+                        : app is MsrWanRouter    ? MsrUnitKind.WanRouter1U
+                        : MsrUnitKind.FirewallAppliance1U;
+                agg.NetworkChassis++;
+                if (app is MsrFirewallAppliance fwApp && !fwApp.IsBeingDestroyed)
+                    agg.InstalledFirewallAppliances.Add(fwApp);
+                us.TotalSlots = app.BayCount;
+                CaptureNetworkApplianceSlots(app, us, agg, includeDetailedSlots);
                 us.Specs = MsrHardwareSpecs.ComputeUnitCapacity(unit);
             }
             else if (unit is MsrBlankingPlate)
@@ -2067,6 +2398,64 @@ namespace ModularServerRack.UI
             }
         }
 
+        private static void CaptureNetworkApplianceSlots(MsrNetworkApplianceBase app, MsrUnitSnapshot us, MsrNetworkSnapshot agg, bool includeDetailedSlots)
+        {
+            if (app.Slots == null) return;
+            int count = Math.Min(app.Slots.Count, app.BayCount);
+            if (!includeDetailedSlots)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    if (app.Slots[i]?.Get() is MsrComponentItem comp && !comp.IsBeingDestroyed)
+                    {
+                        if (comp.Kind == MsrComponentKind.FirewallModule)
+                        {
+                            us.FirewallCount++;
+                            agg.TotalFirewallModules++;
+                        }
+                        else if (comp.Kind == MsrComponentKind.LanModule)
+                        {
+                            us.LanCount++;
+                            agg.TotalLanModules++;
+                        }
+                        else if (comp.Kind == MsrComponentKind.WanModule)
+                        {
+                            us.WanCount++;
+                            agg.TotalWanModules++;
+                        }
+                    }
+                }
+                return;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                var ss = ReadSlot(app.Slots[i], i, GetSlotLabel(_modSlotLabels, "MOD BAY ", i + 1), app.AcceptedComponentKind);
+                us.Slots.Add(ss);
+                if (ss.IsOccupied)
+                {
+                    us.PopulatedSlots++;
+                    if (ss.InstalledKind == MsrComponentKind.LanModule)
+                    {
+                        us.LanCount++;
+                        agg.TotalLanModules++;
+                        RecordTier(agg, ss.InstalledTier);
+                    }
+                    else if (ss.InstalledKind == MsrComponentKind.WanModule)
+                    {
+                        us.WanCount++;
+                        agg.TotalWanModules++;
+                        RecordTier(agg, ss.InstalledTier);
+                    }
+                    else if (ss.InstalledKind == MsrComponentKind.FirewallModule)
+                    {
+                        us.FirewallCount++;
+                        agg.TotalFirewallModules++;
+                        RecordTier(agg, ss.InstalledTier);
+                    }
+                }
+            }
+        }
+
         private static void PopulateUnitArrayFields(MsrUnitSnapshot us, MsrStorageArrayState arr)
         {
             if (us == null || arr == null) return;
@@ -2142,7 +2531,7 @@ namespace ModularServerRack.UI
             if (slot?.Get() is MsrComponentItem comp)
             {
                 ss.InstalledKind = comp.Kind;
-                ss.InstalledTier = comp.Kind == MsrComponentKind.FirewallModule ? 0 : Mathf.Clamp(comp.Tier, 1, 4);
+                ss.InstalledTier = Mathf.Clamp(comp.Tier, 1, 4);
                 ss.InstalledName = ResolveFastDisplayName(comp, comp.PrefabName);
                 ss.FirewallRef = comp as MsrFirewallModuleItem;
                 if (comp.Kind == MsrComponentKind.Drive)

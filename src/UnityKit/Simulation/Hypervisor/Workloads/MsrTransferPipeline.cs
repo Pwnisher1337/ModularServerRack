@@ -193,6 +193,15 @@ namespace ModularServerRack.Simulation
 
                 net.ActiveWanTrafficGBps += rateGBps;
                 net.ActiveLanTrafficGBps += rateGBps;
+                float xferGbps = rateGBps * 8f;
+                bool xferEnc = c.RequiresBlackBoxL2 || c.RequiresPinFirewall;
+                if (c.DedicatedFirewallRefId != 0L)
+                    net.Fabric.RecordDedicatedFirewallTraffic(c.DedicatedFirewallRefId, xferGbps, xferEnc);
+                else
+                {
+                    net.Fabric.TransferSharedWanGbps += xferGbps;
+                    if (xferEnc) net.Fabric.TransferSharedEncryptedGbps += xferGbps;
+                }
                 net.StorageActiveIoByGroup[c.GroupName] = (net.StorageActiveIoByGroup.TryGetValue(c.GroupName, out float curIo) ? curIo : 0f) + rateGBps;
                 bool isWriteXfer = expVm != null || c.Phase == MsrContractPhase.Downloading;
                 MsrStorageVolumeReconciler.AddExtentListLiveReadWriteIo(
@@ -526,6 +535,13 @@ namespace ModularServerRack.Simulation
                 dstBucket.ActiveWanTrafficGBps += rateGBps;
                 dstBucket.ActiveLanTrafficGBps += rateGBps;
                 dstBucket.StorageActiveIoByGroup[dstCluster] = (dstBucket.StorageActiveIoByGroup.TryGetValue(dstCluster, out float curDIo) ? curDIo : 0f) + rateGBps;
+
+                // Multi-Site Tunnel migrations are always encrypted (L1 PIN or L2 Air-Gap) and traverse both sites' Shared Firewalls
+                float tunnelGbps = rateGBps * 8f;
+                srcBucket.Fabric.TransferSharedWanGbps += tunnelGbps;
+                srcBucket.Fabric.TransferSharedEncryptedGbps += tunnelGbps;
+                dstBucket.Fabric.TransferSharedWanGbps += tunnelGbps;
+                dstBucket.Fabric.TransferSharedEncryptedGbps += tunnelGbps;
                 MsrStorageVolumeReconciler.AddExtentListLiveReadWriteIo(c.VolumeExtents, srcBucket, srcCluster, rateGBps, 0f);
                 MsrStorageVolumeReconciler.AddExtentListLiveReadWriteIo(c.MigrationDestExtents, dstBucket, dstCluster, 0f, rateGBps);
                 MsrDiskWearService.RecordExtentListWrittenGb(c.MigrationDestExtents, dstBucket, dstCluster, rateGBps * dt, c.TotalLiveStorageTb * 1024f, dt);
@@ -551,6 +567,23 @@ namespace ModularServerRack.Simulation
                         c.VolumeExtents.Clear();
                     }
                     c.AnchorRackRefId = FindClusterAnchorRackIdInBucket(dstBucket, dstCluster);
+                    if (c.DedicatedFirewallRefId != 0L || c.RequiresDedicatedFirewall)
+                    {
+                        MsrHypervisorEngine.ReleaseDedicatedFirewallForContract(c);
+                        long dstDedFwId = FindIdleDedicatedFirewallInBucket(dstBucket, c.RequiresBlackBoxL2, c.RequiresPinFirewall);
+                        if (dstDedFwId != 0L &&
+                            MsrFirewallEndpoints.FindActive(dstDedFwId) is MsrFirewallAppliance dstFwApp &&
+                            !dstFwApp.IsBeingDestroyed &&
+                            dstFwApp.IsDedicated)
+                        {
+                            dstFwApp.SetDedicatedMode(isDedicated: true, boundContractId: c.ContractId);
+                            c.DedicatedFirewallRefId = dstFwApp.ReferenceId;
+                        }
+                        else
+                        {
+                            c.DedicatedFirewallRefId = 0L;
+                        }
+                    }
                     c.MigratingToGroup = string.Empty;
                     c.MigratingToPool = string.Empty;
                     c.MigratingToScopeId = 0L;
@@ -610,6 +643,30 @@ namespace ModularServerRack.Simulation
                 return hosts[0].Rack.ReferenceId;
             if (bucket.ScopeId > 0L) return bucket.ScopeId;
             return bucket.Racks.Count > 0 ? bucket.Racks[0].ReferenceId : 0L;
+        }
+
+        private static long FindIdleDedicatedFirewallInBucket(MsrNetworkBucket bucket, bool preferHardenedL2, bool preferPin)
+        {
+            if (bucket == null) return 0L;
+            long fallbackAny = 0L;
+            long fallbackPin = 0L;
+            var fws = bucket.Fabric.Firewalls;
+            int cnt = bucket.Fabric.FirewallCount;
+            for (int i = 0; i < cnt; i++)
+            {
+                MsrFirewallNode fn = fws[i];
+                if (!fn.IsDedicated || !fn.IsOperational || fn.BoundContractId > 0 || fn.UnitRefId == 0L)
+                    continue;
+                if (preferHardenedL2 && fn.IsHardenedL2)
+                    return fn.UnitRefId;
+                if (preferPin && fn.HasPin && fallbackPin == 0L)
+                    fallbackPin = fn.UnitRefId;
+                if (!preferHardenedL2 && !preferPin)
+                    return fn.UnitRefId;
+                if (fallbackAny == 0L)
+                    fallbackAny = fn.UnitRefId;
+            }
+            return fallbackPin != 0L ? fallbackPin : fallbackAny;
         }
     }
 }

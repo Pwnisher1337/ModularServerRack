@@ -137,7 +137,8 @@ namespace ModularServerRack.UI
             int selectedVlanId,
             MsrVmAggregateSpec startAgg,
             List<SpecComparisonRow> rowBuffer,
-            string selectedPoolPref = null)
+            string selectedPoolPref = null,
+            long selectedDedicatedFwRefId = 0L)
         {
             if (snap == null || o == null || grp == null) return;
 
@@ -243,9 +244,21 @@ namespace ModularServerRack.UI
             string wanNeed = o.MinWanTier >= 2
                 ? $"{startAgg.WanGbps:F1} Gbps · T{o.MinWanTier}+ (<={MsrHardwareSpecs.GetWan(o.MinWanTier).LatencyMs} ms)"
                 : $"{startAgg.WanGbps:F1} Gbps WAN";
+            string tierCapPart = string.Empty;
+            if (o.MinWanTier >= 2 && snap.LiveEnterpriseFabric != null && snap.LiveEnterpriseFabric.TieredWan.TotalCardGbps > 0.01f)
+            {
+                float tierCap = snap.LiveEnterpriseFabric.TieredWan.GetEffectiveGbpsForMinTier(o.MinWanTier);
+                tierCapPart = $" · T{o.MinWanTier}+ Cap {tierCap:F0}G";
+            }
+            int dispLanUsed = snap.LiveEnterpriseFabric != null && snap.LiveEnterpriseFabric.Access.TotalServerPorts > 0
+                ? snap.LiveEnterpriseFabric.Access.UsedServerPorts
+                : snap.ManagedLanPorts;
+            int dispLanMax = snap.LiveEnterpriseFabric != null && snap.LiveEnterpriseFabric.Access.TotalServerPorts > 0
+                ? snap.LiveEnterpriseFabric.Access.TotalServerPorts
+                : snap.TotalLanMaxServers;
             string wanHave = snap.TotalWanBandwidthGbps > 0.01f
-                ? $"{freeWan:F1} / {snap.TotalWanBandwidthGbps:F1} Gbps free (T{snap.BestWanTier} · {snap.BestWanLatencyMs} ms) · LAN {snap.ManagedLanPorts}/{snap.TotalLanMaxServers}"
-                : $"0 Gbps WAN · LAN {snap.ManagedLanPorts}/{snap.TotalLanMaxServers}";
+                ? $"{freeWan:F1} / {snap.TotalWanBandwidthGbps:F1} Gbps free (T{snap.BestWanTier} · {snap.BestWanLatencyMs} ms{tierCapPart}) · LAN {dispLanUsed}/{dispLanMax}"
+                : $"0 Gbps WAN · LAN {dispLanUsed}/{dispLanMax}";
             rowBuffer.Add(new SpecComparisonRow
             {
                 Metric = "Site WAN & LAN",
@@ -253,13 +266,44 @@ namespace ModularServerRack.UI
                 TargetTelemetry = wanHave
             });
 
-            string secNeed = o.RequiresBlackBoxL2 ? "Hardened L2 (PIN ON + WiFi OFF)"
+            string secNeed = o.RequiresBlackBoxL2 ? "Dedicated 1U FW (L2 PIN+WiFi OFF)"
+                           : o.RequiresDedicatedFirewall ? "Dedicated 1U FW" + (o.RequiresPinFirewall ? " (PIN ON)" : string.Empty)
                            : o.RequiresPinFirewall ? "Firewall PIN ON"
                            : "Standard";
             string vlanNeed = (o.IsDedicatedGroup || o.RequiresBlackBoxL2) ? "Isolated VLAN" : "Any VLAN";
-            string secHave = !snap.HasFirewall ? "No Firewall"
-                           : !snap.PrimaryFirewallRackOnline ? "FW Standby"
-                           : $"PIN {(snap.HasPin ? "ON" : "OFF")} · WiFi {(snap.WirelessEnabled ? "ON" : "OFF")}" + (snap.IsBridgedAirGapBroken ? " (Bridged)" : string.Empty);
+            string secHave;
+            if (o.RequiresDedicatedFirewall && snap.LiveEnterpriseFabric != null && snap.LiveEnterpriseFabric.HasEnterpriseAppliances)
+            {
+                MsrFirewallNode chosenNode = default;
+                bool foundDed = false;
+                if (selectedDedicatedFwRefId != 0L && snap.LiveEnterpriseFabric.TryGetFirewallNode(selectedDedicatedFwRefId, out chosenNode) &&
+                    chosenNode.IsOperational && chosenNode.IsDedicated && chosenNode.BoundContractId <= 0)
+                {
+                    foundDed = true;
+                }
+                else
+                {
+                    for (int f = 0; f < snap.LiveEnterpriseFabric.FirewallCount; f++)
+                    {
+                        MsrFirewallNode cand = snap.LiveEnterpriseFabric.Firewalls[f];
+                        if (cand.IsOperational && cand.IsDedicated && cand.BoundContractId <= 0)
+                        {
+                            chosenNode = cand;
+                            foundDed = true;
+                            break;
+                        }
+                    }
+                }
+                secHave = foundDed
+                    ? $"Ded FW ({chosenNode.InspectedGbps:F0}G · PIN {(chosenNode.HasPin ? "ON" : "OFF")} · WiFi {(chosenNode.WirelessEnabled ? "ON" : "OFF")})"
+                    : "No Idle Dedicated 1U FW";
+            }
+            else
+            {
+                secHave = !snap.HasFirewall ? "No Firewall"
+                        : !snap.PrimaryFirewallRackOnline ? "FW Standby"
+                        : $"PIN {(snap.HasPin ? "ON" : "OFF")} · WiFi {(snap.WirelessEnabled ? "ON" : "OFF")}" + (snap.IsBridgedAirGapBroken ? " (Bridged)" : string.Empty);
+            }
             string vlanHave;
             if (selectedVlanId <= 0)
             {

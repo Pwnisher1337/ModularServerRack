@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading.Tasks;
 using Assets.Scripts;
 using Assets.Scripts.Atmospherics;
 using Assets.Scripts.GridSystem;
@@ -9,6 +11,7 @@ using Assets.Scripts.Sound;
 using ProcMeshKit;
 using UnityEngine;
 using UnityEngine.Audio;
+using Debug = UnityEngine.Debug;
 
 namespace ModularServerRack
 {
@@ -332,6 +335,24 @@ namespace ModularServerRack
             public int Compute;
             public bool ThermalWarn;
         }
+
+        private sealed class SynthPcmBundle
+        {
+            public int SampleRate;
+            public long SynthElapsedMs;
+            public float[][] BaseHum;
+            public float[][] LoadAirflow;
+            public float[] RoomAmbience;
+            public float[] RoomLoadAirflow;
+            public float[][] PowerOn;
+            public float[] LocatePing;
+            public float[][] FanStep;
+            public float[][] ChassisTick;
+            public float[] ThermalChirp;
+        }
+
+        private static readonly object PrewarmLock = new object();
+        private static Task<SynthPcmBundle> _prewarmTask;
 
         private static bool _initialized;
         private static GameObject _audioRoot;
@@ -1547,31 +1568,137 @@ namespace ModularServerRack
         // Setup
         // ---------------------------------------------------------------------------------------------------
 
+        /// <summary>
+        /// Kicks off pure-C# procedural DSP synthesis on a single background thread during plugin Awake(),
+        /// running concurrently with Stationeers' own startup so all 26 PCM clips are already computed
+        /// before the first rack loads in a world (leaving only fast AudioClip.SetData uploads on main thread).
+        /// </summary>
+        public static void PrewarmAudioAsync()
+        {
+            if (_initialized || Application.isBatchMode || MsrConfig.RackAudioVolume <= 0.001f)
+                return;
+
+            lock (PrewarmLock)
+            {
+                if (_prewarmTask != null || _initialized)
+                    return;
+                _prewarmTask = Task.Run(SynthesizeAllPcmBuffers);
+            }
+        }
+
+        private static SynthPcmBundle SynthesizeAllPcmBuffers()
+        {
+            var sw = Stopwatch.StartNew();
+            int sr = RackAudioSynth.DefaultSampleRate;
+            float[] baseLengths = { 4.30f, 4.70f, 5.10f, 5.30f, 4.60f, 4.90f, 5.20f, 4.40f };
+
+            var baseHum = new float[ClipVariantCount][];
+            var loadAirflow = new float[ClipVariantCount][];
+            for (int v = 0; v < ClipVariantCount; v++)
+            {
+                float len = baseLengths[v % baseLengths.Length];
+                baseHum[v] = RackAudioSynth.GenerateRackBaseHum(sr, len, v);
+                loadAirflow[v] = RackAudioSynth.GenerateRackLoadAirflow(sr, len + 0.37f, v);
+            }
+
+            float[] roomAmbience = RackAudioSynth.GenerateRoomAmbienceBedStereo(sr, 6.7f);
+            float[] roomLoadAirflow = RackAudioSynth.GenerateRoomLoadWashStereo(sr, 8.3f);
+
+            var powerOn = new float[ClipsPowerOn.Length][];
+            for (int i = 0; i < powerOn.Length; i++)
+                powerOn[i] = RackAudioSynth.GenerateRackPowerOn(sr, i);
+
+            float[] locatePing = RackAudioSynth.GenerateLocatePing(sr);
+
+            var fanStep = new float[ClipsFanStep.Length][];
+            for (int i = 0; i < fanStep.Length; i++)
+                fanStep[i] = RackAudioSynth.GenerateFanStepSwell(sr, i);
+
+            var chassisTick = new float[ClipsChassisTick.Length][];
+            for (int i = 0; i < chassisTick.Length; i++)
+                chassisTick[i] = RackAudioSynth.GenerateChassisMicroTick(sr, i);
+
+            float[] thermalChirp = RackAudioSynth.GenerateThermalWarningChirp(sr);
+
+            sw.Stop();
+            return new SynthPcmBundle
+            {
+                SampleRate = sr,
+                SynthElapsedMs = sw.ElapsedMilliseconds,
+                BaseHum = baseHum,
+                LoadAirflow = loadAirflow,
+                RoomAmbience = roomAmbience,
+                RoomLoadAirflow = roomLoadAirflow,
+                PowerOn = powerOn,
+                LocatePing = locatePing,
+                FanStep = fanStep,
+                ChassisTick = chassisTick,
+                ThermalChirp = thermalChirp
+            };
+        }
+
         private static void EnsureInitialized()
         {
             if (_initialized) return;
 
             try
             {
-                int sr = RackAudioSynth.DefaultSampleRate;
-                float[] baseLengths = { 4.30f, 4.70f, 5.10f, 5.30f, 4.60f, 4.90f, 5.20f, 4.40f };
+                Task<SynthPcmBundle> bgTask;
+                lock (PrewarmLock)
+                {
+                    bgTask = _prewarmTask;
+                    _prewarmTask = null;
+                }
+
+                long waitMs = 0;
+                bool usedBg = false;
+                SynthPcmBundle bundle = null;
+                if (bgTask != null)
+                {
+                    var swWait = Stopwatch.StartNew();
+                    try
+                    {
+                        bundle = bgTask.GetAwaiter().GetResult();
+                        usedBg = bundle != null;
+                    }
+                    catch (Exception bgEx)
+                    {
+                        Debug.LogWarning($"[ModularServerRack] Background rack audio prewarm failed, falling back to sync synth: {bgEx.Message}");
+                    }
+                    swWait.Stop();
+                    waitMs = swWait.ElapsedMilliseconds;
+                }
+
+                if (bundle == null)
+                {
+                    var swSync = Stopwatch.StartNew();
+                    bundle = SynthesizeAllPcmBuffers();
+                    swSync.Stop();
+                    waitMs = swSync.ElapsedMilliseconds;
+                }
+
+                var swUpload = Stopwatch.StartNew();
+                int sr = bundle.SampleRate;
                 for (int v = 0; v < ClipVariantCount; v++)
                 {
-                    float len = baseLengths[v % baseLengths.Length];
-                    ClipsBaseHum[v] = BuildClip($"Msr_RackBaseHum_v{v}", RackAudioSynth.GenerateRackBaseHum(sr, len, v), sr);
-                    ClipsLoadAirflow[v] = BuildClip($"Msr_RackLoadAirflow_v{v}", RackAudioSynth.GenerateRackLoadAirflow(sr, len + 0.37f, v), sr);
+                    ClipsBaseHum[v] = BuildClip($"Msr_RackBaseHum_v{v}", bundle.BaseHum[v], sr);
+                    ClipsLoadAirflow[v] = BuildClip($"Msr_RackLoadAirflow_v{v}", bundle.LoadAirflow[v], sr);
                 }
-                _clipRoomAmbience = BuildClip("Msr_RoomAmbienceBedStereo", RackAudioSynth.GenerateRoomAmbienceBedStereo(sr, 6.7f), sr, channels: 2);
-                _clipRoomLoadAirflow = BuildClip("Msr_RoomLoadWashStereo", RackAudioSynth.GenerateRoomLoadWashStereo(sr, 8.3f), sr, channels: 2);
+                _clipRoomAmbience = BuildClip("Msr_RoomAmbienceBedStereo", bundle.RoomAmbience, sr, channels: 2);
+                _clipRoomLoadAirflow = BuildClip("Msr_RoomLoadWashStereo", bundle.RoomLoadAirflow, sr, channels: 2);
                 for (int i = 0; i < ClipsPowerOn.Length; i++)
-                    ClipsPowerOn[i] = BuildClip($"Msr_RackPowerOn_v{i}", RackAudioSynth.GenerateRackPowerOn(sr, i), sr);
-                _clipLocatePing = BuildClip("Msr_RackLocatePing", RackAudioSynth.GenerateLocatePing(sr), sr);
+                    ClipsPowerOn[i] = BuildClip($"Msr_RackPowerOn_v{i}", bundle.PowerOn[i], sr);
+                _clipLocatePing = BuildClip("Msr_RackLocatePing", bundle.LocatePing, sr);
 
                 for (int i = 0; i < ClipsFanStep.Length; i++)
-                    ClipsFanStep[i] = BuildClip($"Msr_FanStep_v{i}", RackAudioSynth.GenerateFanStepSwell(sr, i), sr);
+                    ClipsFanStep[i] = BuildClip($"Msr_FanStep_v{i}", bundle.FanStep[i], sr);
                 for (int i = 0; i < ClipsChassisTick.Length; i++)
-                    ClipsChassisTick[i] = BuildClip($"Msr_ChassisTick_v{i}", RackAudioSynth.GenerateChassisMicroTick(sr, i), sr);
-                _clipThermalChirp = BuildClip("Msr_ThermalChirp", RackAudioSynth.GenerateThermalWarningChirp(sr), sr);
+                    ClipsChassisTick[i] = BuildClip($"Msr_ChassisTick_v{i}", bundle.ChassisTick[i], sr);
+                _clipThermalChirp = BuildClip("Msr_ThermalChirp", bundle.ThermalChirp, sr);
+                swUpload.Stop();
+
+                long synthMs = bundle.SynthElapsedMs;
+                bundle = null; // Release temporary PCM float[] buffers immediately for GC
 
                 // Gradual, readable 18 m curve (also evaluated CPU-side by the loudness compressor)
                 _voiceRolloff = new AnimationCurve(
@@ -1685,6 +1812,8 @@ namespace ModularServerRack
                 _detailOneShotLowPass.lowpassResonanceQ = 0.85f;
 
                 _initialized = true;
+                Debug.Log($"[ModularServerRack] Procedural rack audio ready: clipUpload={swUpload.ElapsedMilliseconds} ms " +
+                          $"({(usedBg ? "bgSynth" : "syncSynth")}={synthMs} ms, mainThreadWait={waitMs} ms).");
             }
             catch (Exception ex)
             {
@@ -1864,7 +1993,7 @@ namespace ModularServerRack
                             if (seated > 0) compute += (seated + 1) / 2;
                         }
                         else if (u is MsrStorageServer) storage++;
-                        else if (u is MsrNetworkChassis) net++;
+                        else if (u is MsrNetworkChassis || u is MsrNetworkApplianceBase) net++;
                     }
                 }
                 info.ComputeCount = compute;

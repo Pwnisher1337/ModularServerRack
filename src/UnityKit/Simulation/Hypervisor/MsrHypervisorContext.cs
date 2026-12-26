@@ -68,6 +68,35 @@ namespace ModularServerRack.Simulation
         public static Dictionary<string, float> PrevTickRdIoByGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         public static Dictionary<string, float> CurrTickRdIoByGroup = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
 
+        // Client-side synced live enterprise network fabric traffic telemetry (FTEL|/FUTL|/FDTL|) keyed by ScopeId
+        public sealed class MsrSyncedFabricTelemetry
+        {
+            public float CrossSwitchLanGbps;
+            public float NorthSouthSharedWanGbps;
+            public float NorthSouthSharedEncryptedGbps;
+            public float TransferSharedWanGbps;
+            public float TransferSharedEncryptedGbps;
+            public float TotalSiteWanTrafficGbps;
+            public MsrTieredWanResult TieredWan;
+            public readonly Dictionary<long, float> AccessUplinkTrafficBySwitchId = new Dictionary<long, float>(8);
+            public readonly Dictionary<long, float> DedicatedFwWanByRefId = new Dictionary<long, float>(4);
+            public readonly Dictionary<long, float> DedicatedFwEncByRefId = new Dictionary<long, float>(4);
+        }
+
+        public static readonly Dictionary<long, MsrSyncedFabricTelemetry> SyncedFabricTelemetryByScopeId =
+            new Dictionary<long, MsrSyncedFabricTelemetry>();
+
+        public static MsrSyncedFabricTelemetry GetOrCreateSyncedFabricTelemetry(long scopeId)
+        {
+            if (scopeId <= 0L) return null;
+            if (!SyncedFabricTelemetryByScopeId.TryGetValue(scopeId, out MsrSyncedFabricTelemetry tel))
+            {
+                tel = new MsrSyncedFabricTelemetry();
+                SyncedFabricTelemetryByScopeId[scopeId] = tel;
+            }
+            return tel;
+        }
+
         // Live per-unit & per-host telemetry for Console inspection & Rack LoadFactor / IC10 calculation
         public static readonly Dictionary<long, float> UnitLoadByRefId = new Dictionary<long, float>();
         public static readonly Dictionary<long, float> HostLiveCpuMhzByRefId = new Dictionary<long, float>();
@@ -248,6 +277,7 @@ namespace ModularServerRack.Simulation
             HostGpuDelayMsByRefId.Clear();
             HostedLiveCustVmsByRefId.Clear();
             GroupSanIoDelayMsByKey.Clear();
+            SyncedFabricTelemetryByScopeId.Clear();
             StorageServerLoadByRefId.Clear();
             StorageServerByRefId.Clear();
             ReturnPooledTickLists();
@@ -390,6 +420,7 @@ namespace ModularServerRack.Simulation
             HostGpuDelayMsByRefId.Clear();
             HostedLiveCustVmsByRefId.Clear();
             GroupSanIoDelayMsByKey.Clear();
+            SyncedFabricTelemetryByScopeId.Clear();
             StorageServerLoadByRefId.Clear();
             StorageServerByRefId.Clear();
             ReturnPooledTickLists();
@@ -1051,6 +1082,10 @@ namespace ModularServerRack.Simulation
                     dst.UpsertVlan(sv.VlanId, sv.Name, sv.RoutingMode, sv.TenancyMode, sv.WanQosCapPct);
             }
             dst.AppendRackOrder(src.RackOrder);
+            dst.MergeAccessTopologyPrefsFrom(src);
+            dst.AppendIgnoredSatelliteDishes(src.IgnoredSatelliteDishRefIds);
+            if (src.AlmanacExpiresAtCalendarSec > dst.AlmanacExpiresAtCalendarSec)
+                dst.AlmanacExpiresAtCalendarSec = src.AlmanacExpiresAtCalendarSec;
         }
 
         internal static void MergeClusterConfigsStrict(MsrVeClusterConfig dst, MsrVeClusterConfig src)

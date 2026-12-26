@@ -784,6 +784,11 @@ namespace ModularServerRack.UiPreview
                 },
                 new CaptureShot
                 {
+                    FileName = "05d_MsrVe_CoreAndAccess.png",
+                    Configure = (c, s) => c.OpenSiteNetwork(s.PrimarySnapshot.ScopeId, MsrSiteNetworkSubTab.CoreAndAccess)
+                },
+                new CaptureShot
+                {
                     FileName = "05c_MsrVe_Tunnels.png",
                     Configure = (c, s) => c.OpenSiteNetwork(s.PrimarySnapshot.ScopeId, MsrSiteNetworkSubTab.MultiSiteTunnels)
                 },
@@ -858,6 +863,29 @@ namespace ModularServerRack.UiPreview
                             }
                             c.ContractDeployPopup.OpenSeeded(pick, s.PrimarySnapshot.ScopeId, pickCluster, 1);
                         }
+                    }
+                },
+                new CaptureShot
+                {
+                    FileName = "10e_Contracts_DeployDedicatedFw.png",
+                    Configure = (c, s) =>
+                    {
+                        c.OpenContracts(MsrContractsSubTab.Offers);
+                        MsrHypervisorEngine.EnsureOffersPopulated();
+                        var offers = MsrHypervisorEngine.AvailableOffers;
+                        MsrContractOffer vip = null;
+                        for (int i = 0; i < offers.Count; i++)
+                        {
+                            if (offers[i] != null && offers[i].RequiresDedicatedFirewall) { vip = offers[i]; break; }
+                        }
+                        if (vip == null && offers.Count > 0)
+                        {
+                            vip = offers[0];
+                            vip.RequiresBlackBoxL2 = true;
+                            vip.RequiresPinFirewall = true;
+                        }
+                        if (vip != null)
+                            c.ContractDeployPopup.OpenSeeded(vip, s.PrimarySnapshot.ScopeId, firstCluster, 100);
                     }
                 },
                 new CaptureShot

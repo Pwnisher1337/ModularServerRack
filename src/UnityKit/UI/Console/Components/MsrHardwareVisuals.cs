@@ -241,10 +241,29 @@ namespace ModularServerRack.UI
                     case MsrComponentKind.Ram:   acceptHint = "Empty Bay · Accepts ECC RAM DIMM (T1–T4) on Workbench"; break;
                     case MsrComponentKind.Gpu:   acceptHint = "Empty Bay · Accepts Compute GPU (T1–T4) on Workbench"; break;
                     case MsrComponentKind.Drive: acceptHint = "Empty Bay · Accepts Hot-Swap Enterprise SSD (T1–T4)"; break;
+                    case MsrComponentKind.LanModule:
+                        acceptHint = unitKind == MsrUnitKind.CoreSwitch2U
+                            ? "Empty Bay · Accepts Hot-Swap LAN Switch Module (T1–T4, Core Spine Trunk Mode)"
+                            : "Empty Bay · Accepts Hot-Swap LAN Switch Module (T1–T4)";
+                        break;
+                    case MsrComponentKind.WanModule:
+                        acceptHint = "Empty Bay · Accepts Hot-Swap WAN Uplink Module (T1–T4)";
+                        break;
+                    case MsrComponentKind.FirewallModule:
+                        acceptHint = "Empty Bay · Accepts Hot-Swap Firewall & Crypto Module (T1–T4)";
+                        break;
                     default:
                         acceptHint = unitKind == MsrUnitKind.Network1U
                             ? "Empty Bay · Accepts Hot-Swap LAN Switch, WAN Uplink, or Firewall Module"
-                            : "Empty hardware socket";
+                            : unitKind == MsrUnitKind.AccessSwitch1U
+                                ? "Empty Bay · Accepts Hot-Swap LAN Switch Module (T1–T4)"
+                                : unitKind == MsrUnitKind.CoreSwitch2U
+                                    ? "Empty Bay · Accepts Hot-Swap LAN Switch Module (T1–T4, Core Spine Mode)"
+                                    : unitKind == MsrUnitKind.WanRouter1U
+                                        ? "Empty Bay · Accepts Hot-Swap WAN Uplink Module (T1–T4)"
+                                        : unitKind == MsrUnitKind.FirewallAppliance1U
+                                            ? "Empty Bay · Accepts Hot-Swap Firewall & Crypto Module (T1–T4)"
+                                            : "Empty hardware socket";
                         break;
                 }
                 MsrImGuiWidgets.SetHoverHint(acceptHint, MsrHintTone.Info, ss.SlotLabel);
@@ -253,7 +272,7 @@ namespace ModularServerRack.UI
 
         /// <summary>
         /// Renders a compact, consistent form-factor pill badge (<c>1U</c>, <c>2U</c>, <c>S1</c>,
-        /// <c>G1</c>, <c>H2</c>, <c>4U</c>, <c>SAN</c>, <c>NET</c>) for any rack unit or blade.
+        /// <c>G1</c>, <c>H2</c>, <c>4U</c>, <c>SAN</c>, <c>NET</c>, <c>ACC</c>, <c>CORE</c>, <c>WAN</c>, <c>FW</c>) for any rack unit or blade.
         /// </summary>
         public static void DrawUnitKindBadge(MsrUnitSnapshot u)
         {
@@ -280,6 +299,21 @@ namespace ModularServerRack.UI
                     break;
                 case MsrUnitKind.Network1U:
                     MsrImGuiWidgets.Badge("NET", MsrImGuiStyle.UnitNetwork);
+                    break;
+                case MsrUnitKind.AccessSwitch1U:
+                    MsrImGuiWidgets.Badge("ACC", MsrImGuiStyle.UnitNetwork);
+                    break;
+                case MsrUnitKind.CoreSwitch2U:
+                    MsrImGuiWidgets.Badge("CORE", MsrImGuiStyle.UnitNetwork);
+                    break;
+                case MsrUnitKind.WanRouter1U:
+                    MsrImGuiWidgets.Badge("WAN", MsrImGuiStyle.AccentCyan);
+                    break;
+                case MsrUnitKind.FirewallAppliance1U:
+                    MsrImGuiWidgets.Badge("FW", MsrImGuiStyle.StatusErr);
+                    break;
+                case MsrUnitKind.Blanking1U:
+                    MsrImGuiWidgets.Badge("BLK", MsrImGuiStyle.UnitBlank);
                     break;
                 default:
                     MsrImGuiWidgets.Badge("2U", MsrImGuiStyle.UnitCompute);

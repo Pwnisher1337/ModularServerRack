@@ -109,7 +109,7 @@ namespace ModularServerRack.Simulation
         public float AzimuthDeg;    // World compass azimuth [0..360): 0 = +Z North, 90 = +X East
         public float ElevationDeg;  // Degrees above/below horizon [-90..+90]
         public float ZenithDeg;     // Stationeers Vertical [0..180]: 0 = zenith, 90 = horizon, >90 = below planet
-        public float DirX;          // Unity sky unit vector (+X = East, +Y = Up, +Z = North)
+        public float DirX;          // Stationeers world sky unit vector (-X = East, +Y = Up, -Z = North)
         public float DirY;
         public float DirZ;
     }
@@ -156,6 +156,7 @@ namespace ModularServerRack.Simulation
         public float EffectiveWanBandwidthGbps;
         public int EffectiveWanTier;
         public int EffectiveWanLatencyMs;
+        public MsrTieredWanResult TieredWan;
         public string StatusNote;
     }
 
@@ -966,28 +967,30 @@ namespace ModularServerRack.Simulation
                 AzimuthDeg = azDeg,
                 ElevationDeg = elDeg,
                 ZenithDeg = zenithDeg,
-                DirX = (float)de,
+                DirX = (float)(-de),
                 DirY = (float)du,
-                DirZ = (float)dn
+                DirZ = (float)(-dn)
             };
         }
 
         /// <summary>
-        /// Converts world compass azimuth (0 = +Z North, 90 = +X East) and elevation above horizon [-90..90]
-        /// into a normalized Unity-convention 3D sky unit vector.
+        /// Converts Stationeers HUD compass azimuth (0 = -Z North, 90 = -X East, 180 = +Z South, 270 = +X West)
+        /// and elevation above horizon [-90..90] into a normalized Stationeers world 3D sky unit vector.
+        /// Matches PlayerStateWindow compass ((eulerAngles.y + 180) % 360) and OrbitalSimulation.GetSceneRotation().
         /// </summary>
         public static void SkyAnglesToDirection(float azDeg, float elDeg, out float x, out float y, out float z)
         {
             double azRad = azDeg * DegToRad;
             double elRad = elDeg * DegToRad;
             double cosEl = Math.Cos(elRad);
-            x = (float)(cosEl * Math.Sin(azRad));
+            x = (float)(-cosEl * Math.Sin(azRad));
             y = (float)Math.Sin(elRad);
-            z = (float)(cosEl * Math.Cos(azRad));
+            z = (float)(-cosEl * Math.Cos(azRad));
         }
 
         /// <summary>
-        /// Converts a normalized 3D world direction into world compass azimuth [0..360), elevation [-90..90],
+        /// Converts a normalized Stationeers 3D world direction into HUD compass azimuth [0..360)
+        /// (0 = -Z North, 90 = -X East, 180 = +Z South, 270 = +X West), elevation [-90..90],
         /// and Stationeers zenith Vertical [0..180] (0 = straight up, 90 = horizon, >90 = below horizon).
         /// </summary>
         public static void DirectionToSkyAngles(float x, float y, float z, out float azDeg, out float elDeg, out float zenithDeg)
@@ -1005,7 +1008,7 @@ namespace ModularServerRack.Simulation
             float nz = z / len;
             elDeg = (float)(Math.Asin(ny) * RadToDeg);
             zenithDeg = Clamp(90f - elDeg, 0f, 180f);
-            azDeg = Wrap360((float)(Math.Atan2(nx, nz) * RadToDeg));
+            azDeg = Wrap360((float)(Math.Atan2(-nx, -nz) * RadToDeg));
         }
 
         /// <summary>
@@ -1292,8 +1295,8 @@ namespace ModularServerRack.Simulation
         }
 
         /// <summary>
-        /// Combines all evaluated site dishes with installed 1U WAN Uplink cards according to <paramref name="mode"/>.
-        /// Pure C#, zero allocations.
+        /// Backwards-compatible wrapper that maps a single aggregated WAN card pool onto its highest tier.
+        /// Prefer the per-tier overload for Phase 2 multi-tier WAN Edge Routers.
         /// </summary>
         public static MsrSiteSatelliteSummary AggregateSiteWanWithDishes(
             MsrSatelliteDishMode mode,
@@ -1306,6 +1309,41 @@ namespace ModularServerRack.Simulation
             MsrSatelliteDishEval[] dishEvals,
             int dishCount)
         {
+            float c1 = bestWanCardTier == 1 ? rawWanCardGbps : 0f;
+            float c2 = bestWanCardTier == 2 ? rawWanCardGbps : 0f;
+            float c3 = bestWanCardTier == 3 ? rawWanCardGbps : 0f;
+            float c4 = bestWanCardTier >= 4 ? rawWanCardGbps : 0f;
+            return AggregateSiteWanWithDishes(
+                mode, c1, c2, c3, c4,
+                hasExistingActiveContracts, siteEverHadClaimedDish,
+                envPropagation01, isStormActive, dishEvals, dishCount);
+        }
+
+        /// <summary>
+        /// Combines all evaluated site dishes with per-tier (T1..T4) installed WAN Uplink cards according to
+        /// <paramref name="mode"/>. Prevents low-tier WAN cards from padding high-tier latency while still
+        /// letting high-tier WAN cards gracefully fall back to lower-tier locked dishes. Pure C#, zero allocations.
+        /// </summary>
+        public static MsrSiteSatelliteSummary AggregateSiteWanWithDishes(
+            MsrSatelliteDishMode mode,
+            float wanCardT1Gbps,
+            float wanCardT2Gbps,
+            float wanCardT3Gbps,
+            float wanCardT4Gbps,
+            bool hasExistingActiveContracts,
+            bool siteEverHadClaimedDish,
+            float envPropagation01,
+            bool isStormActive,
+            MsrSatelliteDishEval[] dishEvals,
+            int dishCount)
+        {
+            float rawWanCardGbps = Math.Max(0f, wanCardT1Gbps) + Math.Max(0f, wanCardT2Gbps) +
+                                   Math.Max(0f, wanCardT3Gbps) + Math.Max(0f, wanCardT4Gbps);
+            int bestWanCardTier = wanCardT4Gbps > 0.01f ? 4
+                                : wanCardT3Gbps > 0.01f ? 3
+                                : wanCardT2Gbps > 0.01f ? 2
+                                : wanCardT1Gbps > 0.01f ? 1 : 0;
+
             var sum = new MsrSiteSatelliteSummary
             {
                 TotalDishes = dishCount,
@@ -1316,6 +1354,7 @@ namespace ModularServerRack.Simulation
             float sigWeighted = 0f;
             float jitterWeighted = 0f;
             float lockedBwWeight = 0f;
+            float dishT1 = 0f, dishT2 = 0f, dishT3 = 0f, dishT4 = 0f;
 
             for (int i = 0; i < dishCount; i++)
             {
@@ -1343,6 +1382,11 @@ namespace ModularServerRack.Simulation
                         sum.DegradedOrWeakDishes++;
 
                     sum.TotalEffectiveDishGbps += d.EffectiveBandwidthGbps;
+                    if (d.EffectiveTier >= 4) dishT4 += d.EffectiveBandwidthGbps;
+                    else if (d.EffectiveTier == 3) dishT3 += d.EffectiveBandwidthGbps;
+                    else if (d.EffectiveTier == 2) dishT2 += d.EffectiveBandwidthGbps;
+                    else if (d.EffectiveTier == 1) dishT1 += d.EffectiveBandwidthGbps;
+
                     if (d.EffectiveTier > sum.BestDishTier)
                         sum.BestDishTier = d.EffectiveTier;
                     if (d.LockedRelay == MsrSatelliteRelayId.IgsoOptic ||
@@ -1367,8 +1411,11 @@ namespace ModularServerRack.Simulation
             int rawLat = GetNominalTierLatencyMs(bestWanCardTier);
             if (mode == MsrSatelliteDishMode.Off || mode == MsrSatelliteDishMode.MonitorOnly)
             {
-                sum.EffectiveWanBandwidthGbps = rawWanCardGbps;
-                sum.EffectiveWanTier = bestWanCardTier;
+                sum.TieredWan = MsrNetworkFabricMath.ComputeTieredWanCapacity(
+                    wanCardT1Gbps, wanCardT2Gbps, wanCardT3Gbps, wanCardT4Gbps,
+                    dishT1, dishT2, dishT3, dishT4, enforceDishes: false);
+                sum.EffectiveWanBandwidthGbps = sum.TieredWan.TotalEffectiveGbps;
+                sum.EffectiveWanTier = sum.TieredWan.BestEffectiveTier;
                 sum.EffectiveWanLatencyMs = rawLat;
                 if (rawWanCardGbps <= 0.01f)
                     sum.StatusNote = "No online WAN Uplink";
@@ -1382,8 +1429,11 @@ namespace ModularServerRack.Simulation
             if (sum.ClaimedDishes == 0 && hasExistingActiveContracts && !siteEverHadClaimedDish)
             {
                 sum.IsLegacyNoDishGrace = true;
-                sum.EffectiveWanBandwidthGbps = rawWanCardGbps;
-                sum.EffectiveWanTier = bestWanCardTier;
+                sum.TieredWan = MsrNetworkFabricMath.ComputeTieredWanCapacity(
+                    wanCardT1Gbps, wanCardT2Gbps, wanCardT3Gbps, wanCardT4Gbps,
+                    dishT1, dishT2, dishT3, dishT4, enforceDishes: false);
+                sum.EffectiveWanBandwidthGbps = sum.TieredWan.TotalEffectiveGbps;
+                sum.EffectiveWanTier = sum.TieredWan.BestEffectiveTier;
                 sum.EffectiveWanLatencyMs = rawLat;
                 sum.StatusNote = rawWanCardGbps > 0.01f
                     ? "LEGACY GRACE: Wire an outdoor Satellite Dish (active contracts preserved)"
@@ -1393,6 +1443,7 @@ namespace ModularServerRack.Simulation
 
             if (rawWanCardGbps <= 0.01f)
             {
+                sum.TieredWan = default;
                 sum.EffectiveWanBandwidthGbps = 0f;
                 sum.EffectiveWanTier = 0;
                 sum.EffectiveWanLatencyMs = 0;
@@ -1402,6 +1453,9 @@ namespace ModularServerRack.Simulation
 
             if (sum.ClaimedDishes == 0)
             {
+                sum.TieredWan = MsrNetworkFabricMath.ComputeTieredWanCapacity(
+                    wanCardT1Gbps, wanCardT2Gbps, wanCardT3Gbps, wanCardT4Gbps,
+                    0f, 0f, 0f, 0f, enforceDishes: true);
                 sum.EffectiveWanBandwidthGbps = 0f;
                 sum.EffectiveWanTier = 0;
                 sum.EffectiveWanLatencyMs = 0;
@@ -1411,6 +1465,9 @@ namespace ModularServerRack.Simulation
 
             if (sum.LockedDishes == 0)
             {
+                sum.TieredWan = MsrNetworkFabricMath.ComputeTieredWanCapacity(
+                    wanCardT1Gbps, wanCardT2Gbps, wanCardT3Gbps, wanCardT4Gbps,
+                    0f, 0f, 0f, 0f, enforceDishes: true);
                 sum.EffectiveWanBandwidthGbps = 0f;
                 sum.EffectiveWanTier = 0;
                 sum.EffectiveWanLatencyMs = 0;
@@ -1422,8 +1479,11 @@ namespace ModularServerRack.Simulation
                 return sum;
             }
 
-            sum.EffectiveWanBandwidthGbps = Math.Min(rawWanCardGbps, sum.TotalEffectiveDishGbps);
-            sum.EffectiveWanTier = Math.Min(bestWanCardTier, sum.BestDishTier);
+            sum.TieredWan = MsrNetworkFabricMath.ComputeTieredWanCapacity(
+                wanCardT1Gbps, wanCardT2Gbps, wanCardT3Gbps, wanCardT4Gbps,
+                dishT1, dishT2, dishT3, dishT4, enforceDishes: true);
+            sum.EffectiveWanBandwidthGbps = sum.TieredWan.TotalEffectiveGbps;
+            sum.EffectiveWanTier = sum.TieredWan.BestEffectiveTier;
             int effBaseLat = GetNominalTierLatencyMs(sum.EffectiveWanTier);
             sum.EffectiveWanLatencyMs = effBaseLat + (int)Math.Round(sum.AverageRfJitterMs);
 

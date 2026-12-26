@@ -297,6 +297,7 @@ namespace ModularServerRack.UI
         private static readonly List<IncidentEntry> _incidentsScratch = new List<IncidentEntry>(10);
         private static readonly List<MsrRackSnapshot> _sortedRacksScratch = new List<MsrRackSnapshot>(64);
         private static readonly List<MsrActiveContract> _sortedContractsScratch = new List<MsrActiveContract>(32);
+        private static readonly List<MsrLinkedSiteSnapshot> _linkedSitesScratch = new List<MsrLinkedSiteSnapshot>(8);
         private static readonly List<MsrGroupSnapshot> _sortedGroupsScratch = new List<MsrGroupSnapshot>(16);
 
         private readonly MsrWallboardMode _mode;
@@ -1214,39 +1215,17 @@ namespace ModularServerRack.UI
                 }
             }
 
-            // Up tunnels for this site's Primary Firewall (zero-alloc via last sim tick buckets)
-            if (snap.PrimaryFirewall != null)
+            // Up tunnels for this site's Shared Firewall(s) — supports Enterprise 1U Firewall Appliance, HA failover, and MP clients
+            IMsrFirewallEndpoint localWallboardFw = snap.PrimaryFirewallEndpoint ?? snap.PrimaryFirewall;
+            if (localWallboardFw != null && MsrHypervisorContext.SiteTunnels.Count > 0)
             {
-                long localFwId = snap.PrimaryFirewall.ReferenceId;
-                var tunnels = MsrHypervisorContext.SiteTunnels;
-                var buckets = MsrHypervisorNetworkTopology.LastBuckets;
-                if (tunnels.Count > 0 && buckets != null && buckets.Count > 0)
+                MsrSiteTunnelService.CaptureLinkedSites(snap, _linkedSitesScratch);
+                for (int i = 0; i < _linkedSitesScratch.Count; i++)
                 {
-                    for (int i = 0; i < tunnels.Count; i++)
-                    {
-                        MsrSiteTunnelRecord rec = tunnels[i];
-                        if (rec == null || !rec.Involves(localFwId)) continue;
-                        long peerFwId = rec.GetPeerRefId(localFwId);
-                        MsrNetworkBucket peerBucket = null;
-                        for (int b = 0; b < buckets.Count; b++)
-                        {
-                            MsrNetworkBucket cand = buckets[b];
-                            if (cand != null && cand.PrimaryFirewall != null && cand.PrimaryFirewall.ReferenceId == peerFwId)
-                            {
-                                peerBucket = cand;
-                                break;
-                            }
-                        }
-                        if (peerBucket == null) continue;
-                        MsrSiteTunnelService.EvaluateTunnel(
-                            rec,
-                            snap.PrimaryFirewall, snap.PrimaryFirewallRackOnline, snap.SecurityLevel, snap.IsBridgedAirGapBroken, snap.TotalWanBandwidthGbps,
-                            peerBucket.PrimaryFirewall, peerBucket.PrimaryFirewallOnline, peerBucket.SecurityLevel, peerBucket.IsBridgedAirGapBroken, peerBucket.TotalWanBandwidthGbps,
-                            out MsrTunnelStatus st, out _);
-                        if (MsrSiteTunnelService.IsTunnelUp(st))
-                            m.OnlineUpTunnels++;
-                    }
+                    if (_linkedSitesScratch[i] != null && _linkedSitesScratch[i].IsUp)
+                        m.OnlineUpTunnels++;
                 }
+                _linkedSitesScratch.Clear();
             }
 
             // Research summary
