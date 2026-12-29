@@ -117,10 +117,13 @@ namespace ModularServerRack.Simulation
         private static readonly HashSet<CableNetwork> _scannedNetsScratch = new HashSet<CableNetwork>();
         private static MsrSatelliteDishEval[] _evalScratch = new MsrSatelliteDishEval[16];
 
-        // Lightweight procedural night-sky beacons (up to 12 unlit star-glint quads, zero shadows, zero colliders)
-        private static readonly int PropTintColor = Shader.PropertyToID("_TintColor");
-        private static readonly int PropColor = Shader.PropertyToID("_Color");
-        private static readonly int PropEmissionColor = Shader.PropertyToID("_EmissionColor");
+        // Lightweight procedural night-sky beacons (up to 12 unlit star-glint quads, zero shadows, zero colliders).
+        // Initialized lazily inside EnsureSkyBeaconsCreated() so standalone tools (UiPreview) never invoke
+        // Unity's native Shader.PropertyToID ECall during type initialization (.cctor).
+        private static bool _shaderPropsInitialized;
+        private static int _propTintColor;
+        private static int _propColor;
+        private static int _propEmissionColor;
 
         private static GameObject _skyRoot;
         private static readonly GameObject[] _beaconObjects = new GameObject[MsrSatelliteOrbitalMath.MaxRelayCount];
@@ -1262,9 +1265,9 @@ namespace ModularServerRack.Simulation
                 {
                     _beaconLastAlpha[i] = alpha;
                     Color finalCol = new Color(baseCol.r * 1.05f * alpha, baseCol.g * 1.05f * alpha, baseCol.b * 1.05f * alpha, alpha);
-                    if (_beaconHasTint[i]) mat.SetColor(PropTintColor, finalCol);
-                    if (_beaconHasColor[i]) mat.SetColor(PropColor, finalCol);
-                    if (_beaconHasEmission[i]) mat.SetColor(PropEmissionColor, finalCol);
+                    if (_beaconHasTint[i]) mat.SetColor(_propTintColor, finalCol);
+                    if (_beaconHasColor[i]) mat.SetColor(_propColor, finalCol);
+                    if (_beaconHasEmission[i]) mat.SetColor(_propEmissionColor, finalCol);
                 }
             }
         }
@@ -1284,6 +1287,14 @@ namespace ModularServerRack.Simulation
             {
                 RegisterPreCull();
                 return;
+            }
+
+            if (!_shaderPropsInitialized)
+            {
+                _propTintColor = Shader.PropertyToID("_TintColor");
+                _propColor = Shader.PropertyToID("_Color");
+                _propEmissionColor = Shader.PropertyToID("_EmissionColor");
+                _shaderPropsInitialized = true;
             }
 
             _skyRoot = new GameObject("MSR_OrbitalRelayBeacons");
@@ -1350,9 +1361,9 @@ namespace ModularServerRack.Simulation
                 _beaconObjects[i] = go;
                 _beaconRenderers[i] = mr;
                 _beaconMaterials[i] = mat;
-                _beaconHasTint[i] = mat.HasProperty(PropTintColor);
-                _beaconHasColor[i] = mat.HasProperty(PropColor);
-                _beaconHasEmission[i] = mat.HasProperty(PropEmissionColor);
+                _beaconHasTint[i] = mat.HasProperty(_propTintColor);
+                _beaconHasColor[i] = mat.HasProperty(_propColor);
+                _beaconHasEmission[i] = mat.HasProperty(_propEmissionColor);
                 _beaconLastAlpha[i] = -1f;
             }
         }

@@ -9,33 +9,38 @@ namespace ModularServerRack.Models
     public static class ShowcaseModel
     {
         /// <summary>
-        /// Fully populated 12U Server Rack (all 12 U-slots filled cleanly):
-        ///   U11      (1U): Modular Network Chassis (WAN Edge Gateway — 4x WAN T1..T4)
-        ///   U10      (1U): Modular Network Chassis (LAN Core Switch  — 4x LAN T1..T4)
-        ///   U8..U9   (2U): Compute Server #1
-        ///   U6..U7   (2U): Compute Server #2
-        ///   U4..U5   (2U): Compute Server #3
-        ///   U2..U3   (2U): Storage Server #1 (8 vertical hot-swap SSDs)
-        ///   U0..U1   (2U): Storage Server #2 (8 vertical hot-swap SSDs)
+        /// Fully populated 12U Server Rack (all 12 U-slots filled cleanly with the v0.11.0 5-layer enterprise stack):
+        ///   U11      (1U): WAN Edge Router (T4 WAN uplinks)
+        ///   U10      (1U): Firewall Appliance (T3 Firewall/Crypto)
+        ///   U8..U9   (2U): Core Switch (T3 Spine-Leaf trunks)
+        ///   U7       (1U): Access Switch (T2 ToR/EoR ports)
+        ///   U6       (1U): 1U Compute Server
+        ///   U4..U5   (2U): 2U Compute Server
+        ///   U2..U3   (2U): Storage Server #1 (8 vertical hot-swap T4 SSDs)
+        ///   U0..U1   (2U): Storage Server #2 (8 vertical hot-swap T3 SSDs)
         /// </summary>
         public static MeshData BuildPopulatedRack()
         {
             var mesh = new MeshData("Showcase_PopulatedRack12U");
 
             mesh.Append(ServerRackModel.Build(), Vec3.Zero);
-            mesh.Append(NetworkChassisModel.Build(populatedModules: true, NetworkChassisModel.PreviewPreset.WanEdgeGateway),
+            mesh.Append(EnterpriseNetworkingModels.BuildWanRouter(populatedModules: true, previewTier: 4),
                 RackSpecs.GetRackMountOrigin(11, 1));
-            mesh.Append(NetworkChassisModel.Build(populatedModules: true, NetworkChassisModel.PreviewPreset.LanCoreSwitch),
+            mesh.Append(EnterpriseNetworkingModels.BuildFirewallAppliance(populatedModules: true, previewTier: 3),
                 RackSpecs.GetRackMountOrigin(10, 1));
+            mesh.Append(EnterpriseNetworkingModels.BuildCoreSwitch(populatedModules: true, previewTier: 3),
+                RackSpecs.GetRackMountOrigin(8, 2));
+            mesh.Append(EnterpriseNetworkingModels.BuildAccessSwitch(populatedModules: true, previewTier: 2),
+                RackSpecs.GetRackMountOrigin(7, 1));
+            mesh.Append(ComputeServer1UModel.Build(openLid: false),
+                RackSpecs.GetRackMountOrigin(6, 1));
+            mesh.Append(ComputeServerModel.Build(openLid: false),
+                RackSpecs.GetRackMountOrigin(4, 2));
 
-            var compute = ComputeServerModel.Build(openLid: false);
-            mesh.Append(compute, RackSpecs.GetRackMountOrigin(8, 2));
-            mesh.Append(compute, RackSpecs.GetRackMountOrigin(6, 2));
-            mesh.Append(compute, RackSpecs.GetRackMountOrigin(4, 2));
-
-            var storage = StorageServerModel.Build(populatedDrives: true);
-            mesh.Append(storage, RackSpecs.GetRackMountOrigin(2, 2));
-            mesh.Append(storage, RackSpecs.GetRackMountOrigin(0, 2));
+            mesh.Append(StorageServerModel.Build(populatedDrives: true, previewDriveTier: 4),
+                RackSpecs.GetRackMountOrigin(2, 2));
+            mesh.Append(StorageServerModel.Build(populatedDrives: true, previewDriveTier: 3),
+                RackSpecs.GetRackMountOrigin(0, 2));
 
             return mesh;
         }
