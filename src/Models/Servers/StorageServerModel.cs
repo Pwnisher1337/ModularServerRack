@@ -29,7 +29,7 @@ namespace ModularServerRack.Models
             {
                 float earX = sx * (earW * 0.5f - earSpanX * 0.5f);
                 AddChamferedBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(earX, 0f, 0.009f), new Vec3(earSpanX, h - 0.006f, 0.016f), 0.003f);
+                    new Vec3(earX, 0f, RackSpecs.ServerEarCenterZ), new Vec3(earSpanX, h - 0.006f, RackSpecs.ServerEarDepth), 0.002f);
 
                 AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f), h * 0.32f, 0.001f), Axis3.Z, -1f, 0.006f, 0.005f);
                 AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f), -h * 0.32f, 0.001f), Axis3.Z, -1f, 0.006f, 0.005f);
@@ -40,24 +40,21 @@ namespace ModularServerRack.Models
             }
 
             // ------------------------------------------------------------------
-            // 2. Front SSD Cage Surround (StationSlate + Single Paintable Top Rail + Top-Right Domed LEDs!)
+            // 2. Front SSD Cage Surround (Single-Piece AddHollowFrameZ + Paintable Top Rail + Status Pill!)
             // ------------------------------------------------------------------
+            float hh = h * 0.5f;                 // 0.127
             float cageDepth = 0.034f;
-            float topRailY = h * 0.5f - 0.017f;  // +0.110 (exact match to ComputeServer2U!)
-            float botRailY = -h * 0.5f + 0.016f; // -0.111 (exact match to ComputeServer2U!)
+            float topRailY = hh - 0.017f;        // +0.110 (exact match to ComputeServer2U!)
+            float botRailY = -hh + 0.016f;       // -0.111 (exact match to ComputeServer2U!)
 
-            // Top & bottom dark StationSlate structural cage rails
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, h * 0.5f - 0.020f, cageDepth * 0.5f), new Vec3(bodyW, 0.040f, cageDepth), 0.004f);
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, -h * 0.5f + 0.020f, cageDepth * 0.5f), new Vec3(bodyW, 0.040f, cageDepth), 0.004f);
-
-            // Left & right outer cheek pillars framing the 8-bay window (X = -0.296 .. +0.296)
-            for (int sx = -1; sx <= 1; sx += 2)
-            {
-                AddChamferedBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(sx * 0.322f, 0f, cageDepth * 0.5f), new Vec3(0.052f, h - 0.068f, cageDepth), 0.004f);
-            }
+            // Single-piece watertight StationSlate front surround (32 tris; precision 1.5mm perimeter reveal
+            // around all 8 seated 64x171mm NVMe SSD sleds on top, bottom, cheeks, and dividers!)
+            AddHollowFrameZ(mesh, MaterialRole.StationSlate,
+                outerMinX: -bodyW * 0.5f, outerMaxX: bodyW * 0.5f,
+                outerMinY: -hh,           outerMaxY: hh,
+                innerMinX: -0.2925f,      innerMaxX: 0.2925f,
+                innerMinY: -0.087f,       innerMaxY: 0.087f,
+                zFront: 0f,               zBack: cageDepth);
 
             // Single restrained PaintableHull top bezel accent rail + recessed LabelPlate (left) + Top-Right Status Pill!
             AddChamferedBox(mesh, MaterialRole.PaintableHull,
@@ -80,25 +77,28 @@ namespace ModularServerRack.Models
             AddBox(mesh, MaterialRole.AccentOrange,
                 new Vec3(0.236f, botRailY, -0.0030f), new Vec3(0.056f, 0.010f, 0.006f));
 
-            // 7 slim vertical guide dividers separating the 8 vertical SSD bays (74mm pitch!)
+            // Recessed dark NVMe drive bay backplane wall (Z = 0.253..0.267) + 8 vertical U.2/NVMe sockets!
+            // Seated drive rear gold blades end at Z = +0.2430 and mate cleanly 2.0mm into the GoldContact socket (+0.2410..+0.2490).
+            float backplaneZ = 0.260f;
+
+            // 7 full-depth slim vertical guide dividers separating the 8 SSD bays (anchored top/bottom & into backplane!)
             for (int d = 0; d < RackSpecs.StorageDriveBayCount - 1; d++)
             {
                 float divX = (d - (RackSpecs.StorageDriveBayCount - 2) * 0.5f) * RackSpecs.StorageDriveBayPitchX;
                 AddBox(mesh, MaterialRole.DarkMetal,
-                    new Vec3(divX, 0f, cageDepth * 0.5f + 0.004f), new Vec3(0.007f, 0.174f, cageDepth - 0.004f));
+                    new Vec3(divX, 0f, 0.1305f), new Vec3(0.007f, 0.178f, 0.249f));
             }
 
-            // Recessed dark NVMe drive bay backplane wall + 8 vertical U.2/NVMe sockets (visible when bays are empty!)
-            float backplaneZ = 0.242f;
             AddBox(mesh, MaterialRole.RecessedDark,
-                new Vec3(0f, 0f, backplaneZ), new Vec3(bodyW - 0.024f, h - 0.024f, 0.018f));
+                new Vec3(0f, 0f, backplaneZ), new Vec3(0.598f, 0.184f, 0.014f));
 
             for (int bay = 0; bay < RackSpecs.StorageDriveBayCount; bay++)
             {
                 Vec3 bayPos = RackSpecs.GetStorageDriveBayLocalPos(bay);
-                // Vertical green NVMe backplane riser + gold connector socket
-                AddBox(mesh, MaterialRole.PcbGreen, new Vec3(bayPos.X, 0f, backplaneZ - 0.011f), new Vec3(0.048f, 0.144f, 0.006f));
-                AddBox(mesh, MaterialRole.GoldContact, new Vec3(bayPos.X, 0f, backplaneZ - 0.016f), new Vec3(0.012f, 0.072f, 0.008f));
+                // Vertical green NVMe backplane riser + dark U.2 receptacle shroud + gold socket contacts
+                AddBox(mesh, MaterialRole.PcbGreen,    new Vec3(bayPos.X, 0f, 0.2505f), new Vec3(0.048f, 0.144f, 0.006f));
+                AddBox(mesh, MaterialRole.DarkChassis, new Vec3(bayPos.X, 0f, 0.2450f), new Vec3(0.022f, 0.086f, 0.006f));
+                AddBox(mesh, MaterialRole.GoldContact, new Vec3(bayPos.X, 0f, 0.2450f), new Vec3(0.013f, 0.074f, 0.008f));
 
                 if (populatedDrives)
                 {
@@ -109,35 +109,39 @@ namespace ModularServerRack.Models
             }
 
             // ------------------------------------------------------------------
-            // 3. Matte StationHull Outer Steel Body + Clean Rear Exhaust Panels + Blind-Mate Dock
+            // 3. Single-Piece Seamless StationHull Outer Sleeve + Dark Bay Liner + Rear Core & Dock
+            //    Eliminates swallowed drive meshes, bright hull peeking through bezel gaps, stacked seams & Z=0.244 V-trench!
             // ------------------------------------------------------------------
-            float rearStartZ = populatedDrives ? cageDepth : backplaneZ + 0.002f;
+            AddHollowFrameZ(mesh, MaterialRole.StationHull,
+                outerMinX: -bodyW * 0.5f, outerMaxX: bodyW * 0.5f,
+                outerMinY: -(hh - 0.003f), outerMaxY: hh - 0.003f,
+                innerMinX: -0.298f,        innerMaxX: 0.298f,
+                innerMinY: -0.091f,        innerMaxY: 0.091f,
+                zFront: cageDepth,         zBack: depth);
+
+            // Watertight dark anodized bay cavity liner (1mm recessed behind bezel opening, 2mm embedded into hull & backplane!)
+            AddHollowFrameZ(mesh, MaterialRole.RecessedDark,
+                outerMinX: -0.300f,  outerMaxX: 0.300f,
+                outerMinY: -0.093f,  outerMaxY: 0.093f,
+                innerMinX: -0.2935f, innerMaxX: 0.2935f,
+                innerMinY: -0.088f,  innerMaxY: 0.088f,
+                zFront: cageDepth - 0.002f, zBack: backplaneZ - 0.005f);
+
+            // Solid rear core plugging the sleeve cleanly behind the backplane (Z = 0.265 .. 0.830)
+            float rearStartZ = backplaneZ + 0.005f;
             float rearLen = depth - rearStartZ;
-            AddChamferedBox(mesh, MaterialRole.StationHull,
-                new Vec3(0f, 0f, rearStartZ + rearLen * 0.5f), new Vec3(bodyW, h - 0.006f, rearLen), 0.006f);
+            AddBox(mesh, MaterialRole.StationHull,
+                new Vec3(0f, 0f, rearStartZ + rearLen * 0.5f), new Vec3(0.596f, 0.182f, rearLen));
 
             // Top dark StationSlate service panel matching ComputeServer2U
             AddBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, h * 0.5f - 0.004f, depth * 0.5f + 0.02f), new Vec3(bodyW - 0.05f, 0.006f, depth - 0.12f));
+                new Vec3(0f, hh - 0.004f, depth * 0.5f + 0.02f), new Vec3(bodyW - 0.05f, 0.006f, depth - 0.12f));
 
-            // When bays are empty, enclose outer left/right/top/bottom walls around the 0.24m front drive cage (zero coplanar seam!)
-            if (!populatedDrives)
-            {
-                float cageWallLen = rearStartZ - cageDepth;
-                float cageMidZ = cageDepth + cageWallLen * 0.5f;
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(0f,  h * 0.5f - 0.009f, cageMidZ), new Vec3(bodyW, 0.012f, cageWallLen));
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(0f, -h * 0.5f + 0.009f, cageMidZ), new Vec3(bodyW, 0.012f, cageWallLen));
-                for (int sx = -1; sx <= 1; sx += 2)
-                {
-                    AddBox(mesh, MaterialRole.StationHull, new Vec3(sx * (bodyW * 0.5f - 0.007f), 0f, cageMidZ), new Vec3(0.014f, h - 0.030f, cageWallLen));
-                }
-            }
-
-            // Side rack-slide guide rails
+            // Side rack-slide guide rails (outer |X| = 0.35325 < 0.3540 Rack opening -> zero U-rail clip!)
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 AddBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(sx * (bodyW * 0.5f + 0.003f), 0f, depth * 0.5f + 0.01f), new Vec3(0.007f, 0.024f, depth - 0.06f));
+                    new Vec3(sx * (bodyW * 0.5f + 0.0025f), 0f, depth * 0.5f + 0.01f), new Vec3(0.0055f, 0.024f, depth - 0.06f));
             }
 
             // Clean low-poly contrasting rear exhaust panels (exact sibling of ComputeServer2U!)

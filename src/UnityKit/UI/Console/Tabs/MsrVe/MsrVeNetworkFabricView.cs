@@ -223,7 +223,7 @@ namespace ModularServerRack.UI
                     "VeCoreReqFaultBox",
                     "2U Core Switch Required for Multi-Switch / Blade Scale-Out",
                     "This datacenter has 2+ Access Switches, 2+ Firewalls, or a 4U Blade Enclosure paired with Access Switches. " +
-                    "Mount a 2U Core Switch (Research: Network T2) with LAN Trunk Modules to bring the cross-rack spine online.",
+                    "Mount a 2U Core Switch with LAN Trunk Modules to bring the cross-rack spine online.",
                     MsrImGuiStyle.StatusErr,
                     badgeText: "CORE REQUIRED");
             }

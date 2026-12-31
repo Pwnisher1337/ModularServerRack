@@ -814,8 +814,9 @@ namespace ProcMeshKit
             AddChamferedBox(mesh, MaterialRole.DarkChassis,
                 new Vec3(cx, subfloorH * 0.5f, cz), new Vec3(subW, subfloorH, subD), 0.004f);
 
-            float pilX = subW * 0.5f - 0.025f;
-            float pilZ = subD * 0.5f - 0.025f;
+            // Corner pilasters tucked strictly inside SmallGrid 1.00m footprint (+-0.492m = 2mm proud of vault, 8mm inside grid!)
+            float pilX = subW * 0.5f - 0.034f;
+            float pilZ = subD * 0.5f - 0.034f;
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 for (int sz = -1; sz <= 1; sz += 2)
@@ -848,7 +849,7 @@ namespace ProcMeshKit
                         {
                             float bx = cx + sx * (collarW * 0.5f - 0.049f);
                             AddHexBolt(mesh, MaterialRole.BrushedMetal,
-                                new Vec3(bx, baseMidY, cz + sz * (collarD * 0.5f + 0.001f)),
+                                new Vec3(bx, baseMidY, cz + sz * (collarD * 0.5f - 0.0005f)),
                                 Axis3.Z, sz, 0.007f, 0.005f);
                         }
                     }
@@ -898,6 +899,335 @@ namespace ProcMeshKit
                         new Vec3(cx, subfloorH + collarH * 0.5f, cz + frontSign * (collarD * 0.5f + 0.001f)),
                         ventW, Math.Min(0.028f, collarH * 0.65f), 0.018f, 2, true, frontSign);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Single-piece watertight 2-manifold plate extruded along X with symmetric side latch cutouts on ±Z.
+        /// Eliminates the T-junctions, internal hidden faces, and horizontal seams created by stacking 3 separate boxes.
+        /// Every flat side face (+X / -X) shares its 12 boundary vertices across 10 manifold triangles (44 tris total).
+        /// </summary>
+        public static void AddNotchedPlateX(
+            MeshData mesh,
+            MaterialRole role,
+            float centerX,
+            float thicknessX,
+            float halfLenZ,
+            float botY,
+            float topY,
+            float notchBotY,
+            float notchTopY,
+            float notchDepthZ)
+        {
+            float hx = thicknessX * 0.5f;
+            if (hx <= 1e-6f || halfLenZ <= notchDepthZ + 1e-5f || topY <= notchTopY || notchTopY <= notchBotY || notchBotY <= botY)
+                return;
+
+            float xNeg = centerX - hx;
+            float xPos = centerX + hx;
+            float z0 = -halfLenZ;
+            float z1 = -halfLenZ + notchDepthZ;
+            float z2 =  halfLenZ - notchDepthZ;
+            float z3 =  halfLenZ;
+            float y0 = botY;
+            float y1 = notchBotY;
+            float y2 = notchTopY;
+            float y3 = topY;
+
+            // 12 boundary vertices in CCW order in the (Z, Y) plane
+            (float z, float y)[] poly =
+            {
+                (z0, y0), // 0: bottom-left
+                (z3, y0), // 1: bottom-right
+                (z3, y1), // 2: right notch bottom outer
+                (z2, y1), // 3: right notch bottom inner
+                (z2, y2), // 4: right notch top inner
+                (z3, y2), // 5: right notch top outer
+                (z3, y3), // 6: top-right
+                (z0, y3), // 7: top-left
+                (z0, y2), // 8: left notch top outer
+                (z1, y2), // 9: left notch top inner
+                (z1, y1), // 10: left notch bottom inner
+                (z0, y1), // 11: left notch bottom outer
+            };
+
+            // Exact 10-triangle manifold triangulation using ONLY the 12 shared boundary vertices (zero T-junctions!)
+            int[] faceTris =
+            {
+                0, 11, 10,
+                0, 10,  3,
+                0,  3,  1,
+                1,  3,  2,
+                10, 9,  4,
+                10, 4,  3,
+                8,  7,  9,
+                9,  7,  6,
+                9,  6,  4,
+                4,  6,  5,
+            };
+
+            // +X and -X flat faces (all triangles on a face share the exact same 12 welded vertices!)
+            var vPos = new int[12];
+            var vNeg = new int[12];
+            for (int i = 0; i < 12; i++)
+            {
+                vPos[i] = mesh.AddVertex(new Vec3(xPos, poly[i].y, poly[i].z), Vec3.Right);
+                vNeg[i] = mesh.AddVertex(new Vec3(xNeg, poly[i].y, poly[i].z), Vec3.Left);
+            }
+
+            for (int t = 0; t < faceTris.Length; t += 3)
+            {
+                int a = faceTris[t], b = faceTris[t + 1], c = faceTris[t + 2];
+                mesh.AddOrientedTri(role, vPos[a], vPos[b], vPos[c], Vec3.Right);
+                mesh.AddOrientedTri(role, vNeg[a], vNeg[b], vNeg[c], Vec3.Left);
+            }
+
+            // 12 perimeter rim quads matching the 12 face boundary edges 1-to-1
+            for (int i = 0; i < 12; i++)
+            {
+                int j = (i + 1) % 12;
+                float dz = poly[j].z - poly[i].z;
+                float dy = poly[j].y - poly[i].y;
+                Vec3 rimNormal = new Vec3(0f, -dz, dy).Normalized;
+
+                Vec3 aNeg = new Vec3(xNeg, poly[i].y, poly[i].z);
+                Vec3 bNeg = new Vec3(xNeg, poly[j].y, poly[j].z);
+                Vec3 bPos = new Vec3(xPos, poly[j].y, poly[j].z);
+                Vec3 aPos = new Vec3(xPos, poly[i].y, poly[i].z);
+                mesh.AddFlatQuad(role, aNeg, bNeg, bPos, aPos, rimNormal);
+            }
+        }
+
+        /// <summary>
+        /// Single-piece watertight 2-manifold bent sheet-metal L-bracket extruded along X (20 tris total).
+        /// Vertical stem spans Y in [botY..topY] and Z in [zInner..zInner+thickness]; top horizontal flange
+        /// extends cleanly from the bend out to zFlange in Y in [topY-thickness..topY]. Zero overlapping boxes!
+        /// </summary>
+        public static void AddLBracketX(
+            MeshData mesh,
+            MaterialRole role,
+            float centerX,
+            float widthX,
+            float botY,
+            float topY,
+            float zInner,
+            float zFlange,
+            float thickness)
+        {
+            float hx = widthX * 0.5f;
+            float yUnder = topY - thickness;
+            float zOuter = zInner + thickness;
+            if (hx <= 1e-6f || thickness <= 1e-6f || yUnder <= botY || zFlange <= zOuter)
+                return;
+
+            float xNeg = centerX - hx;
+            float xPos = centerX + hx;
+
+            // 6 boundary vertices in CCW order in the (Z, Y) plane
+            (float z, float y)[] poly =
+            {
+                (zInner,  botY),   // 0: bottom-inner
+                (zOuter,  botY),   // 1: bottom-outer
+                (zOuter,  yUnder), // 2: inner corner under L-bend
+                (zFlange, yUnder), // 3: flange tip bottom
+                (zFlange, topY),   // 4: flange tip top
+                (zInner,  topY),   // 5: top-inner bend corner
+            };
+
+            // Exact 4-triangle manifold triangulation sharing the 6 boundary vertices (zero T-junctions!)
+            int[] faceTris =
+            {
+                0, 1, 2,
+                0, 2, 5,
+                5, 2, 3,
+                5, 3, 4,
+            };
+
+            var vPos = new int[6];
+            var vNeg = new int[6];
+            for (int i = 0; i < 6; i++)
+            {
+                vPos[i] = mesh.AddVertex(new Vec3(xPos, poly[i].y, poly[i].z), Vec3.Right);
+                vNeg[i] = mesh.AddVertex(new Vec3(xNeg, poly[i].y, poly[i].z), Vec3.Left);
+            }
+
+            for (int t = 0; t < faceTris.Length; t += 3)
+            {
+                int a = faceTris[t], b = faceTris[t + 1], c = faceTris[t + 2];
+                mesh.AddOrientedTri(role, vPos[a], vPos[b], vPos[c], Vec3.Right);
+                mesh.AddOrientedTri(role, vNeg[a], vNeg[b], vNeg[c], Vec3.Left);
+            }
+
+            // 6 perimeter rim quads matching the 6 face boundary edges 1-to-1
+            for (int i = 0; i < 6; i++)
+            {
+                int j = (i + 1) % 6;
+                float dz = poly[j].z - poly[i].z;
+                float dy = poly[j].y - poly[i].y;
+                Vec3 rimNormal = new Vec3(0f, -dz, dy).Normalized;
+
+                Vec3 aNeg = new Vec3(xNeg, poly[i].y, poly[i].z);
+                Vec3 bNeg = new Vec3(xNeg, poly[j].y, poly[j].z);
+                Vec3 bPos = new Vec3(xPos, poly[j].y, poly[j].z);
+                Vec3 aPos = new Vec3(xPos, poly[i].y, poly[i].z);
+                mesh.AddFlatQuad(role, aNeg, bNeg, bPos, aPos, rimNormal);
+            }
+        }
+
+        /// <summary>
+        /// Single-piece watertight 2-manifold rectangular bezel/frame extruded along Z (32 tris total).
+        /// Replaces 4 overlapping rail/cheek boxes so corners are clean mitered joints with zero chamfer
+        /// V-notches, zero T-junctions, and zero coplanar same-material Z-fighting.
+        /// Supports asymmetric top/bottom rail thicknesses (e.g. thicker 1U/2U top status rail).
+        /// </summary>
+        public static void AddHollowFrameZ(
+            MeshData mesh,
+            MaterialRole role,
+            float outerMinX, float outerMaxX,
+            float outerMinY, float outerMaxY,
+            float innerMinX, float innerMaxX,
+            float innerMinY, float innerMaxY,
+            float zFront, float zBack)
+        {
+            if (outerMaxX <= innerMaxX || innerMinX <= outerMinX ||
+                outerMaxY <= innerMaxY || innerMinY <= outerMinY ||
+                zBack <= zFront)
+                return;
+
+            // 4 outer & 4 inner 2D corners (CCW in XY: BL, BR, TR, TL)
+            (float x, float y)[] outer =
+            {
+                (outerMinX, outerMinY),
+                (outerMaxX, outerMinY),
+                (outerMaxX, outerMaxY),
+                (outerMinX, outerMaxY),
+            };
+            (float x, float y)[] inner =
+            {
+                (innerMinX, innerMinY),
+                (innerMaxX, innerMinY),
+                (innerMaxX, innerMaxY),
+                (innerMinX, innerMaxY),
+            };
+
+            // Front (-Z) and Back (+Z) flat mitered faces with welded vertices per face (zero corner seams!)
+            var fOut = new int[4];
+            var fIn  = new int[4];
+            var bOut = new int[4];
+            var bIn  = new int[4];
+            for (int i = 0; i < 4; i++)
+            {
+                fOut[i] = mesh.AddVertex(new Vec3(outer[i].x, outer[i].y, zFront), Vec3.Back);
+                fIn[i]  = mesh.AddVertex(new Vec3(inner[i].x, inner[i].y, zFront), Vec3.Back);
+                bOut[i] = mesh.AddVertex(new Vec3(outer[i].x, outer[i].y, zBack),  Vec3.Forward);
+                bIn[i]  = mesh.AddVertex(new Vec3(inner[i].x, inner[i].y, zBack),  Vec3.Forward);
+            }
+
+            Vec3[] outerNormals = { Vec3.Down, Vec3.Right, Vec3.Up, Vec3.Left };
+            Vec3[] innerNormals = { Vec3.Up, Vec3.Left, Vec3.Down, Vec3.Right };
+
+            for (int i = 0; i < 4; i++)
+            {
+                int j = (i + 1) % 4;
+
+                // Front mitered trapezoid (2 tris)
+                mesh.AddOrientedTri(role, fOut[i], fOut[j], fIn[j], Vec3.Back);
+                mesh.AddOrientedTri(role, fOut[i], fIn[j],  fIn[i], Vec3.Back);
+
+                // Back mitered trapezoid (2 tris)
+                mesh.AddOrientedTri(role, bOut[i], bIn[j],  bOut[j], Vec3.Forward);
+                mesh.AddOrientedTri(role, bOut[i], bIn[i],  bIn[j],  Vec3.Forward);
+
+                // Outer perimeter wall quad (2 tris)
+                mesh.AddFlatQuad(role,
+                    new Vec3(outer[i].x, outer[i].y, zFront),
+                    new Vec3(outer[j].x, outer[j].y, zFront),
+                    new Vec3(outer[j].x, outer[j].y, zBack),
+                    new Vec3(outer[i].x, outer[i].y, zBack),
+                    outerNormals[i]);
+
+                // Inner tunnel wall quad (2 tris)
+                mesh.AddFlatQuad(role,
+                    new Vec3(inner[i].x, inner[i].y, zFront),
+                    new Vec3(inner[i].x, inner[i].y, zBack),
+                    new Vec3(inner[j].x, inner[j].y, zBack),
+                    new Vec3(inner[j].x, inner[j].y, zFront),
+                    innerNormals[i]);
+            }
+        }
+
+        /// <summary>
+        /// Single-piece watertight 2-manifold rectangular rim/tray frame extruded along Y (32 tris total).
+        /// Replaces 4 separate tray rim boxes so corners are crisp mitered joints with zero chamfer V-grooves or seams.
+        /// </summary>
+        public static void AddHollowFrameY(
+            MeshData mesh,
+            MaterialRole role,
+            float outerMinX, float outerMaxX,
+            float outerMinZ, float outerMaxZ,
+            float innerMinX, float innerMaxX,
+            float innerMinZ, float innerMaxZ,
+            float yBot, float yTop)
+        {
+            if (outerMaxX <= innerMaxX || innerMinX <= outerMinX ||
+                outerMaxZ <= innerMaxZ || innerMinZ <= outerMinZ ||
+                yTop <= yBot)
+                return;
+
+            // 4 outer & 4 inner corners in XZ (BL, BR, TR, TL)
+            (float x, float z)[] outer =
+            {
+                (outerMinX, outerMinZ),
+                (outerMaxX, outerMinZ),
+                (outerMaxX, outerMaxZ),
+                (outerMinX, outerMaxZ),
+            };
+            (float x, float z)[] inner =
+            {
+                (innerMinX, innerMinZ),
+                (innerMaxX, innerMinZ),
+                (innerMaxX, innerMaxZ),
+                (innerMinX, innerMaxZ),
+            };
+
+            var tOut = new int[4];
+            var tIn  = new int[4];
+            var bOut = new int[4];
+            var bIn  = new int[4];
+            for (int i = 0; i < 4; i++)
+            {
+                tOut[i] = mesh.AddVertex(new Vec3(outer[i].x, yTop, outer[i].z), Vec3.Up);
+                tIn[i]  = mesh.AddVertex(new Vec3(inner[i].x, yTop, inner[i].z), Vec3.Up);
+                bOut[i] = mesh.AddVertex(new Vec3(outer[i].x, yBot, outer[i].z), Vec3.Down);
+                bIn[i]  = mesh.AddVertex(new Vec3(inner[i].x, yBot, inner[i].z), Vec3.Down);
+            }
+
+            Vec3[] outerNormals = { Vec3.Back, Vec3.Right, Vec3.Forward, Vec3.Left };
+            Vec3[] innerNormals = { Vec3.Forward, Vec3.Left, Vec3.Back, Vec3.Right };
+
+            for (int i = 0; i < 4; i++)
+            {
+                int j = (i + 1) % 4;
+
+                mesh.AddOrientedTri(role, tOut[i], tIn[j],  tOut[j], Vec3.Up);
+                mesh.AddOrientedTri(role, tOut[i], tIn[i],  tIn[j],  Vec3.Up);
+
+                mesh.AddOrientedTri(role, bOut[i], bOut[j], bIn[j], Vec3.Down);
+                mesh.AddOrientedTri(role, bOut[i], bIn[j],  bIn[i], Vec3.Down);
+
+                mesh.AddFlatQuad(role,
+                    new Vec3(outer[i].x, yBot, outer[i].z),
+                    new Vec3(outer[i].x, yTop, outer[i].z),
+                    new Vec3(outer[j].x, yTop, outer[j].z),
+                    new Vec3(outer[j].x, yBot, outer[j].z),
+                    outerNormals[i]);
+
+                mesh.AddFlatQuad(role,
+                    new Vec3(inner[i].x, yBot, inner[i].z),
+                    new Vec3(inner[j].x, yBot, inner[j].z),
+                    new Vec3(inner[j].x, yTop, inner[j].z),
+                    new Vec3(inner[i].x, yTop, inner[i].z),
+                    innerNormals[i]);
             }
         }
 

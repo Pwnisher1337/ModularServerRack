@@ -1,6 +1,6 @@
 # Modular Server Rack — Master Feature Roadmap & Vision
 
-> **Note:** This is the consolidated, living roadmap for **Modular Server Rack** (`v0.11.0` Early Alpha). Items are grouped into logical milestones rather than fixed dates — order, balance, and details may evolve based on development and community feedback.
+> **Note:** This is the consolidated, living roadmap for **Modular Server Rack** (`v0.11.1` Early Alpha). Items are grouped into logical milestones rather than fixed dates — order, balance, and details may evolve based on development and community feedback.
 
 > **`v0.11.0` Headline Release — Multi-Planet Satellite Dish WAN Uplinks, Celestial Scanner AR, 5-Layer Enterprise Networking & Security Appliances, and Faster Mod Startup:**
 > - **Multi-Planet Satellite Dish WAN Uplinks & Celestial Scanner AR Overlay:** Connect outdoor vanilla Stationeers `Small / Medium / Large` Satellite Dishes to cap and feed WAN uplinks across real planet-adapted orbits (Mars fixed `GEO` + 20m `IGSO` figure-8; Moon/Europa/Mimas fixed `L1/L4/L5` Lagrange; Vulcan/Venus moving day/night `L1/L2/L4/L5` Lagrange; plus keyhole-safe 2-plane `Walker(8/2/1)` T4 LEO on every world), featuring Cold-Start 4 s TLE Almanac sync & 7-day rolling cache, native 16-word `LogicStack` Internal Memory (`get` + `ext`, F1 Stationpedia), sunlit night-sky glints, a freely-resizable detachable **`Polar Sky Radar`**, and a native **`SPUCelestialScanner` (Celestial Scanner Sensor Lenses)** AR sky overlay.

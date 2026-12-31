@@ -66,16 +66,16 @@ namespace ModularServerRack.Models
                 new Vec3(0f, 0.002f, +0.0115f),
                 new Vec3(0.084f, 0.088f, 0.0016f));
 
-            // MSR Signature Cyan-Blue + Industrial Orange top accent header bars on faceplate
+            // MSR Signature Cyan-Blue + Industrial Orange top accent header bars on faceplate (exact 2mm symmetric margins!)
             AddBox(
                 mesh,
                 MaterialRole.AccentBlue,
-                new Vec3(-0.012f, 0.039f, -0.0128f),
-                new Vec3(0.060f, 0.008f, 0.0014f));
+                new Vec3(-0.0115f, 0.039f, -0.0128f),
+                new Vec3(0.061f, 0.008f, 0.0014f));
             AddBox(
                 mesh,
                 MaterialRole.AccentOrange,
-                new Vec3(+0.030f, 0.039f, -0.0128f),
+                new Vec3(+0.0310f, 0.039f, -0.0128f),
                 new Vec3(0.022f, 0.008f, 0.0014f));
 
             // Recessed micro-diagnostic LCD window on upper-middle faceplate
@@ -100,7 +100,7 @@ namespace ModularServerRack.Models
                     new Vec3(0.070f, 0.0032f, 0.0012f));
             }
 
-            // Corner hex fastener details on rear plate
+            // Corner hex fastener details seated 0.1mm into rear plate (+0.0123 -> +0.0122, zero air gap!)
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 for (int sy = -1; sy <= 1; sy += 2)
@@ -108,7 +108,7 @@ namespace ModularServerRack.Models
                     AddHexBolt(
                         mesh,
                         MaterialRole.BrushedMetal,
-                        new Vec3(sx * 0.036f, 0.002f + sy * 0.038f, +0.0125f),
+                        new Vec3(sx * 0.036f, 0.002f + sy * 0.038f, +0.0122f),
                         Axis3.Z,
                         1f,
                         0.0022f,

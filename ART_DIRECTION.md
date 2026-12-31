@@ -8,7 +8,7 @@
 
 ## 1. Coordinate System & Core Dimensions (`src/Models/Core/RackSpecs.cs`)
 
-All procedural geometry is authored in **meters**, **right-handed/Unity-compatible** (`+X` Right, `+Y` Up, `+Z` Rear):
+All procedural geometry is authored in **meters**, **Unity's left-handed convention** (`+X` Right, `+Y` Up, `+Z` Rear):
 
 | Convention | Value / Constant | Notes |
 | --- | --- | --- |
@@ -103,7 +103,7 @@ Every Construction Kit uses matte `StationHull` walls, `StationSlate` corner arm
 - **NO unseen geometry:** Never model top-of-rack fans above eye level (`1.852 m`) or rear fan assemblies hidden against rack backplanes.
 - **Prefer `AddChamferedBox` over `AddRoundedBox`** for small fasteners, clasps, and handles (`~1/3` the triangles, cleaner industrial silhouette).
 - **Smooth domed pilot lamps only:** Always use `AddPilotLamp` (single beveled collar + continuous smooth-shaded oblate-spheroid dome with analytic curved normals — no stepped double rings) instead of raw cylinder `AddLedDot` on visible panels (`radius = 0.0125 m` on Rack header, `0.0048 m` on server pills, `0.0026–0.0034 m` on hot-swap modules/SSDs).
-- **Triangle budget & measured baseline:** In-game 20-rack benchmark runs at **`195 fps` vs `203 fps` empty** (`~0.2 ms` delta, identical up close and at 39 m) via `StandardInstanced` GPU instancing. Keep 1U/2U chassis `≤ 5,100` tris and individual hardware items `≤ 850` tris.
+- **Triangle budget & measured baseline:** In-game 20-rack benchmark runs at **`195 fps` vs `203 fps` empty** (`~0.2 ms` delta, identical up close and at 39 m) via `StandardInstanced` GPU instancing. Keep 1U/2U chassis `≤ 5,100` tris and individual hardware items `≤ 850` tris (item limit enforced by `AssemblyFitValidator`).
 
 ---
 
@@ -174,7 +174,7 @@ Depth-tested `Standard` Cutout 3D text (zero wall bleed, zero bundled fonts):
 
 ---
 
-## 6. Current Validated Asset Catalog (45 Procedural Meshes)
+## 6. Current Validated Asset Catalog (58 Procedural Meshes)
 
 | Category | Asset / Showcase | Triangles | Source File |
 | --- | --- | ---: | --- |
@@ -186,11 +186,15 @@ Depth-tested `Standard` Cutout 3D text (zero wall bleed, zero bundled fonts):
 | | `BladeChassis4U` (8× Blades / Empty Bays) | `11,612` / `2,404` | `src/Models/Servers/BladeChassis4UModel.cs` |
 | | `ComputeBlade` S1 / G1 / H2 (Closed) | `930` / `1,214` / `1,230` | `src/Models/Servers/ComputeBladeModel.cs` |
 | | `ComputeBlade` S1 / G1 / H2 (Open Populated) | `4,322` / `4,370` / `9,402` | `src/Models/Servers/ComputeBladeModel.cs` |
-| | `StorageServer2U` (8× SSD / Empty Bays) | `4,144` / `1,904` | `src/Models/Servers/StorageServerModel.cs` |
+| | `StorageServer2U` (8× SSD / Empty Bays) | `4,784` / `1,904` | `src/Models/Servers/StorageServerModel.cs` |
 | | `NetworkChassis1U` (4× Mod / Empty Bays) | `3,520` / `1,112` | `src/Models/Servers/NetworkChassisModel.cs` |
+| | `AccessSwitch1U` (2× LAN / Empty Bays) | `2,756` / `1,632` | `src/Models/Servers/EnterpriseNetworkingModels.cs` |
+| | `CoreSwitch2U` (4× LAN / Empty Bays) | `4,160` / `2,008` | `src/Models/Servers/EnterpriseNetworkingModels.cs` |
+| | `WanRouter1U` (2× WAN / Empty Bays) | `2,756` / `1,568` | `src/Models/Servers/EnterpriseNetworkingModels.cs` |
+| | `FirewallAppliance1U` (2× Firewall / Empty Bays) | `2,608` / `1,488` | `src/Models/Servers/EnterpriseNetworkingModels.cs` |
 | | `BlankingPlate1U` | `708` | `src/Models/Core/BlankingPlateModel.cs` |
 | **Construction Kits** | `ItemKitServerRack` / `ItemKitWorkbench` / `ItemKitServerUnits` | `916` / `884` / `860` | `src/Models/Core/KitModels.cs` |
-| **Hardware (T3 ref)** | CPU / RAM / GPU / SSD / LAN / WAN / Firewall | `380` / `312` / `648` / `286` / `610` / `734` / `590` | `src/Models/Servers/ComponentItemsModel.cs` |
+| **Hardware (T3 ref)** | CPU / RAM / GPU / SSD / LAN / WAN / Firewall | `380` / `312` / `648` / `366` / `610` / `734` / `590` | `src/Models/Servers/ComponentItemsModel.cs` |
 | **Showcases** | Diorama / Populated Rack / Workbench / Kits / All T1–T4 Lineups / Workshop Hero | `1,144`–`107,236` | `src/Models/ShowcaseModel.cs` |
 
 *(Plus `DiagnosticCartridgeModel.cs` in `src/Models/Servers/` — runtime procedural mesh for `ItemMsrDiagnosticCartridge`, `~0.11 × 0.14 × 0.024 m`.)*
@@ -203,7 +207,7 @@ Depth-tested `Standard` Cutout 3D text (zero wall bleed, zero bundled fonts):
    ```powershell
    dotnet run -c Release --project tools/MeshPreview/MeshPreview.csproj
    ```
-   Confirm `All meshes passed 100% validation (zero NaNs, zero inverted faces)` and **visually inspect** every updated PNG in `preview_out/renders/`.
+   Confirm `All meshes & assembly fit checks passed 100% validation` and **visually inspect** every updated PNG in `preview_out/renders/`.
 2. **Compile the mod DLL (`0 Warning(s), 0 Error(s)`):**
    ```powershell
    dotnet build src/UnityKit/ModularServerRack.csproj -c Release

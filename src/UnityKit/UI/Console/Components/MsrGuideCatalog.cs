@@ -627,7 +627,7 @@ namespace ModularServerRack.UI
                 {
                     new MsrGuideSpecRow("4-Phase Pipeline", "1. WAN Ingest -> 2. Coupled Pod Compute -> 3. Upload -> 4. Verify"),
                     new MsrGuideSpecRow("Zero-Rob WAN Cap", "Configurable 10%-75% Lab WAN cap protects Production contracts"),
-                    new MsrGuideSpecRow("Seed Grants", "1.0x / 1.6x / 2.4x optional upfront funding accelerates R&D speed"),
+                    new MsrGuideSpecRow("Grant Boosts", "Free Standard (1.0x) · Optional Funded (1.30x) / Accelerated (1.65x) boosters"),
                     new MsrGuideSpecRow("Clean Certification", ">= 75% low-delay compute earns a generous completion credit rebate"),
                     new MsrGuideSpecRow("R&D Scratch (RVOL)", "Ephemeral scratch on R&D zpool; VDEV loss rolls back <= 10% phase")
                 },

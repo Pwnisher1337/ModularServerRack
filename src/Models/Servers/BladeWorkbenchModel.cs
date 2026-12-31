@@ -52,45 +52,45 @@ namespace ModularServerRack.Models
                     AddChamferedBox(mesh, MaterialRole.DarkMetal,
                         new Vec3(lx, collarY, lz), new Vec3(0.096f, collarH, 0.096f), 0.005f);
                     AddHexBolt(mesh, MaterialRole.BrushedMetal,
-                        new Vec3(lx, collarY, lz + sz * 0.0485f), Axis3.Z, sz, 0.0065f, 0.005f);
+                        new Vec3(lx, collarY, lz + sz * 0.0478f), Axis3.Z, sz, 0.0065f, 0.005f);
                     AddHexBolt(mesh, MaterialRole.BrushedMetal,
-                        new Vec3(lx + sx * 0.0485f, collarY, lz), Axis3.X, sx, 0.0065f, 0.005f);
+                        new Vec3(lx + sx * 0.0478f, collarY, lz), Axis3.X, sx, 0.0065f, 0.005f);
 
                     float tieY = topBottomY - 0.010f;
                     AddChamferedBox(mesh, MaterialRole.DarkMetal,
                         new Vec3(lx, tieY, lz), new Vec3(0.088f, 0.064f, 0.088f), 0.005f);
                     AddHexBolt(mesh, MaterialRole.BrushedMetal,
-                        new Vec3(lx, tieY - 0.014f, lz + sz * 0.0445f), Axis3.Z, sz, 0.0065f, 0.005f);
+                        new Vec3(lx, tieY - 0.014f, lz + sz * 0.0438f), Axis3.Z, sz, 0.0065f, 0.005f);
                     AddHexBolt(mesh, MaterialRole.BrushedMetal,
-                        new Vec3(lx + sx * 0.0445f, tieY - 0.014f, lz), Axis3.X, sx, 0.0065f, 0.005f);
+                        new Vec3(lx + sx * 0.0438f, tieY - 0.014f, lz), Axis3.X, sx, 0.0065f, 0.005f);
                 }
 
                 AddChamferedBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(sx * legX, 0.200f, 0f), new Vec3(0.040f, 0.034f, legZ * 2f - legW), 0.004f);
+                    new Vec3(sx * legX, 0.200f, 0f), new Vec3(0.040f, 0.034f, legZ * 2f - legW + 0.012f), 0.004f);
             }
 
             AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, 0.200f, legZ), new Vec3(legX * 2f - legW, 0.034f, 0.040f), 0.004f);
+                new Vec3(0f, 0.200f, legZ), new Vec3(legX * 2f - legW + 0.012f, 0.034f, 0.040f), 0.004f);
             AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, 0.200f, -legZ), new Vec3(legX * 2f - legW, 0.034f, 0.040f), 0.004f);
+                new Vec3(0f, 0.200f, -legZ), new Vec3(legX * 2f - legW + 0.012f, 0.034f, 0.040f), 0.004f);
             AddChamferedBox(mesh, MaterialRole.StationHull,
                 new Vec3(0f, 0.214f, 0f), new Vec3(w - 0.14f, 0.022f, d - 0.14f), 0.004f);
 
             // ------------------------------------------------------------------
-            // 2. Twin Flush Under-Desk Precision Parts Drawers (Under Right 19-Slot Tray)
+            // 2. Twin Flush Under-Desk Precision Parts Drawers (Anchored 2mm into worktop, strictly clear of right leg!)
             // ------------------------------------------------------------------
-            float drawerY = topBottomY - 0.056f;
-            float drawerFrontZ = -hd + 0.058f;
-            float[] drawerXs = { 0.04f, 0.45f };
+            float drawerY = topBottomY - 0.051f; // 0.341 -> 0.288..0.394 (2mm embedded into worktop underside!)
+            float drawerFrontZ = -0.430f;        // [-0.442 .. -0.418], embedded 2mm into drawer box front (-0.420)!
+            float[] drawerXs = { 0.020f, 0.416f }; // right drawer max X = +0.604 (24mm clear of +0.628 right tie-plate!)
             for (int i = 0; i < drawerXs.Length; i++)
             {
                 float dx = drawerXs[i];
                 AddChamferedBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(dx, drawerY, -0.025f), new Vec3(0.38f, 0.102f, 0.78f), 0.005f);
+                    new Vec3(dx, drawerY, -0.028f), new Vec3(0.376f, 0.106f, 0.784f), 0.005f);
                 AddChamferedBox(mesh, MaterialRole.PaintableHull,
-                    new Vec3(dx, drawerY, drawerFrontZ), new Vec3(0.356f, 0.086f, 0.024f), 0.004f);
+                    new Vec3(dx, drawerY, drawerFrontZ), new Vec3(0.352f, 0.086f, 0.024f), 0.004f);
                 AddPullHandle(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(dx, drawerY, drawerFrontZ - 0.012f), 0.13f, 0.024f, 0.011f, false, RackSpecs.FrontSign);
+                    new Vec3(dx, drawerY, drawerFrontZ - 0.011f), 0.13f, 0.024f, 0.011f, false, RackSpecs.FrontSign);
             }
 
             // ------------------------------------------------------------------
@@ -106,10 +106,10 @@ namespace ModularServerRack.Models
             AddChamferedBox(mesh, MaterialRole.AccentBlue,
                 new Vec3(bxCenter, topCenterY, -hd - 0.002f), new Vec3(0.46f, 0.022f, 0.014f), 0.004f);
 
-            // Dark Rubber ESD Anti-Static Blade Cradle Mat (0.44m x 0.82m)
+            // Dark Rubber ESD Anti-Static Blade Cradle Mat (top = h + 0.008 = 0.448 -> exact flush seat for open-lid blade tray!)
             AddChamferedBox(mesh, MaterialRole.RubberMat,
-                new Vec3(bxCenter, h + 0.003f, bzCenter),
-                new Vec3(0.44f, 0.008f, RackSpecs.BladeDepth + 0.05f), 0.002f);
+                new Vec3(bxCenter, h + 0.0035f, bzCenter),
+                new Vec3(0.44f, 0.009f, RackSpecs.BladeDepth + 0.05f), 0.002f);
 
             // Precision Blade Guide Rails + AccentBlue Quick-Cam Retention Clamps
             float clampHalfW = RackSpecs.BladeWidth * 0.5f + 0.014f; // 0.177
@@ -119,16 +119,16 @@ namespace ModularServerRack.Models
                 AddChamferedBox(mesh, MaterialRole.BrushedMetal,
                     new Vec3(bxCenter + sx * clampHalfW, h + 0.015f, bzCenter),
                     new Vec3(0.020f, 0.022f, railLen), 0.003f);
-                AddRoundedBox(mesh, MaterialRole.AccentBlue,
+                AddChamferedBox(mesh, MaterialRole.AccentBlue,
                     new Vec3(bxCenter + sx * (clampHalfW + 0.011f), h + 0.019f, bzCenter - 0.24f),
                     new Vec3(0.022f, 0.020f, 0.048f), 0.004f);
-                AddRoundedBox(mesh, MaterialRole.AccentBlue,
+                AddChamferedBox(mesh, MaterialRole.AccentBlue,
                     new Vec3(bxCenter + sx * (clampHalfW + 0.011f), h + 0.019f, bzCenter + 0.24f),
                     new Vec3(0.022f, 0.020f, 0.048f), 0.004f);
             }
 
-            // Rear mechanical blade alignment bumper block
-            float stopZ = bzCenter + RackSpecs.BladeDepth * 0.5f + 0.018f; // +0.388
+            // Rear mechanical blade alignment bumper block (rubber pad at +0.378 -> 2mm clear of seated blade rear connector +0.376!)
+            float stopZ = bzCenter + RackSpecs.BladeDepth * 0.5f + 0.026f; // +0.396
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
                 new Vec3(bxCenter, h + 0.022f, stopZ), new Vec3(0.32f, 0.044f, 0.028f), 0.004f);
             AddChamferedBox(mesh, MaterialRole.RubberMat,
@@ -147,49 +147,42 @@ namespace ModularServerRack.Models
             float innerW = trayW - trayRimThick * 2f;          // 0.828
             float innerD = trayD - trayRimThick * 2f;          // 0.808
 
-            // Solid tray floor tucked strictly inside outer rim walls
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(trayX, h + 0.008f, trayZ), new Vec3(innerW + 0.002f, 0.016f, innerD + 0.002f), 0.002f);
+            // Solid tray floor tucked inside single-piece mitered rim frame (zero corner V-grooves!)
+            AddBox(mesh, MaterialRole.StationSlate,
+                new Vec3(trayX, h + 0.008f, trayZ), new Vec3(innerW + 0.004f, 0.016f, innerD + 0.004f));
 
-            // Outer raised tray walls
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(trayX - trayW * 0.5f + trayRimThick * 0.5f, h + trayRimH * 0.5f, trayZ),
-                new Vec3(trayRimThick, trayRimH, trayD), 0.003f);
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(trayX + trayW * 0.5f - trayRimThick * 0.5f, h + trayRimH * 0.5f, trayZ),
-                new Vec3(trayRimThick, trayRimH, trayD), 0.003f);
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(trayX, h + trayRimH * 0.5f, trayZ - trayD * 0.5f + trayRimThick * 0.5f),
-                new Vec3(innerW, trayRimH, trayRimThick), 0.003f);
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(trayX, h + trayRimH * 0.5f, trayZ + trayD * 0.5f - trayRimThick * 0.5f),
-                new Vec3(innerW, trayRimH, trayRimThick), 0.003f);
+            AddHollowFrameY(mesh, MaterialRole.StationSlate,
+                outerMinX: trayX - trayW * 0.5f,          outerMaxX: trayX + trayW * 0.5f,
+                outerMinZ: trayZ - trayD * 0.5f,          outerMaxZ: trayZ + trayD * 0.5f,
+                innerMinX: trayX - innerW * 0.5f,         innerMaxX: trayX + innerW * 0.5f,
+                innerMinZ: trayZ - innerD * 0.5f,         innerMaxZ: trayZ + innerD * 0.5f,
+                yBot: h,                                  yTop: h + trayRimH);
 
-            // Two horizontal DarkMetal zone divider ribs (Top CPU+GPU | Middle RAM A | Front RAM B)
+            // Two horizontal DarkMetal zone divider ribs embedded 2mm into inner tray walls
             float[] horizDivZs = { 0.036f, -0.180f };
             for (int i = 0; i < horizDivZs.Length; i++)
             {
                 AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                    new Vec3(trayX, h + 0.023f, horizDivZs[i]), new Vec3(innerW - 0.004f, 0.014f, 0.016f), 0.0025f);
+                    new Vec3(trayX, h + 0.023f, horizDivZs[i]), new Vec3(innerW + 0.004f, 0.014f, 0.016f), 0.0025f);
             }
-            // Vertical divider rib in Top Zone separating 2x CPU pads (left) from 1x GPU cradle (right)
+            // Vertical divider rib in Top Zone anchored cleanly into Divider 1 (+0.036) and rear tray wall (+0.398)!
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(0.340f, h + 0.023f, 0.215f), new Vec3(0.016f, 0.014f, 0.340f), 0.0025f);
+                new Vec3(0.340f, h + 0.023f, 0.217f), new Vec3(0.016f, 0.014f, 0.362f), 0.0025f);
 
-            // ESD rubber liner mats (top = WorkbenchTrayMatTopY = h + 0.0185)
+            // Symmetric ESD rubber liner mats (top = WorkbenchTrayMatTopY = h + 0.0185, cleanly inside dividers!)
             float matCenterY = RackSpecs.WorkbenchTrayMatTopY - 0.0015f;
             float matTopY = RackSpecs.WorkbenchTrayMatTopY;
-            AddBox(mesh, MaterialRole.RubberMat, new Vec3(0.075f, matCenterY, 0.215f), new Vec3(0.490f, 0.003f, 0.340f)); // CPU mat
-            AddBox(mesh, MaterialRole.RubberMat, new Vec3(0.500f, matCenterY, 0.215f), new Vec3(0.292f, 0.003f, 0.340f)); // GPU mat
-            AddBox(mesh, MaterialRole.RubberMat, new Vec3(trayX, matCenterY, RackSpecs.BladeWbRamRowAZ), new Vec3(innerW - 0.012f, 0.003f, 0.194f));
+            AddBox(mesh, MaterialRole.RubberMat, new Vec3(0.079f, matCenterY, 0.219f), new Vec3(0.494f, 0.003f, 0.340f)); // CPU mat
+            AddBox(mesh, MaterialRole.RubberMat, new Vec3(0.501f, matCenterY, 0.219f), new Vec3(0.294f, 0.003f, 0.340f)); // GPU mat
+            AddBox(mesh, MaterialRole.RubberMat, new Vec3(trayX, matCenterY, RackSpecs.BladeWbRamRowAZ), new Vec3(innerW - 0.012f, 0.003f, 0.192f));
             AddBox(mesh, MaterialRole.RubberMat, new Vec3(trayX, matCenterY, RackSpecs.BladeWbRamRowBZ), new Vec3(innerW - 0.012f, 0.003f, 0.200f));
 
-            // Slots 0..1: 2x Machined LGA CPU Pads (200mm pitch!)
+            // Slots 0..1: 2x Machined LGA CPU Pads (134mm tray cleanly holds all 4 corner alignment pins!)
             for (int c = 0; c < RackSpecs.BladeWorkbenchCpuCount; c++)
             {
                 Vec3 cp = RackSpecs.GetBladeWorkbenchCpuSlotPos(c);
                 AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                    new Vec3(cp.X, matTopY + 0.003f, cp.Z), new Vec3(0.128f, 0.008f, 0.128f), 0.002f);
+                    new Vec3(cp.X, matTopY + 0.003f, cp.Z), new Vec3(0.134f, 0.008f, 0.134f), 0.002f);
                 AddBox(mesh, MaterialRole.RecessedDark,
                     new Vec3(cp.X, matTopY + 0.0075f, cp.Z), new Vec3(0.106f, 0.002f, 0.106f));
                 for (int sx = -1; sx <= 1; sx += 2)
@@ -198,7 +191,7 @@ namespace ModularServerRack.Models
                     {
                         MaterialRole cornerMat = (sx == -1 && sz == -1) ? MaterialRole.AccentBlue : MaterialRole.BrushedMetal;
                         AddBox(mesh, cornerMat,
-                            new Vec3(cp.X + sx * 0.060f, matTopY + 0.010f, cp.Z + sz * 0.060f),
+                            new Vec3(cp.X + sx * 0.0605f, matTopY + 0.010f, cp.Z + sz * 0.0605f),
                             new Vec3(0.008f, 0.010f, 0.008f));
                     }
                 }
@@ -206,13 +199,13 @@ namespace ModularServerRack.Models
                     mesh.Append(ComponentItemsModel.BuildCpu(true, 3), cp);
             }
 
-            // Slot 2: 1x Machined PCIe GPU Staging Cradle (Top-Right)
+            // Slot 2: 1x Machined PCIe GPU Staging Cradle (ends at gp.Z + 0.050 -> 4mm clear of rear PCB hook!)
             Vec3 gp = RackSpecs.GetBladeWorkbenchGpuSlotPos();
             float railX = gp.X - 0.015f;
             AddChamferedBox(mesh, MaterialRole.DarkChassis,
-                new Vec3(railX, matTopY + 0.005f, gp.Z - 0.020f), new Vec3(0.018f, 0.012f, 0.160f), 0.002f);
+                new Vec3(railX, matTopY + 0.005f, gp.Z - 0.025f), new Vec3(0.018f, 0.012f, 0.150f), 0.002f);
             AddBox(mesh, MaterialRole.RecessedDark,
-                new Vec3(railX, matTopY + 0.0115f, gp.Z - 0.020f), new Vec3(0.006f, 0.003f, 0.144f));
+                new Vec3(railX, matTopY + 0.0115f, gp.Z - 0.025f), new Vec3(0.006f, 0.003f, 0.140f));
             AddBox(mesh, MaterialRole.CopperAccent,
                 new Vec3(gp.X, matTopY + 0.0045f, gp.Z - 0.166f), new Vec3(0.032f, 0.009f, 0.006f));
             if (populatedPreview)
@@ -225,7 +218,7 @@ namespace ModularServerRack.Models
                 AddChamferedBox(mesh, MaterialRole.DarkChassis,
                     new Vec3(rp.X, matTopY + 0.004f, rp.Z), new Vec3(0.016f, 0.010f, 0.184f), 0.0018f);
                 AddBox(mesh, MaterialRole.RecessedDark,
-                    new Vec3(rp.X, matTopY + 0.0095f, rp.Z), new Vec3(0.006f, 0.003f, 0.176f));
+                    new Vec3(rp.X, matTopY + 0.0090f, rp.Z), new Vec3(0.006f, 0.003f, 0.176f));
                 AddBox(mesh, MaterialRole.BrushedMetal,
                     new Vec3(rp.X, matTopY + 0.0065f, rp.Z - 0.095f), new Vec3(0.014f, 0.013f, 0.007f));
                 AddBox(mesh, MaterialRole.BrushedMetal,
@@ -256,11 +249,14 @@ namespace ModularServerRack.Models
                 AddChamferedBox(mesh, MaterialRole.StationSlate,
                     new Vec3(px, h + postH * 0.5f, backZ), new Vec3(0.068f, postH, 0.056f), 0.005f);
                 AddHexBolt(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(px, h + postH * 0.5f, backZ + 0.0285f), Axis3.Z, 1f, 0.007f, 0.005f);
+                    new Vec3(px, h + postH * 0.5f, backZ + 0.0278f), Axis3.Z, 1f, 0.007f, 0.005f);
             }
 
+            float panelBotY = h - 0.002f;
+            float panelTopY = backTopY - 0.035f;
             AddChamferedBox(mesh, MaterialRole.StationHull,
-                new Vec3(0f, h + postH * 0.48f, backZ + 0.008f), new Vec3(w - 0.16f, postH * 0.88f, 0.020f), 0.004f);
+                new Vec3(0f, (panelBotY + panelTopY) * 0.5f, backZ + 0.008f),
+                new Vec3(w - 0.116f, panelTopY - panelBotY, 0.020f), 0.004f);
 
             // Distinctive AccentBlue precision trim strip across the backsplash face (distinguishes from standard bench!)
             AddChamferedBox(mesh, MaterialRole.AccentBlue,
@@ -270,11 +266,11 @@ namespace ModularServerRack.Models
             AddChamferedBox(mesh, MaterialRole.PaintableHull,
                 new Vec3(0f, capY, backZ - 0.004f), new Vec3(w - 0.02f, 0.038f, 0.072f), 0.006f);
 
-            // Live Stationeers Labeller nameplate on the right side
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(trayX, capY, backZ - 0.041f), new Vec3(0.44f, 0.030f, 0.004f), 0.001f);
-            AddChamferedBox(mesh, MaterialRole.LabelPlate,
-                new Vec3(trayX, capY, backZ - 0.043f), new Vec3(0.40f, 0.024f, 0.003f), 0.001f);
+            // Live Stationeers Labeller nameplate (26mm fits inside cap flat face; front stays exact backZ - 0.0445!)
+            AddBox(mesh, MaterialRole.StationSlate,
+                new Vec3(trayX, capY, backZ - 0.0405f), new Vec3(0.44f, 0.026f, 0.005f));
+            AddBox(mesh, MaterialRole.LabelPlate,
+                new Vec3(trayX, capY, backZ - 0.0435f), new Vec3(0.40f, 0.022f, 0.002f));
 
             return mesh;
         }

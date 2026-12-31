@@ -13,28 +13,6 @@ namespace ModularServerRack.Models
     /// </summary>
     public static class ComponentItemsModel
     {
-        public static MaterialRole GetTierTrim(int tier)
-        {
-            switch (tier)
-            {
-                case 1: return MaterialRole.BrushedMetal;
-                case 2: return MaterialRole.AccentOrange;
-                case 3: return MaterialRole.CopperAccent;
-                default: return MaterialRole.GoldContact;
-            }
-        }
-
-        public static MaterialRole GetTierLed(int tier)
-        {
-            switch (tier)
-            {
-                case 1: return MaterialRole.LedGreen;
-                case 2: return MaterialRole.LedAmber;
-                case 3: return MaterialRole.LedCyan;
-                default: return MaterialRole.LedCyan;
-            }
-        }
-
         /// <summary>
         /// Authentic 2U Enterprise Server CPU + Progressive 5-Fin Passive Heatsink (zero emissives!).
         /// Constant 0.080 x 0.084m footprint growing strictly vertically in height (26 -> 36 -> 46 -> 56mm),
@@ -49,8 +27,8 @@ namespace ModularServerRack.Models
             AddBox(mesh, MaterialRole.GoldContact, new Vec3(0f, 0.0015f, 0f), new Vec3(0.094f, 0.0030f, 0.094f));
             AddChamferedBox(mesh, MaterialRole.PcbGreen, new Vec3(0f, 0.0065f, 0f), new Vec3(0.110f, 0.0090f, 0.110f), 0.002f);
 
-            // Pin-1 alignment marker tucked cleanly on the outer PCB corner
-            AddBox(mesh, MaterialRole.GoldContact, new Vec3(-0.0485f, 0.0112f, -0.0485f), new Vec3(0.010f, 0.002f, 0.010f));
+            // Pin-1 alignment marker seated cleanly inside the flat PCB top (clear of the 2mm corner chamfer!)
+            AddBox(mesh, MaterialRole.GoldContact, new Vec3(-0.0470f, 0.0118f, -0.0470f), new Vec3(0.009f, 0.002f, 0.009f));
 
             // Stepped brushed-metal Integrated Heat Spreader (IHS)
             AddChamferedBox(mesh, MaterialRole.BrushedMetal, new Vec3(0f, 0.0155f, 0f), new Vec3(0.082f, 0.010f, 0.082f), 0.0025f);
@@ -63,44 +41,45 @@ namespace ModularServerRack.Models
                                      : tier == 3 ? MaterialRole.CopperAccent
                                      : MaterialRole.GoldContact;
 
-                // Base hold-down flange with 4 tier-colored corner Torx/hex socket mounting screws
-                AddBox(mesh, MaterialRole.DarkMetal, new Vec3(0f, 0.0215f, 0f), new Vec3(0.098f, 0.004f, 0.098f));
+                // Base hold-down flange (102x102mm) with 4 corner Torx/hex mounting bolts cleanly outside gasket & coldplate!
+                AddBox(mesh, MaterialRole.DarkMetal, new Vec3(0f, 0.0215f, 0f), new Vec3(0.102f, 0.004f, 0.102f));
                 for (int sx = -1; sx <= 1; sx += 2)
                 {
                     for (int sz = -1; sz <= 1; sz += 2)
                     {
                         AddHexBolt(mesh, tierMat,
-                            new Vec3(sx * 0.044f, 0.0235f, sz * 0.044f), Axis3.Y, 1f, 0.0042f, 0.0048f);
+                            new Vec3(sx * 0.0455f, 0.0233f, sz * 0.0455f), Axis3.Y, 1f, 0.0038f, 0.0048f);
                     }
                 }
 
-                // Consistent footprint across all tiers — grows strictly in height as higher tiers shed more heat!
+                // Consistent 80x80mm footprint across all tiers — grows strictly in height as higher tiers shed more heat!
                 const float blockW = 0.080f;
-                const float blockD = 0.084f;
+                const float blockD = 0.080f;
                 float finH = tier == 1 ? 0.026f : (tier == 2 ? 0.036f : (tier == 3 ? 0.046f : 0.056f));
 
-                // Consistent T1 DarkMetal coldplate + slim tier-colored base thermal gasket band (+2.2mm clear of flange top!)
+                // Consistent T1 DarkMetal coldplate + slim tier-colored base thermal gasket band (strictly clear of corner bolts!)
                 float coldplateTopY = 0.031f;
                 AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                    new Vec3(0f, 0.0265f, 0f), new Vec3(blockW + 0.004f, 0.009f, blockD + 0.004f), 0.002f);
+                    new Vec3(0f, 0.0265f, 0f), new Vec3(blockW, 0.009f, blockD), 0.002f);
                 AddBox(mesh, tierMat,
-                    new Vec3(0f, 0.0245f, 0f), new Vec3(blockW + 0.006f, 0.0024f, blockD + 0.006f));
+                    new Vec3(0f, 0.0247f, 0f), new Vec3(blockW + 0.002f, 0.0024f, blockD + 0.002f));
 
-                // 5 chunky AA-friendly StationSlate airflow fins
+                // 5 chunky AA-friendly StationSlate airflow fins seated strictly inside the flat coldplate top (76x76mm)
                 const int fins = 5;
-                float finThick = 0.0076f;
-                float spanX = blockW - finThick;
+                float finThick = 0.0072f;
+                float spanX = 0.0746f - finThick; // outer edges at +-0.0373 < +-0.0380 coldplate flat!
+                float finDepth = blockD - 0.004f; // 0.0760 fits cleanly inside coldplate flat!
                 for (int i = 0; i < fins; i++)
                 {
                     float fx = -spanX * 0.5f + (spanX * i) / (fins - 1);
                     AddBox(mesh, MaterialRole.StationSlate,
-                        new Vec3(fx, coldplateTopY + finH * 0.5f, 0f), new Vec3(finThick, finH, blockD));
+                        new Vec3(fx, coldplateTopY + finH * 0.5f, 0f), new Vec3(finThick, finH, finDepth));
                 }
 
-                // Option 3: Flush machined square tier-colored center thermal core rising cleanly inside the fin block!
+                // Flush machined tier-colored center thermal core nested cleanly in the 26.5mm valley between Fins 1 & 3!
                 AddChamferedBox(mesh, tierMat,
                     new Vec3(0f, coldplateTopY + (finH + 0.003f) * 0.5f, 0f),
-                    new Vec3(0.036f, finH + 0.003f, 0.036f), 0.0025f);
+                    new Vec3(0.024f, finH + 0.003f, 0.032f), 0.0020f);
             }
 
             return mesh;
@@ -123,15 +102,17 @@ namespace ModularServerRack.Models
             float h = tier <= 1 ? 0.056f : (tier == 2 ? 0.058f : (tier == 3 ? 0.064f : 0.068f));
 
             // Bottom gold DIMM edge-connector fingers split by the authentic center alignment key notch
-            AddBox(mesh, MaterialRole.GoldContact, new Vec3(0f, 0.0045f, -0.044f), new Vec3(0.0052f, 0.009f, 0.076f));
-            AddBox(mesh, MaterialRole.GoldContact, new Vec3(0f, 0.0045f,  0.044f), new Vec3(0.0052f, 0.009f, 0.076f));
+            // (exact flush pcbThick width and top at Y = 0.009 so they join the PCB with zero overlap or step!)
+            AddBox(mesh, MaterialRole.GoldContact, new Vec3(0f, 0.0045f, -0.044f), new Vec3(pcbThick, 0.009f, 0.076f));
+            AddBox(mesh, MaterialRole.GoldContact, new Vec3(0f, 0.0045f,  0.044f), new Vec3(pcbThick, 0.009f, 0.076f));
 
-            // Clean bare green server PCB with REAL physical side DIMM latch cutout notches (no protruding bumps!)
+            // Single-piece watertight notched server PCB (zero middle seam, zero T-junctions, zero hidden internal faces!)
             float notchBotY = 0.021f;
             float notchTopY = 0.028f;
-            AddBox(mesh, MaterialRole.PcbGreen, new Vec3(0f, (0.008f + notchBotY) * 0.5f, 0f), new Vec3(pcbThick, notchBotY - 0.008f, len));
-            AddBox(mesh, MaterialRole.PcbGreen, new Vec3(0f, (notchBotY + notchTopY) * 0.5f, 0f), new Vec3(pcbThick, notchTopY - notchBotY, len - 0.008f));
-            AddBox(mesh, MaterialRole.PcbGreen, new Vec3(0f, (notchTopY + h) * 0.5f, 0f), new Vec3(pcbThick, h - notchTopY, len));
+            AddNotchedPlateX(mesh, MaterialRole.PcbGreen,
+                centerX: 0f, thicknessX: pcbThick, halfLenZ: len * 0.5f,
+                botY: 0.009f, topY: h,
+                notchBotY: notchBotY, notchTopY: notchTopY, notchDepthZ: 0.004f);
 
             // Tier-specific DRAM chip count, row stacking, and solid single-color industrial IC package (NO border, NO emissive LEDs!)
             int rows = tier >= 3 ? 2 : 1;
@@ -215,7 +196,9 @@ namespace ModularServerRack.Models
 
             // Lock PCIe PCB at X = -0.015m so every tier drops dead-center into ComputeServerModel's PCIe x16 slot!
             const float pcbX = -0.015f;
-            const float backplateX = pcbX - 0.0055f; // -0.0205
+            const float backplateThick = 0.0050f;
+            const float backplateX = pcbX - 0.0025f - backplateThick * 0.5f; // -0.0200 -> inner face flush on PCB at -0.0175 (0mm gap!)
+            const float backplateOuterX = backplateX - backplateThick * 0.5f; // -0.0225
             float shroudDepthX = tier == 1 ? 0.024f : (tier == 2 ? 0.032f : (tier == 3 ? 0.038f : 0.044f));
             float shroudMinX = pcbX + 0.0025f;
             float shroudCenterX = shroudMinX + shroudDepthX * 0.5f;
@@ -225,26 +208,28 @@ namespace ModularServerRack.Models
             // 1. Structural Backplate (-X side) with Machined Ribbing & Tier Stripe
             // ------------------------------------------------------------------
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(backplateX, midY, 0f), new Vec3(0.0055f, h - 0.004f, len), 0.0018f);
-            // Machined backplate stiffener ribs & central GPU die retention X-plate detail (visible from left!)
+                new Vec3(backplateX, midY, 0f), new Vec3(backplateThick, h - 0.004f, len), 0.0018f);
+            // Machined backplate stiffener ribs & central GPU die retention X-plate detail (flush on backplateOuterX!)
             AddBox(mesh, MaterialRole.StationSlate,
-                new Vec3(backplateX - 0.0032f, midY, -0.020f), new Vec3(0.0016f, 0.052f, 0.052f));
+                new Vec3(backplateOuterX - 0.0008f, midY, -0.020f), new Vec3(0.0016f, 0.052f, 0.052f));
             AddBox(mesh, tierMat,
-                new Vec3(backplateX - 0.0042f, midY, -0.020f), new Vec3(0.0012f, 0.024f, 0.024f));
+                new Vec3(backplateOuterX - 0.0022f, midY, -0.020f), new Vec3(0.0012f, 0.024f, 0.024f));
             // Clean horizontal tier accent band along upper backplate
             AddBox(mesh, tierMat,
-                new Vec3(backplateX - 0.0032f, topY - 0.018f, 0f), new Vec3(0.0014f, 0.009f, len - 0.026f));
+                new Vec3(backplateOuterX - 0.0007f, topY - 0.018f, 0f), new Vec3(0.0014f, 0.009f, len - 0.026f));
 
             // ------------------------------------------------------------------
-            // 2. Green Server PCB + Gold PCIe x16 Edge Fingers
+            // 2. Single-Piece Watertight Green Server PCB (with integral rear retention hook) + Gold PCIe x16 Edge Fingers
             // ------------------------------------------------------------------
-            AddBox(mesh, MaterialRole.PcbGreen,
-                new Vec3(pcbX, midY, 0f), new Vec3(0.005f, h - 0.008f, len - 0.008f));
+            float pcbBotY = baseY;
+            float pcbTopY = topY - 0.004f;
+            AddGpuPcbWithHookX(mesh, MaterialRole.PcbGreen,
+                centerX: pcbX, thicknessX: 0.005f,
+                zMin: -(len - 0.008f) * 0.5f, zMax: (len - 0.008f) * 0.5f,
+                botY: pcbBotY, topY: pcbTopY,
+                hookZMin: 0.054f, hookZMax: 0.070f, hookBotY: 0.002f);
             AddBox(mesh, MaterialRole.GoldContact,
                 new Vec3(pcbX, 0.006f, -0.020f), new Vec3(0.005f, 0.012f, 0.136f));
-            // Small rear-key PCIe retention hook behind the gold edge connector
-            AddBox(mesh, MaterialRole.PcbGreen,
-                new Vec3(pcbX, 0.007f, 0.062f), new Vec3(0.005f, 0.010f, 0.016f));
 
             // ------------------------------------------------------------------
             // 3. Monolithic Passive Flow-Through Enterprise Shroud (+X side)
@@ -253,48 +238,50 @@ namespace ModularServerRack.Models
             AddChamferedBox(mesh, MaterialRole.StationSlate,
                 new Vec3(shroudCenterX, midY, 0f), new Vec3(shroudDepthX, h - 0.004f, len), 0.0055f);
 
-            // Front (-Z) & Rear (+Z) dark open flow-through cooling tunnel openings (server fans blow air straight through!)
-            float intakeW = Math.Max(0.012f, shroudDepthX - 0.010f);
+            // Front (-Z) dark flow-through cooling tunnel opening (strictly inside shroud flat face & below EPS-12V header!)
+            float intakeW = Math.Max(0.011f, shroudDepthX - 0.0114f);
+            float intakeCenterY = midY - 0.009f; // Y = 0.065 -> spans [0.025 .. 0.105], 8mm below EPS-12V header!
+            float intakeH = h - 0.044f;          // 0.080
             AddBox(mesh, MaterialRole.RecessedDark,
-                new Vec3(shroudCenterX, midY, -len * 0.5f - 0.0008f), new Vec3(intakeW, h - 0.026f, 0.003f));
+                new Vec3(shroudCenterX, intakeCenterY, -len * 0.5f - 0.0008f), new Vec3(intakeW, intakeH, 0.003f));
             // Subtle horizontal heatsink baffle lines inside the front intake tunnel
             for (int b = -1; b <= 1; b++)
             {
                 AddBox(mesh, MaterialRole.DarkMetal,
-                    new Vec3(shroudCenterX, midY + b * 0.024f, -len * 0.5f - 0.0018f), new Vec3(intakeW - 0.002f, 0.006f, 0.002f));
+                    new Vec3(shroudCenterX, intakeCenterY + b * 0.020f, -len * 0.5f - 0.0018f), new Vec3(intakeW - 0.002f, 0.0055f, 0.002f));
             }
 
             // Outer +X Enterprise Sculpted Side Panel: dark recessed heatsink window + bold tier-colored chassis trim!
             AddBox(mesh, MaterialRole.RecessedDark,
                 new Vec3(shroudOuterX + 0.0005f, midY, 0f), new Vec3(0.002f, h - 0.044f, len - 0.056f));
-            // Chunky exposed internal cooling ribs inside side recessed window (AA-friendly, 4 bold dark plates)
+            // Chunky exposed internal cooling ribs inside side recessed window (AA-friendly, 3 bold dark plates)
             for (int r = -1; r <= 1; r++)
             {
                 AddBox(mesh, MaterialRole.DarkMetal,
                     new Vec3(shroudOuterX + 0.0014f, midY + r * 0.022f, 0f), new Vec3(0.0018f, 0.007f, len - 0.068f));
             }
 
-            // Signature Enterprise Side Armor Trim: upper & lower tier-colored machined accent bars + front/rear end-caps!
-            AddChamferedBox(mesh, tierMat,
-                new Vec3(shroudOuterX + 0.0012f, topY - 0.015f, 0f), new Vec3(0.004f, 0.012f, len - 0.024f), 0.0012f);
-            AddChamferedBox(mesh, tierMat,
-                new Vec3(shroudOuterX + 0.0012f, baseY + 0.015f, 0f), new Vec3(0.004f, 0.010f, len - 0.024f), 0.0012f);
-            // Center vertical structural bridge clasp across the side shroud (scales boldest on T3/T4!)
-            float claspW = tier >= 3 ? 0.052f : 0.036f;
-            AddChamferedBox(mesh, MaterialRole.DarkChassis,
-                new Vec3(shroudOuterX + 0.0018f, midY, -0.010f), new Vec3(0.005f, h - 0.036f, claspW), 0.0015f);
+            // Signature Enterprise Side Armor Trim: crisp AddBox bars (saves 96 invisible chamfer tris/GPU, zero clasp clash!)
             AddBox(mesh, tierMat,
-                new Vec3(shroudOuterX + 0.0045f, midY, -0.010f), new Vec3(0.0015f, h - 0.056f, claspW - 0.016f));
+                new Vec3(shroudOuterX + 0.0012f, topY - 0.015f, 0f), new Vec3(0.004f, 0.012f, len - 0.024f));
+            AddBox(mesh, tierMat,
+                new Vec3(shroudOuterX + 0.0012f, baseY + 0.015f, 0f), new Vec3(0.004f, 0.010f, len - 0.024f));
+            // Center vertical structural bridge clasp bridging cleanly between lower trim (0.032) and upper trim (0.115)
+            float claspW = tier >= 3 ? 0.052f : 0.036f;
+            AddBox(mesh, MaterialRole.DarkChassis,
+                new Vec3(shroudOuterX + 0.0018f, 0.0735f, -0.010f), new Vec3(0.005f, 0.083f, claspW));
+            AddBox(mesh, tierMat,
+                new Vec3(shroudOuterX + 0.0045f, 0.0735f, -0.010f), new Vec3(0.0015f, 0.064f, claspW - 0.016f));
 
             // ------------------------------------------------------------------
-            // 4. Top Edge (+Y) — High-Visibility Tier Spine & Enterprise Interconnects
-            //    (Makes all 4 GPU tiers immediately readable straight top-down inside the Compute Server!)
+            // 4. Top Edge (+Y) — Grounded Tier Spine & PCB-Anchored Enterprise Interconnects
             // ------------------------------------------------------------------
-            float topSpineW = Math.Max(0.014f, shroudDepthX - 0.008f);
+            // Seated 1mm into the shroud flat top (topY - 0.002) and strictly inside the 5.5mm top chamfers!
+            float topSpineW = Math.Max(0.012f, shroudDepthX - 0.0114f);
             AddChamferedBox(mesh, tierMat,
-                new Vec3(shroudCenterX, topY + 0.0015f, 0f), new Vec3(topSpineW, 0.006f, len - 0.022f), 0.0015f);
+                new Vec3(shroudCenterX, topY + 0.0005f, 0f), new Vec3(topSpineW, 0.007f, len - 0.022f), 0.0015f);
 
-            // Top enterprise high-speed NVLink / fabric bridge headers on T3 & T4 (non-emissive!)
+            // Top enterprise high-speed NVLink / fabric bridge headers on T3 & T4 (anchored 1mm into PCB top!)
             if (tier >= 3)
             {
                 int bridges = tier >= 4 ? 2 : 1;
@@ -302,33 +289,40 @@ namespace ModularServerRack.Models
                 {
                     float bz = bridges == 1 ? -0.075f : (-0.095f + b * 0.052f);
                     AddChamferedBox(mesh, MaterialRole.DarkChassis,
-                        new Vec3(pcbX + 0.004f, topY + 0.0055f, bz), new Vec3(0.014f, 0.010f, 0.036f), 0.0015f);
+                        new Vec3(pcbX + 0.005f, topY + 0.0020f, bz), new Vec3(0.012f, 0.014f, 0.036f), 0.0015f);
                     AddBox(mesh, tierMat,
-                        new Vec3(pcbX + 0.004f, topY + 0.011f, bz), new Vec3(0.010f, 0.002f, 0.026f));
+                        new Vec3(pcbX + 0.005f, topY + 0.0100f, bz), new Vec3(0.009f, 0.002f, 0.026f));
                 }
             }
 
-            // Enterprise EPS-12V 8-pin power header mounted cleanly at the FRONT-TOP/TAIL edge (real datacenter style!)
+            // Enterprise EPS-12V 8-pin power header seated 2mm into solid upper-front shroud face (strictly inside T1..T4 flat face!)
+            float epsW = Math.Min(0.016f, intakeW);
             AddChamferedBox(mesh, MaterialRole.RecessedDark,
-                new Vec3(shroudCenterX, topY - 0.018f, -len * 0.5f - 0.004f), new Vec3(0.016f, 0.016f, 0.010f), 0.0015f);
+                new Vec3(shroudCenterX, topY - 0.016f, -len * 0.5f - 0.003f), new Vec3(epsW, 0.014f, 0.010f), 0.0015f);
 
             // ------------------------------------------------------------------
             // 5. Vented Full-Height Enterprise L-Shaped PCIe Rear I/O Bracket (+Z end)
+            //    Built as a single-piece watertight bent L-profile (20 tris, exact symmetric overhang!)
             // ------------------------------------------------------------------
-            float bracketW = (shroudOuterX - backplateX) + 0.008f;
-            float bracketCenterX = (shroudOuterX + backplateX) * 0.5f;
-            AddChamferedBox(mesh, MaterialRole.BrushedMetal,
-                new Vec3(bracketCenterX, midY, len * 0.5f + 0.004f), new Vec3(bracketW, h + 0.006f, 0.007f), 0.0015f);
-            // Authentic PCIe top L-mounting flange tab
-            AddBox(mesh, MaterialRole.BrushedMetal,
-                new Vec3(bracketCenterX, topY + 0.005f, len * 0.5f + 0.012f), new Vec3(bracketW, 0.005f, 0.014f));
-            // Recessed dark rear airflow exhaust vent opening on the I/O bracket (real headless datacenter GPU!)
+            float bracketW = (shroudOuterX - backplateOuterX) + 0.006f;
+            float bracketCenterX = (shroudOuterX + backplateOuterX) * 0.5f;
+            const float bracketThick = 0.0055f;
+            float bracketZInner = len * 0.5f;
+            float bracketZOuter = bracketZInner + bracketThick;
+
+            AddLBracketX(mesh, MaterialRole.BrushedMetal,
+                centerX: bracketCenterX, widthX: bracketW,
+                botY: baseY - 0.003f, topY: topY + bracketThick,
+                zInner: bracketZInner, zFlange: bracketZInner + 0.017f,
+                thickness: bracketThick);
+
+            // Recessed dark rear airflow exhaust vent opening + seated louver bars (zero floating tips!)
             AddBox(mesh, MaterialRole.RecessedDark,
-                new Vec3(shroudCenterX, midY, len * 0.5f + 0.0072f), new Vec3(intakeW, h - 0.028f, 0.0025f));
+                new Vec3(shroudCenterX, midY, bracketZOuter + 0.0010f), new Vec3(intakeW, h - 0.028f, 0.0020f));
             for (int b = -1; b <= 1; b++)
             {
                 AddBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(shroudCenterX, midY + b * 0.024f, len * 0.5f + 0.0084f), new Vec3(intakeW + 0.001f, 0.005f, 0.0015f));
+                    new Vec3(shroudCenterX, midY + b * 0.024f, bracketZOuter + 0.0023f), new Vec3(intakeW - 0.001f, 0.005f, 0.0016f));
             }
 
             return mesh;
@@ -351,15 +345,16 @@ namespace ModularServerRack.Models
                                  : tier == 3 ? MaterialRole.CopperAccent
                                  : MaterialRole.GoldContact;
 
-            const float faceW = 0.062f;
-            const float faceH = 0.164f;
+            const float faceW = 0.064f;
+            const float faceH = 0.171f;
             const float sledDepth = 0.226f;
 
             // ------------------------------------------------------------------
             // 1. Sleek Vertical Enterprise NVMe SSD Enclosure & Guide Rails (+Z)
+            //    Starts at Z = 0.016 (2mm embedded into the 18mm bezel -> eliminates 4mm air slit!)
             // ------------------------------------------------------------------
             AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, 0f, sledDepth * 0.5f + 0.014f), new Vec3(faceW - 0.012f, faceH - 0.018f, sledDepth - 0.016f), 0.003f);
+                new Vec3(0f, 0f, 0.124f), new Vec3(faceW - 0.012f, faceH - 0.018f, sledDepth - 0.010f), 0.003f);
 
             // Top & bottom brushed aluminum sled slide rails
             for (int sy = -1; sy <= 1; sy += 2)
@@ -381,27 +376,27 @@ namespace ModularServerRack.Models
 
             // Top tier-colored speed/capacity header bar + activity lamp + stacked SMART Amber/Red fault pips
             AddBox(mesh, tierMat,
-                new Vec3(-0.013f, 0.068f, -0.0012f), new Vec3(0.024f, 0.014f, 0.004f));
+                new Vec3(-0.013f, 0.071f, -0.0012f), new Vec3(0.025f, 0.014f, 0.004f));
             AddPilotLamp(mesh, MaterialRole.DarkMetal,
                 activeLed ? MaterialRole.LedCyan : MaterialRole.RecessedDark,
-                new Vec3(0.0095f, 0.068f, 0.000f), 0.0038f, RackSpecs.FrontSign, 10);
+                new Vec3(0.0095f, 0.071f, 0.000f), 0.0038f, RackSpecs.FrontSign, 10);
             AddPilotLamp(mesh, MaterialRole.DarkMetal,
                 (activeLed && includeDynamicFaultLeds) ? MaterialRole.LedAmber : MaterialRole.RecessedDark,
-                new Vec3(0.0215f, 0.0722f, 0.000f), 0.0020f, RackSpecs.FrontSign, 8);
+                new Vec3(0.0215f, 0.0752f, 0.000f), 0.0020f, RackSpecs.FrontSign, 8);
             AddPilotLamp(mesh, MaterialRole.DarkMetal,
                 (activeLed && includeDynamicFaultLeds) ? MaterialRole.LedRed : MaterialRole.RecessedDark,
-                new Vec3(0.0215f, 0.0638f, 0.000f), 0.0020f, RackSpecs.FrontSign, 8);
+                new Vec3(0.0215f, 0.0668f, 0.000f), 0.0020f, RackSpecs.FrontSign, 8);
 
             // Refined Option 1: Tall sculpted dark-slate armor blade framed in a crisp recessed shadow reveal
             // (zero redundant lower bars; high contrast for T1 Black, T2 Gray, T3 Copper & T4 Gold!)
             AddBox(mesh, MaterialRole.RecessedDark,
-                new Vec3(0f, 0f, -0.001f), new Vec3(faceW - 0.010f, 0.112f, 0.004f));
+                new Vec3(0f, 0f, -0.001f), new Vec3(faceW - 0.010f, 0.118f, 0.004f));
             AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, 0f, -0.003f), new Vec3(faceW - 0.016f, 0.104f, 0.006f), 0.0028f);
+                new Vec3(0f, 0f, -0.003f), new Vec3(faceW - 0.016f, 0.110f, 0.006f), 0.0028f);
 
             // Bottom quick-release tier indicator / thumb latch (Black -> Gray -> Bronze/Copper -> Gold)
             AddChamferedBox(mesh, tierMat,
-                new Vec3(0f, -0.068f, -0.0045f), new Vec3(faceW - 0.014f, 0.016f, 0.010f), 0.0025f);
+                new Vec3(0f, -0.071f, -0.0045f), new Vec3(faceW - 0.014f, 0.016f, 0.010f), 0.0025f);
 
             return mesh;
         }
@@ -478,7 +473,7 @@ namespace ModularServerRack.Models
                     AddBox(mesh, MaterialRole.BrushedMetal, new Vec3(qx, -0.0065f, -0.0074f), new Vec3(0.0175f, 0.033f, 0.0060f));
                     AddBox(mesh, MaterialRole.RecessedDark, new Vec3(qx, -0.0035f, -0.0106f), new Vec3(0.0120f, 0.019f, 0.0022f));
                     // Subtle center twin-lane optical septum inside QSFP socket
-                    AddBox(mesh, MaterialRole.DarkMetal, new Vec3(qx, -0.0035f, -0.0110f), new Vec3(0.0022f, 0.019f, 0.0016f));
+                    AddBox(mesh, MaterialRole.DarkMetal, new Vec3(qx, -0.0035f, -0.0114f), new Vec3(0.0022f, 0.0184f, 0.0016f));
                     // Gold enterprise bail latch along bottom of each QSFP28 transceiver
                     AddBox(mesh, MaterialRole.GoldContact, new Vec3(qx, -0.0190f, -0.0114f), new Vec3(0.0155f, 0.0052f, 0.0045f));
                 }
@@ -510,10 +505,10 @@ namespace ModularServerRack.Models
                 // T1 (Black): Single armored optical WAN bulkhead coupler (left) + bolted blank plate (right)
                 AddArmoredOpticalPort(mesh, -0.022f, -0.0085f, linkBarMat);
 
-                AddChamferedBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(0.019f, -0.0065f, -0.0068f), new Vec3(0.041f, 0.032f, 0.0048f), 0.0018f);
-                AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(0.005f, -0.0065f, -0.0092f), Axis3.Z, -1f, 0.0028f, 0.0024f);
-                AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(0.033f, -0.0065f, -0.0092f), Axis3.Z, -1f, 0.0028f, 0.0024f);
+                AddBox(mesh, MaterialRole.StationSlate,
+                    new Vec3(0.019f, -0.0065f, -0.0068f), new Vec3(0.041f, 0.032f, 0.0048f));
+                AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(0.005f, -0.0065f, -0.0091f), Axis3.Z, -1f, 0.0028f, 0.0024f);
+                AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(0.033f, -0.0065f, -0.0091f), Axis3.Z, -1f, 0.0028f, 0.0024f);
             }
             else if (tier == 2)
             {
@@ -548,7 +543,7 @@ namespace ModularServerRack.Models
                     {
                         float ly = lane == 0 ? -0.0012f : -0.0124f;
                         AddCylinder(mesh, MaterialRole.DarkMetal,    new Vec3(cx, ly, -0.0112f), 0.0048f, 0.0036f, Axis3.Z, 8);
-                        AddCylinder(mesh, MaterialRole.RecessedDark, new Vec3(cx, ly, -0.0128f), 0.0028f, 0.0018f, Axis3.Z, 8);
+                        AddBox(mesh, MaterialRole.RecessedDark, new Vec3(cx, ly, -0.0128f), new Vec3(0.0048f, 0.0048f, 0.0018f)); // square LC-style bore keeps T4 within the 850-tri item budget
                     }
                     // Top power-driven cyan optical link bar + bottom gold locking crossbar
                     AddBox(mesh, linkBarMat, new Vec3(cx, 0.0080f, -0.0112f), new Vec3(0.0125f, 0.0030f, 0.0020f));
@@ -574,18 +569,18 @@ namespace ModularServerRack.Models
 
             BuildNetworkModuleShell(mesh, tierMat, activeLed, MaterialRole.LedAmber, keyingBadgeMat: MaterialRole.AccentRed);
 
-            // Left: Shielded Console / Management RJ45 port + upper amber activity bar
+            // Left: Shielded Console / Management RJ45 port + upper amber activity bar (embedded 0.4mm into -0.0056 cavity!)
             AddRj45Port(mesh, -0.032f, -0.0085f, 0.0165f, 0.0165f);
-            AddBox(mesh, amberPip, new Vec3(-0.032f, 0.0055f, -0.0070f), new Vec3(0.0125f, 0.0028f, 0.0024f));
+            AddBox(mesh, amberPip, new Vec3(-0.032f, 0.0055f, -0.0066f), new Vec3(0.0125f, 0.0028f, 0.0028f));
 
             // Center-Left: Machined physical hardware key-lock cylinder (visual cue for PIN / Security lock)
             AddCylinder(mesh, MaterialRole.BrushedMetal, new Vec3(-0.011f, -0.0065f, -0.0076f), 0.0080f, 0.0052f, Axis3.Z, 10);
             AddCylinder(mesh, MaterialRole.DarkMetal,    new Vec3(-0.011f, -0.0065f, -0.0094f), 0.0052f, 0.0032f, Axis3.Z, 10);
             AddBox(mesh, tier >= 3 ? tierMat : MaterialRole.GoldContact, new Vec3(-0.011f, -0.0065f, -0.0113f), new Vec3(0.0022f, 0.0064f, 0.0014f));
 
-            // Right: Armored encryption & crypto accelerator shield plate (proud of -0.0056 cavity)
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0.0195f, -0.0065f, -0.0074f), new Vec3(0.0385f, 0.0325f, 0.0052f), 0.0014f);
+            // Right: Armored encryption & crypto accelerator shield plate (crisp AddBox saves 32 tris + eliminates bevel clip!)
+            AddBox(mesh, MaterialRole.StationSlate,
+                new Vec3(0.0195f, -0.0065f, -0.0074f), new Vec3(0.0385f, 0.0325f, 0.0052f));
 
             // Progressive RF / crypto heatsink slots (3 on T1-T2, 4 tighter machined slots on T3-T4)
             int vents = tier >= 3 ? 4 : 3;
@@ -621,13 +616,14 @@ namespace ModularServerRack.Models
         private static void BuildNetworkModuleShell(
             MeshData mesh, MaterialRole tierMat, bool activeLed, MaterialRole activeLedRole, MaterialRole? keyingBadgeMat = null)
         {
-            const float faceW = 0.146f;
-            const float faceH = 0.076f;
+            const float faceW = 0.148f;
+            const float faceH = 0.081f;
             const float sledDepth = 0.226f;
 
             // 1. Sleek Horizontal Hot-Swap Line-Card Aluminum Enclosure & Side Guide Rails (+Z)
+            //    Starts at Z = 0.016 (2mm embedded into the 18mm bezel -> eliminates 4mm air slit across all 12 modules!)
             AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, 0f, sledDepth * 0.5f + 0.014f), new Vec3(faceW - 0.014f, faceH - 0.014f, sledDepth - 0.016f), 0.003f);
+                new Vec3(0f, 0f, 0.124f), new Vec3(faceW - 0.014f, faceH - 0.014f, sledDepth - 0.010f), 0.003f);
 
             for (int sx = -1; sx <= 1; sx += 2)
             {
@@ -687,7 +683,7 @@ namespace ModularServerRack.Models
             // Brushed metallic RJ45 port shield + recessed dark socket opening + upper retention notch
             AddBox(mesh, MaterialRole.BrushedMetal, new Vec3(cx, cy, -0.0068f), new Vec3(w, h, 0.0048f));
             AddBox(mesh, MaterialRole.RecessedDark, new Vec3(cx, cy - 0.0008f, -0.0094f), new Vec3(w - 0.0046f, h - 0.0052f, 0.0018f));
-            AddBox(mesh, MaterialRole.DarkMetal,    new Vec3(cx, cy + h * 0.34f, -0.0095f), new Vec3(w * 0.34f, 0.0024f, 0.0016f));
+            AddBox(mesh, MaterialRole.DarkMetal,    new Vec3(cx, cy + h * 0.34f, -0.0100f), new Vec3(w * 0.34f, 0.0024f, 0.0016f));
         }
 
         private static void AddArmoredOpticalPort(MeshData mesh, float cx, float cy, MaterialRole linkBarMat)
@@ -696,7 +692,73 @@ namespace ModularServerRack.Models
             AddCylinder(mesh, MaterialRole.BrushedMetal, new Vec3(cx, cy, -0.0080f), 0.0132f, 0.0072f, Axis3.Z, 8);
             AddCylinder(mesh, MaterialRole.DarkMetal,    new Vec3(cx, cy, -0.0116f), 0.0090f, 0.0048f, Axis3.Z, 8);
             AddCylinder(mesh, MaterialRole.RecessedDark, new Vec3(cx, cy, -0.0138f), 0.0054f, 0.0022f, Axis3.Z, 8);
-            AddBox(mesh, linkBarMat, new Vec3(cx, cy + 0.0155f, -0.0068f), new Vec3(0.0130f, 0.0032f, 0.0022f));
+            AddBox(mesh, linkBarMat, new Vec3(cx, cy + 0.0155f, -0.0064f), new Vec3(0.0130f, 0.0032f, 0.0026f));
+        }
+
+        /// <summary>
+        /// Single-piece watertight GPU PCB extruded along X with an integral bottom-rear PCIe retention hook (28 tris).
+        /// Eliminates the same-material seam / T-junction between the main PCB rectangle and the retention hook.
+        /// </summary>
+        private static void AddGpuPcbWithHookX(
+            MeshData mesh, MaterialRole role,
+            float centerX, float thicknessX,
+            float zMin, float zMax,
+            float botY, float topY,
+            float hookZMin, float hookZMax, float hookBotY)
+        {
+            float hx = thicknessX * 0.5f;
+            float xNeg = centerX - hx;
+            float xPos = centerX + hx;
+
+            // 8 boundary vertices in CCW order in (Z, Y)
+            (float z, float y)[] poly =
+            {
+                (zMin,     botY),     // 0: bottom-front
+                (hookZMin, botY),     // 1: hook front shoulder
+                (hookZMin, hookBotY), // 2: hook bottom-front
+                (hookZMax, hookBotY), // 3: hook bottom-rear
+                (hookZMax, botY),     // 4: hook rear shoulder
+                (zMax,     botY),     // 5: bottom-rear
+                (zMax,     topY),     // 6: top-rear
+                (zMin,     topY),     // 7: top-front
+            };
+
+            int[] faceTris =
+            {
+                1, 2, 3,
+                1, 3, 4,
+                0, 1, 7,
+                1, 4, 7,
+                4, 6, 7,
+                4, 5, 6,
+            };
+
+            var vPos = new int[8];
+            var vNeg = new int[8];
+            for (int i = 0; i < 8; i++)
+            {
+                vPos[i] = mesh.AddVertex(new Vec3(xPos, poly[i].y, poly[i].z), Vec3.Right);
+                vNeg[i] = mesh.AddVertex(new Vec3(xNeg, poly[i].y, poly[i].z), Vec3.Left);
+            }
+            for (int t = 0; t < faceTris.Length; t += 3)
+            {
+                int a = faceTris[t], b = faceTris[t + 1], c = faceTris[t + 2];
+                mesh.AddOrientedTri(role, vPos[a], vPos[b], vPos[c], Vec3.Right);
+                mesh.AddOrientedTri(role, vNeg[a], vNeg[b], vNeg[c], Vec3.Left);
+            }
+            for (int i = 0; i < 8; i++)
+            {
+                int j = (i + 1) % 8;
+                float dz = poly[j].z - poly[i].z;
+                float dy = poly[j].y - poly[i].y;
+                Vec3 rimNormal = new Vec3(0f, -dz, dy).Normalized;
+                mesh.AddFlatQuad(role,
+                    new Vec3(xNeg, poly[i].y, poly[i].z),
+                    new Vec3(xNeg, poly[j].y, poly[j].z),
+                    new Vec3(xPos, poly[j].y, poly[j].z),
+                    new Vec3(xPos, poly[i].y, poly[i].z),
+                    rimNormal);
+            }
         }
     }
 }

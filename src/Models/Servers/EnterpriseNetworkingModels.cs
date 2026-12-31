@@ -46,9 +46,10 @@ namespace ModularServerRack.Models
             float bodyW = RackSpecs.ServerBodyWidth;   // 0.696
             float earW = RackSpecs.ServerEarWidth;     // 0.772
             float h = RackSpecs.Unit1UHeight;          // 0.124
+            float hh = h * 0.5f;                       // 0.062
             float depth = RackSpecs.NetworkUnitDepth;  // 0.830
             float cageDepth = 0.034f;
-            float backplaneZ = 0.242f;
+            float backplaneZ = 0.260f;
             float topRailY = 0.050f;
             float botRailY = -0.054f;
 
@@ -62,23 +63,18 @@ namespace ModularServerRack.Models
             {
                 float earX = sx * (earW * 0.5f - earSpanX * 0.5f);
                 AddChamferedBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(earX, 0f, 0.009f), new Vec3(earSpanX, h - 0.006f, 0.016f), 0.003f);
+                    new Vec3(earX, 0f, RackSpecs.ServerEarCenterZ), new Vec3(earSpanX, h - 0.006f, RackSpecs.ServerEarDepth), 0.002f);
                 AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f),  0.032f, 0.001f), Axis3.Z, -1f, 0.0055f, 0.005f);
                 AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f), -0.032f, 0.001f), Axis3.Z, -1f, 0.0055f, 0.005f);
             }
 
-            // 2. Front Surround Frame, PaintableHull Top Rail, LabelPlate & Top-Right Status Pill
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, topRailY, cageDepth * 0.5f), new Vec3(bodyW, 0.024f, cageDepth), 0.0035f);
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, botRailY, cageDepth * 0.5f), new Vec3(bodyW, 0.016f, cageDepth), 0.0030f);
-
-            for (int sx = -1; sx <= 1; sx += 2)
-            {
-                AddChamferedBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(sx * 0.332f, RackSpecs.NetworkModuleBayCenterY, cageDepth * 0.5f),
-                    new Vec3(0.032f, 0.088f, cageDepth), 0.0035f);
-            }
+            // 2. Single-Piece Watertight Front Surround Frame, PaintableHull Top Rail, LabelPlate & Status Pill
+            AddHollowFrameZ(mesh, MaterialRole.StationSlate,
+                outerMinX: -bodyW * 0.5f, outerMaxX: bodyW * 0.5f,
+                outerMinY: -hh,           outerMaxY: hh,
+                innerMinX: -0.3095f,      innerMaxX: 0.3105f,
+                innerMinY: -0.046f,       innerMaxY: 0.038f,
+                zFront: 0f,               zBack: cageDepth);
 
             AddChamferedBox(mesh, MaterialRole.PaintableHull,
                 new Vec3(0f, topRailY, 0.002f), new Vec3(bodyW - 0.024f, 0.018f, 0.010f), 0.0025f);
@@ -99,26 +95,24 @@ namespace ModularServerRack.Models
             AddBox(mesh, tagAccent,
                 new Vec3(0.236f, botRailY, -0.0028f), new Vec3(0.068f, 0.008f, 0.0055f));
 
-            // 3. Left Half: 2 Hot-Swap Module Bays (X = -0.234, -0.078) + Center Bulkhead at X = +0.002
-            float divDepth = populatedModules ? (cageDepth - 0.004f) : (backplaneZ - 0.022f);
+            // 3. Left Half: 2 Hot-Swap Module Bays (X = -0.234, -0.078) + Recessed Center Bulkhead (1.5mm precision reveal!)
             AddBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(-0.156f, RackSpecs.NetworkModuleBayCenterY, 0.006f + divDepth * 0.5f),
-                new Vec3(0.007f, 0.084f, divDepth));
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0.002f, RackSpecs.NetworkModuleBayCenterY, cageDepth * 0.5f),
-                new Vec3(0.012f, 0.088f, cageDepth), 0.002f);
+                new Vec3(-0.156f, RackSpecs.NetworkModuleBayCenterY, 0.1305f),
+                new Vec3(0.005f, 0.086f, 0.249f));
+            AddBox(mesh, MaterialRole.StationSlate,
+                new Vec3(0.0035f, RackSpecs.NetworkModuleBayCenterY, 0.017f),
+                new Vec3(0.012f, 0.086f, 0.032f));
 
-            // Recessed dark midplane wall behind the left 2 bays
+            // Recessed dark midplane wall behind the left 2 bays (seated module blades +0.243 mate 2.0mm into GoldContact!)
             AddBox(mesh, MaterialRole.RecessedDark,
-                new Vec3(-0.158f, 0f, backplaneZ), new Vec3(0.320f, h - 0.024f, 0.018f));
+                new Vec3(-0.1565f, RackSpecs.NetworkModuleBayCenterY, backplaneZ), new Vec3(0.319f, 0.094f, 0.014f));
 
             for (int bay = 0; bay < RackSpecs.Enterprise1UModuleBayCount; bay++)
             {
                 Vec3 bayPos = RackSpecs.GetEnterprise1UModuleBayLocalPos(bay);
-                AddBox(mesh, MaterialRole.PcbGreen,
-                    new Vec3(bayPos.X, bayPos.Y, backplaneZ - 0.011f), new Vec3(0.118f, 0.056f, 0.006f));
-                AddBox(mesh, MaterialRole.GoldContact,
-                    new Vec3(bayPos.X, bayPos.Y, backplaneZ - 0.016f), new Vec3(0.072f, 0.014f, 0.008f));
+                AddBox(mesh, MaterialRole.PcbGreen,    new Vec3(bayPos.X, bayPos.Y, 0.2505f), new Vec3(0.118f, 0.056f, 0.006f));
+                AddBox(mesh, MaterialRole.DarkChassis, new Vec3(bayPos.X, bayPos.Y, 0.2450f), new Vec3(0.084f, 0.024f, 0.006f));
+                AddBox(mesh, MaterialRole.GoldContact, new Vec3(bayPos.X, bayPos.Y, 0.2450f), new Vec3(0.074f, 0.015f, 0.008f));
 
                 if (populatedModules)
                 {
@@ -130,10 +124,10 @@ namespace ModularServerRack.Models
                 }
             }
 
-            // 4. Right Half (X = +0.010..+0.314): Distinct Signature Enterprise Faceplate!
+            // 4. Right Half Backing Plate (Z = +0.003..+0.035, embedded 2mm into bulkhead, cheek, top/bottom rails & right panels!)
             AddBox(mesh, MaterialRole.DarkChassis,
-                new Vec3(0.162f, RackSpecs.NetworkModuleBayCenterY, cageDepth * 0.5f + 0.004f),
-                new Vec3(0.304f, 0.084f, cageDepth - 0.004f));
+                new Vec3(0.160f, RackSpecs.NetworkModuleBayCenterY, 0.019f),
+                new Vec3(0.306f, 0.087f, 0.032f));
 
             if (kind == Appliance1UKind.AccessSwitch)
                 BuildAccessSwitchRightFace(mesh);
@@ -142,34 +136,31 @@ namespace ModularServerRack.Models
             else
                 BuildFirewallApplianceRightFace(mesh);
 
-            // 5. Outer StationHull Body, Empty-Bay Liners, Side Slide Rails & Rear Dock
-            float rearStartZ = populatedModules ? cageDepth : backplaneZ + 0.002f;
+            // 5. Single-Piece Asymmetric StationHull Sleeve (Solid Right Half + Hollow Left 2-Bay Cavity) + Dark Liner + Rear Core
+            AddHollowFrameZ(mesh, MaterialRole.StationHull,
+                outerMinX: -bodyW * 0.5f,  outerMaxX: bodyW * 0.5f,
+                outerMinY: -(hh - 0.003f), outerMaxY: hh - 0.003f,
+                innerMinX: -0.315f,        innerMaxX: 0.002f,
+                innerMinY: -0.050f,        innerMaxY: 0.042f,
+                zFront: cageDepth,         zBack: depth);
+
+            // Watertight dark anodized bay cavity liner inside left 2 bays (zero coplanar seams, zero floating liners!)
+            AddHollowFrameZ(mesh, MaterialRole.RecessedDark,
+                outerMinX: -0.317f,  outerMaxX: 0.004f,
+                outerMinY: -0.052f,  outerMaxY: 0.044f,
+                innerMinX: -0.3105f, innerMaxX: -0.0035f,
+                innerMinY: -0.047f,  innerMaxY: 0.039f,
+                zFront: cageDepth - 0.002f, zBack: backplaneZ - 0.005f);
+
+            // Solid rear core plugging the left cavity cleanly behind the backplane (Z = 0.265 .. 0.830)
+            float rearStartZ = backplaneZ + 0.005f;
             float rearLen = depth - rearStartZ;
-            AddChamferedBox(mesh, MaterialRole.StationHull,
-                new Vec3(0f, 0f, rearStartZ + rearLen * 0.5f), new Vec3(bodyW, h - 0.006f, rearLen), 0.005f);
+            AddBox(mesh, MaterialRole.StationHull,
+                new Vec3(-0.1565f, RackSpecs.NetworkModuleBayCenterY, rearStartZ + rearLen * 0.5f),
+                new Vec3(0.317f, 0.092f, rearLen));
 
             AddBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, h * 0.5f - 0.004f, depth * 0.5f + 0.02f), new Vec3(bodyW - 0.05f, 0.006f, depth - 0.12f));
-
-            if (!populatedModules)
-            {
-                float cageWallLen = rearStartZ - cageDepth;
-                float cageMidZ = cageDepth + cageWallLen * 0.5f;
-                // Enclose left bay cage roof/floor/left-wall & right solid half between cageDepth..backplaneZ
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(0f,  h * 0.5f - 0.008f, cageMidZ), new Vec3(bodyW, 0.010f, cageWallLen));
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(0f, -h * 0.5f + 0.008f, cageMidZ), new Vec3(bodyW, 0.010f, cageWallLen));
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(-(bodyW * 0.5f - 0.007f), 0f, cageMidZ), new Vec3(0.014f, h - 0.026f, cageWallLen));
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(0.174f, 0f, cageMidZ), new Vec3(0.348f, h - 0.026f, cageWallLen));
-
-                float innerStartZ = cageDepth + 0.002f;
-                float innerEndZ = backplaneZ - 0.010f;
-                float innerLen = innerEndZ - innerStartZ;
-                float innerMidZ = (innerStartZ + innerEndZ) * 0.5f;
-                AddBox(mesh, MaterialRole.RecessedDark, new Vec3(-0.158f, -0.048f, innerMidZ), new Vec3(0.312f, 0.004f, innerLen));
-                AddBox(mesh, MaterialRole.RecessedDark, new Vec3(-0.158f,  0.041f, innerMidZ), new Vec3(0.312f, 0.004f, innerLen));
-                AddBox(mesh, MaterialRole.DarkChassis, new Vec3(-0.317f, RackSpecs.NetworkModuleBayCenterY, innerMidZ), new Vec3(0.005f, 0.084f, innerLen - 0.002f));
-                AddBox(mesh, MaterialRole.DarkChassis, new Vec3(-0.001f, RackSpecs.NetworkModuleBayCenterY, innerMidZ), new Vec3(0.005f, 0.084f, innerLen - 0.002f));
-            }
+                new Vec3(0f, hh - 0.004f, depth * 0.5f + 0.02f), new Vec3(bodyW - 0.05f, 0.006f, depth - 0.12f));
 
             AddRackSlideRailsAndRear1U(mesh, bodyW, depth);
             return mesh;
@@ -192,8 +183,8 @@ namespace ModularServerRack.Models
                     AddBox(mesh, MaterialRole.BrushedMetal, new Vec3(px, py, -0.0038f), new Vec3(0.022f, 0.020f, 0.0036f));
                     AddBox(mesh, MaterialRole.RecessedDark, new Vec3(px, py - 0.001f, -0.0058f), new Vec3(0.016f, 0.013f, 0.0016f));
                 }
-                // Crisp power-driven cyan link activity bar above each port pair
-                AddBox(mesh, MaterialRole.LedCyan, new Vec3(px, cy + 0.028f, -0.0040f), new Vec3(0.014f, 0.0026f, 0.0018f));
+                // Crisp power-driven cyan link activity bar grounded 0.55mm into the RecessedDark cavity above each port pair
+                AddBox(mesh, MaterialRole.LedCyan, new Vec3(px, cy + 0.0270f, -0.0033f), new Vec3(0.014f, 0.0026f, 0.0022f));
             }
 
             // Right sub-zone (X = +0.214..+0.308): Dual SFP+ Optical Trunk Uplink Cage + Cyan Identity Stripe
@@ -204,7 +195,7 @@ namespace ModularServerRack.Models
                 float ux = 0.241f + u * 0.040f;
                 AddBox(mesh, MaterialRole.BrushedMetal, new Vec3(ux, cy - 0.004f, -0.0062f), new Vec3(0.028f, 0.036f, 0.0046f));
                 AddBox(mesh, MaterialRole.RecessedDark, new Vec3(ux, cy - 0.001f, -0.0088f), new Vec3(0.020f, 0.020f, 0.0018f));
-                AddBox(mesh, MaterialRole.LedCyan,      new Vec3(ux, cy + 0.014f, -0.0088f), new Vec3(0.014f, 0.0028f, 0.0016f));
+                AddBox(mesh, MaterialRole.LedCyan,      new Vec3(ux, cy + 0.0115f, -0.0088f), new Vec3(0.014f, 0.0028f, 0.0018f));
                 AddBox(mesh, MaterialRole.DarkMetal,    new Vec3(ux, cy - 0.018f, -0.0088f), new Vec3(0.022f, 0.0045f, 0.0030f));
             }
         }
@@ -286,44 +277,39 @@ namespace ModularServerRack.Models
             float bodyW = RackSpecs.ServerBodyWidth;   // 0.696
             float earW = RackSpecs.ServerEarWidth;     // 0.772
             float h = RackSpecs.Unit2UHeight;          // 0.254
+            float hh = h * 0.5f;                       // 0.127
             float depth = RackSpecs.NetworkUnitDepth;  // 0.830
             float cageDepth = 0.036f;
-            float backplaneZ = 0.242f;
+            float backplaneZ = 0.260f;
             float topRailY = 0.112f;   // Top rail Y = +0.097..+0.127 (aligns with ComputeServer2U & StorageServer2U!)
             float botRailY = -0.117f;  // Bottom rail Y = -0.127..-0.107
 
-            // 1. Heavy 2U Brushed Steel Rack Ears, Hex Bolts & Front Pull Handles
+            // 1. Heavy 2U Brushed Steel Rack Ears, Hex Bolts & Grounded Front Pull Handles
             float earSpanX = (earW - bodyW) * 0.5f + 0.010f;
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 float earX = sx * (earW * 0.5f - earSpanX * 0.5f);
                 AddChamferedBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(earX, 0f, 0.009f), new Vec3(earSpanX, h - 0.006f, 0.016f), 0.003f);
-                AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f),  0.092f, 0.001f), Axis3.Z, -1f, 0.0055f, 0.005f);
-                AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f), -0.092f, 0.001f), Axis3.Z, -1f, 0.0055f, 0.005f);
+                    new Vec3(earX, 0f, RackSpecs.ServerEarCenterZ), new Vec3(earSpanX, h - 0.006f, RackSpecs.ServerEarDepth), 0.002f);
+                AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f),  h * 0.32f, 0.001f), Axis3.Z, -1f, 0.006f, 0.005f);
+                AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f), -h * 0.32f, 0.001f), Axis3.Z, -1f, 0.006f, 0.005f);
 
-                // Heavy 2U pull handles aligned with StorageServer2U (distinct X/Y extents prevent coplanar faces!)
-                float hx = sx * 0.354f;
-                AddChamferedBox(mesh, MaterialRole.DarkMetal, new Vec3(hx,  0.056f, -0.010f), new Vec3(0.014f, 0.015f, 0.020f), 0.002f);
-                AddChamferedBox(mesh, MaterialRole.DarkMetal, new Vec3(hx, -0.056f, -0.010f), new Vec3(0.014f, 0.015f, 0.020f), 0.002f);
-                AddChamferedBox(mesh, MaterialRole.BrushedMetal, new Vec3(hx, 0f, -0.0245f), new Vec3(0.012f, 0.132f, 0.011f), 0.0022f);
+                // Enterprise U-shaped steel rack pull handle matching ComputeServer2U millimeter-for-millimeter!
+                AddPullHandle(mesh, MaterialRole.BrushedMetal,
+                    new Vec3(sx * (bodyW * 0.5f - 0.022f), 0f, 0f),
+                    h * 0.66f, 0.032f, 0.012f, true, RackSpecs.FrontSign);
             }
 
-            // 2. Top & Bottom Structural Rails, PaintableHull Accent, LabelPlate & Status Pill
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, topRailY, cageDepth * 0.5f), new Vec3(bodyW, 0.030f, cageDepth), 0.0035f);
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, botRailY, cageDepth * 0.5f), new Vec3(bodyW, 0.020f, cageDepth), 0.0030f);
-
-            for (int sx = -1; sx <= 1; sx += 2)
-            {
-                AddChamferedBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(sx * 0.332f, -0.005f, cageDepth * 0.5f),
-                    new Vec3(0.032f, 0.204f, cageDepth), 0.0035f);
-            }
+            // 2. Single-Piece Watertight Front Surround (Precision 1.5mm reveal around 2x2 148x81mm trunk bays!)
+            AddHollowFrameZ(mesh, MaterialRole.StationSlate,
+                outerMinX: -bodyW * 0.5f, outerMaxX: bodyW * 0.5f,
+                outerMinY: -hh,           outerMaxY: hh,
+                innerMinX: -0.3095f,      innerMaxX: 0.3105f,
+                innerMinY: -0.0985f,      innerMaxY: 0.0885f,
+                zFront: 0f,               zBack: cageDepth);
 
             AddChamferedBox(mesh, MaterialRole.PaintableHull,
-                new Vec3(0f, topRailY, 0.002f), new Vec3(bodyW - 0.024f, 0.020f, 0.010f), 0.0025f);
+                new Vec3(0f, topRailY, 0.002f), new Vec3(bodyW - 0.070f, 0.020f, 0.010f), 0.0025f);
             AddBox(mesh, MaterialRole.LabelPlate,
                 new Vec3(-0.220f, topRailY, -0.0035f), new Vec3(0.165f, 0.015f, 0.003f));
 
@@ -336,35 +322,40 @@ namespace ModularServerRack.Models
             AddPilotLamp(mesh, MaterialRole.DarkMetal, MaterialRole.LedAmber, new Vec3(0.278f, topRailY, -0.0056f), 0.0050f, RackSpecs.FrontSign, 12);
 
             AddBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(0f, botRailY, 0.002f), new Vec3(bodyW - 0.024f, 0.012f, 0.008f));
+                new Vec3(0f, botRailY, 0.002f), new Vec3(bodyW - 0.070f, 0.012f, 0.008f));
             AddBox(mesh, MaterialRole.AccentBlue,
                 new Vec3(0.236f, botRailY, -0.0028f), new Vec3(0.082f, 0.009f, 0.0055f));
 
-            // 3. Left Half (2x2 = 4 Trunk Bays at X=-0.234/-0.078, Y=+0.044/-0.056)
-            float divDepth = populatedModules ? (cageDepth - 0.004f) : (backplaneZ - 0.022f);
-            // Vertical center divider between col 0 & col 1
+            // 3. Left Half (2x2 = 4 Trunk Bays at X=-0.234/-0.078, Y=+0.0465/-0.0565 -> 1.5mm reveal on all 4 sides!)
+            // Structural 19mm horizontal center shelf aligned dead-level with the right-hand Brushed Supervisor Bar!
             AddBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(-0.156f, -0.006f, 0.006f + divDepth * 0.5f),
-                new Vec3(0.007f, 0.194f, divDepth));
-            // Horizontal shelf divider between top row & bottom row
+                new Vec3(-0.157f, -0.005f, 0.1305f),
+                new Vec3(0.314f, 0.019f, 0.249f));
+            // Subtle machined front trim bar on the center shelf (recessed 1mm behind Z=0 matching center bulkhead!)
+            AddBox(mesh, MaterialRole.StationSlate,
+                new Vec3(-0.156f, -0.005f, 0.0040f),
+                new Vec3(0.304f, 0.015f, 0.006f));
+            // Split top/bottom vertical dividers (5mm wide -> 1.5mm reveal per side, recessed 1mm in Z!)
             AddBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(-0.158f, -0.006f, 0.006f + divDepth * 0.5f),
-                new Vec3(0.312f, 0.014f, divDepth));
-            // Heavy vertical center spine bulkhead separating left bays from right Spine Supervisor
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0.004f, -0.005f, cageDepth * 0.5f),
-                new Vec3(0.016f, 0.204f, cageDepth), 0.0025f);
+                new Vec3(-0.156f, 0.0465f, 0.1310f),
+                new Vec3(0.005f, 0.088f, 0.248f));
+            AddBox(mesh, MaterialRole.DarkMetal,
+                new Vec3(-0.156f, -0.0565f, 0.1310f),
+                new Vec3(0.005f, 0.088f, 0.248f));
+            // Heavy vertical center spine bulkhead recessed 1mm behind Z=0 (1.5mm reveal to Col 1 right edge!)
+            AddBox(mesh, MaterialRole.StationSlate,
+                new Vec3(0.0045f, -0.005f, 0.018f),
+                new Vec3(0.014f, 0.191f, 0.034f));
 
             AddBox(mesh, MaterialRole.RecessedDark,
-                new Vec3(-0.158f, -0.005f, backplaneZ), new Vec3(0.320f, h - 0.036f, 0.018f));
+                new Vec3(-0.1565f, -0.005f, backplaneZ), new Vec3(0.319f, 0.197f, 0.014f));
 
             for (int bay = 0; bay < RackSpecs.CoreSwitchBayCount; bay++)
             {
                 Vec3 bayPos = RackSpecs.GetCoreSwitchBayLocalPos(bay);
-                AddBox(mesh, MaterialRole.PcbGreen,
-                    new Vec3(bayPos.X, bayPos.Y, backplaneZ - 0.011f), new Vec3(0.118f, 0.056f, 0.006f));
-                AddBox(mesh, MaterialRole.GoldContact,
-                    new Vec3(bayPos.X, bayPos.Y, backplaneZ - 0.016f), new Vec3(0.072f, 0.014f, 0.008f));
+                AddBox(mesh, MaterialRole.PcbGreen,    new Vec3(bayPos.X, bayPos.Y, 0.2505f), new Vec3(0.118f, 0.056f, 0.006f));
+                AddBox(mesh, MaterialRole.DarkChassis, new Vec3(bayPos.X, bayPos.Y, 0.2450f), new Vec3(0.084f, 0.024f, 0.006f));
+                AddBox(mesh, MaterialRole.GoldContact, new Vec3(bayPos.X, bayPos.Y, 0.2450f), new Vec3(0.074f, 0.015f, 0.008f));
 
                 if (populatedModules)
                 {
@@ -373,79 +364,77 @@ namespace ModularServerRack.Models
                 }
             }
 
-            // 4. Right Half (X = +0.014..+0.314, Y = -0.105..+0.095): 2U Spine Fabric Supervisor & High-Flow Louvers!
+            // 4. Right Half Backing Plate (Z = +0.002..+0.036, grounds ALL right-half panels & supervisor bar!)
             AddBox(mesh, MaterialRole.DarkChassis,
-                new Vec3(0.164f, -0.005f, cageDepth * 0.5f + 0.004f),
-                new Vec3(0.300f, 0.200f, cageDepth - 0.004f));
+                new Vec3(0.1610f, -0.005f, 0.019f),
+                new Vec3(0.3030f, 0.191f, 0.034f));
 
-            // Top Section: 4x QSFP-DD Spine Cross-Connect Cages + Blue Spine Trim Bar
-            AddChamferedBox(mesh, MaterialRole.StationSlate, new Vec3(0.164f, 0.052f, 0.000f), new Vec3(0.286f, 0.074f, 0.010f), 0.002f);
-            AddBox(mesh, MaterialRole.AccentBlue, new Vec3(0.164f, 0.080f, -0.0058f), new Vec3(0.268f, 0.007f, 0.0024f));
+            // Top Section: 4x QSFP-DD Spine Cross-Connect Cages + Blue Spine Trim Bar (level with Row 0 bays!)
+            AddChamferedBox(mesh, MaterialRole.StationSlate, new Vec3(0.164f, 0.049f, 0.000f), new Vec3(0.286f, 0.072f, 0.010f), 0.002f);
+            AddBox(mesh, MaterialRole.AccentBlue, new Vec3(0.164f, 0.076f, -0.0058f), new Vec3(0.268f, 0.007f, 0.0024f));
             for (int q = 0; q < 4; q++)
             {
                 float qx = 0.068f + q * 0.064f;
-                AddBox(mesh, MaterialRole.BrushedMetal, new Vec3(qx, 0.044f, -0.0064f), new Vec3(0.046f, 0.040f, 0.0050f));
-                AddBox(mesh, MaterialRole.RecessedDark, new Vec3(qx, 0.044f, -0.0092f), new Vec3(0.034f, 0.024f, 0.0020f));
-                AddBox(mesh, MaterialRole.LedCyan,      new Vec3(qx, 0.064f, -0.0090f), new Vec3(0.024f, 0.0032f, 0.0018f));
-                AddBox(mesh, MaterialRole.DarkMetal,    new Vec3(qx, 0.026f, -0.0092f), new Vec3(0.036f, 0.0045f, 0.0030f));
+                AddBox(mesh, MaterialRole.BrushedMetal, new Vec3(qx, 0.041f, -0.0064f), new Vec3(0.046f, 0.040f, 0.0050f));
+                AddBox(mesh, MaterialRole.RecessedDark, new Vec3(qx, 0.041f, -0.0092f), new Vec3(0.034f, 0.024f, 0.0020f));
+                AddBox(mesh, MaterialRole.LedCyan,      new Vec3(qx, 0.0570f, -0.0090f), new Vec3(0.024f, 0.0032f, 0.0020f));
+                AddBox(mesh, MaterialRole.DarkMetal,    new Vec3(qx, 0.0240f, -0.0092f), new Vec3(0.036f, 0.0045f, 0.0030f));
             }
 
-            // Middle Bar: Brushed Supervisor Plate with Dual Captive Thumbscrews & HA Fabric Indicators
-            AddChamferedBox(mesh, MaterialRole.BrushedMetal, new Vec3(0.164f, -0.004f, -0.001f), new Vec3(0.286f, 0.026f, 0.009f), 0.002f);
+            // Middle Bar: Brushed Supervisor Plate with Dual Captive Thumbscrews & HA Fabric Indicators (level with center shelf!)
+            AddChamferedBox(mesh, MaterialRole.BrushedMetal, new Vec3(0.164f, -0.005f, -0.001f), new Vec3(0.286f, 0.024f, 0.009f), 0.002f);
             for (int sx = -1; sx <= 1; sx += 2)
             {
-                AddCylinder(mesh, MaterialRole.DarkMetal, new Vec3(0.164f + sx * 0.126f, -0.004f, -0.0072f), 0.0065f, 0.005f, Axis3.Z, 8);
+                AddCylinder(mesh, MaterialRole.DarkMetal, new Vec3(0.164f + sx * 0.126f, -0.005f, -0.0072f), 0.0065f, 0.005f, Axis3.Z, 8);
             }
-            AddBox(mesh, MaterialRole.DarkChassis, new Vec3(0.164f, -0.004f, -0.0060f), new Vec3(0.190f, 0.012f, 0.0024f));
-            AddBox(mesh, MaterialRole.LedGreen,    new Vec3(0.095f, -0.004f, -0.0076f), new Vec3(0.018f, 0.0045f, 0.0018f));
-            AddBox(mesh, MaterialRole.LedCyan,     new Vec3(0.164f, -0.004f, -0.0076f), new Vec3(0.044f, 0.0045f, 0.0018f));
-            AddBox(mesh, MaterialRole.LedAmber,    new Vec3(0.233f, -0.004f, -0.0076f), new Vec3(0.018f, 0.0045f, 0.0018f));
+            AddBox(mesh, MaterialRole.DarkChassis, new Vec3(0.164f, -0.005f, -0.0060f), new Vec3(0.190f, 0.012f, 0.0024f));
+            AddBox(mesh, MaterialRole.LedGreen,    new Vec3(0.095f, -0.005f, -0.0076f), new Vec3(0.018f, 0.0045f, 0.0018f));
+            AddBox(mesh, MaterialRole.LedCyan,     new Vec3(0.164f, -0.005f, -0.0076f), new Vec3(0.044f, 0.0045f, 0.0018f));
+            AddBox(mesh, MaterialRole.LedAmber,    new Vec3(0.233f, -0.005f, -0.0076f), new Vec3(0.018f, 0.0045f, 0.0018f));
 
-            // Lower Section: Twin Heavy-Duty Spine Airflow Intake Grilles
+            // Lower Section: Twin Heavy-Duty Spine Airflow Intake Grilles (level with Row 1 bays!)
             for (int g = 0; g < 2; g++)
             {
                 float gx = 0.092f + g * 0.144f;
-                AddChamferedBox(mesh, MaterialRole.StationSlate, new Vec3(gx, -0.062f, 0.000f), new Vec3(0.136f, 0.074f, 0.010f), 0.002f);
-                AddBox(mesh, MaterialRole.RecessedDark, new Vec3(gx, -0.062f, -0.0056f), new Vec3(0.118f, 0.056f, 0.0024f));
+                AddChamferedBox(mesh, MaterialRole.StationSlate, new Vec3(gx, -0.059f, 0.000f), new Vec3(0.136f, 0.072f, 0.010f), 0.002f);
+                AddBox(mesh, MaterialRole.RecessedDark, new Vec3(gx, -0.059f, -0.0056f), new Vec3(0.118f, 0.054f, 0.0024f));
                 for (int r = -1; r <= 1; r++)
                 {
-                    AddBox(mesh, MaterialRole.DarkMetal, new Vec3(gx, -0.062f + r * 0.016f, -0.0072f), new Vec3(0.112f, 0.0055f, 0.0022f));
+                    AddBox(mesh, MaterialRole.DarkMetal, new Vec3(gx, -0.059f + r * 0.0155f, -0.0072f), new Vec3(0.112f, 0.0055f, 0.0022f));
                 }
             }
 
-            // 5. Outer 2U StationHull Chassis Body, Empty-Bay Liners, Side Rails & Rear Blind-Mate Dock
-            float rearStartZ = populatedModules ? cageDepth : backplaneZ + 0.002f;
+            // 5. Single-Piece Asymmetric StationHull Sleeve (Solid Right Half + Hollow Left 2x2 Cavity) + Dark Liner + Rear Core
+            AddHollowFrameZ(mesh, MaterialRole.StationHull,
+                outerMinX: -bodyW * 0.5f,  outerMaxX: bodyW * 0.5f,
+                outerMinY: -(hh - 0.003f), outerMaxY: hh - 0.003f,
+                innerMinX: -0.315f,        innerMaxX: 0.002f,
+                innerMinY: -0.1025f,       innerMaxY: 0.0925f,
+                zFront: cageDepth,         zBack: depth);
+
+            // Watertight dark anodized bay cavity liner inside left 2x2 bays (eliminates floating side liner & seams!)
+            AddHollowFrameZ(mesh, MaterialRole.RecessedDark,
+                outerMinX: -0.317f,  outerMaxX: 0.004f,
+                outerMinY: -0.1045f, outerMaxY: 0.0945f,
+                innerMinX: -0.3105f, innerMaxX: -0.0035f,
+                innerMinY: -0.0995f, innerMaxY: 0.0895f,
+                zFront: cageDepth - 0.002f, zBack: backplaneZ - 0.005f);
+
+            // Solid rear core plugging the left cavity cleanly behind the backplane (Z = 0.265 .. 0.830)
+            float rearStartZ = backplaneZ + 0.005f;
             float rearLen = depth - rearStartZ;
-            AddChamferedBox(mesh, MaterialRole.StationHull,
-                new Vec3(0f, 0f, rearStartZ + rearLen * 0.5f), new Vec3(bodyW, h - 0.006f, rearLen), 0.005f);
+            AddBox(mesh, MaterialRole.StationHull,
+                new Vec3(-0.1565f, -0.005f, rearStartZ + rearLen * 0.5f),
+                new Vec3(0.317f, 0.195f, rearLen));
 
             AddBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, h * 0.5f - 0.004f, depth * 0.5f + 0.02f), new Vec3(bodyW - 0.05f, 0.006f, depth - 0.12f));
+                new Vec3(0f, hh - 0.004f, depth * 0.5f + 0.02f), new Vec3(bodyW - 0.05f, 0.006f, depth - 0.12f));
 
-            if (!populatedModules)
-            {
-                float cageWallLen = rearStartZ - cageDepth;
-                float cageMidZ = cageDepth + cageWallLen * 0.5f;
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(0f,  h * 0.5f - 0.010f, cageMidZ), new Vec3(bodyW, 0.014f, cageWallLen));
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(0f, -h * 0.5f + 0.010f, cageMidZ), new Vec3(bodyW, 0.014f, cageWallLen));
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(-(bodyW * 0.5f - 0.007f), 0f, cageMidZ), new Vec3(0.014f, h - 0.032f, cageWallLen));
-                AddBox(mesh, MaterialRole.StationHull, new Vec3(0.174f, 0f, cageMidZ), new Vec3(0.348f, h - 0.032f, cageWallLen));
-
-                float innerStartZ = cageDepth + 0.002f;
-                float innerEndZ = backplaneZ - 0.010f;
-                float innerLen = innerEndZ - innerStartZ;
-                float innerMidZ = (innerStartZ + innerEndZ) * 0.5f;
-                AddBox(mesh, MaterialRole.RecessedDark, new Vec3(-0.158f, -0.104f, innerMidZ), new Vec3(0.312f, 0.004f, innerLen));
-                AddBox(mesh, MaterialRole.RecessedDark, new Vec3(-0.158f,  0.094f, innerMidZ), new Vec3(0.312f, 0.004f, innerLen));
-                AddBox(mesh, MaterialRole.DarkChassis, new Vec3(-0.317f, -0.005f, innerMidZ), new Vec3(0.005f, 0.194f, innerLen - 0.002f));
-                AddBox(mesh, MaterialRole.DarkChassis, new Vec3(-0.001f, -0.005f, innerMidZ), new Vec3(0.005f, 0.194f, innerLen - 0.002f));
-            }
-
-            // Side rack-slide guide rails
+            // Side rack-slide guide rails (outer |X| = 0.35325 < 0.3540 Rack opening -> zero U-rail clip!)
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 AddBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(sx * (bodyW * 0.5f + 0.003f), 0f, depth * 0.5f + 0.01f), new Vec3(0.007f, 0.028f, depth - 0.06f));
+                    new Vec3(sx * (bodyW * 0.5f + 0.0025f), 0f, depth * 0.5f + 0.01f), new Vec3(0.0055f, 0.028f, depth - 0.06f));
             }
 
             // Dual 2U Rear Exhaust Panels + Rear Blind-Mate Backplane Power/Data Dock
@@ -467,10 +456,11 @@ namespace ModularServerRack.Models
 
         private static void AddRackSlideRailsAndRear1U(MeshData mesh, float bodyW, float depth)
         {
+            // Outer |X| = 0.35325 < 0.3540 Rack U-rail opening -> zero U-rail clip!
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 AddBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(sx * (bodyW * 0.5f + 0.003f), 0f, depth * 0.5f + 0.01f), new Vec3(0.007f, 0.020f, depth - 0.06f));
+                    new Vec3(sx * (bodyW * 0.5f + 0.0025f), 0f, depth * 0.5f + 0.01f), new Vec3(0.0055f, 0.020f, depth - 0.06f));
             }
             for (int sx = -1; sx <= 1; sx += 2)
             {

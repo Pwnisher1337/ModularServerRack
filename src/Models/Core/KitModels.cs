@@ -65,8 +65,8 @@ namespace ModularServerRack.Models
             AddChamferedBox(mesh, MaterialRole.StationHull,
                 new Vec3(0f, skidH - 0.004f + bodyH * 0.5f, 0f), new Vec3(w, bodyH, d), 0.008f);
 
-            // 4 tall StationSlate corner armor posts (echoing the 12U Server Rack frame!)
-            AddCornerArmor(mesh, w, h, d, bw: 0.044f, baseY: 0.002f, topOverhang: 0.004f);
+            // 4 tall StationSlate corner armor posts seated cleanly on top of pallet skids (no skid clash!)
+            AddCornerArmor(mesh, w, h, d, bw: 0.044f, baseY: skidH - 0.002f, topOverhang: 0.004f);
 
             // Lid gasket seam collar
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
@@ -117,8 +117,8 @@ namespace ModularServerRack.Models
             AddChamferedBox(mesh, MaterialRole.StationHull,
                 new Vec3(0f, baseH - 0.004f + bodyH * 0.5f, 0f), new Vec3(w, bodyH, d), 0.008f);
 
-            // 4 rugged StationSlate corner armor guards
-            AddCornerArmor(mesh, w, h, d, bw: 0.044f, baseY: 0.002f, topOverhang: 0.004f);
+            // 4 rugged StationSlate corner armor guards seated cleanly atop continuous base plinth
+            AddCornerArmor(mesh, w, h, d, bw: 0.044f, baseY: baseH - 0.002f, topOverhang: 0.004f);
 
             // Lid gasket seam collar + subtle lower tool-chest structural rib on front/back
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
@@ -141,9 +141,9 @@ namespace ModularServerRack.Models
                     new Vec3(w - 0.116f, 0.006f, 0.024f), 0.0018f);
             }
 
-            // Anodized upper-left manifest badge on front lid
+            // Anodized center manifest badge on front lid cleanly framed between twin compression clasps!
             AddBox(mesh, MaterialRole.LabelPlate,
-                new Vec3(-0.105f, h * 0.86f, -d * 0.5f - 0.002f), new Vec3(0.076f, 0.020f, 0.0045f));
+                new Vec3(0f, h * 0.875f, -d * 0.5f - 0.002f), new Vec3(0.096f, 0.018f, 0.0045f));
 
             // Twin front BrushedMetal compression clasps
             AddFrontClasps(mesh, w * 0.27f, seamY, -d * 0.5f - 0.005f, claspH: 0.040f);
@@ -164,7 +164,7 @@ namespace ModularServerRack.Models
                 new Vec3(0f, h * 0.5f, 0f), new Vec3(w, h, d), 0.008f);
 
             // 4 protective low-profile StationSlate corner armor bumpers
-            AddCornerArmor(mesh, w, h, d, bw: 0.044f, baseY: 0f, topOverhang: 0.004f);
+            AddCornerArmor(mesh, w, h, d, bw: 0.044f, baseY: 0.002f, topOverhang: 0.004f);
 
             // Center clamshell gasket seal
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
@@ -232,54 +232,64 @@ namespace ModularServerRack.Models
 
         private static void AddTopCarryHandle(MeshData mesh, float yBase, float spanX, float heightY)
         {
-            const float postW = 0.016f;
-            const float barThick = 0.014f;
-            float postX = spanX * 0.5f - postW * 0.5f;
+            const float postW = 0.012f;
+            const float postD = 0.012f;
+            const float barH = 0.014f;
+            const float barD = 0.016f;
+            float postX = spanX * 0.5f - 0.012f; // 6mm inset from grip bar ends -> zero coplanar corner Z-fighting!
+            float postH = heightY - 0.004f;      // embeds 3mm into grip bar bottom flat face
 
-            // Mounting bosses + vertical stanchions + centered grip bar
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 AddChamferedBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(sx * postX, yBase + 0.003f, 0f), new Vec3(0.026f, 0.008f, 0.026f), 0.002f);
+                    new Vec3(sx * postX, yBase + 0.003f, 0f), new Vec3(0.024f, 0.008f, 0.024f), 0.002f);
                 AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                    new Vec3(sx * postX, yBase + heightY * 0.5f, 0f), new Vec3(postW, heightY, barThick), 0.0025f);
+                    new Vec3(sx * postX, yBase + postH * 0.5f, 0f), new Vec3(postW, postH, postD), 0.0018f);
             }
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(0f, yBase + heightY, 0f), new Vec3(spanX, barThick, barThick + 0.002f), 0.0035f);
+                new Vec3(0f, yBase + heightY, 0f), new Vec3(spanX, barH, barD), 0.0030f);
         }
 
         private static void AddSideLiftHandle(MeshData mesh, int sideSign, float xWall, float yCenter, float spanZ, float protrusion)
         {
-            const float postZ = 0.014f;
-            const float barThick = 0.012f;
-            float offsetZ = spanZ * 0.5f - postZ * 0.5f;
+            const float postT = 0.010f;
+            const float barX = 0.013f;
+            const float barY = 0.014f;
+            float offsetZ = spanZ * 0.5f - 0.011f; // 6mm inset from grip bar Z ends -> zero coplanar Z-fighting!
+            float xStart = xWall - sideSign * 0.004f;               // 4mm solid embed into crate wall!
+            float xEnd = xWall + sideSign * (protrusion - 0.003f);  // 3.5mm embed into grip bar inner flat face!
+            float postLenX = System.Math.Abs(xEnd - xStart);
 
             for (int sz = -1; sz <= 1; sz += 2)
             {
                 AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                    new Vec3(xWall + sideSign * (protrusion * 0.5f), yCenter, sz * offsetZ),
-                    new Vec3(protrusion, barThick, postZ), 0.002f);
+                    new Vec3((xStart + xEnd) * 0.5f, yCenter, sz * offsetZ),
+                    new Vec3(postLenX, postT, postT), 0.0015f);
             }
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
                 new Vec3(xWall + sideSign * protrusion, yCenter, 0f),
-                new Vec3(barThick, barThick, spanZ), 0.003f);
+                new Vec3(barX, barY, spanZ), 0.0028f);
         }
 
         private static void AddFrontBriefcaseHandle(MeshData mesh, float yCenter, float zWall, float spanX, float protrusion)
         {
-            const float postW = 0.014f;
-            const float barThick = 0.013f;
-            float offsetX = spanX * 0.5f - postW * 0.5f;
+            const float postT = 0.010f;
+            const float barY = 0.014f;
+            const float barZ = 0.013f;
+            float offsetX = spanX * 0.5f - 0.011f; // 6mm inset from grip bar X ends -> zero coplanar Z-fighting!
+            float zStart = zWall + 0.004f;                // 4mm solid embed into case front wall!
+            float zEnd = zWall - (protrusion - 0.003f);   // 3.5mm embed into grip bar inner flat face!
+            float postLenZ = zStart - zEnd;
 
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                    new Vec3(sx * offsetX, yCenter, zWall - protrusion * 0.5f),
-                    new Vec3(postW, barThick, protrusion), 0.002f);
+                    new Vec3(sx * offsetX, yCenter, (zStart + zEnd) * 0.5f),
+                    new Vec3(postT, postT, postLenZ), 0.0015f);
             }
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
                 new Vec3(0f, yCenter, zWall - protrusion),
-                new Vec3(spanX, barThick, barThick), 0.003f);
+                new Vec3(spanX, barY, barZ), 0.0028f);
         }
     }
 }

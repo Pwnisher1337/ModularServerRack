@@ -241,7 +241,7 @@ namespace ModularServerRack.MeshPreview
                 Console.Error.WriteLine($"ERROR: {failures} validation / fit failure(s)!");
                 return 1;
             }
-            Console.WriteLine("All meshes & assembly fit checks passed 100% validation (zero NaNs, zero inverted faces, zero coplanar overlaps).");
+            Console.WriteLine("All meshes & assembly fit checks passed 100% validation (zero NaNs, zero inverted faces, zero coplanar overlaps, zero floating shells).");
             return 0;
         }
 

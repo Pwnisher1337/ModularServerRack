@@ -6,7 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [Unreleased]
+## [0.11.1] — 2026-12-31
+
+### Changed
+- **Early-Game Research Progression — Free `Standard` Tier Across All Nodes (`MsrResearchEngine`, `MsrResearchTreeView`, `MsrGuideCatalog`, `english.xml`):**
+  - Made baseline **`Standard (1.00×)`** research **`0 Cr` (Free / Self-Funded)** across all Tier 2–4 hardware and Firmware nodes so players with an R&D Lab can start researching immediately without an upfront Credit wall.
+  - Repositioned **`Funded` (`1.0× Base`, `1.30× RP · -20% SAN · -35% Verify`)** and **`Accelerated` (`2.0× Base`, `1.65× RP · -35% SAN · -60% Verify`)** as purely optional speed-up Grant Boosters (still upgradeable mid-project). Clean Certification (`>= 75%`) continues to award full Standing Yield XP on free Standard runs plus `+20%` Credit rebates on paid grants; existing saves retain paid grant credits seamlessly.
+- **Day-1 `2U Core Switch` Unlock & Tier 1 Alloy Recipe (`MsrResearchEngine`, `electronics.xml`, `MsrVeNetworkFabricView`, `english.xml`):**
+  - Removed the `NetworkT2` research gate on **`2U Core Switch` (`ItemMsrCoreSwitch2U`)** so all 4 enterprise networking appliances are available from Tier 1 (eliminating the early-game catch-22 when expanding to 2+ Access Switches or 2+ Firewalls), and adjusted its Electronics Printer recipe from `14 Steel, 10 Cu, 10 Si, 4 Electrum` to Tier 1 alloys (**`12 Steel, 10 Cu, 10 Si, 4 Gold`**).
+  - Updated **`NetworkT2`** (`Tier 2 Optical Networking` / `Net + FW T2`) to focus on unlocking **LAN T2 (10 Acc / 6 Core) · WAN T2 (5G / 20 ms) · Firewall T2 (15 Gbps)** modules.
+- **3D Model Visual Polish — 1U/2U Servers, Blades, Components & `2U Core Switch` Handles (`ComputeServerModel`, `ComputeServer1UModel`, `ComputeBladeModel`, `ComponentItemsModel`, `EnterpriseNetworkingModels`, `IndustrialPrimitives`):**
+  - Replaced blocky stacked front shapes on **`1U` & `2U Compute Servers`** with cleaner integrated enterprise bezels, recessed vents, and refined interior motherboard detailing across both Compute Servers and **Compute Blades (`S1` / `G1` / `H2`)**.
+  - Simplified **ECC RAM sticks** to clean, seamless top heat-spreader bars with unified PCB topology (eliminating mid-stick seam artifacts and wasted bevel tris), seated **GPU PCIe mounting brackets and PCB edge connectors** cleanly onto GPU motherboards, and optimized **WAN T4** with square fiber ports (`990` → `830` tris, inside the `850` item budget).
+  - Matched **`2U Core Switch`** front pull handles, hex bolts, and trim widths to **`2U Compute Server`**.
+
+### Fixed
+- **Full-Catalog 3D Geometry, Bay Clearances & Rack Rail Alignment Audit (`57/57` GLBs, `67/67` Meshes, `10/10` Rack Units):**
+  - **Rack Front U-Rail vs. Server Ear Alignment (`RackSpecs`, `ServerRackModel`, all 10 rack-mountable units):** Fixed `13 mm` ear-into-U-rail Z-clipping by recessing front U-rails cleanly behind `10 mm` front server ears inside the front corner posts.
+  - **Uniform `1.5 mm` Slot-in Component & Bay Clearances (`ComponentItemsModel`, `EnterpriseNetworkingModels`, `NetworkChassisModel`, `StorageServerModel`, `MsrPrefabFactory.Servers`):** Eliminated wide visual gaps around slotted Network modules (`146×76` → `148×81 mm`) and Enterprise SSDs (`62×164` → `64×171 mm`), closed the `40 mm` interior void on `2U Core Switch` with a solid `19 mm` center shelf, and synced bay aim triggers to match.
+  - **Zero Z-Fighting, Inverted Faces, or Floating Shells (All 14 Model Files):** Fixed coplanar overlaps across LAN T4 port dividers, RJ45 notches, Rack Servers kit underside, workbench CPU pad pins & RAM slot liners, and raised 2U CPU socket gold pin beds flush onto motherboards.
+  - **Expanded `tools/MeshPreview` Fit & Topology Validator (`AssemblyFitValidator.cs`):** Added automated **Floating-Shell detection** (`67/67` meshes verified, `0` detached shells), **`RailEarMate` alignment verification** (`10/10` units), sub-`0.5 mm` coplanar overlap detection, full T1–T4 kit/item/populated-unit scanning, blade workbench tray checks, and per-item triangle budget enforcement.
 
 ---
 

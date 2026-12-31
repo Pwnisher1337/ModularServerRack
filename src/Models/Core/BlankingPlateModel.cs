@@ -30,30 +30,24 @@ namespace ModularServerRack.Models
             {
                 float earX = sx * (earW * 0.5f - earSpanX * 0.5f);
                 AddChamferedBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(earX, 0f, 0.009f), new Vec3(earSpanX, h - 0.006f, 0.016f), 0.003f);
+                    new Vec3(earX, 0f, RackSpecs.ServerEarCenterZ), new Vec3(earSpanX, h - 0.006f, RackSpecs.ServerEarDepth), 0.002f);
                 AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f),  0.032f, 0.001f), Axis3.Z, -1f, 0.0055f, 0.005f);
                 AddHexBolt(mesh, MaterialRole.DarkMetal, new Vec3(sx * (earW * 0.5f - 0.018f), -0.032f, 0.001f), Axis3.Z, -1f, 0.0055f, 0.005f);
             }
 
             // ------------------------------------------------------------------
-            // 2. StationSlate Recessed Surround Frame (Exact rack-family rail alignment)
+            // 2. Single-Piece Watertight StationSlate Recessed Surround Frame (32 tris, zero corner V-notches!)
             // ------------------------------------------------------------------
             float topRailY = 0.050f;
             float botRailY = -0.054f;
             float centerY = -0.004f;
 
-            // Top & bottom StationSlate structural rails
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, topRailY, frameDepth * 0.5f), new Vec3(bodyW, 0.024f, frameDepth), 0.0035f);
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, botRailY, frameDepth * 0.5f), new Vec3(bodyW, 0.016f, frameDepth), 0.0030f);
-
-            // Left & right cheek pillars framing the 632mm x 84mm recessed baffle window
-            for (int sx = -1; sx <= 1; sx += 2)
-            {
-                AddChamferedBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(sx * 0.332f, centerY, frameDepth * 0.5f), new Vec3(0.032f, 0.088f, frameDepth), 0.0035f);
-            }
+            AddHollowFrameZ(mesh, MaterialRole.StationSlate,
+                outerMinX: -bodyW * 0.5f, outerMaxX: bodyW * 0.5f,
+                outerMinY: -h * 0.5f,     outerMaxY: h * 0.5f,
+                innerMinX: -0.316f,       innerMaxX: 0.316f,
+                innerMinY: -0.046f,       innerMaxY: 0.038f,
+                zFront: 0f,               zBack: frameDepth);
 
             // Single restrained PaintableHull top accent rail (matches NetworkChassis1U / ComputeServer2U!)
             AddChamferedBox(mesh, MaterialRole.PaintableHull,
@@ -88,10 +82,10 @@ namespace ModularServerRack.Models
             }
 
             // ------------------------------------------------------------------
-            // 4. Clean Matte Rear Airflow-Seal Stamping (matches server rear palette)
+            // 4. Clean Matte Rear Airflow-Seal Stamping (embedded 2mm into frame rear -> zero bevel gap!)
             // ------------------------------------------------------------------
             AddChamferedBox(mesh, MaterialRole.StationHull,
-                new Vec3(0f, 0f, frameDepth + 0.009f), new Vec3(bodyW - 0.016f, h - 0.014f, 0.018f), 0.003f);
+                new Vec3(0f, 0f, frameDepth + 0.008f), new Vec3(bodyW - 0.016f, h - 0.014f, 0.020f), 0.003f);
             AddBox(mesh, MaterialRole.StationSlate,
                 new Vec3(0f, 0f, frameDepth + 0.019f), new Vec3(bodyW - 0.080f, h - 0.038f, 0.004f));
 

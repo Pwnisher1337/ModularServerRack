@@ -36,6 +36,9 @@ namespace ModularServerRack.Models
         public const float PostWidth = 0.098f;        // Chunky Stationeers corner pillars (inner edge +-0.392, clear of +-0.386 server ears!)
         public const float RailOpeningWidth = 0.708f; // Clear interior width between vertical U-rails
         public const float ServerEarWidth = 0.772f;   // Front mounting ears span across the rails
+        public const float ServerEarFrontOffsetZ = 0.001f; // Server ears step 1mm behind front bezel face (Z = -0.4310 in Rack)
+        public const float ServerEarDepth = 0.010f;        // 10mm brushed steel flange bolting flush onto front U-rail at Z = -0.4210
+        public const float ServerEarCenterZ = ServerEarFrontOffsetZ + ServerEarDepth * 0.5f; // +0.006m
         public const float ServerBodyWidth = 0.696f;  // 6 mm clearance on each side inside rails
 
         public const float Unit1UHeight = 0.124f;     // 6 mm visual seam gap
@@ -154,8 +157,8 @@ namespace ModularServerRack.Models
         public const int CoreSwitchBayCols = 2;
         public const int CoreSwitchBayRows = 2;
         public const int CoreSwitchBayCount = 4;
-        public const float CoreSwitchTopRowY = 0.044f;
-        public const float CoreSwitchBotRowY = -0.056f;
+        public const float CoreSwitchTopRowY = 0.0465f;
+        public const float CoreSwitchBotRowY = -0.0565f;
 
         public static Vec3 GetCoreSwitchBayLocalPos(int bayIndex)
         {
@@ -178,7 +181,7 @@ namespace ModularServerRack.Models
         public const float BladeDepth = 0.770f;             // 770mm blade length (kisses internal midplane at Z = 0.772m)
         public const float BladeBayHalfSpanX = 0.1705f;     // Left col X = -0.1705, Right col X = +0.1705 (10mm center bulkhead)
         public const float BladeBayPitchY = 0.111f;         // 4 rows x 111mm pitch (5mm shelf gap between blades)
-        public const float BladeCageCenterY = 0.028f;       // Upper 458mm cage above lower 62mm shared PSU/midplane bar
+        public const float BladeCageCenterY = 0.026f;       // Exact midpoint of [-0.195..+0.247] cage -> zero Row 0 top rail clip!
         public const float BladeFloorLocalY = -0.044f;      // Motherboard PCB floor inside every open-lid blade
 
         /// <summary>
@@ -210,8 +213,8 @@ namespace ModularServerRack.Models
         public const int BladeWorkbenchTotalSlots = 19;
 
         public const float BladeWbTopZoneZ = 0.215f;
-        public const float BladeWbRamRowAZ = -0.065f;
-        public const float BladeWbRamRowBZ = -0.295f;
+        public const float BladeWbRamRowAZ = -0.072f; // exact midpoint of [-0.172 .. +0.028] bay -> clears Divider 1 & 2 cleanly!
+        public const float BladeWbRamRowBZ = -0.301f; // exact midpoint of [-0.414 .. -0.188] front bay
         public const float BladeWbRamPitchX = 0.090f;
 
         public static Vec3 GetBladeWorkbenchCpuSlotPos(int i) =>

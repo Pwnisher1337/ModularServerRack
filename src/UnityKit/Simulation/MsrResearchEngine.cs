@@ -435,9 +435,9 @@ namespace ModularServerRack.Simulation
                 {
                     Id = MsrResearchNodeId.NetworkT2, Branch = MsrResearchBranch.SanAndFabric, TargetTier = 2,
                     Prerequisite = MsrResearchNodeId.None,
-                    Title = "Tier 2 Spine Networking",
-                    ShortLabel = "Core + Net T2",
-                    UnlocksSummary = "2U Core Switch · LAN T2 · WAN T2 (5G / 20 ms) · Firewall T2 (15 Gbps)",
+                    Title = "Tier 2 Optical Networking",
+                    ShortLabel = "Net + FW T2",
+                    UnlocksSummary = "LAN T2 (10 Acc / 6 Core) · WAN T2 (5G / 20 ms) · Firewall T2 (15 Gbps)",
                     AlloyHint = "Steel & Electrum",
                     LabProfileSummary = "High-GHz Fabric + Probe (rd-pkt, rd-lat)",
                     BaseGrantCredits = 1400,
@@ -627,15 +627,15 @@ namespace ModularServerRack.Simulation
         }
 
         // =====================================================================
-        // FUNDING TIER CURVES
+        // FUNDING TIER CURVES (Standard = Free Self-Funded; Funded / Accelerated = Optional Boosters)
         // =====================================================================
         public static float GetGrantCostMultiplier(MsrResearchFundingTier tier)
         {
             switch (tier)
             {
-                case MsrResearchFundingTier.Funded:      return 1.6f;
-                case MsrResearchFundingTier.Accelerated: return 2.4f;
-                default:                                 return 1.0f;
+                case MsrResearchFundingTier.Funded:      return 1.0f;
+                case MsrResearchFundingTier.Accelerated: return 2.0f;
+                default:                                 return 0.0f;
             }
         }
 
@@ -675,7 +675,7 @@ namespace ModularServerRack.Simulation
             {
                 case MsrResearchFundingTier.Funded:      return "Funded (1.30x RP · -20% SAN)";
                 case MsrResearchFundingTier.Accelerated: return "Accelerated (1.65x RP · -35% SAN)";
-                default:                                 return "Standard (1.00x)";
+                default:                                 return "Standard (Free · 1.00x)";
             }
         }
 
@@ -692,7 +692,9 @@ namespace ModularServerRack.Simulation
         public static int ComputeGrantCost(MsrResearchNode node, MsrResearchFundingTier tier)
         {
             if (node == null || node.BaseGrantCredits <= 0) return 0;
-            return Math.Max(50, Mathf.RoundToInt(node.BaseGrantCredits * GetGrantCostMultiplier(tier)));
+            float mult = GetGrantCostMultiplier(tier);
+            if (mult <= 0f) return 0;
+            return Math.Max(50, Mathf.RoundToInt(node.BaseGrantCredits * mult));
         }
 
         public static void SetLabWanCapPercent(int pct)
@@ -2350,9 +2352,6 @@ namespace ModularServerRack.Simulation
 
             if (pName == MsrPrefabNames.BladeHeavy)
                 return IsUnlocked(MsrResearchNodeId.BladeHeavyT3);
-
-            if (pName == MsrPrefabNames.ItemCoreSwitch2U)
-                return IsUnlocked(MsrResearchNodeId.NetworkT2);
 
             return true;
         }

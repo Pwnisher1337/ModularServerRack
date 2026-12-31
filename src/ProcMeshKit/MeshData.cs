@@ -6,7 +6,7 @@ namespace ProcMeshKit
 {
     /// <summary>
     /// Unity-independent multi-submesh geometry container using Unity's left-handed convention:
-    /// +X = Right, +Y = Up, +Z = Front/Forward.
+    /// +X = Right, +Y = Up, +Z = Forward (Vec3.Forward). Rack models face the player along -Z, so +Z is their rear.
     /// Front-facing triangles satisfy Dot(Cross(v1 - v0, v2 - v0), outwardNormal) > 0 (CW from outside).
     /// </summary>
     public sealed class MeshData

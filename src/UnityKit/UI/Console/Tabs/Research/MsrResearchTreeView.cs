@@ -764,8 +764,8 @@ namespace ModularServerRack.UI
             else
             {
                 string rpShort = FormatCompactRp(node.RequiredRp);
-                footTxt = $"{rpShort} · {grantCr:N0} Cr";
-                if (ImGui.CalcTextSize(footTxt).x > innerW)
+                footTxt = grantCr > 0 ? $"{rpShort} · {grantCr:N0} Cr" : $"{rpShort} · Free";
+                if (grantCr > 0 && ImGui.CalcTextSize(footTxt).x > innerW)
                     footTxt = $"{rpShort} · {FormatCompactGrant(grantCr)}";
                 footCol = canStart || isPaused ? MsrImGuiStyle.TextSecondary : MsrImGuiStyle.TextMuted;
             }
@@ -1223,7 +1223,7 @@ namespace ModularServerRack.UI
 
                         string btnLbl = node.Phase != MsrResearchPhase.Idle
                             ? $"Resume Project##rds_{(int)node.Id}"
-                            : (grantCost > 0 ? $"Start Research (-{grantCost:N0} Cr)##rds_{(int)node.Id}" : $"Start Research##rds_{(int)node.Id}");
+                            : (grantCost > 0 ? $"Start Research (-{grantCost:N0} Cr)##rds_{(int)node.Id}" : $"Start Research (Free)##rds_{(int)node.Id}");
 
                         bool blockedStart = !minLabOk || !canAfford;
                         if (ctx.ControlButton(btnLbl, MsrImGuiStyle.ToneOrange, blockedStart) && !blockedStart)
@@ -1336,8 +1336,10 @@ namespace ModularServerRack.UI
 
             MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary,
                 isIdle
-                    ? "Seed Grant Funding Tier (paid on Start):"
-                    : $"Grant Funding: {MsrResearchEngine.GetFundingTierShort(node.FundingTier)} ({node.PaidGrantCredits:N0} Cr paid)");
+                    ? "Optional Grant Boost (Standard is Free):"
+                    : (node.PaidGrantCredits > 0
+                        ? $"Grant Funding: {MsrResearchEngine.GetFundingTierShort(node.FundingTier)} ({node.PaidGrantCredits:N0} Cr paid)"
+                        : $"Grant Funding: {MsrResearchEngine.GetFundingTierShort(node.FundingTier)} (Free)"));
 
             float fundRowRight = ImGui.GetCursorScreenPos().x + ImGui.GetContentRegionAvail().x;
             for (int t = 0; t <= 2; t++)
@@ -1346,9 +1348,10 @@ namespace ModularServerRack.UI
 
                 int tierCost = MsrResearchEngine.ComputeGrantCost(node, tier);
                 bool selectedTier = curTier == tier;
-                string lbl = t == 0 ? $"Standard ({tierCost:N0} Cr)##RdFund0"
-                           : t == 1 ? $"Funded ({tierCost:N0} Cr)##RdFund1"
-                           : $"Accel ({tierCost:N0} Cr)##RdFund2";
+                string costTxt = tierCost > 0 ? $"{tierCost:N0} Cr" : "Free";
+                string lbl = t == 0 ? $"Standard ({costTxt})##RdFund0"
+                           : t == 1 ? $"Funded ({costTxt})##RdFund1"
+                           : $"Accel ({costTxt})##RdFund2";
 
                 // Flow layout: continue on this line only if the next control fits (it overflowed the panel at 720p)
                 if (t > 0)
@@ -1388,7 +1391,10 @@ namespace ModularServerRack.UI
                 }
 
                 if (ImGui.IsItemHovered())
-                    MsrImGuiWidgets.SetHoverHint($"{MsrResearchEngine.GetFundingTierLabel(tier)} · Grant {tierCost:N0} Cr · SAN {MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb * MsrResearchEngine.GetSanMultiplier(tier))} · Verify {MsrConsoleFormatters.FormatTimeShort(node.VerificationSeconds * MsrResearchEngine.GetVerifyTimeMultiplier(tier))}", MsrHintTone.Metric, "GRANT");
+                {
+                    string grantHint = tierCost > 0 ? $"Grant {tierCost:N0} Cr" : "Free (0 Cr)";
+                    MsrImGuiWidgets.SetHoverHint($"{MsrResearchEngine.GetFundingTierLabel(tier)} · {grantHint} · SAN {MsrHardwareSpecs.FormatStorageTb(node.RequiredStorageTb * MsrResearchEngine.GetSanMultiplier(tier))} · Verify {MsrConsoleFormatters.FormatTimeShort(node.VerificationSeconds * MsrResearchEngine.GetVerifyTimeMultiplier(tier))}", MsrHintTone.Metric, "GRANT");
+                }
             }
 
             if (isIdle)
@@ -1478,19 +1484,23 @@ namespace ModularServerRack.UI
         private static void DrawCleanCertGauge(MsrResearchNode node)
         {
             float score = node.CleanScaleScore;
-            int rebate = Mathf.RoundToInt(node.PaidGrantCredits * 0.20f);
+            int rebate = node.PaidGrantCredits > 0 ? Math.Max(25, Mathf.RoundToInt(node.PaidGrantCredits * 0.20f)) : 0;
             bool cleanPass = score >= 0.75f;
             string val = cleanPass
-                ? $"{score * 100f:F0}% PASS · +{rebate:N0} Cr rebate"
-                : $"{score * 100f:F0}% (need >= 75% for rebate)";
+                ? (rebate > 0 ? $"{score * 100f:F0}% PASS · +{rebate:N0} Cr + XP" : $"{score * 100f:F0}% PASS · Standing XP bonus")
+                : (rebate > 0 ? $"{score * 100f:F0}% (need >= 75% for rebate + XP)" : $"{score * 100f:F0}% (need >= 75% for XP bonus)");
             MsrKit.Meter(
                 "Clean Cert",
                 score,
                 val,
                 cleanPass ? MsrTone.Ok : MsrTone.Warn,
                 hint: cleanPass
-                    ? $"Clean Certification: {score * 100f:F0}% (PASS >= 75%) · Bonus +{rebate:N0} Cr & Standing XP on completion."
-                    : $"Clean Certification: {score * 100f:F0}% — Keep lab hosts low-delay (>= 75% clean) for +20% Grant Rebate.");
+                    ? (rebate > 0
+                        ? $"Clean Certification: {score * 100f:F0}% (PASS >= 75%) · Bonus +{rebate:N0} Cr & Standing XP on completion."
+                        : $"Clean Certification: {score * 100f:F0}% (PASS >= 75%) · Bonus Standing XP on completion.")
+                    : (rebate > 0
+                        ? $"Clean Certification: {score * 100f:F0}% — Keep lab hosts low-delay (>= 75% clean) for +20% Grant Rebate & Standing XP."
+                        : $"Clean Certification: {score * 100f:F0}% — Keep lab hosts low-delay (>= 75% clean) for bonus Standing XP."));
         }
 
         private void DrawLiveLabFleetAndAdvisor(MsrConsoleContext ctx, MsrResearchNode node, bool isActive)

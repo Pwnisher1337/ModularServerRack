@@ -517,7 +517,6 @@ namespace ModularServerRack
 
             // Build 14 physical internal motherboard Slots (2 CPU + 8 RAM + 4 GPU)
             var slotInteractables = new List<Interactable>(MsrComputeServer.TotalComponentSlots);
-            float pcbSlotY = Unit2UOffset.y - 0.104f + 0.020f;
 
             // Slots 0..1: Dual CPU Sockets
             for (int c = 0; c < ComputeServerModel.CpuSlotPositions.Length; c++)
@@ -525,7 +524,7 @@ namespace ModularServerRack
                 Vec3 cp = ComputeServerModel.CpuSlotPositions[c];
                 AddHardwareSlot(srv, slotInteractables, MsrComputeServer.SlotIndexCpuFirst + c,
                     $"CpuSlot{c + 1}", $"CPU Socket {c + 1}",
-                    new Vector3(cp.X, pcbSlotY, cp.Z),
+                    new Vector3(cp.X, Unit2UOffset.y + cp.Y, cp.Z),
                     new Vector3(0.140f, 0.105f, 0.140f), new Vector3(0f, 0.048f, 0f), startOpen: false);
             }
 
@@ -535,7 +534,7 @@ namespace ModularServerRack
                 Vec3 rp = ComputeServerModel.RamSlotPositions[r];
                 AddHardwareSlot(srv, slotInteractables, MsrComputeServer.SlotIndexRamFirst + r,
                     $"RamSlot{r + 1}", $"RAM Slot {r + 1}",
-                    new Vector3(rp.X, pcbSlotY - 0.002f, rp.Z),
+                    new Vector3(rp.X, Unit2UOffset.y + rp.Y, rp.Z),
                     new Vector3(0.034f, 0.088f, 0.195f), new Vector3(0f, 0.036f, 0f), startOpen: false);
             }
 
@@ -545,7 +544,7 @@ namespace ModularServerRack
                 Vec3 gp = ComputeServerModel.GpuSlotPositions[g];
                 AddHardwareSlot(srv, slotInteractables, MsrComputeServer.SlotIndexGpuFirst + g,
                     $"GpuSlot{g + 1}", $"GPU Bay {g + 1}",
-                    new Vector3(gp.X, pcbSlotY - 0.004f, gp.Z),
+                    new Vector3(gp.X, Unit2UOffset.y + gp.Y, gp.Z),
                     new Vector3(0.075f, 0.145f, 0.330f), new Vector3(0f, 0.068f, 0f), startOpen: false);
             }
 
@@ -910,7 +909,7 @@ namespace ModularServerRack
                 new Vector3(0f, Unit2UOffset.y, 0.244f + (RackSpecs.StorageServerDepth - 0.244f) * 0.5f),
                 new Vector3(RackSpecs.ServerBodyWidth, RackSpecs.Unit2UHeight, RackSpecs.StorageServerDepth - 0.244f)));
 
-            // 8 Front-Facing Single-Row Vertical Hot-Swap SSD Bays (74mm pitch -> 64mm x 168mm aim triggers!)
+            // 8 Front-Facing Single-Row Vertical Hot-Swap SSD Bays (74mm pitch -> 64mm x 170mm aim triggers!)
             var slotInteractables = new List<Interactable>(MsrStorageServer.DriveBayCount);
             for (int bay = 0; bay < MsrStorageServer.DriveBayCount; bay++)
             {
@@ -918,7 +917,7 @@ namespace ModularServerRack
                 AddHardwareSlot(srv, slotInteractables, bay,
                     $"SsdBay{bay + 1}", $"SSD Bay {bay + 1}",
                     new Vector3(bayPos.X, bayPos.Y + Unit2UOffset.y, 0.002f),
-                    new Vector3(0.064f, 0.168f, 0.140f),
+                    new Vector3(0.064f, 0.170f, 0.140f),
                     new Vector3(0f, 0f, 0.055f),
                     startOpen: true);
             }
@@ -973,7 +972,7 @@ namespace ModularServerRack
                 new Vector3(0f, 0f, 0.244f + (RackSpecs.NetworkUnitDepth - 0.244f) * 0.5f),
                 new Vector3(RackSpecs.ServerBodyWidth, RackSpecs.Unit1UHeight, RackSpecs.NetworkUnitDepth - 0.244f)));
 
-            // 4 Universal Front Hot-Swap Network Module Bays (156mm pitch -> generous 148mm x 78mm aim triggers!)
+            // 4 Universal Front Hot-Swap Network Module Bays (156mm pitch -> generous 148mm x 80mm aim triggers!)
             var slotInteractables = new List<Interactable>(MsrNetworkChassis.ModuleBayCount);
             for (int bay = 0; bay < MsrNetworkChassis.ModuleBayCount; bay++)
             {
@@ -981,7 +980,7 @@ namespace ModularServerRack
                 AddHardwareSlot(net, slotInteractables, bay,
                     $"ModuleBay{bay + 1}", $"Module Bay {bay + 1}",
                     new Vector3(bayPos.X, bayPos.Y, 0.002f),
-                    new Vector3(0.148f, 0.078f, 0.140f),
+                    new Vector3(0.148f, 0.080f, 0.140f),
                     new Vector3(0f, 0f, 0.055f),
                     startOpen: true);
             }
@@ -1049,7 +1048,7 @@ namespace ModularServerRack
                 AddHardwareSlot(app, slotInteractables, bay,
                     $"ModuleBay{bay + 1}", $"Module Bay {bay + 1}",
                     new Vector3(bayPos.X, bayPos.Y, 0.002f),
-                    new Vector3(0.146f, 0.078f, 0.140f),
+                    new Vector3(0.148f, 0.080f, 0.140f),
                     new Vector3(0f, 0f, 0.055f),
                     startOpen: true);
             }
@@ -1107,7 +1106,7 @@ namespace ModularServerRack
                 AddHardwareSlot(core, slotInteractables, bay,
                     $"ModuleBay{bay + 1}", $"Module Bay {bay + 1}",
                     new Vector3(bayPos.X, bayPos.Y + Unit2UOffset.y, 0.002f),
-                    new Vector3(0.146f, 0.078f, 0.140f),
+                    new Vector3(0.148f, 0.080f, 0.140f),
                     new Vector3(0f, 0f, 0.055f),
                     startOpen: true);
             }

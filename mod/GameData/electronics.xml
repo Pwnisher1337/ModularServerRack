@@ -48,7 +48,7 @@
       <PrefabName>ItemMsrCoreSwitch2U</PrefabName>
       <Recipe>
         <Time>12</Time><Energy>1300</Energy>
-        <Steel>14</Steel><Copper>10</Copper><Silicon>10</Silicon><Electrum>4</Electrum>
+        <Steel>12</Steel><Copper>10</Copper><Silicon>10</Silicon><Gold>4</Gold>
       </Recipe>
     </RecipeData>
     <RecipeData>

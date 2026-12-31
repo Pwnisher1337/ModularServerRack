@@ -3,10 +3,10 @@
   <Name>Modular Server Rack</Name>
   <Author>Pwnisher1337</Author>
   <ModID>ModularServerRack</ModID>
-  <Version>0.11.0</Version>
+  <Version>0.11.1</Version>
   <WorkshopHandle>3855871126</WorkshopHandle>
   <ModSide>Both</ModSide>
-  <Description>[h1]Modular Server Rack — Early Alpha (v0.11.0)[/h1]
+  <Description>[h1]Modular Server Rack — Early Alpha (v0.11.1)[/h1]
 [i]Active Early Alpha — feedback and screenshots are always welcome![/i]
 
 Give your power grids, cooling loops, and landing pads a new purpose. [b]Modular Server Rack[/b] lets you assemble, wire, cool, and operate living off-world datacenters in Stationeers — scaling from a single starter rack into full multi-screen control rooms and orbital supply networks.
@@ -76,7 +76,7 @@ To cleanly remove this mod from an existing save without XML errors:
 [*]Load your save with the mod enabled, press [b]F3[/b], and run [b]msr_uninstall[/b] to scan for any remaining mod items (or [b]msr_uninstall confirm[/b] to delete all mod hardware, items, and simulation data automatically).
 [*]Save your game, exit to the main menu, and disable the mod.
 [/olist]</Description>
-  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.11.0)</color></b>
+  <InGameDescription><![CDATA[<b><color=#FF9933>Modular Server Rack — Early Alpha (v0.11.1)</color></b>
 <i>Active Early Alpha — feedback and screenshots are always welcome!</i>
 
 Turn a sealed wing of your base into a living off-world datacenter — hosting faction contracts, running R&D labs, and operating orbital freight shuttles straight to your landing pads.

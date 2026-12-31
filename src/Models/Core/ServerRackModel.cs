@@ -46,8 +46,10 @@ namespace ModularServerRack.Models
             AddChamferedBox(mesh, MaterialRole.PaintableHull,
                 new Vec3(0f, capY, 0f), new Vec3(w, capH, d), 0.010f);
 
-            // True physical walled recessed fascia aperture (front bezel lip at Z = -hd - 0.014, dark cavity at -hd - 0.005)
+            // True physical walled recessed fascia aperture + rear mounting adapter anchoring 3mm into the top cap (0mm air gap!)
             float fasciaY = capY - 0.002f;
+            AddBox(mesh, MaterialRole.DarkChassis,
+                new Vec3(0f, fasciaY, -hd), new Vec3(0.742f, 0.066f, 0.006f));
             AddRecessedAperture(
                 mesh, MaterialRole.DarkChassis, MaterialRole.RecessedDark,
                 new Vec3(0f, fasciaY, -hd - 0.006f),
@@ -59,8 +61,8 @@ namespace ModularServerRack.Models
             // (front surface at Z = -hd - 0.010; DiegeticLabelKit renders crisp jet-black ink at Z = -hd - 0.011!)
             AddChamferedBox(mesh, MaterialRole.LabelPlate,
                 new Vec3(-0.175f, fasciaY + 0.005f, -hd - 0.0075f), new Vec3(0.30f, 0.030f, 0.005f), 0.0015f);
-            AddChamferedBox(mesh, MaterialRole.AccentOrange,
-                new Vec3(-0.175f, fasciaY - 0.016f, -hd - 0.0080f), new Vec3(0.30f, 0.0065f, 0.006f), 0.0015f);
+            AddBox(mesh, MaterialRole.AccentOrange,
+                new Vec3(-0.175f, fasciaY - 0.016f, -hd - 0.0080f), new Vec3(0.30f, 0.0065f, 0.006f));
 
             // 3 Smooth Industrial Pilot Lamps (Door-LED style: single beveled bezel + continuous smooth domed lens!)
             //   - Cyan  (left):   Busy / Active Workload
@@ -101,14 +103,15 @@ namespace ModularServerRack.Models
 
                     if (sz < 0)
                     {
-                        float bz = -hd - 0.0045f;
+                        // Embedded 0.2mm into tie-plate front face (-hd - 0.0040 -> -hd - 0.0038, zero air gap!)
+                        float bz = -hd - 0.0038f;
                         AddHexBolt(mesh, MaterialRole.BrushedMetal, new Vec3(px, colBottom + 0.032f, bz), Axis3.Z, -1f, 0.0062f, 0.005f);
                         AddHexBolt(mesh, MaterialRole.BrushedMetal, new Vec3(px, colBottom - 0.014f, bz), Axis3.Z, -1f, 0.0062f, 0.005f);
                         AddHexBolt(mesh, MaterialRole.BrushedMetal, new Vec3(px, colTop - 0.032f, bz), Axis3.Z, -1f, 0.0062f, 0.005f);
                         AddHexBolt(mesh, MaterialRole.BrushedMetal, new Vec3(px, colTop + 0.014f, bz), Axis3.Z, -1f, 0.0062f, 0.005f);
                     }
-                    // Matching side bolts anchoring the side armor & vertical column into the corner tie-plate
-                    float bx = sx * (hw + 0.0045f);
+                    // Matching side bolts embedded 0.2mm into tie-plate side faces
+                    float bx = sx * (hw + 0.0038f);
                     AddHexBolt(mesh, MaterialRole.BrushedMetal, new Vec3(bx, colBottom + 0.032f, pz), Axis3.X, sx, 0.0062f, 0.005f);
                     AddHexBolt(mesh, MaterialRole.BrushedMetal, new Vec3(bx, colBottom - 0.014f, pz), Axis3.X, sx, 0.0062f, 0.005f);
                     AddHexBolt(mesh, MaterialRole.BrushedMetal, new Vec3(bx, colTop - 0.032f, pz), Axis3.X, sx, 0.0062f, 0.005f);
@@ -117,33 +120,37 @@ namespace ModularServerRack.Models
             }
 
             // ------------------------------------------------------------------
-            // 4. Clean Flush Solid Side Armor Panels (Station Battery #E1E1E1 non-paintable light gray, 0.0mm gap!)
+            // 4. Clean Recessed Solid Side Armor Panels (outer face at +-0.479, strictly inside deck/cap/post chamfers!)
             // ------------------------------------------------------------------
             float sideSpanZ = d - post * 2f;
             float sidePanelThick = 0.024f;
             for (int sx = -1; sx <= 1; sx += 2)
             {
-                float panelX = sx * (hw - sidePanelThick * 0.5f - 0.002f);
+                float panelX = sx * (hw - sidePanelThick * 0.5f - 0.011f); // outer |X| = 0.479 < 0.480 flat deck/cap/post bevel!
                 AddChamferedBox(mesh, MaterialRole.StationHull,
-                    new Vec3(panelX, colMidY, 0f), new Vec3(sidePanelThick, colH + 0.016f, sideSpanZ + 0.016f), 0.003f);
+                    new Vec3(panelX, colMidY, 0f), new Vec3(sidePanelThick, colH + 0.006f, sideSpanZ + 0.010f), 0.003f);
             }
 
             // ------------------------------------------------------------------
-            // 5. Internal U-Rails (Stationeers chunky scale — zero tiny speckle dots)
+            // 5. Internal U-Rails (Anchored 3mm into base deck & top cap, embedded solidly into all 4 corner posts!)
+            //    Front face sits dead-flush at ServerFrontFaceZ + ServerEarFrontOffsetZ + ServerEarDepth (-0.4210m),
+            //    so every mounted server's 10mm mounting ear (-0.4310..-0.4210m) bolts cleanly ONTO the U-rail with
+            //    0.0mm interpenetration and 0.0mm air gap, while rail rear (-0.3930m) stays inside the corner post (-0.3920m)!
             // ------------------------------------------------------------------
-            float railThickX = 0.040f; // Wide unified structural rail bridging cleanly from RailOpening to Corner Post!
-            float railDepthZ = 0.030f;
-            float railCenterX = RackSpecs.RailOpeningWidth * 0.5f + railThickX * 0.5f; // 0.374 (inner 0.354 .. outer 0.394, embeds cleanly into post!)
-            float frontRailZ = RackSpecs.ServerFrontFaceZ + railDepthZ * 0.5f + 0.004f;
-            float rearRailZ = RackSpecs.BackplaneFrontZ - 0.035f;
+            float railThickX = 0.044f; // inner 0.354 (exact RailOpeningWidth/2) .. outer 0.398 (embeds 6mm into corner posts!)
+            float railDepthZ = 0.028f; // -0.4210 .. -0.3930 (1mm strictly inside front corner post rear -0.3920!)
+            float railCenterX = RackSpecs.RailOpeningWidth * 0.5f + railThickX * 0.5f; // 0.376
+            float railFrontFaceZ = RackSpecs.ServerFrontFaceZ + RackSpecs.ServerEarFrontOffsetZ + RackSpecs.ServerEarDepth; // -0.4210
+            float frontRailZ = railFrontFaceZ + railDepthZ * 0.5f;                      // -0.4070
+            float rearRailZ = RackSpecs.BackplaneFrontZ - 0.029f;                       // +0.391 (+0.376..+0.406, embeds into rear post!)
 
             for (int sx = -1; sx <= 1; sx += 2)
             {
-                // Single unified chunky chamfered front (BrushedMetal) & rear (DarkMetal) vertical rails
+                // Single unified chunky chamfered front (BrushedMetal) & rear (DarkMetal) vertical rails (floor-to-ceiling anchor!)
                 AddChamferedBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(sx * railCenterX, colMidY, frontRailZ), new Vec3(railThickX, colH - 0.01f, railDepthZ), 0.004f);
+                    new Vec3(sx * railCenterX, colMidY, frontRailZ), new Vec3(railThickX, colH + 0.006f, railDepthZ), 0.003f);
                 AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                    new Vec3(sx * railCenterX, colMidY, rearRailZ), new Vec3(railThickX, colH - 0.01f, railDepthZ), 0.004f);
+                    new Vec3(sx * railCenterX, colMidY, rearRailZ), new Vec3(railThickX, colH + 0.006f, railDepthZ), 0.004f);
 
                 // Chunky chamfered 22mm-tall horizontal C-channel slide brackets every 2U (heavy-duty Stationeers scale!)
                 float spanZ = rearRailZ - frontRailZ;
@@ -151,22 +158,21 @@ namespace ModularServerRack.Models
                 {
                     float guideY = RackSpecs.RailBottomY + u * RackSpecs.UnitPitch + 0.012f;
                     AddChamferedBox(mesh, MaterialRole.DarkChassis,
-                        new Vec3(sx * (railCenterX - 0.004f), guideY, (frontRailZ + rearRailZ) * 0.5f),
+                        new Vec3(sx * (railCenterX - 0.006f), guideY, (frontRailZ + rearRailZ) * 0.5f),
                         new Vec3(0.028f, 0.022f, spanZ), 0.004f);
                 }
 
-                // Bold Stationeers-scale 2U mounting index notches seated cleanly on the front rail face (-0.428)
-                // while staying strictly behind the mounted server ear front plane (-0.4310) so zero bleed occurs!
-                float railFrontFaceZ = frontRailZ - railDepthZ * 0.5f; // -0.4280
+                // Low-profile 2U mounting index notches seated cleanly on the front rail face (-0.4210),
+                // staying 8.8mm behind mounted server ear fronts (-0.4310) while remaining crisp on empty rack bays!
                 for (int u = 0; u < RackSpecs.TotalUnits; u += 2)
                 {
                     float cy = RackSpecs.GetUnitCenterY(u, 2);
-                    AddChamferedBox(mesh, MaterialRole.DarkChassis,
-                        new Vec3(sx * (railCenterX - 0.004f), cy, railFrontFaceZ),
-                        new Vec3(0.022f, 0.016f, 0.0020f), 0.0006f);
+                    AddBox(mesh, MaterialRole.DarkChassis,
+                        new Vec3(sx * (railCenterX - 0.006f), cy, railFrontFaceZ - 0.0002f),
+                        new Vec3(0.022f, 0.016f, 0.0008f));
                     AddBox(mesh, MaterialRole.RecessedDark,
-                        new Vec3(sx * (railCenterX - 0.004f), cy, railFrontFaceZ - 0.0010f),
-                        new Vec3(0.014f, 0.008f, 0.0010f));
+                        new Vec3(sx * (railCenterX - 0.006f), cy, railFrontFaceZ - 0.0009f),
+                        new Vec3(0.014f, 0.008f, 0.0006f));
                 }
             }
 
@@ -241,12 +247,13 @@ namespace ModularServerRack.Models
             float hd = d * 0.5f;             // 0.49
             float post = RackSpecs.PostWidth * 0.84f; // Slightly slimmer bare frame posts
             float deckTopY = RackSpecs.BaseDeckTopY;
-            float beamY = h - 0.030f;
+            float beamY = h - 0.030f;                 // 1.822
             float beamH = 0.044f;
             float beamT = 0.044f;
-            float beamBottomY = beamY - beamH * 0.5f; // h - 0.052
-            float colBottom = deckTopY;
-            float colTop = beamY;                     // Embeds cleanly inside top beam (zero coplanar post-top seam!)
+            float beamBottomY = beamY - beamH * 0.5f; // 1.800
+            float beamTopY = beamY + beamH * 0.5f;    // 1.844
+            float colBottom = deckTopY - 0.002f;      // embeds 2mm into base deck!
+            float colTop = beamTopY;                  // full-height corner posts -> top beams embed cleanly between posts!
             float colH = colTop - colBottom;
             float colMidY = (colBottom + colTop) * 0.5f;
 
@@ -258,7 +265,7 @@ namespace ModularServerRack.Models
                 deckRole: MaterialRole.StationSlate);
             AddRearTerminalBulkheadsAndPortPlates(mesh, hd);
 
-            // 4 bare corner structural steel frame posts + corner mounting gussets (seated strictly below top beam!)
+            // 4 bare full-height corner structural steel frame posts + grounded corner gussets (zero floating gaps!)
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 for (int sz = -1; sz <= 1; sz += 2)
@@ -268,45 +275,58 @@ namespace ModularServerRack.Models
                     AddChamferedBox(mesh, MaterialRole.DarkMetal,
                         new Vec3(px, colMidY, pz), new Vec3(post, colH, post), 0.006f);
                     AddChamferedBox(mesh, MaterialRole.StationHull,
-                        new Vec3(px, colBottom + 0.040f, pz), new Vec3(post + 0.008f, 0.068f, post + 0.008f), 0.004f);
+                        new Vec3(px, deckTopY + 0.034f, pz), new Vec3(post + 0.008f, 0.072f, post + 0.008f), 0.004f);
                     AddChamferedBox(mesh, MaterialRole.StationHull,
-                        new Vec3(px, beamBottomY - 0.034f, pz), new Vec3(post + 0.008f, 0.064f, post + 0.008f), 0.004f);
+                        new Vec3(px, beamBottomY - 0.028f, pz), new Vec3(post + 0.008f, 0.068f, post + 0.008f), 0.004f);
                 }
             }
 
-            // Open top perimeter beam ring (clearly reads as unfinished frame ready for Iron Sheets!)
+            // Open top perimeter beam ring recessed cleanly between the 4 corner posts (6mm embed, zero coplanar clash!)
+            float topBeamSpanW = w - post * 2f + 0.012f;
+            float topBeamSpanD = d - post * 2f + 0.012f;
+            float topBeamOffset = hw - post * 0.5f; // centered dead-on corner post axis!
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(0f, beamY, -(hd - beamT * 0.5f)), new Vec3(w, beamH, beamT), 0.005f);
+                new Vec3(0f, beamY, -topBeamOffset), new Vec3(topBeamSpanW, beamH, beamT), 0.005f);
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(0f, beamY, +(hd - beamT * 0.5f)), new Vec3(w, beamH, beamT), 0.005f);
+                new Vec3(0f, beamY, +topBeamOffset), new Vec3(topBeamSpanW, beamH, beamT), 0.005f);
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(-(hw - beamT * 0.5f), beamY, 0f), new Vec3(beamT, beamH, d - beamT * 2f), 0.005f);
+                new Vec3(-topBeamOffset, beamY, 0f), new Vec3(beamT, beamH, topBeamSpanD), 0.005f);
             AddChamferedBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(+(hw - beamT * 0.5f), beamY, 0f), new Vec3(beamT, beamH, d - beamT * 2f), 0.005f);
+                new Vec3(+topBeamOffset, beamY, 0f), new Vec3(beamT, beamH, topBeamSpanD), 0.005f);
 
-            // Mid-height side & rear bracing struts (exposed steel frame ribs before armor cladding)
-            float midBraceY = (colBottom + colTop) * 0.5f;
+            // Mid-height side & rear bracing struts (6mm embedded into corner posts -> zero V-notch butt seams!)
+            float midBraceY = (deckTopY + beamBottomY) * 0.5f;
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 AddChamferedBox(mesh, MaterialRole.DarkChassis,
-                    new Vec3(sx * (hw - 0.022f), midBraceY, 0f), new Vec3(0.024f, 0.042f, d - post * 2f), 0.004f);
+                    new Vec3(sx * (hw - 0.022f), midBraceY, 0f), new Vec3(0.024f, 0.042f, d - post * 2f + 0.012f), 0.004f);
             }
             AddChamferedBox(mesh, MaterialRole.DarkChassis,
-                new Vec3(0f, colBottom + 0.035f, hd - 0.014f), new Vec3(w - post * 2f, 0.042f, 0.024f), 0.004f);
+                new Vec3(0f, deckTopY + 0.035f, hd - 0.014f), new Vec3(w - post * 2f + 0.012f, 0.042f, 0.024f), 0.004f);
             AddChamferedBox(mesh, MaterialRole.DarkChassis,
-                new Vec3(0f, midBraceY, hd - 0.014f), new Vec3(w - post * 2f, 0.042f, 0.024f), 0.004f);
+                new Vec3(0f, midBraceY, hd - 0.014f), new Vec3(w - post * 2f + 0.012f, 0.042f, 0.024f), 0.004f);
 
-            // Exposed bare brushed-metal vertical U-rails (matching Stage 1 chunky rails!)
+            // Exposed bare brushed-metal vertical U-rails anchored into base deck, top beam, and front corner posts!
             float railThickX = 0.038f;
             float railDepthZ = 0.028f;
-            float railCenterX = RackSpecs.RailOpeningWidth * 0.5f + railThickX * 0.5f;
-            float frontRailZ = RackSpecs.ServerFrontFaceZ + railDepthZ * 0.5f + 0.004f;
-            float railH = h - RackSpecs.TopCapHeight - deckTopY;
-            float railMidY = deckTopY + railH * 0.5f;
+            float railCenterX = RackSpecs.RailOpeningWidth * 0.5f + railThickX * 0.5f; // 0.373 (outer 0.392)
+            float railFrontFaceZ = RackSpecs.ServerFrontFaceZ + RackSpecs.ServerEarFrontOffsetZ + RackSpecs.ServerEarDepth; // -0.4210
+            float frontRailZ = railFrontFaceZ + railDepthZ * 0.5f; // -0.4070 (-0.4210 .. -0.3930)
+            float railBotY = deckTopY - 0.002f;
+            float railTopY = beamY; // embeds solidly up into front top beam!
+            float railH = railTopY - railBotY;
+            float railMidY = (railBotY + railTopY) * 0.5f;
+            float[] tabYs = { deckTopY + 0.036f, midBraceY, beamBottomY - 0.030f };
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 AddChamferedBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(sx * railCenterX, railMidY, frontRailZ), new Vec3(railThickX, railH - 0.02f, railDepthZ), 0.004f);
+                    new Vec3(sx * railCenterX, railMidY, frontRailZ), new Vec3(railThickX, railH, railDepthZ), 0.003f);
+                // 3 horizontal steel mounting brackets bolting the U-rail (-0.421..-0.393) into the front corner post (-0.490..-0.408)
+                for (int t = 0; t < tabYs.Length; t++)
+                {
+                    AddBox(mesh, MaterialRole.DarkChassis,
+                        new Vec3(sx * 0.402f, tabYs[t], -0.414f), new Vec3(0.032f, 0.028f, 0.020f));
+                }
             }
 
             return mesh;
@@ -318,13 +338,13 @@ namespace ModularServerRack.Models
             // is intentionally kept flush on the 0.90m subfloor vault wall so live-cropped Station Battery
             // Power Input (3D lightning bolt) and Data (3D logic icon) ports emerge with zero overlap/Z-fighting!
 
-            // Above-floor anodized port legend plates centered on rear unified base deck (visible above floor grating for "PWR" / "DATA" text!)
+            // Above-floor anodized port legend plates centered on rear unified base deck (crisp AddBox saves 64 invisible chamfer tris!)
             float plateY = (RackSpecs.SubfloorHeight + RackSpecs.BaseDeckTopY) * 0.5f;
             float rearCollarZ = 0.98f * 0.5f + 0.0015f; // 0.4915 (sits flush on rear of 0.98m base deck)
-            AddChamferedBox(mesh, MaterialRole.LabelPlate,
-                new Vec3(-0.25f, plateY, rearCollarZ), new Vec3(0.110f, 0.022f, 0.004f), 0.001f);
-            AddChamferedBox(mesh, MaterialRole.LabelPlate,
-                new Vec3(0.25f, plateY, rearCollarZ), new Vec3(0.110f, 0.022f, 0.004f), 0.001f);
+            AddBox(mesh, MaterialRole.LabelPlate,
+                new Vec3(-0.25f, plateY, rearCollarZ), new Vec3(0.110f, 0.022f, 0.004f));
+            AddBox(mesh, MaterialRole.LabelPlate,
+                new Vec3(0.25f, plateY, rearCollarZ), new Vec3(0.110f, 0.022f, 0.004f));
         }
     }
 }

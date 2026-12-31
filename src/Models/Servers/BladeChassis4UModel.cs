@@ -31,7 +31,7 @@ namespace ModularServerRack.Models
             {
                 float earX = sx * (earW * 0.5f - earSpanX * 0.5f);
                 AddChamferedBox(mesh, MaterialRole.BrushedMetal,
-                    new Vec3(earX, 0f, 0.009f), new Vec3(earSpanX, h - 0.006f, 0.016f), 0.003f);
+                    new Vec3(earX, 0f, RackSpecs.ServerEarCenterZ), new Vec3(earSpanX, h - 0.006f, RackSpecs.ServerEarDepth), 0.002f);
 
                 for (int b = 0; b < boltYs.Length; b++)
                 {
@@ -54,13 +54,13 @@ namespace ModularServerRack.Models
             float cageSpanH      = h - topRailH - botBarH; // 0.442 (-0.195 .. +0.247)
             float cageMidY       = -hh + botBarH + cageSpanH * 0.5f; // +0.026
 
-            // Top structural cage header bar (+0.247 .. +0.257)
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, hh - topRailH * 0.5f, cageDepth * 0.5f), new Vec3(bodyW, topRailH, cageDepth), 0.002f);
-
-            // Lower 62mm Shared Redundant PSU & 4-Port Midplane Fabric Switch Control Bar (-0.257 .. -0.195)
-            AddChamferedBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, botBarCenterY, cageDepth * 0.5f), new Vec3(bodyW, botBarH, cageDepth), 0.004f);
+            // Single-piece watertight StationSlate front surround frame (32 tris, zero corner chamfer notches or top/bottom cheek gaps!)
+            AddHollowFrameZ(mesh, MaterialRole.StationSlate,
+                outerMinX: -bodyW * 0.5f,          outerMaxX: bodyW * 0.5f,
+                outerMinY: -hh,                    outerMaxY: hh,
+                innerMinX: -(bodyW * 0.5f - 0.012f), innerMaxX: (bodyW * 0.5f - 0.012f),
+                innerMinY: -hh + botBarH,          innerMaxY: hh - topRailH,
+                zFront: 0f,                        zBack: cageDepth);
 
             // Restrained Spray-Can PaintableHull accent fascia along lower control bar
             AddChamferedBox(mesh, MaterialRole.PaintableHull,
@@ -97,47 +97,42 @@ namespace ModularServerRack.Models
             AddPilotLamp(mesh, MaterialRole.DarkMetal, MaterialRole.LedCyan,  new Vec3(0.256f, botBarCenterY + 0.009f, -0.0066f), 0.0056f, RackSpecs.FrontSign, 12);
             AddPilotLamp(mesh, MaterialRole.DarkMetal, MaterialRole.LedAmber, new Vec3(0.278f, botBarCenterY + 0.009f, -0.0066f), 0.0056f, RackSpecs.FrontSign, 12);
 
-            // Outer left & right cheek walls (12mm each) + central vertical steel bulkhead spine (10mm at X = 0)
-            for (int sx = -1; sx <= 1; sx += 2)
-            {
-                AddBox(mesh, MaterialRole.StationSlate,
-                    new Vec3(sx * (bodyW * 0.5f - 0.006f), cageMidY, cageDepth * 0.5f),
-                    new Vec3(0.012f, cageSpanH - 0.002f, cageDepth));
-            }
+            // Central vertical steel bulkhead spine (embedded 2mm top & bottom + anchored cleanly into midplane at Z = 0.792!)
+            const float midplaneZ = 0.798f; // front face of midplane wall = 0.792, socket pins kiss seated blade pins (+0.779)!
             AddBox(mesh, MaterialRole.DarkMetal,
-                new Vec3(0f, cageMidY, 0.390f), new Vec3(0.010f, cageSpanH - 0.002f, 0.772f));
+                new Vec3(0f, cageMidY, 0.398f), new Vec3(0.010f, cageSpanH + 0.004f, 0.790f));
 
-            // 3 Horizontal Blade Guide Shelf Dividers separating the 4 rows (extending 760mm deep!)
+            // 3 Horizontal Blade Guide Shelf Dividers embedded 2mm into BOTH central spine & outer side walls (0mm floating gap!)
             for (int r = 0; r < RackSpecs.BladeBayRows - 1; r++)
             {
                 float shelfY = RackSpecs.BladeCageCenterY + (1.0f - r) * RackSpecs.BladeBayPitchY;
                 for (int col = -1; col <= 1; col += 2)
                 {
                     AddBox(mesh, MaterialRole.DarkMetal,
-                        new Vec3(col * RackSpecs.BladeBayHalfSpanX, shelfY, 0.390f),
-                        new Vec3(0.328f, 0.0036f, 0.768f));
+                        new Vec3(col * RackSpecs.BladeBayHalfSpanX, shelfY, 0.398f),
+                        new Vec3(0.335f, 0.0036f, 0.788f));
                 }
             }
 
             // ------------------------------------------------------------------
-            // 3. Internal Midplane Backplane (Z = 0.774) with 8 Horizontal Gold Blade Sockets
+            // 3. Internal Midplane Backplane (Z = 0.798) with 8 Flush Blind-Mate Blade Sockets
+            //    Socket pins front face sits at Z = +0.7795, mating cleanly with seated blade pins (+0.7790 -> zero plowing!)
             // ------------------------------------------------------------------
-            const float midplaneZ = 0.776f;
             AddBox(mesh, MaterialRole.RecessedDark,
-                new Vec3(0f, cageMidY, midplaneZ), new Vec3(bodyW - 0.024f, cageSpanH - 0.004f, 0.012f));
+                new Vec3(0f, cageMidY, midplaneZ), new Vec3(bodyW - 0.020f, cageSpanH + 0.004f, 0.012f));
 
             for (int bay = 0; bay < RackSpecs.BladeBayCount; bay++)
             {
                 Vec3 bp = RackSpecs.GetBladeBayLocalPos(bay);
                 // Horizontal green midplane PCB riser + gold blind-mate socket (clearly visible when bay is empty!)
                 AddBox(mesh, MaterialRole.PcbGreen,
-                    new Vec3(bp.X, bp.Y, midplaneZ - 0.008f), new Vec3(0.240f, 0.068f, 0.005f));
+                    new Vec3(bp.X, bp.Y, midplaneZ - 0.0085f), new Vec3(0.240f, 0.068f, 0.005f));
                 AddBox(mesh, MaterialRole.DarkChassis,
-                    new Vec3(bp.X, bp.Y - 0.006f, midplaneZ - 0.0125f), new Vec3(0.128f, 0.036f, 0.006f));
+                    new Vec3(bp.X, bp.Y - 0.006f, midplaneZ - 0.0130f), new Vec3(0.128f, 0.036f, 0.006f));
                 AddBox(mesh, MaterialRole.GoldContact,
-                    new Vec3(bp.X - 0.028f, bp.Y - 0.006f, midplaneZ - 0.0158f), new Vec3(0.038f, 0.012f, 0.003f));
+                    new Vec3(bp.X - 0.028f, bp.Y - 0.006f, midplaneZ - 0.0170f), new Vec3(0.038f, 0.012f, 0.003f));
                 AddBox(mesh, MaterialRole.AccentOrange,
-                    new Vec3(bp.X + 0.030f, bp.Y - 0.006f, midplaneZ - 0.0158f), new Vec3(0.034f, 0.014f, 0.003f));
+                    new Vec3(bp.X + 0.030f, bp.Y - 0.006f, midplaneZ - 0.0170f), new Vec3(0.034f, 0.014f, 0.003f));
 
                 if (populatedBlades)
                 {
@@ -151,38 +146,35 @@ namespace ModularServerRack.Models
             }
 
             // ------------------------------------------------------------------
-            // 4. Outer Matte StationHull Enclosure Walls, Rear Redundant PSU Plenum & Dual Blind-Mate Docks
+            // 4. Single-Piece Seamless StationHull Outer Enclosure Sleeve + Flush Rear PSU Plenum Cap
+            //    Eliminates stacked coplanar side seams, the Z = 0.782 chamfer V-trench, and the 2mm rear height step!
             // ------------------------------------------------------------------
-            // Rear solid PSU + exhaust plenum (Z = 0.782 .. 0.830)
-            float rearStartZ = midplaneZ + 0.006f; // 0.782
-            float rearLen = depth - rearStartZ;    // 0.048
-            AddChamferedBox(mesh, MaterialRole.StationHull,
-                new Vec3(0f, 0f, rearStartZ + rearLen * 0.5f), new Vec3(bodyW, h - 0.004f, rearLen), 0.004f);
+            AddHollowFrameZ(mesh, MaterialRole.StationHull,
+                outerMinX: -bodyW * 0.5f,            outerMaxX: bodyW * 0.5f,
+                outerMinY: -hh,                      outerMaxY: hh,
+                innerMinX: -(bodyW * 0.5f - 0.012f), innerMaxX: (bodyW * 0.5f - 0.012f),
+                innerMinY: -hh + botBarH,            innerMaxY: hh - topRailH,
+                zFront: cageDepth,                   zBack: depth);
 
-            // Outer top, bottom, left, right enclosure skin spanning cageDepth .. rearStartZ (zero coplanar seams!)
-            float skinLen = rearStartZ - cageDepth; // 0.748
-            float skinMidZ = cageDepth + skinLen * 0.5f;
-            AddBox(mesh, MaterialRole.StationHull, new Vec3(0f,  hh - 0.005f, skinMidZ), new Vec3(bodyW, 0.010f, skinLen));
-            AddBox(mesh, MaterialRole.StationHull, new Vec3(0f, -hh + 0.031f, skinMidZ), new Vec3(bodyW, 0.062f, skinLen));
-            for (int sx = -1; sx <= 1; sx += 2)
-            {
-                AddBox(mesh, MaterialRole.StationHull,
-                    new Vec3(sx * (bodyW * 0.5f - 0.006f), cageMidY, skinMidZ),
-                    new Vec3(0.012f, cageSpanH, skinLen));
-            }
+            // Solid rear PSU plenum filling strictly inside the sleeve behind the midplane (Z = 0.802 .. 0.830)
+            float rearStartZ = midplaneZ + 0.004f; // 0.802
+            float rearLen = depth - rearStartZ;    // 0.028
+            AddBox(mesh, MaterialRole.StationHull,
+                new Vec3(0f, cageMidY, rearStartZ + rearLen * 0.5f),
+                new Vec3(bodyW - 0.024f, cageSpanH, rearLen));
 
-            // Top dark StationSlate service panel
+            // Top dark StationSlate service panel (sits flush on unbroken flat top surface Y = +0.257!)
             AddBox(mesh, MaterialRole.StationSlate,
-                new Vec3(0f, hh - 0.0005f, depth * 0.5f + 0.015f), new Vec3(bodyW - 0.052f, 0.003f, depth - 0.110f));
+                new Vec3(0f, hh + 0.0005f, depth * 0.5f + 0.015f), new Vec3(bodyW - 0.052f, 0.003f, depth - 0.110f));
 
-            // Heavy twin side rack-slide guide rails (upper & lower pair for 4U weight!)
+            // Heavy twin side rack-slide guide rails (outer |X| = 0.35325 < 0.3540 Rack U-rail opening -> zero U-rail clip!)
             for (int sx = -1; sx <= 1; sx += 2)
             {
                 for (int sy = -1; sy <= 1; sy += 2)
                 {
                     AddBox(mesh, MaterialRole.BrushedMetal,
-                        new Vec3(sx * (bodyW * 0.5f + 0.003f), sy * 0.130f, depth * 0.5f + 0.01f),
-                        new Vec3(0.007f, 0.024f, depth - 0.06f));
+                        new Vec3(sx * (bodyW * 0.5f + 0.0025f), sy * 0.130f, depth * 0.5f + 0.01f),
+                        new Vec3(0.0055f, 0.024f, depth - 0.06f));
                 }
             }
 

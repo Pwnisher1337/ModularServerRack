@@ -115,7 +115,7 @@ namespace ModularServerRack.Models
                 mesh.Append(ComponentItemsModel.BuildCpu(true, tier), new Vec3(x, 0f, -0.32f));
                 mesh.Append(ComponentItemsModel.BuildRamStick(tier), new Vec3(x, 0f, -0.10f));
                 mesh.Append(ComponentItemsModel.BuildGpuCard(tier), new Vec3(x, 0f, 0.20f));
-                mesh.Append(ComponentItemsModel.BuildStorageDrive(true, tier), new Vec3(x, 0.082f, 0.50f));
+                mesh.Append(ComponentItemsModel.BuildStorageDrive(true, tier), new Vec3(x, 0.0855f, 0.50f));
             }
             return mesh;
         }
@@ -169,7 +169,7 @@ namespace ModularServerRack.Models
             for (int tier = 1; tier <= 4; tier++)
             {
                 float x = (tier - 2.5f) * 0.082f;
-                mesh.Append(ComponentItemsModel.BuildStorageDrive(true, tier), new Vec3(x, 0.082f, 0f));
+                mesh.Append(ComponentItemsModel.BuildStorageDrive(true, tier), new Vec3(x, 0.0855f, 0f));
             }
             return mesh;
         }
@@ -183,7 +183,7 @@ namespace ModularServerRack.Models
             for (int tier = 1; tier <= 4; tier++)
             {
                 float x = (tier - 2.5f) * 0.168f;
-                mesh.Append(ComponentItemsModel.BuildLanModule(true, tier), new Vec3(x, 0.038f, 0f));
+                mesh.Append(ComponentItemsModel.BuildLanModule(true, tier), new Vec3(x, 0.0405f, 0f));
             }
             return mesh;
         }
@@ -197,7 +197,7 @@ namespace ModularServerRack.Models
             for (int tier = 1; tier <= 4; tier++)
             {
                 float x = (tier - 2.5f) * 0.168f;
-                mesh.Append(ComponentItemsModel.BuildWanModule(true, tier), new Vec3(x, 0.038f, 0f));
+                mesh.Append(ComponentItemsModel.BuildWanModule(true, tier), new Vec3(x, 0.0405f, 0f));
             }
             return mesh;
         }
