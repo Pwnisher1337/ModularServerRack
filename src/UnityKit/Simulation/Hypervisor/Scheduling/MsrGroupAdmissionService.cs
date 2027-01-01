@@ -266,6 +266,38 @@ namespace ModularServerRack.Simulation
             return sum;
         }
 
+        /// <summary>
+        /// Computes expected live WAN draw across active contracts on this network (statistical
+        /// multiplexing: uses actual offered live WAN demand with a 35% floor for booting/downloading
+        /// contracts so bursty contracts don't falsely block admission when most of the WAN pipe is free).
+        /// </summary>
+        public static float ComputeNetworkExpectedWanGbps(MsrNetworkSnapshot snap, int excludeContractId = 0)
+        {
+            if (snap == null) return 0f;
+            long scopeId = MsrHypervisorContext.GetNetworkScopeId(snap);
+            float sum = 0f;
+            List<MsrActiveContract> list = MsrHypervisorContext.GetContractsForSnapshot(snap);
+            for (int i = 0; i < list.Count; i++)
+            {
+                MsrActiveContract c = list[i];
+                if (c.ContractId == excludeContractId) continue;
+                if (c.Phase == MsrContractPhase.Terminating && !c.IsInOffboardNotice) continue;
+                sum += Math.Max(c.GetOfferedWanGbps(), c.TotalWanGbps * 0.35f);
+            }
+            if (scopeId > 0L)
+            {
+                for (int i = 0; i < MsrHypervisorContext.ActiveContracts.Count; i++)
+                {
+                    MsrActiveContract c = MsrHypervisorContext.ActiveContracts[i];
+                    if (c == null || c.ContractId == excludeContractId) continue;
+                    if (c.Phase != MsrContractPhase.Migrating || c.MigratingToScopeId != scopeId) continue;
+                    if (!list.Contains(c))
+                        sum += Math.Max(c.GetOfferedWanGbps(), c.TotalWanGbps * 0.35f);
+                }
+            }
+            return sum;
+        }
+
         public static MsrActiveContract FindDedicatedContractForGroup(
             MsrNetworkSnapshot snap, string groupName, int excludeContractId = 0)
         {
@@ -978,10 +1010,16 @@ namespace ModularServerRack.Simulation
 
             if (addWanGbps > 0.01f)
             {
-                float netWanUsed = ComputeNetworkCommittedWanGbps(snap, excludeContractId);
-                if (netWanUsed + addWanGbps > snap.TotalWanBandwidthGbps + 0.05f)
+                float netWanUsed = ComputeNetworkExpectedWanGbps(snap, excludeContractId);
+                float incomingEstWan = addWanGbps * 0.50f;
+                if (snap.TotalWanBandwidthGbps + 0.05f < addWanGbps)
                 {
-                    reason = $"Need +{(netWanUsed + addWanGbps) - snap.TotalWanBandwidthGbps:F1} Gbps WAN";
+                    reason = $"Need +{addWanGbps - snap.TotalWanBandwidthGbps:F1} Gbps WAN (peak burst)";
+                    return false;
+                }
+                if (netWanUsed + incomingEstWan > snap.TotalWanBandwidthGbps + 0.05f)
+                {
+                    reason = $"Need +{(netWanUsed + incomingEstWan) - snap.TotalWanBandwidthGbps:F1} Gbps WAN";
                     return false;
                 }
             }

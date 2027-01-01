@@ -404,9 +404,12 @@ namespace ModularServerRack.Simulation
                 if (tc.Phase != MsrContractPhase.Terminating || tc.IsInOffboardNotice)
                     _vlanContractCountScratch[vId] = (_vlanContractCountScratch.TryGetValue(vId, out int vc) ? vc : 0) + 1;
 
-                if (tc.Phase != MsrContractPhase.Downloading && tc.Phase != MsrContractPhase.Uploading && tc.TotalWanGbps > 0.01f)
+                if (tc.Phase != MsrContractPhase.Downloading && tc.Phase != MsrContractPhase.Uploading &&
+                    (tc.Phase != MsrContractPhase.Terminating || tc.IsInOffboardNotice) && tc.TotalWanGbps > 0.01f)
                 {
-                    _vlanDemandWanScratch[vId] = (_vlanDemandWanScratch.TryGetValue(vId, out float vd) ? vd : 0f) + tc.TotalWanGbps;
+                    float tcWan = tc.GetOfferedWanGbps();
+                    if (tcWan > 0.001f)
+                        _vlanDemandWanScratch[vId] = (_vlanDemandWanScratch.TryGetValue(vId, out float vd) ? vd : 0f) + tcWan;
                 }
             }
 
@@ -606,25 +609,28 @@ namespace ModularServerRack.Simulation
 
                 bool vlanQosThrottled = false;
                 int vlanQosCapPct = vlanCfg != null ? vlanCfg.WanQosCapPct : 100;
+                float contractOfferedWan = c.GetOfferedWanGbps();
                 float preFirewallWanScale = vlanInternalBlocked ? 0f : wanAvailScale;
                 float contractWanScale = vlanInternalBlocked ? 0f : Math.Min(wanAvailScale, fwWanThrottle);
-                float effectiveContractWanDraw = vlanInternalBlocked ? 0f : c.TotalWanGbps * fwWanThrottle;
-                if (!vlanInternalBlocked && vlanQosCapPct < 100 && c.TotalWanGbps > 0.01f)
+                float effectiveContractWanDraw = vlanInternalBlocked ? 0f : contractOfferedWan * fwWanThrottle;
+                if (!vlanInternalBlocked && vlanQosCapPct < 100 && contractOfferedWan > 0.01f)
                 {
                     float vlanCeiling = net.TotalWanBandwidthGbps * (vlanQosCapPct * 0.01f);
-                    float vlanDemand = _vlanDemandWanScratch.TryGetValue(cVlanId, out float vd) ? vd : c.TotalWanGbps;
+                    float vlanDemand = _vlanDemandWanScratch.TryGetValue(cVlanId, out float vd) ? vd : contractOfferedWan;
                     if (vlanDemand > vlanCeiling * 1.02f)
                     {
                         vlanQosThrottled = true;
                         float vlanScale = vlanCeiling > 0.001f ? Mathf.Clamp01(vlanCeiling / vlanDemand) : 0f;
                         preFirewallWanScale = Math.Min(preFirewallWanScale, vlanScale);
                         contractWanScale = Math.Min(contractWanScale, vlanScale);
-                        effectiveContractWanDraw = c.TotalWanGbps * Math.Min(vlanScale, fwWanThrottle);
+                        effectiveContractWanDraw = contractOfferedWan * Math.Min(vlanScale, fwWanThrottle);
                     }
                 }
 
+                bool siteHasWan = net.TotalWanBandwidthGbps > 0.001f;
                 bool wanBwOk = c.TotalWanGbps <= 0.01f ||
                                (!vlanInternalBlocked &&
+                                siteHasWan &&
                                 remainingWanGbps >= effectiveContractWanDraw - 0.05f &&
                                 tierAvailWan >= effectiveContractWanDraw - 0.05f);
                 // Only deduct bandwidth actually available in the contract's eligible WAN tier pool

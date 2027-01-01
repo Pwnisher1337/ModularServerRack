@@ -14,13 +14,31 @@ namespace ModularServerRack.UI
     /// </summary>
     internal sealed class MsrTradingCatalogView
     {
-        private const float LeftRailWidth = 274f;
+        private const float MinLeftRailWidth = 274f;
         private string _searchFilter = string.Empty;
         private readonly MsrTableColumn[] _catCols = new MsrTableColumn[5];
 
         public void Reset()
         {
             _searchFilter = string.Empty;
+        }
+
+        private static float MeasureRouteRailWidth(float availW)
+        {
+            float tagW = Mathf.Max(
+                ImGui.CalcTextSize("TRIAL 100%").x,
+                Mathf.Max(ImGui.CalcTextSize("LOCKED").x, ImGui.CalcTextSize("PREREQ").x));
+            float needed = MinLeftRailWidth;
+            for (int i = 0; i < MsrTradingCatalog.Routes.Length; i++)
+            {
+                MsrTradingRouteDef r = MsrTradingCatalog.Routes[i];
+                float titleRowW = ImGui.CalcTextSize(r.FactionName).x + tagW + 68f;
+                float subRowW = ImGui.CalcTextSize($"T{r.Tier} · {r.RouteTitle}").x + 54f;
+                float cardNeed = Mathf.Max(titleRowW, subRowW);
+                if (cardNeed > needed) needed = cardNeed;
+            }
+            float maxRail = Mathf.Max(MinLeftRailWidth, availW * 0.34f);
+            return Mathf.Clamp(Mathf.Ceil(needed), 215f, maxRail);
         }
 
         public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback, Action<string> onOrderDispatched = null)
@@ -35,7 +53,7 @@ namespace ModularServerRack.UI
 
             float availW = ImGui.GetContentRegionAvail().x;
             float availH = Mathf.Max(240f, ImGui.GetContentRegionAvail().y);
-            float railW = Mathf.Clamp(LeftRailWidth, 215f, availW * 0.34f);
+            float railW = MeasureRouteRailWidth(availW);
 
             // =================================================================
             // LEFT RAIL: FACTION SUPPLY ROUTES
@@ -63,7 +81,7 @@ namespace ModularServerRack.UI
                                      : prereqOk ? "LOCKED"
                                      : "PREREQ";
 
-                    string subtitle = $"T{r.Tier} · {r.RouteTitle} · {MsrTradingCatalog.FormatPadSize(r.MinPadSize)}";
+                    string subtitle = $"T{r.Tier} · {r.RouteTitle}";
                     float? trialProg = trial != null
                         ? (float?)(trial.Phase == MsrContractPhase.Downloading || trial.Phase == MsrContractPhase.Uploading
                             ? trial.TransferFraction
@@ -85,6 +103,13 @@ namespace ModularServerRack.UI
                         ctx.SelectedTradingRouteId = r.RouteId;
                         selectedRoute = r;
                         ctx.FreightOrderPopup.EnsureRouteCart(r.RouteId);
+                    }
+                    if (ImGui.IsItemHovered())
+                    {
+                        MsrImGuiWidgets.SetHoverHint(
+                            $"{r.FactionName} — {r.RouteTitle} ({MsrTradingCatalog.FormatPadSize(r.MinPadSize)}): {r.UnlockSummary}",
+                            commissioned || trial != null ? MsrHintTone.Metric : MsrHintTone.Info,
+                            $"T{r.Tier}");
                     }
                     ImGui.Spacing();
                 }
@@ -108,13 +133,17 @@ namespace ModularServerRack.UI
                 DrawRouteHeaderCard(ctx, selectedRoute, commissioned, activeTrial, ref feedback);
                 ImGui.Spacing();
 
-                // 3. Search Row
-                MsrImGuiWidgets.SearchInput("##TradingItemSearch", ref _searchFilter, "Filter catalog items...", 240f);
+                // 3. Search Row (dynamically sized to font metrics so placeholder never clips)
+                float searchW = Mathf.Clamp(
+                    Mathf.Ceil(ImGui.CalcTextSize("Filter catalog items...").x + 56f),
+                    240f,
+                    Mathf.Max(260f, ImGui.GetContentRegionAvail().x * 0.36f));
+                MsrImGuiWidgets.SearchInput("##TradingItemSearch", ref _searchFilter, "Filter catalog items...", searchW);
                 ImGui.SameLine(0f, 12f);
                 List<MsrTradingCatalogItem> routeItems = MsrTradingCatalog.GetItemsForRoute(selectedRoute.RouteId);
                 MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextMuted,
                     commissioned
-                        ? $"{routeItems.Count} items · Priced per single unit (auto-packed into Vending stacks) · Click Order... to set quantity"
+                        ? $"{routeItems.Count} items · Priced per unit (auto-packed into stacks) · Click Order..."
                         : $"{routeItems.Count} items previewed — pass Route Commissioning to unlock ordering");
                 ImGui.Spacing();
 
@@ -376,11 +405,50 @@ namespace ModularServerRack.UI
             float height,
             Action<string> onOrderDispatched)
         {
-            _catCols[0] = MsrTableColumn.Stretch("Item", 2.2f);
-            _catCols[1] = MsrTableColumn.Fixed("Category", 108f);
-            _catCols[2] = MsrTableColumn.Stretch("Notes", 2.1f);
-            _catCols[3] = MsrTableColumn.Fixed(route.IsGasTankerRoute ? "Price / 100m" : "Price / unit", 98f);
-            _catCols[4] = MsrTableColumn.Actions(MsrKit.MeasureRowAction("In cart · 9,999") + 12f, "##order");
+            string priceHeader = route.IsGasTankerRoute ? "Price / 100m" : "Price / unit";
+            float cellPadX = ImGui.GetStyle().CellPadding.x * 2f + 16f;
+
+            float itemW = ImGui.CalcTextSize("Item").x;
+            float catW = ImGui.CalcTextSize("Category").x;
+            float noteW = ImGui.CalcTextSize("Notes").x;
+            float priceW = Mathf.Max(ImGui.CalcTextSize(priceHeader).x, ImGui.CalcTextSize("99,999 Cr").x);
+            for (int i = 0; i < items.Count; i++)
+            {
+                MsrTradingCatalogItem it = items[i];
+                if (!string.IsNullOrEmpty(it.DisplayName))
+                {
+                    float iw = ImGui.CalcTextSize(it.DisplayName).x;
+                    if (iw > itemW) itemW = iw;
+                }
+                if (!string.IsNullOrEmpty(it.Category))
+                {
+                    float cw = ImGui.CalcTextSize(it.Category).x;
+                    if (cw > catW) catW = cw;
+                }
+                if (!string.IsNullOrEmpty(it.Note))
+                {
+                    float nw = ImGui.CalcTextSize(it.Note).x;
+                    if (nw > noteW) noteW = nw;
+                }
+                int p = MsrTradingCatalog.GetEffectiveUnitPrice(it);
+                if (p >= 100_000)
+                {
+                    float pw = ImGui.CalcTextSize($"{p:N0} Cr").x;
+                    if (pw > priceW) priceW = pw;
+                }
+            }
+
+            float itemWeight = Mathf.Max(140f, itemW + cellPadX);
+            float noteWeight = Mathf.Max(160f, noteW + cellPadX);
+            float catColW = Mathf.Max(108f, Mathf.Ceil(catW + cellPadX));
+            float priceColW = Mathf.Max(110f, Mathf.Ceil(priceW + cellPadX));
+            float actColW = MsrKit.MeasureRowAction(commissioned ? "In cart · 9,999" : "Locked") + 16f;
+
+            _catCols[0] = MsrTableColumn.Stretch("Item", itemWeight);
+            _catCols[1] = MsrTableColumn.Fixed("Category", catColW);
+            _catCols[2] = MsrTableColumn.Stretch("Notes", noteWeight);
+            _catCols[3] = MsrTableColumn.Fixed(priceHeader, priceColW);
+            _catCols[4] = MsrTableColumn.Actions(actColW, "##order");
 
             if (!MsrKit.BeginDataTable("##TradingCatalogTbl", _catCols, maxHeight: Mathf.Max(90f, height), alignToFrame: true))
                 return;

@@ -792,6 +792,29 @@ namespace ModularServerRack.Simulation
             }
         }
 
+        /// <summary>
+        /// Pre-throttle offered live WAN demand in Gbps across active VMs (statistical live traffic,
+        /// not the static sum of peak vNIC ceilings). Falls back to persisted LiveWanGbps or a 35%
+        /// baseline on the very first tick after load/boot before EvaluateVmNetworkTraffic runs.
+        /// </summary>
+        public float GetOfferedWanGbps()
+        {
+            float peak = TotalWanGbps;
+            if (peak <= 0.01f) return 0f;
+            float dem = TotalDemandWanGbps;
+            if (dem > 0.001f) return dem;
+            float live = TotalLiveWanGbps;
+            if (live > 0.001f) return live;
+            for (int i = 0; i < Vms.Count; i++)
+            {
+                MsrVmStatus st = Vms[i].Status;
+                if (st == MsrVmStatus.Running || st == MsrVmStatus.Degraded ||
+                    st == MsrVmStatus.Migrating || st == MsrVmStatus.ShuttingDown)
+                    return peak * 0.35f;
+            }
+            return 0f;
+        }
+
         public float WorstVmIoWaitFrac
         {
             get

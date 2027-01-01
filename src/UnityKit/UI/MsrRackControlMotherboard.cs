@@ -107,6 +107,7 @@ namespace ModularServerRack.UI
         private const int CmdSetSatelliteDishIgnored = 1060;
         private const int CmdSetServerAccessConfig   = 1061;
         private const int CmdSetFirewallDedicatedMode = 1062;
+        private const int CmdDepositFromCards       = 1063;
         private const ushort NetFlagMoboSimState    = 4096;
 
         internal static readonly HashSet<MsrRackControlMotherboard> ActiveMotherboards = new HashSet<MsrRackControlMotherboard>();
@@ -898,6 +899,21 @@ namespace ModularServerRack.UI
             UseComputer(CmdWithdrawToCards, ReferenceId, 0L, txId, sendToAll: true, text: sb.ToString());
         }
 
+        internal void SendDepositFromCards(long amount, long[] cardRefIds)
+        {
+            if (!CanControl(out _) || amount <= 0L || cardRefIds == null || cardRefIds.Length == 0) return;
+            int txId = UnityEngine.Random.Range(1, int.MaxValue);
+            var sb = new System.Text.StringBuilder(cardRefIds.Length * 12 + 16);
+            sb.Append(amount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            sb.Append('|');
+            for (int i = 0; i < cardRefIds.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append(cardRefIds[i].ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
+            UseComputer(CmdDepositFromCards, ReferenceId, 0L, txId, sendToAll: true, text: sb.ToString());
+        }
+
         internal void SendPayDebtFromCards(long[] cardRefIds)
         {
             if (!CanControl(out _) || cardRefIds == null || cardRefIds.Length == 0) return;
@@ -1491,6 +1507,32 @@ namespace ModularServerRack.UI
                         {
                             MsrHypervisorEngine.ExecuteCardDebtPayment(referenceInt, ids.ToArray(), out _, out _, out _);
                             MsrHypervisorEngine.RequestImmediateNetworkSync();
+                        }
+                    }
+                    RefreshMonitorNow(force: true);
+                    return;
+                }
+
+                case CmdDepositFromCards:
+                {
+                    if (GameManager.RunSimulation)
+                    {
+                        SplitTwo(text, out string amtStr, out string idsStr);
+                        if (long.TryParse(amtStr, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long amount) &&
+                            amount > 0L && !string.IsNullOrEmpty(idsStr))
+                        {
+                            string[] parts = idsStr.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                            var ids = new List<long>(parts.Length);
+                            for (int i = 0; i < parts.Length; i++)
+                            {
+                                if (long.TryParse(parts[i], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long cid))
+                                    ids.Add(cid);
+                            }
+                            if (ids.Count > 0)
+                            {
+                                MsrHypervisorEngine.ExecuteCardDeposit(referenceInt, amount, ids.ToArray(), out _, out _, out _);
+                                MsrHypervisorEngine.RequestImmediateNetworkSync();
+                            }
                         }
                     }
                     RefreshMonitorNow(force: true);

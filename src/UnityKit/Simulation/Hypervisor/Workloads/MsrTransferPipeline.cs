@@ -49,8 +49,9 @@ namespace ModularServerRack.Simulation
                     if (c.IsInOffboardNotice)
                     {
                         // Stage 1: Mandatory Notice Period — client stays live on your WAN & hosts while preparing migration
-                        liveSlaWanGbps += c.TotalWanGbps;
-                        _vlanLiveSlaWanScratch[vKey] = (_vlanLiveSlaWanScratch.TryGetValue(vKey, out float vs1) ? vs1 : 0f) + c.TotalWanGbps;
+                        float noticeWan = c.GetOfferedWanGbps();
+                        liveSlaWanGbps += noticeWan;
+                        _vlanLiveSlaWanScratch[vKey] = (_vlanLiveSlaWanScratch.TryGetValue(vKey, out float vs1) ? vs1 : 0f) + noticeWan;
                         c.OffboardNoticeRemainingSec = Math.Max(0f, c.OffboardNoticeRemainingSec - dt);
                         if (c.OffboardNoticeRemainingSec <= 0.01f)
                         {
@@ -76,8 +77,9 @@ namespace ModularServerRack.Simulation
                 }
                 else if (c.Phase == MsrContractPhase.Running || c.Phase == MsrContractPhase.Migrating)
                 {
-                    liveSlaWanGbps += c.TotalWanGbps;
-                    _vlanLiveSlaWanScratch[vKey] = (_vlanLiveSlaWanScratch.TryGetValue(vKey, out float vs2) ? vs2 : 0f) + c.TotalWanGbps;
+                    float runWan = c.GetOfferedWanGbps();
+                    liveSlaWanGbps += runWan;
+                    _vlanLiveSlaWanScratch[vKey] = (_vlanLiveSlaWanScratch.TryGetValue(vKey, out float vs2) ? vs2 : 0f) + runWan;
                     for (int v = 0; v < c.Vms.Count; v++)
                     {
                         if (c.Vms[v].IsDownloadingExpansion)

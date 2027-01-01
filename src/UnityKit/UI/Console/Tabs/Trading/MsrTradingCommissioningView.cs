@@ -226,8 +226,12 @@ namespace ModularServerRack.UI
 
             float availW = ImGui.GetContentRegionAvail().x;
             float fitCardW = Mathf.Floor((availW - padSide * 2f - 3f * colGap) / 4f);
-            float minCardW = Mathf.Max(204f, Mathf.Ceil(ImGui.CalcTextSize("T3 AGRIZERO").x + 74f));
-            float cardW = Mathf.Max(minCardW, Mathf.Min(340f, fitCardW));
+            float minCardW = Mathf.Max(
+                204f,
+                Mathf.Ceil(Mathf.Max(
+                    ImGui.CalcTextSize("T3 AGRIZERO").x + ImGui.CalcTextSize("LOCKED").x + 48f,
+                    ImGui.CalcTextSize("Med · Hangar · Fridge").x + 28f)));
+            float cardW = Mathf.Max(minCardW, Mathf.Min(Mathf.Max(440f, minCardW * 1.4f), fitCardW));
             float cardH = Mathf.Max(104f, Mathf.Ceil(8f + (lineH + 4f) + 6f + lineH + 8f + 5f + 8f + lineH + 8f));
             float rowPitch = laneLblH + cardH + rowGap;
 

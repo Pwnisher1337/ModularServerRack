@@ -110,7 +110,7 @@ namespace ModularServerRack.UI
             string shuttleSub = anyStalled
                 ? "Check Vending / Hangar / Pipe!"
                 : anyClearance
-                    ? "Grant landing or liftoff clearance"
+                    ? "Clear landing or liftoff"
                     : (activeShuttles > 0 ? "Orbital freight in progress" : (snap.TotalWanBandwidthGbps > 0.01f ? $"WAN {snap.TotalWanBandwidthGbps:F0} Gbps ready" : "Requires online WAN Uplink"));
             Vector4 shuttleCol = anyStalled ? MsrImGuiStyle.StatusErr
                                : anyClearance ? MsrImGuiStyle.AccentOrange
@@ -119,7 +119,7 @@ namespace ModularServerRack.UI
             int clickedKpi = MsrImGuiWidgets.KpiStripInteractive(
                 "TradingKpi",
                 new MsrKpiItem(acctCr < 0L ? "SLA DEBT" : "TREASURY CREDITS", $"{acctCr:N0} Cr",
-                    acctCr < 0L ? "Clear debt to place orders" : "Available for freight orders",
+                    acctCr < 0L ? "Click to settle debt via Card" : "Click to deposit / withdraw",
                     acctCr < 0L ? MsrImGuiStyle.StatusErr : MsrImGuiStyle.AccentOrange),
                 new MsrKpiItem("COMMISSIONED ROUTES", $"{commissioned} / {totalRoutes}",
                     routeSub, routeCol),
@@ -130,7 +130,9 @@ namespace ModularServerRack.UI
                 new MsrKpiItem("ORBITAL SHUTTLES", shuttleVal,
                     shuttleSub, shuttleCol));
 
-            if (clickedKpi == 1)
+            if (clickedKpi == 0)
+                ctx.SwitchTab(MsrConsoleTabId.Contracts);
+            else if (clickedKpi == 1)
                 ctx.TradingSubTab = MsrTradingSubTab.RouteCommissioning;
             else if (clickedKpi == 2 || clickedKpi == 3 || clickedKpi == 4)
                 ctx.TradingSubTab = MsrTradingSubTab.SupplyCatalog;

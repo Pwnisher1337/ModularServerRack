@@ -162,8 +162,9 @@ namespace ModularServerRack.UI
             MsrNetworkSnapshot snap = ctx.Snapshot;
             float sw = MsrUiRuntime.ScreenWidth;
             float sh = MsrUiRuntime.ScreenHeight;
-            float w = Mathf.Clamp(1180f, 760f, sw * 0.92f);
-            float h = Mathf.Clamp(740f, 500f, sh * 0.88f);
+            float fontPx = ImGui.GetFontSize();
+            float w = Mathf.Clamp(Mathf.Max(1180f, fontPx * 58f), 760f, sw * 0.92f);
+            float h = Mathf.Clamp(Mathf.Max(740f, fontPx * 34f), 500f, sh * 0.88f);
 
             ImGui.SetNextWindowSize(new Vector2(w, h), ImGuiCond.Appearing);
             ImGui.SetNextWindowPos(new Vector2((sw - w) * 0.5f, (sh - h) * 0.5f), ImGuiCond.Appearing);
@@ -273,7 +274,8 @@ namespace ModularServerRack.UI
                     MsrImGuiWidgets.TextColored(MsrImGuiStyle.TextSecondary, "Select Item:");
                     ImGui.SameLine(0f, 8f);
                     string itemPrev = $"{item.DisplayName}  ({unitPrice:N0} Cr)";
-                    if (MsrImGuiWidgets.BeginAutoCombo("##FreightFocusCombo", itemPrev, minWidth: 260f, maxWidth: 380f))
+                    float focusComboMaxW = Mathf.Max(380f, ImGui.GetFontSize() * 22f);
+                    if (MsrImGuiWidgets.BeginAutoCombo("##FreightFocusCombo", itemPrev, minWidth: 260f, maxWidth: focusComboMaxW))
                     {
                         for (int i = 0; i < routeItems.Count; i++)
                         {
@@ -298,7 +300,7 @@ namespace ModularServerRack.UI
                     ImGui.Spacing();
 
                     // Slider + Direct numeric input row
-                    float inputW = 115f;
+                    float inputW = Mathf.Max(120f, Mathf.Ceil(ImGui.CalcTextSize("99,999").x + MsrImGuiWidgets.FrameHeight * 2f + 24f));
                     float sliderW = Mathf.Max(180f, ImGui.GetContentRegionAvail().x - inputW - padR - 12f);
                     ImGui.PushItemWidth(sliderW);
                     int sliderVal = Mathf.Clamp(qty, 0, maxSliderQty);
@@ -316,23 +318,23 @@ namespace ModularServerRack.UI
 
                     ImGui.Spacing();
 
-                    // Quick-step buttons row
+                    // Quick-step buttons row (auto-measured widths so high-DPI labels never clip)
                     if (maxStack >= 10)
                     {
-                        if (MsrImGuiWidgets.ControlButton($"-{maxStack}##q_ms", MsrImGuiStyle.ToneDark, disabled: qty <= 0, minWidth: 46f))
+                        if (MsrImGuiWidgets.ControlButton($"-{maxStack}##q_ms", MsrImGuiStyle.ToneDark, disabled: qty <= 0))
                             SetItemQty(item.ItemId, Math.Max(0, qty - maxStack));
                         ImGui.SameLine(0f, 4f);
                     }
-                    if (MsrImGuiWidgets.ControlButton("-10##q_m10", MsrImGuiStyle.ToneDark, disabled: qty <= 0, minWidth: 42f))
+                    if (MsrImGuiWidgets.ControlButton("-10##q_m10", MsrImGuiStyle.ToneDark, disabled: qty <= 0))
                         SetItemQty(item.ItemId, Math.Max(0, qty - 10));
                     ImGui.SameLine(0f, 4f);
-                    if (MsrImGuiWidgets.ControlButton("-1##q_m1", MsrImGuiStyle.ToneDark, disabled: qty <= 0, minWidth: 34f))
+                    if (MsrImGuiWidgets.ControlButton("-1##q_m1", MsrImGuiStyle.ToneDark, disabled: qty <= 0))
                         SetItemQty(item.ItemId, Math.Max(0, qty - 1));
                     ImGui.SameLine(0f, 8f);
-                    if (MsrImGuiWidgets.Button("+1##q_p1", MsrImGuiStyle.TonePrimary, minWidth: 36f))
+                    if (MsrImGuiWidgets.Button("+1##q_p1", MsrImGuiStyle.TonePrimary))
                         SetItemQty(item.ItemId, qty + 1);
                     ImGui.SameLine(0f, 4f);
-                    if (MsrImGuiWidgets.Button("+10##q_p10", MsrImGuiStyle.TonePrimary, minWidth: 44f))
+                    if (MsrImGuiWidgets.Button("+10##q_p10", MsrImGuiStyle.TonePrimary))
                         SetItemQty(item.ItemId, qty + 10);
                     if (maxStack > 1)
                     {
@@ -346,7 +348,7 @@ namespace ModularServerRack.UI
                     else
                     {
                         ImGui.SameLine(0f, 4f);
-                        if (MsrImGuiWidgets.Button("+5##q_p5", MsrImGuiStyle.TonePrimary, minWidth: 38f))
+                        if (MsrImGuiWidgets.Button("+5##q_p5", MsrImGuiStyle.TonePrimary))
                             SetItemQty(item.ItemId, qty + 5);
                     }
 
@@ -408,11 +410,15 @@ namespace ModularServerRack.UI
                     }
 
                     float tblH = Mathf.Clamp(_manifestScratch.Count * (MsrKit.DataRowHeight + 4f) + MsrImGuiWidgets.LineHeight + 16f, 64f, 155f);
+                    float cellPadX = ImGui.GetStyle().CellPadding.x * 2f + 16f;
+                    float qtyW = Mathf.Max(78f, Mathf.Ceil(Mathf.Max(ImGui.CalcTextSize("Qty").x, ImGui.CalcTextSize("9,999").x) + cellPadX));
+                    float packedW = Mathf.Max(110f, Mathf.Ceil(Mathf.Max(ImGui.CalcTextSize("Packed").x, ImGui.CalcTextSize("99 stacks").x) + cellPadX));
+                    float subW = Mathf.Max(110f, Mathf.Ceil(Mathf.Max(ImGui.CalcTextSize("Subtotal").x, ImGui.CalcTextSize("999,999 Cr").x) + cellPadX));
                     float actW = MsrKit.MeasureRowActionsWidth("Edit", "Remove") + 16f;
                     _manifestCols[0] = MsrTableColumn.Stretch("Item", 2.2f);
-                    _manifestCols[1] = MsrTableColumn.Fixed("Qty", 72f);
-                    _manifestCols[2] = MsrTableColumn.Fixed("Packed", 105f);
-                    _manifestCols[3] = MsrTableColumn.Fixed("Subtotal", 92f);
+                    _manifestCols[1] = MsrTableColumn.Fixed("Qty", qtyW);
+                    _manifestCols[2] = MsrTableColumn.Fixed("Packed", packedW);
+                    _manifestCols[3] = MsrTableColumn.Fixed("Subtotal", subW);
                     _manifestCols[4] = MsrTableColumn.Actions(actW, "##edit");
 
                     if (MsrKit.BeginDataTable("##PopupManifestTbl", _manifestCols, maxHeight: tblH))
@@ -476,9 +482,10 @@ namespace ModularServerRack.UI
                     }
 
                     string padPrev = selectedPad != null
-                        ? $"{selectedPad.PadName} · {MsrTradingCatalog.FormatPadSize(selectedPad.MaxPadSize)}"
+                        ? selectedPad.PadName
                         : "— Select Wired Pad —";
-                    if (MsrImGuiWidgets.BeginAutoCombo("##PopupPadCombo", padPrev, minWidth: 230f, maxWidth: 340f))
+                    float padComboMaxW = Mathf.Max(340f, ImGui.GetFontSize() * 18f);
+                    if (MsrImGuiWidgets.BeginAutoCombo("##PopupPadCombo", padPrev, minWidth: 220f, maxWidth: padComboMaxW))
                     {
                         for (int i = 0; i < snap.LandingPads.Count; i++)
                         {

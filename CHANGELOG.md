@@ -6,6 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.11.2] — 2027-01-01
+
+### Added
+- **Two-Way Credit Card Banking — Deposit Credits Back into Datacenter Treasury (`MsrContractCommandService`, `MsrHypervisorEngine`, `MsrRackControlMotherboard`, `MsrCreditCardBarView`, `MsrCreditCardPayout`, `MsrTradingTab`, `english.xml`):**
+  - Added idempotent, multiplayer-safe **`ExecuteCardDeposit`** / **`CmdDepositFromCards`** so players can deposit Credits from one or more carried vanilla Stationeers Credit Cards back into the Datacenter Treasury (undoing a withdrawal, funding Orbital Freight orders, or funding optional R&D grant boosters).
+  - Upgraded the Contracts **Credit Card Bar** with an inline **`Withdraw` | `Deposit`** toggle (auto-defaults to **Deposit** when Treasury is `0 Cr` and a carried card holds Credits, automatically prefers funded cards in Deposit mode, and provides `+1k`, `+10k`, `Deposit All`, and multi-card `All Cards` buttons).
+  - Updated `FormatCardOption` so full cards display their exact balance (`100,000 Cr · FULL`) and made the **`TREASURY CREDITS`** KPI card in the **Trading** tab clickable to jump straight to **Contracts** for quick card deposits/withdrawals.
+
+### Fixed
+- **False `Network WAN bandwidth saturated!` Fault When Plenty of Live WAN Was Free (`MsrContractsModel`, `MsrWorkloadSlaEvaluator`, `MsrTransferPipeline`, `MsrBottleneckCollector`, `MsrGroupAdmissionService`, `MsrContractCompatChecklist`):**
+  - Fixed `MsrWorkloadSlaEvaluator` deducting each contract's static peak vNIC spec (`TotalWanGbps`) instead of its live offered WAN demand (`GetOfferedWanGbps()` / `TotalDemandWanGbps`), which caused later contracts to suffer false `SEVERE FAULT: Network WAN bandwidth saturated!` alerts and suspended payouts even when live site WAN draw was well below total uplink capacity (e.g., `3.1 / 10.0 Gbps` live while 55 VMs' peak specs summed above `10 Gbps`).
+  - Aligned `MsrTransferPipeline` download headroom, `MsrBottleneckCollector` VLAN QoS alerts, `MsrGroupAdmissionService` admission (`ComputeNetworkExpectedWanGbps`), and the Deploy compatibility checklist with live offered WAN demand while still immediately faulting on `0 Gbps` WAN outages, `Internal/SAN-Only` VLANs, or tier-specific WAN exhaustion.
+- **High-DPI & 4K Text Cutoffs in Trading & Credit Card UI (`MsrTradingCatalogView`, `MsrFreightOrderPopup`, `MsrTradingCommissioningView`, `MsrTradingTab`, `MsrCreditCardBarView`):**
+  - Replaced hardcoded pixel widths on the Trading **`SUPPLY ROUTES`** left rail (`274 px`), catalog search input (`240 px`), `Category` / `Price` table columns, Freight Order modal/combos/manifest columns, Route Commissioning node cards, and the Contracts Credit Card picker dropdown (`640 px` cap) with live `ImGui.CalcTextSize` / font-metric sizing and content-weighted `Item`/`Notes` columns (`0` truncated strings verified across `1920×1080` and `3840×2160` in `UiPreview`).
+
+---
+
 ## [0.11.1] — 2026-12-31
 
 ### Changed

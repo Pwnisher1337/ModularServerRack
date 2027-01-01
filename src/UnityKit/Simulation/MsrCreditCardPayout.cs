@@ -101,7 +101,7 @@ namespace ModularServerRack.Simulation
         {
             if (c == null) return "Credit Card";
             string capNote = c.IsFull
-                ? "FULL"
+                ? $"{c.CurrentCredits:N0} Cr · FULL"
                 : $"{c.CurrentCredits:N0} / {MaxCardCurrency:N0} Cr · {c.FreeRoom:N0} free";
             return $"{c.LocationLabel} · {c.CardLabel} ({capNote})";
         }

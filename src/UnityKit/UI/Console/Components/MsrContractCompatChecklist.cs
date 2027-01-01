@@ -147,7 +147,7 @@ namespace ModularServerRack.UI
             int ovcCap = MsrHypervisorEngine.GetGroupOvercommitRatio(scopeId, grp.GroupName);
             MsrGroupAllocation used = MsrHypervisorEngine.ComputeGroupAllocation(snap, grp.GroupName);
             float sanThin = MsrHypervisorEngine.GetGroupSanThinRatio(scopeId, grp.GroupName);
-            float netWanUsed = MsrHypervisorEngine.ComputeNetworkCommittedWanGbps(snap);
+            float netWanUsed = MsrHypervisorEngine.ComputeNetworkExpectedWanGbps(snap);
 
             float refCpuGhz = MsrComputePhysics.GetRefCpuClockGhz(o.Tier);
             float refGpuGhz = MsrComputePhysics.GetRefGpuClockGhz(o.Tier);

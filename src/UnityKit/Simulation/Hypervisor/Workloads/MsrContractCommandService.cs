@@ -1532,6 +1532,63 @@ namespace ModularServerRack.Simulation
         }
 
         /// <summary>
+        /// Idempotently deposits up to requestedAmount from one or more carried vanilla Stationeers
+        /// CreditCards into Datacenter AccountCredits. Deduplicated by txId so echoed MotherboardCommand
+        /// RPCs in multiplayer never double-credit!
+        /// </summary>
+        public static bool ExecuteCardDeposit(
+            int txId, long requestedAmount, long[] cardRefIds, out long totalDeposited, out int cardsDebited, out string feedback)
+        {
+            totalDeposited = 0L;
+            cardsDebited = 0;
+            feedback = string.Empty;
+
+            if (txId != 0 && !MsrHypervisorContext.ProcessedPayoutTxIds.Add(txId))
+                return false; // Already applied (e.g. multiplayer RPC echo)
+
+            if (requestedAmount <= 0L || cardRefIds == null || cardRefIds.Length == 0)
+            {
+                feedback = "No source Credit Card selected.";
+                return false;
+            }
+
+            long remaining = requestedAmount;
+            var usedCardIds = new HashSet<long>();
+
+            for (int i = 0; i < cardRefIds.Length && remaining > 0L; i++)
+            {
+                long id = cardRefIds[i];
+                if (id == 0L || !usedCardIds.Add(id)) continue;
+                if (!Thing.TryFind(id, out Thing thing) || !(thing is CreditCard card) || card.IsBeingDestroyed)
+                    continue;
+
+                int bal = Math.Max(0, Mathf.FloorToInt(card.Currency + 0.001f));
+                if (bal <= 0) continue;
+
+                long transfer = Math.Min(remaining, (long)bal);
+                if (transfer <= 0L) continue;
+
+                card.Currency = Mathf.Max(0f, card.Currency - transfer);
+                MsrHypervisorContext.AccountCredits += transfer;
+                remaining -= transfer;
+                totalDeposited += transfer;
+                cardsDebited++;
+            }
+
+            if (totalDeposited > 0L)
+            {
+                MsrHypervisorContext.StateRevision++;
+                feedback = cardsDebited == 1
+                    ? $"Deposited {totalDeposited:N0} Cr from Credit Card into Datacenter Treasury."
+                    : $"Deposited {totalDeposited:N0} Cr across {cardsDebited} Credit Cards into Datacenter Treasury.";
+                return true;
+            }
+
+            feedback = "Selected Credit Card(s) have no Credits to deposit.";
+            return false;
+        }
+
+        /// <summary>
         /// Idempotently pays off outstanding negative AccountCredits (SLA breach debt) IN FULL from one or more
         /// carried vanilla Stationeers CreditCards. Atomic: validates that total balance covers full debt before
         /// deducting a single credit, and deduplicates by txId so multiplayer RPC echoes never double-charge!

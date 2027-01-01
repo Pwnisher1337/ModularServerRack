@@ -577,6 +577,9 @@ namespace ModularServerRack.Simulation
         internal static float ComputeNetworkCommittedWanGbps(MsrNetworkSnapshot snap, int excludeContractId = 0) =>
             MsrGroupAdmissionService.ComputeNetworkCommittedWanGbps(snap, excludeContractId);
 
+        internal static float ComputeNetworkExpectedWanGbps(MsrNetworkSnapshot snap, int excludeContractId = 0) =>
+            MsrGroupAdmissionService.ComputeNetworkExpectedWanGbps(snap, excludeContractId);
+
         internal static MsrActiveContract FindDedicatedContractForGroup(
             MsrNetworkSnapshot snap, string groupName, int excludeContractId = 0) =>
             MsrGroupAdmissionService.FindDedicatedContractForGroup(snap, groupName, excludeContractId);
@@ -801,6 +804,10 @@ namespace ModularServerRack.Simulation
         internal static bool ExecuteCardPayout(
             int txId, long requestedAmount, long[] cardRefIds, out long totalPaid, out int cardsCredited, out string feedback) =>
             MsrContractCommandService.ExecuteCardPayout(txId, requestedAmount, cardRefIds, out totalPaid, out cardsCredited, out feedback);
+
+        internal static bool ExecuteCardDeposit(
+            int txId, long requestedAmount, long[] cardRefIds, out long totalDeposited, out int cardsDebited, out string feedback) =>
+            MsrContractCommandService.ExecuteCardDeposit(txId, requestedAmount, cardRefIds, out totalDeposited, out cardsDebited, out feedback);
 
         internal static bool ExecuteCardDebtPayment(
             int txId, long[] cardRefIds, out long totalPaid, out int cardsDebited, out string feedback) =>

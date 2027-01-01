@@ -14,10 +14,14 @@ namespace ModularServerRack.UI
     internal sealed class MsrCreditCardBarView
     {
         private long _selectedCreditCardId;
+        private bool _depositMode;
+        private bool _modePinnedByUser;
 
         public void Reset()
         {
             _selectedCreditCardId = 0L;
+            _depositMode = false;
+            _modePinnedByUser = false;
         }
 
         public void Draw(MsrConsoleContext ctx, ref MsrTimedBanner feedback)
@@ -65,7 +69,8 @@ namespace ModularServerRack.UI
                     if (cards.Count > 1)
                     {
                         string comboPrev = MsrCreditCardPayout.FormatCardOption(debtCard);
-                        if (MsrImGuiWidgets.BeginAutoCombo("##DebtCreditCardPicker", comboPrev, minWidth: 260f, maxWidth: 460f))
+                        float debtComboMaxW = Mathf.Max(460f, ImGui.GetContentRegionAvail().x * 0.50f);
+                        if (MsrImGuiWidgets.BeginAutoCombo("##DebtCreditCardPicker", comboPrev, minWidth: 260f, maxWidth: debtComboMaxW))
                         {
                             for (int i = 0; i < cards.Count; i++)
                             {
@@ -145,21 +150,27 @@ namespace ModularServerRack.UI
                         ImGui.SameLine();
                         MsrImGuiWidgets.TextEllipsis(
                             MsrImGuiStyle.TextSecondary,
-                            $"Carry a Credit Card (Hands, Uniform, Suit, Belt, or Backpack) to withdraw Datacenter Credits ({availCredits:N0} Cr banked · 100k Cr cap/card).",
+                            $"Carry a Credit Card (Hands, Uniform, Suit, Belt, or Backpack) to withdraw or deposit Datacenter Credits ({availCredits:N0} Cr banked · 100k Cr cap/card).",
                             Mathf.Max(120f, ImGui.GetContentRegionAvail().x - padR));
                     });
                 return;
             }
 
             long totalFreeRoom = MsrCreditCardPayout.ComputeTotalFreeRoom(cards);
-            MsrCarriedCreditCard selected = PickBestPayoutCard(cards, totalFreeRoom);
+            long totalCardBal = MsrCreditCardPayout.ComputeTotalBalance(cards);
+            if (!_modePinnedByUser)
+                _depositMode = availCredits <= 0L && totalCardBal > 0L;
+
+            MsrCarriedCreditCard selected = PickBestCard(cards, _depositMode, totalFreeRoom, totalCardBal);
 
             string badgeTxt = cards.Count == 1
-                ? (selected.IsFull ? "CARD FULL" : "CREDIT CARD")
-                : (totalFreeRoom <= 0 ? "ALL FULL" : $"{cards.Count} CARDS");
-            Vector4 accent = totalFreeRoom <= 0 ? MsrImGuiStyle.StatusWarn
-                           : availCredits > 0L ? MsrImGuiStyle.StatusOk
-                           : MsrImGuiStyle.AccentCyan;
+                ? (!_depositMode && selected.IsFull ? "CARD FULL" : "CREDIT CARD")
+                : (!_depositMode && totalFreeRoom <= 0 ? "ALL FULL" : $"{cards.Count} CARDS");
+            Vector4 accent = _depositMode
+                ? (totalCardBal > 0L ? MsrImGuiStyle.AccentOrange : MsrImGuiStyle.TextMuted)
+                : (totalFreeRoom <= 0 ? MsrImGuiStyle.StatusWarn
+                    : availCredits > 0L ? MsrImGuiStyle.StatusOk
+                    : MsrImGuiStyle.AccentCyan);
 
             MsrTimedBanner localFeedback = feedback;
 
@@ -174,40 +185,83 @@ namespace ModularServerRack.UI
                     float sp = ImGui.GetStyle().ItemSpacing.x;
                     long maxToSelected = Math.Min(availCredits, (long)selected.FreeRoom);
                     long maxToAll = Math.Min(availCredits, totalFreeRoom);
+                    long maxFromSelected = selected.CurrentCredits;
 
-                    bool show1k = maxToSelected > 1000L;
-                    bool show10k = maxToSelected > 10000L;
-                    bool showMax = maxToSelected > 0L;
-                    bool showFillAll = cards.Count > 1 && maxToAll > 0L && maxToAll > maxToSelected;
+                    bool show1k, show10k, showPrimary, showMultiAll;
+                    string primaryLbl, multiAllLbl;
+                    string emptyActionMsg = null;
 
-                    string maxLbl = cards.Count == 1
-                        ? $"Withdraw Max ({maxToSelected:N0} Cr)##cc_max"
-                        : $"Withdraw ({maxToSelected:N0} Cr)##cc_max";
-                    string fillAllLbl = $"Fill All ({maxToAll:N0} Cr)##cc_fillall";
+                    if (_depositMode)
+                    {
+                        show1k = maxFromSelected > 1000L;
+                        show10k = maxFromSelected > 10000L;
+                        showPrimary = maxFromSelected > 0L;
+                        showMultiAll = cards.Count > 1 && totalCardBal > 0L && totalCardBal > maxFromSelected;
+
+                        primaryLbl = cards.Count == 1 || !showMultiAll
+                            ? $"Deposit All ({maxFromSelected:N0} Cr)##cc_dep_max"
+                            : $"Deposit ({maxFromSelected:N0} Cr)##cc_dep_max";
+                        multiAllLbl = $"All Cards ({totalCardBal:N0} Cr)##cc_dep_all";
+
+                        if (!showPrimary && !showMultiAll)
+                            emptyActionMsg = "Carried card(s) empty";
+                    }
+                    else
+                    {
+                        show1k = maxToSelected > 1000L;
+                        show10k = maxToSelected > 10000L;
+                        showPrimary = maxToSelected > 0L;
+                        showMultiAll = cards.Count > 1 && maxToAll > 0L && maxToAll > maxToSelected;
+
+                        primaryLbl = cards.Count == 1
+                            ? $"Withdraw Max ({maxToSelected:N0} Cr)##cc_max"
+                            : $"Withdraw ({maxToSelected:N0} Cr)##cc_max";
+                        multiAllLbl = $"Fill All ({maxToAll:N0} Cr)##cc_fillall";
+
+                        if (!showPrimary && !showMultiAll)
+                        {
+                            emptyActionMsg = availCredits <= 0L
+                                ? "Treasury empty"
+                                : "All cards full (100k max)";
+                        }
+                    }
 
                     float rightW = 0f;
                     if (show1k) rightW += MsrImGuiWidgets.MeasureButtonWidth("+1k##cc_1k") + sp;
                     if (show10k) rightW += MsrImGuiWidgets.MeasureButtonWidth("+10k##cc_10k") + sp;
-                    if (showMax) rightW += MsrImGuiWidgets.MeasureButtonWidth(maxLbl);
-                    if (showFillAll) rightW += (showMax ? sp : 0f) + MsrImGuiWidgets.MeasureButtonWidth(fillAllLbl);
-
-                    string emptyActionMsg = null;
-                    if (!showMax && !showFillAll)
-                    {
-                        emptyActionMsg = availCredits <= 0L
-                            ? "Earn Credits from Contracts to withdraw"
-                            : "All cards full (100k max)";
-                        rightW = ImGui.CalcTextSize(emptyActionMsg).x + 6f;
-                    }
+                    if (showPrimary) rightW += MsrImGuiWidgets.MeasureButtonWidth(primaryLbl);
+                    if (showMultiAll) rightW += (showPrimary ? sp : 0f) + MsrImGuiWidgets.MeasureButtonWidth(multiAllLbl);
+                    if (emptyActionMsg != null) rightW = ImGui.CalcTextSize(emptyActionMsg).x + 6f;
 
                     MsrImGuiWidgets.Badge(badgeTxt, accent);
-                    ImGui.SameLine();
+                    ImGui.SameLine(0f, 6f);
+
+                    if (MsrImGuiWidgets.Button("Withdraw##cc_mode_w", !_depositMode ? MsrImGuiStyle.TonePrimary : MsrImGuiStyle.ToneDark))
+                    {
+                        _depositMode = false;
+                        _modePinnedByUser = true;
+                        selected = PickBestCard(cards, depositMode: false, totalFreeRoom, totalCardBal);
+                    }
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint("Transfer Credits from Datacenter Treasury -> carried Credit Card(s).", MsrHintTone.Info, "WITHDRAW");
+
+                    ImGui.SameLine(0f, 3f);
+                    if (MsrImGuiWidgets.Button("Deposit##cc_mode_d", _depositMode ? MsrImGuiStyle.ToneOrange : MsrImGuiStyle.ToneDark))
+                    {
+                        _depositMode = true;
+                        _modePinnedByUser = true;
+                        selected = PickBestCard(cards, depositMode: true, totalFreeRoom, totalCardBal);
+                    }
+                    if (ImGui.IsItemHovered())
+                        MsrImGuiWidgets.SetHoverHint("Transfer Credits from carried Credit Card(s) -> Datacenter Treasury.", MsrHintTone.Info, "DEPOSIT");
+
+                    ImGui.SameLine(0f, 8f);
 
                     float leftAvail = Mathf.Max(120f, ImGui.GetContentRegionAvail().x - rightW - padR - 14f);
                     if (cards.Count > 1)
                     {
                         string comboPrev = MsrCreditCardPayout.FormatCardOption(selected);
-                        float comboW = Mathf.Clamp(MsrImGuiWidgets.MeasureComboWidth(comboPrev, 220f, 640f), 140f, leftAvail);
+                        float comboW = Mathf.Clamp(MsrImGuiWidgets.MeasureComboWidth(comboPrev, 200f, leftAvail), 140f, leftAvail);
                         ImGui.SetNextItemWidth(comboW);
                         if (ImGui.BeginCombo("##CreditCardPicker", comboPrev))
                         {
@@ -226,63 +280,124 @@ namespace ModularServerRack.UI
                     }
                     else
                     {
-                        string cardSummary = $"{selected.LocationLabel}  ·  {selected.CurrentCredits:N0} / {MsrCreditCardPayout.MaxCardCurrency:N0} Cr  ({selected.FreeRoom:N0} free)";
+                        string cardSummary = _depositMode
+                            ? $"{selected.LocationLabel}  ·  {selected.CurrentCredits:N0} Cr available on card"
+                            : $"{selected.LocationLabel}  ·  {selected.CurrentCredits:N0} / {MsrCreditCardPayout.MaxCardCurrency:N0} Cr  ({selected.FreeRoom:N0} free)";
                         MsrImGuiWidgets.TextEllipsis(MsrImGuiStyle.TextPrimary, cardSummary, leftAvail);
                     }
 
                     ImGui.SameLine();
                     MsrImGuiWidgets.AlignRight(rightW + padR, minGap: 10f);
 
-                    if (show1k)
+                    if (_depositMode)
                     {
-                        if (ctx.ControlButton("+1k##cc_1k", MsrImGuiStyle.TonePrimary))
+                        if (show1k)
                         {
-                            ctx.Motherboard.SendWithdrawToCards(1000L, new[] { selected.ReferenceId });
-                            localFeedback.Show($"Paid out 1,000 Cr -> {selected.LocationLabel} ({selected.CardLabel}).", 5.0f, MsrImGuiStyle.StatusOk);
-                            ctx.RequestRefresh();
-                        }
-                        ImGui.SameLine();
-                    }
-
-                    if (show10k)
-                    {
-                        if (ctx.ControlButton("+10k##cc_10k", MsrImGuiStyle.TonePrimary))
-                        {
-                            ctx.Motherboard.SendWithdrawToCards(10000L, new[] { selected.ReferenceId });
-                            localFeedback.Show($"Paid out 10,000 Cr -> {selected.LocationLabel} ({selected.CardLabel}).", 5.0f, MsrImGuiStyle.StatusOk);
-                            ctx.RequestRefresh();
-                        }
-                        ImGui.SameLine();
-                    }
-
-                    if (showMax)
-                    {
-                        if (ctx.ControlButton(maxLbl, MsrImGuiStyle.ToneOk))
-                        {
-                            ctx.Motherboard.SendWithdrawToCards(maxToSelected, new[] { selected.ReferenceId });
-                            localFeedback.Show($"Paid out {maxToSelected:N0} Cr -> {selected.LocationLabel} ({selected.CardLabel}).", 5.0f, MsrImGuiStyle.StatusOk);
-                            ctx.RequestRefresh();
-                        }
-                    }
-
-                    if (showFillAll)
-                    {
-                        if (showMax) ImGui.SameLine();
-                        if (ctx.ControlButton(fillAllLbl, MsrImGuiStyle.ToneOrange))
-                        {
-                            var orderedIds = new List<long>(cards.Count);
-                            if (!selected.IsFull) orderedIds.Add(selected.ReferenceId);
-                            for (int i = 0; i < cards.Count; i++)
+                            if (ctx.ControlButton("+1k##cc_dep_1k", MsrImGuiStyle.TonePrimary))
                             {
-                                if (!cards[i].IsFull && cards[i].ReferenceId != selected.ReferenceId)
-                                    orderedIds.Add(cards[i].ReferenceId);
-                            }
-
-                            if (orderedIds.Count > 0)
-                            {
-                                ctx.Motherboard.SendWithdrawToCards(maxToAll, orderedIds.ToArray());
-                                localFeedback.Show($"Spilled {maxToAll:N0} Cr across carried Credit Cards.", 5.0f, MsrImGuiStyle.StatusOk);
+                                ctx.Motherboard.SendDepositFromCards(1000L, new[] { selected.ReferenceId });
+                                localFeedback.Show($"Deposited 1,000 Cr from {selected.LocationLabel} ({selected.CardLabel}) -> Treasury.", 5.0f, MsrImGuiStyle.StatusOk);
                                 ctx.RequestRefresh();
+                            }
+                            ImGui.SameLine();
+                        }
+
+                        if (show10k)
+                        {
+                            if (ctx.ControlButton("+10k##cc_dep_10k", MsrImGuiStyle.TonePrimary))
+                            {
+                                ctx.Motherboard.SendDepositFromCards(10000L, new[] { selected.ReferenceId });
+                                localFeedback.Show($"Deposited 10,000 Cr from {selected.LocationLabel} ({selected.CardLabel}) -> Treasury.", 5.0f, MsrImGuiStyle.StatusOk);
+                                ctx.RequestRefresh();
+                            }
+                            ImGui.SameLine();
+                        }
+
+                        if (showPrimary)
+                        {
+                            if (ctx.ControlButton(primaryLbl, MsrImGuiStyle.ToneOrange))
+                            {
+                                ctx.Motherboard.SendDepositFromCards(maxFromSelected, new[] { selected.ReferenceId });
+                                localFeedback.Show($"Deposited {maxFromSelected:N0} Cr from {selected.LocationLabel} ({selected.CardLabel}) -> Treasury.", 5.0f, MsrImGuiStyle.StatusOk);
+                                ctx.RequestRefresh();
+                            }
+                        }
+
+                        if (showMultiAll)
+                        {
+                            if (showPrimary) ImGui.SameLine();
+                            if (ctx.ControlButton(multiAllLbl, MsrImGuiStyle.ToneOk))
+                            {
+                                var orderedIds = new List<long>(cards.Count);
+                                if (selected.CurrentCredits > 0) orderedIds.Add(selected.ReferenceId);
+                                for (int i = 0; i < cards.Count; i++)
+                                {
+                                    if (cards[i].CurrentCredits > 0 && cards[i].ReferenceId != selected.ReferenceId)
+                                        orderedIds.Add(cards[i].ReferenceId);
+                                }
+
+                                if (orderedIds.Count > 0)
+                                {
+                                    ctx.Motherboard.SendDepositFromCards(totalCardBal, orderedIds.ToArray());
+                                    localFeedback.Show($"Deposited {totalCardBal:N0} Cr across {orderedIds.Count} carried Credit Cards -> Treasury.", 5.0f, MsrImGuiStyle.StatusOk);
+                                    ctx.RequestRefresh();
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (show1k)
+                        {
+                            if (ctx.ControlButton("+1k##cc_1k", MsrImGuiStyle.TonePrimary))
+                            {
+                                ctx.Motherboard.SendWithdrawToCards(1000L, new[] { selected.ReferenceId });
+                                localFeedback.Show($"Paid out 1,000 Cr -> {selected.LocationLabel} ({selected.CardLabel}).", 5.0f, MsrImGuiStyle.StatusOk);
+                                ctx.RequestRefresh();
+                            }
+                            ImGui.SameLine();
+                        }
+
+                        if (show10k)
+                        {
+                            if (ctx.ControlButton("+10k##cc_10k", MsrImGuiStyle.TonePrimary))
+                            {
+                                ctx.Motherboard.SendWithdrawToCards(10000L, new[] { selected.ReferenceId });
+                                localFeedback.Show($"Paid out 10,000 Cr -> {selected.LocationLabel} ({selected.CardLabel}).", 5.0f, MsrImGuiStyle.StatusOk);
+                                ctx.RequestRefresh();
+                            }
+                            ImGui.SameLine();
+                        }
+
+                        if (showPrimary)
+                        {
+                            if (ctx.ControlButton(primaryLbl, MsrImGuiStyle.ToneOk))
+                            {
+                                ctx.Motherboard.SendWithdrawToCards(maxToSelected, new[] { selected.ReferenceId });
+                                localFeedback.Show($"Paid out {maxToSelected:N0} Cr -> {selected.LocationLabel} ({selected.CardLabel}).", 5.0f, MsrImGuiStyle.StatusOk);
+                                ctx.RequestRefresh();
+                            }
+                        }
+
+                        if (showMultiAll)
+                        {
+                            if (showPrimary) ImGui.SameLine();
+                            if (ctx.ControlButton(multiAllLbl, MsrImGuiStyle.ToneOrange))
+                            {
+                                var orderedIds = new List<long>(cards.Count);
+                                if (!selected.IsFull) orderedIds.Add(selected.ReferenceId);
+                                for (int i = 0; i < cards.Count; i++)
+                                {
+                                    if (!cards[i].IsFull && cards[i].ReferenceId != selected.ReferenceId)
+                                        orderedIds.Add(cards[i].ReferenceId);
+                                }
+
+                                if (orderedIds.Count > 0)
+                                {
+                                    ctx.Motherboard.SendWithdrawToCards(maxToAll, orderedIds.ToArray());
+                                    localFeedback.Show($"Spilled {maxToAll:N0} Cr across carried Credit Cards.", 5.0f, MsrImGuiStyle.StatusOk);
+                                    ctx.RequestRefresh();
+                                }
                             }
                         }
                     }
@@ -290,7 +405,7 @@ namespace ModularServerRack.UI
                     if (emptyActionMsg != null)
                     {
                         MsrImGuiWidgets.TextColored(
-                            availCredits <= 0L ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.StatusWarn,
+                            _depositMode || availCredits <= 0L ? MsrImGuiStyle.TextMuted : MsrImGuiStyle.StatusWarn,
                             emptyActionMsg);
                     }
                 });
@@ -322,7 +437,8 @@ namespace ModularServerRack.UI
             return best;
         }
 
-        private MsrCarriedCreditCard PickBestPayoutCard(List<MsrCarriedCreditCard> cards, long totalFreeRoom)
+        private MsrCarriedCreditCard PickBestCard(
+            List<MsrCarriedCreditCard> cards, bool depositMode, long totalFreeRoom, long totalCardBal)
         {
             MsrCarriedCreditCard selected = null;
             for (int i = 0; i < cards.Count; i++)
@@ -333,7 +449,21 @@ namespace ModularServerRack.UI
                     break;
                 }
             }
-            if (selected == null || (selected.IsFull && totalFreeRoom > 0L))
+
+            if (depositMode)
+            {
+                if (selected == null || (selected.CurrentCredits <= 0 && totalCardBal > 0L))
+                {
+                    selected = cards[0];
+                    for (int i = 1; i < cards.Count; i++)
+                    {
+                        if (cards[i].CurrentCredits > selected.CurrentCredits)
+                            selected = cards[i];
+                    }
+                    _selectedCreditCardId = selected.ReferenceId;
+                }
+            }
+            else if (selected == null || (selected.IsFull && totalFreeRoom > 0L))
             {
                 selected = cards[0];
                 for (int i = 0; i < cards.Count; i++)

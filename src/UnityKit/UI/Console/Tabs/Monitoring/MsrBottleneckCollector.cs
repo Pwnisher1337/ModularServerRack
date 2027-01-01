@@ -436,9 +436,10 @@ namespace ModularServerRack.UI
                         float vlanWanCap = (vCfg != null && conSnap.TotalWanBandwidthGbps > 0.01f)
                             ? conSnap.TotalWanBandwidthGbps * (vCfg.WanQosCapPct / 100f)
                             : float.MaxValue;
+                        float conLiveWan = con.GetOfferedWanGbps();
                         bool runtimeVlanCapped = vCfg != null && vCfg.WanQosCapPct < 100 &&
                                                  conSnap.TotalWanBandwidthGbps > 0.01f &&
-                                                 con.TotalWanGbps > vlanWanCap + 0.05f;
+                                                 conLiveWan > vlanWanCap + 0.05f;
 
                         if ((xferSaysVlan || runtimeVlanCapped) &&
                             _emittedQosCaps.Add(new QosCapKey(conScopeId, string.Empty, con.VlanId)))
